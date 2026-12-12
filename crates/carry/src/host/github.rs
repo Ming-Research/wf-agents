@@ -1151,7 +1151,6 @@ impl<A: Api> GitHub<A> {
         {
             return Ok(Some(refused));
         }
-        let repo = &self.project.repo;
         let commit_words = (self.config.tool.as_ref())
             .and_then(|tool| tool.commit.as_ref())
             .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [commit]")?;
@@ -1183,20 +1182,28 @@ impl<A: Api> GitHub<A> {
                 runs: fast::Runs::Own,
                 given: &given,
             };
-            // The fast workflow first, then each measurement in the order named, each given the commit the work's
-            // change began from where its declaration says: the newest commit main and the work's commit have in
-            // common, a commit of main's, so that what is measured against it is the change alone and not what other
-            // works merged into main since.
+            // The commit of main the work's commit stands on, read once for the fast workflow and each measurement: the
+            // newest commit main and the work's commit have in common, so that what is measured against it is the
+            // change alone and not what other works merged into main since. Where it cannot be read, a measurement is
+            // refused before anything runs, with what git said, and the fast workflow runs and is kept with none.
+            let base = self.base_read(&commit).await;
+            let base = match measure.is_empty() {
+                // default: a request that names no measurement runs on where the commit of main its commit stands on
+                // cannot be read, and its fast run is kept with no base, as every fast run of a commit that stands on no
+                // known commit of main is: the run is not judged by the commit it stood on.
+                true => base.ok(),
+                false => Some(base?),
+            };
+            // The fast workflow first, then each measurement in the order named.
             if let Some(fast) = fast {
-                match self.run_role(fast, request, named, stop).await? {
+                match self.run_role(fast, request, named, base.clone(), stop).await? {
                     Some(one) => said.push(one),
                     None => return Ok(None),
                 }
             }
-            if !measure.is_empty() {
-                let base = git::git(Git::Read, repo, &["merge-base", &self.kept_main(), &commit]).await?;
+            if let Some(base) = base.as_ref().filter(|_| !measure.is_empty()) {
                 for measuring in &measure {
-                    match self.run_measurement(measuring, &base, request, stop).await? {
+                    match self.run_measurement(measuring, base, request, stop).await? {
                         Some(one) => said.push(one),
                         None => return Ok(None),
                     }

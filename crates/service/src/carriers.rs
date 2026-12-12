@@ -1267,6 +1267,10 @@ pub struct ToolCall {
     /// step that failed there for several works and the observation that said it (crate `driver`, module
     /// `machine_fault`); empty for any other call.
     pub machine_faults: Vec<driver::machine_fault::NotPlaced>,
+    /// For a call of the tool that runs the project's tests: the turns on a machine that measurements of this call took
+    /// and no end was kept for, which a slice whose run is on the machine already after a stop takes its turn from;
+    /// empty for any other call.
+    pub turns_without_end: Vec<store::TurnTaken>,
 }
 
 /// The way to say once that a round ended, or that it failed.

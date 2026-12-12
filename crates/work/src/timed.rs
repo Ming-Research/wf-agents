@@ -191,8 +191,9 @@ impl ShortHow {
 
 /// The commit of main a fast run's commit stood on: the newest commit of main the run's commit contains, as git gives
 /// it when the run is read. A run is judged against the runs that stood on the same commit of main, so that what a merge
-/// made slower is told from what a work made slower on its own. A reading of a nightly run, made at a commit of main,
-/// stands on that commit itself.
+/// made slower is told from what a work made slower on its own. A slice of a measurement says the commit it was measured
+/// against, the same commit of main, which only says what it was compared with. A reading of a nightly run, made at a
+/// commit of main, stands on that commit itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     /// The commit of main, whole.
@@ -245,8 +246,8 @@ impl Asked {
         (asked.asking() == asking).then_some(asked)
     }
 
-    /// The asking that names it.
-    fn asking(self) -> String {
+    /// The asking that names it, the one way each is written.
+    pub fn asking(self) -> String {
         match self {
             Asked::Call(call) => format!("call/{}", call.0),
             Asked::Round(run, round) => format!("run/{}/round/{round}", run.0),

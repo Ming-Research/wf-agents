@@ -578,6 +578,73 @@ async fn a_call_given_again_while_its_measurement_goes_on_says_its_turn_ended_un
     assert_eq!(turn.how, store::HoldEnd::Finished);
 }
 
+// The engine stopped while a measurement's run went on, after it had said the turn it took, and kept that turn: the
+// call given again, told of the turn, finds its run on the machine already and takes the turn as its own, with the times
+// it asked for it and took it. Its turn is then said to have ended as one taken and not seen whole, the result says it
+// held the machine and how long it waited, and no other run is asked for. Fails where the turn is not said as taken
+// before the stop, where the turn of the second request has other times, begins at none, or is not said to be unseen,
+// or where the result says the run took no turn.
+#[tokio::test]
+async fn a_call_given_again_while_its_measurement_goes_on_takes_the_turn_the_engine_kept_before_it_stopped() {
+    use service::Clock as _;
+    let hub = Hub::new().with(measuring).sharing();
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    hub.github().runs_go_on();
+    let asked = measured(&["compare"]);
+    let call = hub.call();
+    let place = hub.place();
+    let branch = branch(&place);
+    let repository = tokio::sync::Mutex::new(());
+    let before = service::SystemClock.now().expect("the clock reads");
+    let (mut first, mut first_heard) = super::fast::hosted(call, &[]);
+    cut_off(&hub, hub.host.run_tests(&branch, &asked, call, &repository, &mut first)).await;
+    let after = service::SystemClock.now().expect("the clock reads");
+    let mut said = super::loads::reports(&mut first_heard);
+    let taken = super::loads::taken_of(&mut said);
+    let [taken] = &taken[..] else {
+        panic!("one turn is said as taken: {taken:?}")
+    };
+    assert!(
+        before <= taken.asked && taken.asked <= taken.began && taken.began <= after,
+        "{taken:?} between {before:?} and {after:?}"
+    );
+    // The request, dropped as the engine stopped, says its turn ended as one that failed; the loop that keeps what is said
+    // is gone with the engine, so that is not kept, and only the turn said as taken is.
+    let dropped = super::loads::turns_of(&mut said);
+    let [dropped] = &dropped[..] else {
+        panic!("the dropped request says its turn ended: {dropped:?}")
+    };
+    assert_eq!(dropped.how, store::HoldEnd::Failed, "{dropped:?}");
+    let (stop, mut heard) = super::fast::hosted(call, &[]);
+    let mut stop = stop.turns_without_end(vec![taken.clone()]);
+    let (said, ()) = tokio::join!(
+        hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
+        hub.finished_after_a_while(1)
+    );
+    let said = said.unwrap().expect("nothing stopped it");
+    assert!(said.contains("It held the machine 14900k in 1 turn(s), "), "{said}");
+    assert!(!said.contains("took no turn"), "{said}");
+    assert_eq!(hub.dispatched().len(), 1, "no other run was asked for");
+    let mut said = super::loads::reports(&mut heard);
+    assert!(
+        super::loads::taken_of(&mut said).is_empty(),
+        "no turn was taken again: {said:?}"
+    );
+    let turns = super::loads::turns_of(&mut said);
+    let [turn] = &turns[..] else {
+        panic!("one turn is said: {turns:?}")
+    };
+    assert_eq!((turn.asked, turn.began), (taken.asked, Some(taken.began)));
+    assert_eq!((turn.cores, turn.how), (taken.cores, store::HoldEnd::Finished));
+    assert!(turn.unseen, "{turn:?}");
+}
+
 // The engine stopped while the full workflows ran for the check before the merge, and the run ended before it started
 // again: the check, given again, reads that run's result.
 #[tokio::test]

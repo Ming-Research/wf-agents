@@ -240,6 +240,14 @@ impl Storage for Failing {
         self.store.keep_machine_hold(hold)
     }
 
+    fn keep_turn_taken(&mut self, turn: &store::TurnTaken) -> Result<(), store::Fault> {
+        self.store.keep_turn_taken(turn)
+    }
+
+    fn turns_without_end(&self, work: store::WorkNumber, asking: &str) -> Result<Vec<store::TurnTaken>, store::Fault> {
+        self.store.turns_without_end(work, asking)
+    }
+
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<store::SlowStep>, store::Fault> {
         self.store.slow_steps_said()
     }

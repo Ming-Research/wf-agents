@@ -397,7 +397,9 @@ is run, naming the measurement and the machine, so that nothing is timed beside 
 A measurement's declaration may say `cores`, how many cores its workflow times on, which only the workflow knows. The
 result an agent is given says it beside how long the measurement's slices waited for their turns, how long they held
 the machine and why it stopped; where the declaration leaves it out, the result says the project does not say. The
-engine keeps each turn a slice asks for on a self-hosted machine, with its cores, in `machine_holds` of its store.
+engine keeps each turn a slice asks for on a self-hosted machine, with its cores, in `machine_holds` of its store, and each turn
+as it is taken in `turns_taken`, so that a turn under way as the engine stops is kept with the time it was asked for and taken,
+and a slice whose run is found on the machine after the stop has them.
 
 A measurement may count what the processor counts instead of timing. This project's `test-instructions` counts the
 instructions a test retires in user space, with the processor's own counter (`perf_event_open`, the generic event of

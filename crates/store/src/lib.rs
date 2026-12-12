@@ -181,6 +181,20 @@ pub struct MachineHold {
     pub disturbed: bool,
 }
 
+/// A turn on a machine that a slice of a measurement took, kept as it was taken so that the engine's stop does not lose
+/// it; the table `turns_taken` says what each field is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnTaken {
+    pub work: WorkNumber,
+    pub asking: String,
+    pub measure: String,
+    pub again: u32,
+    pub machine: String,
+    pub asked: Time,
+    pub began: Time,
+    pub cores: Option<u32>,
+}
+
 /// What came of a batch of the tool `act` the engine answered, kept under the call that asked for it (the tables
 /// `act_batches` and `act_adds`): whether it was made, and the number each add of it gave its item, in the order of the
 /// adds, none of a batch refused.
@@ -779,6 +793,15 @@ pub trait Storage {
     /// Keeps a turn on a machine that a measurement asked for, which ended; one kept before for the same work, asking,
     /// measurement, entry and time asked is kept as it was.
     fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault>;
+
+    /// Keeps a turn on a machine that a slice of a measurement took, as it took it; one kept before for the same work,
+    /// asking, measurement, entry and time asked is kept as it was, and one that began before it was asked is refused.
+    fn keep_turn_taken(&mut self, turn: &TurnTaken) -> Result<(), Fault>;
+
+    /// The turns that were taken for one asking of the work and have no turn kept as ended for them (no `machine_holds`
+    /// row of the same work, asking, measurement, entry and time asked): those under way, or lost at a stop; the earliest
+    /// asked first. Only that asking's rows are read, by the key of the table, however many turns the work has kept.
+    fn turns_without_end(&self, work: WorkNumber, asking: &str) -> Result<Vec<TurnTaken>, Fault>;
 
     /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
     /// Nothing but those is read.
@@ -1587,6 +1610,55 @@ impl Storage for Store {
             )?;
             Ok(())
         })
+    }
+
+    fn keep_turn_taken(&mut self, turn: &TurnTaken) -> Result<(), Fault> {
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO turns_taken (work, asking, measure, again, machine, asked, began, cores) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (SELECT 1 FROM turns_taken t \
+                 WHERE t.work = ?1 AND t.asking = ?2 AND t.measure = ?3 AND t.again = ?4 AND t.asked = ?6)",
+                rusqlite::params![
+                    turn.work.0,
+                    turn.asking,
+                    turn.measure,
+                    turn.again,
+                    turn.machine,
+                    turn.asked.0,
+                    turn.began.0,
+                    turn.cores
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn turns_without_end(&self, work: WorkNumber, asking: &str) -> Result<Vec<TurnTaken>, Fault> {
+        let mut query = cached(
+            &self.db,
+            "SELECT t.measure, t.again, t.machine, t.asked, t.began, t.cores FROM turns_taken t \
+             WHERE t.work = ?1 AND t.asking = ?2 AND NOT EXISTS (SELECT 1 FROM machine_holds h WHERE h.work = t.work \
+             AND h.asking = t.asking AND h.measure = t.measure AND h.again = t.again AND h.asked = t.asked) \
+             ORDER BY t.asked, t.measure, t.again",
+        )?;
+        let rows = query.query_map(rusqlite::params![work.0, asking], |row| {
+            Ok(TurnTaken {
+                work,
+                asking: asking.to_string(),
+                measure: row.get(0)?,
+                again: row.get(1)?,
+                machine: row.get(2)?,
+                asked: Time(row.get(3)?),
+                began: Time(row.get(4)?),
+                cores: row.get(5)?,
+            })
+        })?;
+        let mut turns = Vec::new();
+        for row in rows {
+            turns.push(row?);
+        }
+        Ok(turns)
     }
 
     fn keep_pull_closing(&mut self, closing: &PullClosing) -> Result<(), Fault> {

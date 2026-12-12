@@ -557,6 +557,7 @@ async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_ju
             red_tests: Vec::new(),
             red_checks: Vec::new(),
             built_on: None,
+            turns_without_end: Vec::new(),
         }]
     );
 }

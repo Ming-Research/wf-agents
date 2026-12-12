@@ -1865,7 +1865,15 @@ impl Service {
                 true => self.driver.machine_faults(todo.work).map_err(Fault::Driver)?,
                 false => Vec::new(),
             };
-            let given = match self.give(now, &todo, machine_faults) {
+            // The turns measurements of this call took and no end was kept for, which the call, given again after a stop,
+            // takes the turn of a slice whose run it finds on a machine already from: only this call's are read.
+            let turns_without_end = match &todo.effect {
+                Effect::Halt { halt, .. } if asks_for_tests(&todo.effect) => {
+                    self.driver.turns_without_end(todo.work, *halt).map_err(Fault::Driver)?
+                }
+                _ => Vec::new(),
+            };
+            let given = match self.give(now, &todo, machine_faults, turns_without_end) {
                 Ok(given) => given,
                 // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
                 Err(Missing::Work) => {
@@ -2027,6 +2035,7 @@ impl Service {
         now: Time,
         todo: &Todo,
         machine_faults: Vec<driver::machine_fault::NotPlaced>,
+        turns_without_end: Vec<store::TurnTaken>,
     ) -> Result<Option<Event>, Missing> {
         let work = todo.work;
         let kept = self.driver.work(work).ok_or(Missing::Work)?;
@@ -2150,6 +2159,7 @@ impl Service {
                     },
                     built_on: self.driver.built_on_for_call(work, name),
                     machine_faults,
+                    turns_without_end,
                 };
                 self.carriers
                     .tools
@@ -2232,6 +2242,7 @@ impl Service {
                         red_checks_on_main: Vec::new(),
                         built_on: None,
                         machine_faults: Vec::new(),
+                        turns_without_end: Vec::new(),
                     };
                     self.carriers
                         .tools

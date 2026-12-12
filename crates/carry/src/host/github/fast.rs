@@ -1090,9 +1090,11 @@ fn jobs_read(jobs: &[Check], declared: &str, named: &[String]) -> Vec<Job> {
 }
 
 /// What a slice of a measurement came to, as the work's records keep it: its jobs, and no test and no step, since what
-/// it measured is the project's own. `measure` is the measurement's name, `again` the number of entries of the same name
-/// the request had before this one, and `slice` which slice of the measurement's it is, from 0.
-fn measure_reading(ran: &Ran<Table>, measuring: &Measuring<'_>, request: Request<'_>, slice: u32) -> Reading {
+/// it measured is the project's own, and the commit of main it was measured against. `measure` is the measurement's
+/// name, `again` the number of entries of the same name the request had before this one, and `slice` which slice of the
+/// measurement's it is, from 0.
+fn measure_reading(ran: &Ran<Table>, of: &Of<'_>, slice: u32) -> Reading {
+    let (measuring, request) = (of.measuring, of.request);
     let declared = measuring.declared;
     Reading {
         asking: request.asking.name(),
@@ -1102,7 +1104,7 @@ fn measure_reading(ran: &Ran<Table>, measuring: &Measuring<'_>, request: Request
         again: measuring.again,
         measure: measuring.name.to_string(),
         slice,
-        base: None,
+        base: Some(of.base.clone()),
         steps: Vec::new(),
         jobs: jobs_read(&ran.jobs, &ran.machine, &[]),
         tests: Vec::new(),
@@ -1361,11 +1363,11 @@ impl Measuring<'_> {
     }
 }
 
-/// What a slice is run for: the measurement, the commit the work's change began from, the request, and the metrics
-/// that decide for it.
+/// What a slice is run for: the measurement, the commit of main the work's change began from, the request, and the
+/// metrics that decide for it.
 struct Of<'a> {
     measuring: &'a Measuring<'a>,
-    base: &'a str,
+    base: &'a Base,
     request: Request<'a>,
     deciding: &'a [String],
 }
@@ -1922,7 +1924,7 @@ impl<A: Api> GitHub<A> {
     pub(super) async fn run_measurement(
         &self,
         measuring: &Measuring<'_>,
-        base: &str,
+        base: &Base,
         request: Request<'_>,
         stop: &Stop,
     ) -> Result<Option<String>, Failed> {
@@ -2009,7 +2011,7 @@ impl<A: Api> GitHub<A> {
             said,
             measuring,
             request.commit,
-            base,
+            &base.commit,
             &ran,
             &ended,
         )))
@@ -2069,7 +2071,7 @@ impl<A: Api> GitHub<A> {
             results: &declared.artifact,
             inputs: declared.inputs_of(
                 request.commit,
-                of.base,
+                &of.base.commit,
                 &call,
                 flow::agents::Placed {
                     runner: &machine,
@@ -2108,10 +2110,15 @@ impl<A: Api> GitHub<A> {
                 )?;
                 hold.watch(beside.clone());
                 let turn = match asked.iter().any(|run| !run.cancelled) {
-                    // Its run is on the machine already, so the engine's turns do not know of it and it takes none: what
-                    // was on the machine before it asked is not known.
+                    // Its run is on the machine already, so the engine's turns do not know of it and it takes none. Where
+                    // the engine kept the turn it took before it stopped, that is this slice's turn, with the times it
+                    // asked for it and took it; where it kept none, what was on the machine before it asked is not
+                    // known.
                     true => {
-                        hold.unseen();
+                        match stop.turn_lost(&request.asking.name(), measuring.name, measuring.again) {
+                            Some(lost) => hold.restore(lost),
+                            None => hold.unseen(),
+                        }
                         None
                     }
                     false => match (self.config.machines)
@@ -2156,7 +2163,7 @@ impl<A: Api> GitHub<A> {
             None => None,
         };
         drop(held);
-        stop.timed(measure_reading(&ran, measuring, request, number));
+        stop.timed(measure_reading(&ran, of, number));
         Ok(Some(SliceRan {
             asked: slice.clone(),
             ran,
@@ -2186,9 +2193,13 @@ impl<A: Api> GitHub<A> {
         fast: &CiFast,
         request: Request<'_>,
         named: &Named,
+        base: Option<Base>,
         stop: &Stop,
     ) -> Result<Option<String>, Failed> {
-        let Some(ran) = self.execute_fast(fast, request, named, None, None, stop).await? else {
+        let Some(ran) = self
+            .execute_fast_on(fast, request, named, None, None, base, stop)
+            .await?
+        else {
             return Ok(None);
         };
         let role = Role::Fast;
@@ -2252,33 +2263,31 @@ impl<A: Api> GitHub<A> {
 
     /// The commit of main the commit stands on: the newest commit of main it contains, when it was made and the work
     /// named by the `Work: W<n>` line of its message, as git in the project's clone says, main being as it was last
-    /// fetched. None where git says no commit of main is in it, or cannot be asked.
+    /// fetched. Why not, with what git said, where git says no commit of main is in it, or cannot be asked.
     ///
     /// It starts git twice for a request, a median of 24.7 ms together (`research/fast-step-bases-measured.md`): the
     /// second read needs the commit the first names, so one start cannot give both, and no read of the engine's records
     /// names the newest commit of main a work's commit contains, which a commit made outside the flow also has.
-    pub(super) async fn base_of(&self, commit: &str) -> Option<Base> {
+    pub(super) async fn base_read(&self, commit: &str) -> Result<Base, String> {
         let main = super::kept_main(&self.config.remote, &self.project.main);
-        let found = git::said(Git::Read, &self.project.repo, &["merge-base", commit, &main]).await;
-        // default: a commit that has no merge base with main, or a clone git cannot be asked in, stands on no known
-        // commit of main, and its run is not judged by the commit it stood on.
-        let base = found.ok().filter(|said| said.ok).map(|said| said.out)?;
-        let shown = git::said(
-            Git::Read,
-            &self.project.repo,
-            &["show", "-s", "--format=%ct%n%B", &base],
-        )
-        .await;
-        // default: as above, a commit git cannot show is no known commit of main.
-        let shown = shown.ok().filter(|said| said.ok)?.out;
-        let (time, message) = shown.split_once('\n')?;
-        // default: a time git does not give as a number is no known commit of main, as above.
-        let time: u64 = time.trim().parse().ok()?;
-        Some(Base {
+        let repo = &self.project.repo;
+        let base = git::git(Git::Read, repo, &["merge-base", commit, &main]).await?;
+        let shown = git::git(Git::Read, repo, &["show", "-s", "--format=%ct%n%B", &base]).await?;
+        let (time, message) = (shown.split_once('\n')).ok_or_else(|| format!("git show of {base} gave no time"))?;
+        let time: u64 = (time.trim().parse()).map_err(|_| format!("git show of {base} gave no time: {time}"))?;
+        Ok(Base {
             commit: base,
             time: time * 1000,
             work: work_line(message),
         })
+    }
+
+    /// [`GitHub::base_read`] where a commit that stands on no known commit of main is no fault: the run of the commit is
+    /// then not judged by the commit it stood on.
+    pub(super) async fn base_of(&self, commit: &str) -> Option<Base> {
+        // default: a commit that has no merge base with main, or a clone git cannot be asked in, stands on no known
+        // commit of main, and its run is not judged by the commit it stood on.
+        self.base_read(commit).await.ok()
     }
 
     /// The checks the project's fast workflow runs by name, as its declaration says; none where it declares no workflows.
@@ -2345,6 +2354,26 @@ impl<A: Api> GitHub<A> {
         first: Option<FirstRun<'_>>,
         stop: &Stop,
     ) -> Result<Option<Vec<Ran>>, Failed> {
+        // The commit of main it stands on is read before the run is asked, so that no program is started while
+        // the run is waited on: a test that stops the clock once the run is asked relies on that.
+        let base = self.base_of(request.commit).await;
+        self.execute_fast_on(fast, request, named, judging, first, base, stop)
+            .await
+    }
+
+    /// [`GitHub::execute_fast`] where the commit of main the request's commit stands on is read already, as one request
+    /// of `run_tests` reads it once for the fast run and each measurement it asks for.
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_fast_on(
+        &self,
+        fast: &CiFast,
+        request: Request<'_>,
+        named: &Named,
+        judging: Option<&Judging<'_>>,
+        first: Option<FirstRun<'_>>,
+        base: Option<Base>,
+        stop: &Stop,
+    ) -> Result<Option<Vec<Ran>>, Failed> {
         let commit = request.commit;
         let mut ran = Vec::new();
         let call = self.call(request, &fast.workflow);
@@ -2374,9 +2403,6 @@ impl<A: Api> GitHub<A> {
             inputs.push((fast.checks_input.clone(), checks));
         }
         inputs.extend(test_stop(&fast.test_stop_input, stop));
-        // The commit of main it stands on is read before the run is asked, so that no program is started while
-        // the run is waited on: a test that stops the clock once the run is asked relies on that.
-        let base = self.base_of(commit).await;
         let budget = self.budget(request.given, request.asking)?;
         if let Some(budget) = budget
             && !fast.budget_input.is_empty()

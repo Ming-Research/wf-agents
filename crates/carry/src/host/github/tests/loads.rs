@@ -6,7 +6,7 @@
 //! ([`stopped_once_asked`]), so that the requests of one wait are the same in each run of it.
 
 use driver::load::{RunnersSeen, Seen, Unread};
-use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer};
+use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer, TurnTaken};
 
 use super::super::api::{Check, Layer, Runner};
 use super::super::fake::REPOSITORY;
@@ -331,6 +331,18 @@ pub(super) fn turns_of(said: &mut Vec<Seen>) -> Vec<MachineHold> {
         .collect()
 }
 
+/// The turns said as taken among what the host said, taken out of it, in the order said.
+pub(super) fn taken_of(said: &mut Vec<Seen>) -> Vec<TurnTaken> {
+    let (taken, rest): (Vec<Seen>, Vec<Seen>) = said.drain(..).partition(|seen| matches!(seen, Seen::Taken(_)));
+    *said = rest;
+    (taken.into_iter())
+        .filter_map(|seen| match seen {
+            Seen::Taken(turn) => Some(turn),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A request for the measurement `compare` on the machine, whose run GitHub lists as `runners` say, and what it said of
 /// the machine to the work's loop, with why it failed where it did, and the turns it said ended.
 async fn measures(
@@ -369,10 +381,15 @@ async fn measures(
 }
 
 // A measurement says the turn it holds on the machine when it takes it, the machine at each look of its run, and that
-// the turn is given back when its run has been read. Fails where the turn is not said as taken, or not as given back.
+// the turn is given back when its run has been read; and it says the turn as it was taken, with the times it asked and
+// took it, before it says it ended, which keeps it from being lost where the engine stops. Fails where the turn is not
+// said as taken, or not as given back, or is said as taken with other times or cores than the ended turn has, or after
+// it has ended.
 #[tokio::test]
 async fn a_measurement_says_the_turn_it_holds_when_it_takes_it_and_when_it_gives_it_back() {
     let (ended, said, turns) = measures(None).await;
+    let mut said = said;
+    let taken = taken_of(&mut said);
     let text = ended.expect("measured").expect("a result");
     assert!(
         text.contains("timed on 1 core(s). It stopped because every piece ended."),
@@ -395,6 +412,20 @@ async fn a_measurement_says_the_turn_it_holds_when_it_takes_it_and_when_it_gives
     let began = turn.began.expect("it took the turn");
     assert!(turn.asked <= began && began <= turn.ended, "{turn:?}");
     assert_eq!(
+        taken,
+        [TurnTaken {
+            work: turn.work,
+            asking: turn.asking.clone(),
+            measure: turn.measure.clone(),
+            again: turn.again,
+            machine: turn.machine.clone(),
+            asked: turn.asked,
+            began,
+            cores: turn.cores,
+        }],
+        "the turn is said as taken with the times and cores it ended with"
+    );
+    assert_eq!(
         said.first(),
         Some(&Seen::Holds(Some("compare".to_string()))),
         "{said:?}"
@@ -412,7 +443,9 @@ async fn a_measurement_says_the_turn_it_holds_when_it_takes_it_and_when_it_gives
 // holding under way for ever.
 #[tokio::test]
 async fn a_measurement_that_fails_says_the_turn_is_given_back() {
-    let (ended, said, turns) = measures(Some((Ok(Vec::new()), Some(Ok(Vec::new()))))).await;
+    let (ended, mut said, turns) = measures(Some((Ok(Vec::new()), Some(Ok(Vec::new()))))).await;
+    // The turn was taken before the run was asked for, so it is said as taken though its run never ran.
+    assert_eq!(taken_of(&mut said).len(), 1, "{said:?}");
     let why = ended.expect_err("no runner of its kind is online");
     assert!(why.starts_with("RUN-NO-RUNNER"), "{why}");
     // Its turn is said as ended all the same, as one that failed, which took the turn.
@@ -445,9 +478,10 @@ fn turns_said(heard: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>
 }
 
 // A measurement's run is read into a reading of the run, with its jobs and neither a test nor a step, which says the
-// measurement it is of; a request that names a measurement twice has a reading for each, told apart by the number of
-// the entry before it of the same name, and a turn for each. Fails where no reading is said, where it is said as the
-// source of another kind of run, where the second entry's reading is the first's, or where a turn is not said for each.
+// measurement it is of and the commit of main it was measured against; a request that names a measurement twice has a
+// reading for each, told apart by the number of the entry before it of the same name, and a turn for each. Fails where
+// no reading is said, where it is said as the source of another kind of run, where it says no commit of main or the
+// entries say two, where the second entry's reading is the first's, or where a turn is not said for each.
 #[tokio::test]
 async fn a_measurement_leaves_a_reading_of_its_run_with_its_jobs_and_a_turn_for_each_entry_of_the_request() {
     let hub = on_14900k(Hub::new().with(measuring));
@@ -493,7 +527,15 @@ async fn a_measurement_leaves_a_reading_of_its_run_with_its_jobs_and_a_turn_for_
         );
         assert_eq!(reading.again, n as u32);
         assert_eq!(reading.commit, head);
-        assert!(reading.tests.is_empty() && reading.steps.is_empty() && reading.base.is_none());
+        assert!(reading.tests.is_empty() && reading.steps.is_empty());
+        assert_eq!(
+            reading.base, readings[0].base,
+            "every entry is measured against the same commit of main"
+        );
+        assert!(
+            reading.base.is_some(),
+            "the commit of main it was measured against is kept"
+        );
         let names: Vec<&str> = reading.jobs.iter().map(|job| job.name.as_str()).collect();
         assert_eq!(names, ["bench"]);
         assert_eq!(reading.jobs[0].passed, Some(true));

@@ -24,8 +24,10 @@ A measurement's slices run 6, 6, 12, 24, ... rounds, and each piece ends by the 
 - rejected: an agent proposed one level for all of a run's comparisons; the owner rejected it, because a first interval then needs 12 rounds and comparisons with no change take 2.04 times the rounds (data: `research/measurement-rounds-by-data.md`).
 
 ### decision a-measurement-is-kept-as-a-run-and-the-turns-it-asked-for
-Each slice of a measurement is kept as a run with its jobs, and each turn it asked for on a machine with its times, cores and ending; the result says how long they held it and why it stopped.
+Each slice of a measurement is kept as a run with its jobs and base commit, and each turn it took on a machine as it was taken; the result says how long they held it and why it stopped.
 - replaced: Keeping no run of a measurement, and the stretches a machine was held with no work and no ending, was on main; the owner changed it, because the records held no measurement, so no one knew how long one really held a machine and no review could challenge whether it was worth it.
+- replaced: Keeping a turn only when it ended, so that one under way as the engine stopped was lost, was on main; the owner changed it, because a measurement whose run the engine found again after a stop had no time its turn began, and no one knew how long it held the machine.
+- rejected: an agent proposed keeping no turn as it is taken, a turn found again taking the time its run was made at GitHub as its beginning; the owner rejected it, because that time is only a late bound that leaves out the wait before the run, such as 132 s in one turn.
 
 ### decision a-tools-result-is-no-datum
 A tool's result is not a datum for the cell that asked for it: the run that asked goes on with it, and it runs no cell.
