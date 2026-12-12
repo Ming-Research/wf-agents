@@ -2377,7 +2377,7 @@ fn the_files_a_flow_is_kept_with_are_the_files_beside_the_flows_read_as_they_are
     let held = agents::held_of(&source.files());
     assert_eq!(held, agents::read_files(&beside()).unwrap());
     let from_the_flow = agents::from_files(&beside(), &held).unwrap();
-    let from_the_directory = read_beside();
+    let from_the_directory = agents::read(&beside()).unwrap();
     assert_eq!(format!("{from_the_flow:?}"), format!("{from_the_directory:?}"));
 }
 
