@@ -5986,7 +5986,7 @@ impl VersionPage {
     pub fn of(driver: &Driver, work: WorkNumber, block: &str, number: u64) -> Option<VersionPage> {
         let work = driver.work(work)?.work;
         let block = BlockId::from(block);
-        let at = work.records.place([&block], number)?;
+        let at = work.records.place(&block, number)?;
         let content = work.contents.get(&(block.clone(), at))?;
         Some(VersionPage {
             block: block.to_string(),

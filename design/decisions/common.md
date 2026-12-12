@@ -5,6 +5,7 @@ What is the same in the engine, on the owner's page and in the command line.
 ### decision a-version-is-numbered-within-its-datum
 A version is named, shown and accepted by its number among its datum's versions, counted from one in the order they were written; the position of the entry that wrote it stays inside the engine.
 - replaced: Naming and showing a version by the position of the entry that wrote it, which counts every event of the work, was on main; the owner changed it, because "version 42" of a datum written once, or "from 27 to 49", reads as if the datum changed many times and most changes were missed.
+- replaced: Telling a group's versions, in the reasons a cell runs, by their number among the group's versions was on main; the owner changed it, because the tool `version` takes a block and its number among that block's, so a cell told `plan` 18 and 19 could get no version.
 
 ### decision a-works-state-is-worked-out-once-by-the-engine
 A work's summary gives its state as a key worked out once in the engine; the page and the command line read it and each says it in its own words.

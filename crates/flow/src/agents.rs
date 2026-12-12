@@ -3302,6 +3302,14 @@ pub struct MessagePart {
     /// And of several, `{count}` how many, `{first}` the first and `{to}` the last, so that the line stays short however
     /// many changed.
     pub changed_many: Option<String>,
+    /// Of what is new to the cell: where a group's line tells the versions of its blocks, what it says of them,
+    /// `{members}` their words, each as `member` says it.
+    pub group: Option<String>,
+    /// One block of a group that ran the round, `{block}` its name and `{versions}` what `since` and `changed_one` or
+    /// `changed_many` say of it, by the block's own numbers.
+    pub member: Option<String>,
+    /// What comes between two blocks of a group's line.
+    pub members_between: Option<String>,
     /// Of what is new to the cell: what a datum's line says the cell does, `{do}` its words.
     #[serde(rename = "do")]
     pub does: Option<String>,
@@ -4174,6 +4182,23 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
             (lists && part.each.as_deref().is_none_or(|each| each.trim().is_empty())).then(|| {
                 format!(
                     "the part {} has no `each`, the words of each item it tells",
+                    part.part.name()
+                )
+            })
+        });
+        // The part that tells each datum new says how it tells a group's blocks in `group`, `member` and
+        // `members_between`: without them a group would be told with no block, or with its blocks run together.
+        let wrong = wrong.or_else(|| {
+            let says = |words: &Option<String>| words.as_deref().is_some_and(|words| !words.trim().is_empty());
+            let missing = [
+                ("group", says(&part.group)),
+                ("member", says(&part.member)),
+                ("members_between", says(&part.members_between)),
+            ];
+            let missing = (missing.iter()).find(|(_, there)| !there).map(|(key, _)| *key);
+            (part.part == Part::New).then_some(missing).flatten().map(|key| {
+                format!(
+                    "the part {} has no `{key}`, the words that tell the blocks of a group",
                     part.part.name()
                 )
             })

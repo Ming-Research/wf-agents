@@ -24,6 +24,9 @@ reads = ["notes"]
 
 [every_agent.kinds]
 notes = "latest"
+
+[groups]
+made = ["plan", "verdict"]
 "#;
 
 const PLAN: &str = r#"
@@ -46,11 +49,12 @@ kind = "agent"
 effort = "high"
 line = "reviewer"
 task = "Review the plan."
-watches = ["plan"]
+watches = ["made"]
 outputs = ["verdict"]
 
 [kinds]
 plan = "last_and_latest"
+verdict = "latest"
 "#;
 
 const MERGE: &str = r#"
@@ -218,6 +222,34 @@ async fn a_request_for_a_datum_not_given_a_number_no_version_has_or_of_another_s
             "{told}"
         );
     }
+}
+
+// A group the cell watches is no datum of its own: asked for by its name, with a number among anything, it gives no
+// version and the round is told which blocks the cell is given, the group's block among them, which it asks for by its
+// own number, as the line of a message that tells it new gives. Fails where the tool takes a group's name.
+#[tokio::test]
+async fn a_group_the_cell_watches_is_not_given_and_its_block_is_given_by_the_blocks_own_number() {
+    let (sim, _, review) = reviewed("Greet by name, and say why.");
+    let dir = tempfile::tempdir().expect("a directory");
+    let group = asked(&sim, &review, r#"{"block": "made", "version": 1}"#);
+    assert_eq!(
+        Gave::read(&group).map(|g| matches!(g, Gave::Said(_))),
+        Some(true),
+        "{group}"
+    );
+    let said = given_of(&sim, &group, dir.path()).await;
+    assert!(
+        said.starts_with("No version was given: this cell is not given `made`. It is given ")
+            && said.contains("`plan`")
+            && said.contains("`verdict`"),
+        "{said}"
+    );
+    let block = asked(&sim, &review, r#"{"block": "plan", "version": 2}"#);
+    let second = Gave::Version {
+        block: BlockId::from("plan"),
+        at: sim.versions("plan")[1],
+    };
+    assert_eq!(Gave::read(&block), Some(second));
 }
 
 // A version as long as a plan of twenty thousand bytes is given whole, as a message gives one; one longer than a message

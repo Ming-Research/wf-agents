@@ -105,6 +105,9 @@ the owner's pauses, when a work is at its end.
 11. The engine tells each round which of the data it watches are new, and for each of them the version the cell last
     worked from (10) and the versions new to it that changed the meaning, as the walk reads them, never only the latest:
     one by its number, and more by the first, the last and how many, so that a round is told little however many came.
+    Of a group, it is told so of each of its blocks that ran the round, by the block's own numbers among the block's
+    versions, which are the numbers the headings of a message give and the tool `version` takes; the line begins with the
+    group's name, which is what the round names as dealt with, and names the blocks after it.
     Of a datum the cell takes as its new entries up to a bound, they are those the run was told of (8). What the cell
     does when a datum it watches is new is said with that datum in the cell's definition, and the cell's task says how
     the agent brings its outputs up to date for it.

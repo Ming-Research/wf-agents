@@ -103,7 +103,7 @@ pub fn number_of(flow: &Compiled, records: &Records, cell: &CellId, at: Seq) -> 
 /// The number of the version of these questions of a cell that the engine wrote with this entry of the records, as
 /// [`number_of`] says, the cell's questions being named.
 pub fn number_in(records: &Records, questions: &BlockId, at: Seq) -> Option<u64> {
-    records.number([questions], Seq(at.0 + 1))
+    records.number(questions, Seq(at.0 + 1))
 }
 
 /// Who wrote a version: a run, a person, or nobody. A round is told the run's line, and the work's page the run. Which
@@ -177,7 +177,7 @@ fn version(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: 
         at,
     });
     if let Some(block) = questions_of(flow, cell) {
-        let number = work.records.next_number([block]);
+        let number = work.records.next_number(block);
         let content = entry(&flow.blocks[block].writes, question, number, was);
         write(work, block, content, false);
     }

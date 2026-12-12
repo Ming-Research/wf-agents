@@ -405,7 +405,7 @@ impl OutlineView {
         };
         let Some(outline) = outline else {
             let card = (installed_card.iter().flat_map(CardEntry::data))
-                .filter(|block| records.place([*block], 1).is_some())
+                .filter(|block| records.place(block, 1).is_some())
                 .map(|block| CardShown::Name(block.to_string()))
                 .collect();
             return OutlineView {

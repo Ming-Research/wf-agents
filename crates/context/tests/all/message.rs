@@ -588,7 +588,8 @@ fn a_datum_s_line_names_the_versions_that_changed_the_meaning_and_no_clause_wher
                 }),
             },
         };
-        run.new.insert("request".to_string(), new);
+        run.new
+            .insert("request".to_string(), vec![(BlockId::from("request"), new)]);
         let cell = sim.cell(&round);
         let sent = context::message(&sim.flow, &sim.words, cell, &entered.situation, Values::Run(&run));
         context::message::text(&sent)
@@ -2060,8 +2061,8 @@ fn a_round_in_a_new_session_holding_none_of_a_compared_datum_is_given_its_latest
 
 // Where what changed since the version the cell last worked from would be longer than the latest, a session that lacks
 // both is given the latest whole, its heading saying which version the cell last worked from by that block's own
-// number, though the cell is run by a group whose numbers are others. Fails where the heading does not say it, or says
-// the group's number.
+// number, as the line of why the cell is run, which names the group and its blocks, does; the group's number for it
+// would be another. Fails where the heading or the line does not say it, or says a group's number.
 #[test]
 fn a_latest_given_whole_in_place_of_a_longer_change_says_the_number_of_the_version_last_worked_from() {
     let mut sim = support::sim_of(support::grouped(), support::words());
@@ -2080,9 +2081,9 @@ fn a_latest_given_whole_in_place_of_a_longer_change_says_the_number_of_the_versi
     assert_eq!(round.cell.as_str(), "review");
     let entered = sim.enter(&round, sim.begins(&round));
     assert_eq!(entered.situation.data["code"], Stands::Lacks, "{}", entered.text);
-    // The group's version the review last worked from is its second, the code's first.
+    // The review last worked from the code's first version, which is the second among the group's.
     assert!(
-        entered.text.contains(&ran_since("change", 2)),
+        entered.text.contains(&ran_since("change", "code", 1)),
         "{}",
         test_support::cut(&entered.text, 3_000)
     );
@@ -2528,11 +2529,16 @@ fn opens_change(block: &str) -> String {
         .to_string()
 }
 
-/// The line of what ran a round that says a datum is new since a version the cell last worked from, as far as that.
-fn ran_since(datum: &str, last: u64) -> String {
+/// The line of what ran a round that names a group the cell watches and says its first listed block is new since a
+/// version the cell last worked from, as far as that.
+fn ran_since(group: &str, block: &str, last: u64) -> String {
+    let part = part_of(Part::New);
     let last = last.to_string();
-    let since = fill(spoken(&part_of(Part::New).since), &[("last", last.as_str())]);
-    format!("- `{datum}`{since}")
+    let since = fill(spoken(&part.since), &[("last", last.as_str())]);
+    let member = fill(spoken(&part.member), &[("block", block), ("versions", since.as_str())]);
+    // default: the words of a group's line begin with what comes before its blocks, which is all this keeps of them.
+    let opens = spoken(&part.group).split("{members}").next().unwrap_or_default();
+    format!("- `{group}`{opens}{member}")
 }
 
 /// The heading of a datum's version given whole, as the words of the kind `latest` have it.

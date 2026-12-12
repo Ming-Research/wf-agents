@@ -676,7 +676,7 @@ pub fn version_number(records: &Records, block: &BlockId, at: Seq) -> Option<u64
     {
         crate::index::uncounted(|| {
             assert!(
-                number == records.number([block], at),
+                number == records.number(block, at),
                 "the number of {block}'s version at {}",
                 at.0
             );

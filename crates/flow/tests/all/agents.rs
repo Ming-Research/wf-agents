@@ -270,6 +270,9 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
             (&part.since, "since"),
             (&part.changed_one, "changed_one"),
             (&part.changed_many, "changed_many"),
+            (&part.group, "group"),
+            (&part.member, "member"),
+            (&part.members_between, "members_between"),
             (&part.does, "do"),
             (&part.after, "after"),
         ] {
@@ -1862,6 +1865,56 @@ fn a_part_that_tells_each_item_and_gives_no_words_for_one_is_refused() {
             "{refused}"
         );
     }
+}
+
+/// Reads a copy of the files whose part `new` lacks the line of `key`, and gives why they are refused.
+fn refused_without_in_new(key: &str) -> String {
+    let dir = copy(&format!("no-{key}-new"));
+    let message = dir.join("agents/message/message.toml");
+    let text = fs::read_to_string(&message).unwrap();
+    // The line `key = ...` of the part, which follows the line that names it.
+    let at = text.find("part = \"new\"\n").expect("the words have the part");
+    let line = at + text[at..].find(&format!("\n{key} = ")).expect("the part has the key") + 1;
+    let end = line + text[line..].find('\n').expect("the line ends") + 1;
+    fs::write(&message, format!("{}{}", &text[..line], &text[end..])).unwrap();
+    let read = agents::read(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+    read.map(|_| ()).unwrap_err()
+}
+
+// The part that tells each datum new says in `group` what a group's line says of the versions of its blocks; one without
+// it is refused, saying which part and key, where a group would be told with no block. A few files read: milliseconds.
+#[test]
+fn the_part_that_tells_each_datum_new_and_gives_no_group_words_is_refused() {
+    let refused = refused_without_in_new("group");
+    assert!(
+        refused.contains("the part new has no `group`, the words that tell the blocks of a group"),
+        "{refused}"
+    );
+}
+
+// The part that tells each datum new says in `member` how a group's line tells one of its blocks; one without it is
+// refused, saying which part and key, where the blocks would be told with no name or versions. A few files read:
+// milliseconds.
+#[test]
+fn the_part_that_tells_each_datum_new_and_gives_no_member_words_is_refused() {
+    let refused = refused_without_in_new("member");
+    assert!(
+        refused.contains("the part new has no `member`, the words that tell the blocks of a group"),
+        "{refused}"
+    );
+}
+
+// The part that tells each datum new says in `members_between` what stands between two blocks of a group's line; one
+// without it is refused, saying which part and key, where the blocks would be run together. A few files read:
+// milliseconds.
+#[test]
+fn the_part_that_tells_each_datum_new_and_gives_no_words_between_a_groups_blocks_is_refused() {
+    let refused = refused_without_in_new("members_between");
+    assert!(
+        refused.contains("the part new has no `members_between`, the words that tell the blocks of a group"),
+        "{refused}"
+    );
 }
 
 /// The text of `file` under `agents/` in a copy of the files with `key` of `table` taken out, or set to `to`.

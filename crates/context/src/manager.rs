@@ -186,7 +186,7 @@ fn entered(
     let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(records, r, cell));
     // A version is told by its number among the versions of its datum (decision
     // a-version-is-numbered-within-its-datum).
-    let number_of = |block: &BlockId, at: Seq| numbered(records, [block], at);
+    let number_of = |block: &BlockId, at: Seq| numbered(records, block, at);
     let mut situation = Situation {
         after_hand_in: !held.taken.is_empty(),
         ..Situation::default()
@@ -383,41 +383,45 @@ fn entered(
         filling.insert(block, fills);
     }
     // What the cell watches that is new to it this entry: each datum, or group of which a block, ran the round, with
-    // the version the cell last worked from and each version new to it that changed its meaning, as the walk reads
-    // them (design document `data-and-context`, 10 and 11). Whether the cell still waits as the round begins, which
-    // decides what it is told of the rules of its return.
+    // the version the cell last worked from and each version new to it that changed its meaning, of each block that
+    // ran the round, as the walk reads them (design document `data-and-context`, 10 and 11). Whether the cell still
+    // waits as the round begins, which decides what it is told of the rules of its return.
     let told = decide::told_before(&flow.flow, records, run, began);
     situation.waits = told.as_ref().is_some_and(|t| t.waits);
     // default: a run with no `told` was refused as not started before this.
     let ran_by = told.map(|t| t.ran_by).unwrap_or_default();
     for watched in cell.ran(&ran_by) {
-        let of = (inputs.iter()).filter(|i| watched.blocks.contains(&i.block));
-        let last = of.clone().filter_map(|i| i.worked).max();
-        // Of a block the cell takes as a queue, only the versions its run was told of: the later ones are not given,
-        // and stay new to the cell.
-        let mut changed: Vec<Seq> = of
-            .flat_map(|i| {
-                let told = queued(&i.block);
-                (i.new_versions.iter().copied()).filter(move |at| told.is_none_or(|told| Some(*at) <= told))
-            })
-            .collect();
-        changed.sort();
-        changed.dedup();
-        // Of a group, among the versions of the group: each place that wrote any of its blocks is one.
-        let number = |at: Seq| numbered(records, &watched.blocks, at);
-        let span = match (changed.first(), changed.last()) {
-            (Some(first), Some(to)) => Some(Span {
-                first: number(*first)?,
-                to: number(*to)?,
-                count: changed.len(),
-            }),
-            _ => None,
-        };
-        let new = NewVersions {
-            last: last.map(number).transpose()?,
-            changed: span,
-        };
-        values.new.insert(watched.name.clone(), new);
+        // Of a group, each block of it that ran the round, told by its own numbers: those a heading gives it and the
+        // tool `version` takes.
+        let mut members = Vec::new();
+        for block in decide::flow::ran(&watched.blocks, &ran_by) {
+            let of = (inputs.iter()).filter(|i| &i.block == block);
+            let last = of.clone().filter_map(|i| i.worked).max();
+            // Of a block the cell takes as a queue, only the versions its run was told of: the later ones are not given,
+            // and stay new to the cell.
+            let mut changed: Vec<Seq> = of
+                .flat_map(|i| {
+                    let told = queued(&i.block);
+                    (i.new_versions.iter().copied()).filter(move |at| told.is_none_or(|told| Some(*at) <= told))
+                })
+                .collect();
+            changed.sort();
+            changed.dedup();
+            let span = match (changed.first(), changed.last()) {
+                (Some(first), Some(to)) => Some(Span {
+                    first: number_of(block, *first)?,
+                    to: number_of(block, *to)?,
+                    count: changed.len(),
+                }),
+                _ => None,
+            };
+            let new = NewVersions {
+                last: last.map(|at| number_of(block, at)).transpose()?,
+                changed: span,
+            };
+            members.push((block.clone(), new));
+        }
+        values.new.insert(watched.name.clone(), members);
         situation.new.push(watched.name.clone());
     }
     // The results the run's rounds are given, and why what its earlier rounds returned was sent back, that the session
@@ -542,7 +546,7 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         )
     })?;
     let version = Version {
-        number: numbered(records, [block], at)?,
+        number: numbered(records, block, at)?,
         place: at.0,
         value: of.value.clone(),
         content: content(work, block, at)?.to_string(),
@@ -802,18 +806,10 @@ fn changed(
     })
 }
 
-/// The number of the datum's version written at this place, by which a round is told it: its place among the
-/// datum's versions, counted from one ([`Records::number`]); of a group, among the versions of the group.
-fn numbered<'b>(records: &Records, datum: impl IntoIterator<Item = &'b BlockId>, at: Seq) -> Result<u64, String> {
-    let datum: Vec<&BlockId> = datum.into_iter().collect();
-    let named: Vec<&str> = datum.iter().map(|b| b.as_str()).collect();
-    (records.number(datum.iter().copied(), at)).ok_or_else(|| {
-        format!(
-            "the work has no version of {} written at place {}",
-            named.join(", "),
-            at.0
-        )
-    })
+/// The number of the block's version written at this place, by which a round is told it: its place among the
+/// block's versions, counted from one ([`Records::number`]).
+fn numbered(records: &Records, block: &BlockId, at: Seq) -> Result<u64, String> {
+    (records.number(block, at)).ok_or_else(|| format!("the work has no version of {block} written at place {}", at.0))
 }
 
 /// Whether the return sent back for the round of this number holds nothing the next completes: it asked for calls, or

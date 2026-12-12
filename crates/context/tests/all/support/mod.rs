@@ -195,8 +195,8 @@ pub fn branched() -> Compiled {
     flow::compile(&source, &has).expect("the small flow with what the branch holds compiles")
 }
 
-/// The small flow with the review run by the group `change`, of the code and the plan, in place of the code alone: a
-/// version of either is a version of the group, so the group's numbers are not the code's.
+/// The small flow with the review run by the group `change`, of the code and the plan, in place of the code alone: the
+/// line of why the review runs names the group and then each of its blocks that ran the round, by that block's numbers.
 pub fn grouped() -> Compiled {
     let flow = format!("{FLOW}\n[groups]\nchange = [\"code\", \"plan\"]\n");
     let cells = (CELLS.iter()).map(|(id, text)| {

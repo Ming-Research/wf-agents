@@ -475,7 +475,7 @@ fn woke_of(kept: &driver::Kept<'_>, started: &decide::Started) -> (Vec<Woke>, u6
         for version in (from..=to).take(WOKE.saturating_sub(woke.len())) {
             count_did_read(1);
             let content = records
-                .place([block], version)
+                .place(block, version)
                 .and_then(|at| work.contents.get(&(block.clone(), at)));
             let said = match (entries, content) {
                 (false, _) | (true, None) => Said::Datum {

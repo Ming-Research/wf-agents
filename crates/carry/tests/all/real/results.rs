@@ -157,6 +157,6 @@ fn whole_numbered<'a>(
     number: u64,
 ) -> Option<&'a str> {
     let block = decide::BlockId::from(block);
-    let at = records.place([&block], number)?;
+    let at = records.place(&block, number)?;
     contents.get(&(block, at)).map(|c| &**c)
 }
