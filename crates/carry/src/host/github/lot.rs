@@ -68,16 +68,21 @@ fn dispatch_limit(workflow: &str, inputs: &[(String, String)]) -> Result<(), Fai
     const MAX_INPUTS: usize = 25;
     const MAX_PAYLOAD_CHARS: usize = 65_535;
     let refuse = |why| Failed::refused(format!("{workflow}: {why}"));
+    if inputs.len() > MAX_INPUTS {
+        return Err(refuse("workflow dispatch accepts at most 25 inputs"));
+    }
+    // GitHub Actions looks up input identifiers without regard to ASCII letter case.
+    for (at, (name, _)) in inputs.iter().enumerate() {
+        if let Some((other, _)) = inputs[..at].iter().find(|(other, _)| other.eq_ignore_ascii_case(name)) {
+            return Err(Failed::refused(format!(
+                "{workflow}: workflow dispatch input names {other:?} and {name:?} collide"
+            )));
+        }
+    }
     let map: BTreeMap<_, _> = inputs
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
-    if map.len() != inputs.len() {
-        return Err(refuse("workflow dispatch input names must be distinct"));
-    }
-    if map.len() > MAX_INPUTS {
-        return Err(refuse("workflow dispatch accepts at most 25 inputs"));
-    }
     let json = serde_json::to_string(&map).map_err(|why| {
         Failed::refused(format!(
             "{workflow}: workflow dispatch inputs could not be encoded: {why}"

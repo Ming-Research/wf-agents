@@ -1677,7 +1677,7 @@ impl Ci {
             ("full.work_input", &full.work_input),
         ]
         .into_iter()
-        .filter(|(_, name)| *name == input)
+        .filter(|(_, name)| name.eq_ignore_ascii_case(input))
         .map(|(path, _)| format!("ci.lot_input: {input:?} is also named by ci.{path}"))
         .collect()
     }

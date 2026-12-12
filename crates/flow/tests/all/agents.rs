@@ -986,7 +986,7 @@ fn one_optional_lot_input_is_shared_by_the_fast_and_full_workflows() {
              workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n"
         )
     };
-    for input in ["", "lot_input = \"review_manifest\""] {
+    for input in ["", "lot_input = \"Review_Manifest\""] {
         assert_eq!(declared(&ci(input)).unwrap().lot_most(), 1);
     }
     for (input, faults) in [

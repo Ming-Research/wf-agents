@@ -306,8 +306,8 @@ commit. A project that names none runs the full workflows alone.
 
 A project that checks a lot's works individually can name one workflow input with `lot_input` in `[ci]`. First add
 that name as an optional string input to `workflow_dispatch` in the fast and every full workflow on main. Then set
-`lot_input` in the declaration. Choose a name that none of those workflows' other engine inputs use. A lot of one
-uses the same contract. A project can adopt it before raising `lot_most`.
+`lot_input` in the declaration. Choose a name distinct from every other engine input in those workflows, ignoring
+letter case. A lot of one uses the same contract. A project can adopt it before raising `lot_most`.
 
 The input is a JSON object with `manifest` and `sha256`. To verify `sha256`, encode `manifest` as compact UTF-8 JSON
 with no trailing newline, in the following order, and calculate the lowercase hexadecimal SHA-256 of those bytes.
