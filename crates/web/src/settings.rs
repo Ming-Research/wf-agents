@@ -110,6 +110,10 @@ pub struct KeyFacts {
     pub change: Change,
     pub takes: Takes,
     pub default: Fallback,
+    /// The least a count may be; none where it has no least of the engine's.
+    pub least: Option<u64>,
+    /// The key whose value this key's is no more than; none where it has no such key.
+    pub at_most: Option<String>,
 }
 
 /// When a key's new value takes effect.
@@ -156,6 +160,9 @@ pub struct Registered {
     pub compact_range: (u64, u64),
     /// Whether the program has accounts that are a login, besides those that are a token.
     pub logins: bool,
+    /// How many minutes the program's service keeps a session in its prompt cache; none for a program that keeps none.
+    /// A session is kept warm for fewer minutes than this.
+    pub cache_minutes: Option<u64>,
 }
 
 /// What the engine goes on with of each project's declaration, as it has it when the page asks.
@@ -256,6 +263,12 @@ pub struct SettingsKey {
     /// the page does not change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<Fallback>,
+    /// The least a count may be, as the engine's reading of the file takes it; none where the engine names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub least: Option<u64>,
+    /// The key whose value this key's may not pass, by its path as the page names it; none where the engine names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_most: Option<String>,
 }
 
 /// What the page may change a key to.
@@ -1059,6 +1072,8 @@ fn values(table: &dyn TableLike, prefix: &mut Vec<String>, keys: &mut Vec<Settin
                     change: None,
                     takes: None,
                     default: None,
+                    least: None,
+                    at_most: None,
                 });
             }
             Item::Table(inner) if inner.is_dotted() => {
@@ -1150,6 +1165,8 @@ fn left_out(
                     change: None,
                     takes: None,
                     default: None,
+                    least: None,
+                    at_most: None,
                 };
                 match tables.iter_mut().find(|t| t.name == name) {
                     Some(t) => t.keys.push(row),
@@ -1192,6 +1209,8 @@ fn absent(keys: &[KeyFacts], shape: &JsonValue, doc: &DocumentMut, tables: &mut 
                 change: None,
                 takes: None,
                 default: None,
+                least: None,
+                at_most: None,
             };
             match tables.iter_mut().find(|t| t.name == name) {
                 Some(table) => table.keys.push(row),
@@ -1238,6 +1257,8 @@ fn marked(keys: &[KeyFacts], path: &[String], key: &mut SettingsKey) {
         Fallback::Required => None,
         other => Some(other.clone()),
     };
+    key.least = facts.least;
+    key.at_most = facts.at_most.clone();
 }
 
 enum Written {

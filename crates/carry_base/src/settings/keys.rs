@@ -61,6 +61,11 @@ pub struct Key {
     pub kind: Kind,
     pub default: Default,
     pub takes: Takes,
+    /// The least a count may be, where the reader of the settings refuses a smaller one; none where it names none.
+    pub least: Option<u64>,
+    /// The key whose value this key's may not pass, where the reader refuses it above that; none where it names none.
+    /// Of a level, above is higher.
+    pub at_most: Option<&'static str>,
 }
 
 fn key(path: &'static str, kind: Kind, default: Default) -> Key {
@@ -69,6 +74,24 @@ fn key(path: &'static str, kind: Kind, default: Default) -> Key {
         kind,
         default,
         takes: Takes::AtStart,
+        least: None,
+        at_most: None,
+    }
+}
+
+/// A key with a least the reader holds it to.
+fn at_least(key: Key, least: u64) -> Key {
+    Key {
+        least: Some(least),
+        ..key
+    }
+}
+
+/// A key the reader holds to no more than another key.
+fn no_more_than(key: Key, other: &'static str) -> Key {
+    Key {
+        at_most: Some(other),
+        ..key
     }
 }
 
@@ -101,8 +124,8 @@ pub fn keys() -> Vec<Key> {
         by_default("projects._.github.start_minutes", Count, json!(start_minutes())),
         by_default("projects._.github.gh", Name, json!(gh())),
         by_default("projects._.github.runners", Names, json!(runners())),
-        required("github_app.app_id", Count),
-        required("github_app.installation_id", Count),
+        at_least(required("github_app.app_id", Count), 1),
+        at_least(required("github_app.installation_id", Count), 1),
         required("github_app.private_key", Name),
         key("agents.highest_level", Level, Default::Unset),
         by_default("agents.env", Names, json!([])),
@@ -114,17 +137,17 @@ pub fn keys() -> Vec<Key> {
         required("agents.programs._.models._", Name),
         required("agents.programs._.compact_at._", Count),
         by_default("agents.programs._.warm_minutes", Count, json!(warm_minutes())),
-        required("items.default_level", Level),
+        no_more_than(required("items.default_level", Level), "items.highest_level"),
         key("items.highest_level", Level, Default::Unset),
         required("items.title_max", Count),
-        required("items.children_warn", Count),
+        no_more_than(required("items.children_warn", Count), "items.children_max"),
         required("items.children_max", Count),
         by_default("wait.turn_minutes", Count, json!(turn_minutes())),
         by_default("wait.queued_minutes", Count, json!(queued_minutes())),
         by_default("wait.machine_minutes", Count, json!(machine_minutes())),
         by_default("machines.engine_only", Names, json!([])),
         required("backup.repository", Name),
-        by_default("backup.keep", Count, json!(backup_keep())),
+        at_least(by_default("backup.keep", Count, json!(backup_keep())), 1),
         by_default("backup.gh", Name, json!(gh())),
     ];
     keys.extend([

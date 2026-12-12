@@ -200,6 +200,8 @@ fn keys() -> Vec<KeyFacts> {
         change,
         takes,
         default,
+        least: None,
+        at_most: None,
     };
     let later = |path: &str, change: Change, default: Fallback| facts(path, change, Takes::AtStart, default);
     vec![
@@ -227,6 +229,7 @@ fn registered(name: &str, priced: bool, compact_range: (u64, u64), logins: bool)
         priced,
         compact_range,
         logins,
+        cache_minutes: (name == "claude").then_some(60),
     }
 }
 
@@ -414,6 +417,11 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
             ("third", true, (50_000, 500_000), true),
         ],
         "every program the engine knows, what it takes"
+    );
+    assert_eq!(
+        page.programs.iter().map(|p| p.cache_minutes).collect::<Vec<_>>(),
+        [Some(60), None, None],
+        "how long a program keeps a session in its cache, none for one that keeps none"
     );
     assert_eq!(page.unreadable, None);
     assert_eq!(page.git, None, "the directory is no work tree of git");
@@ -966,15 +974,24 @@ fn more_keys() -> Vec<KeyFacts> {
         change,
         takes: Takes::AtStart,
         default,
+        least: None,
+        at_most: None,
     };
     let value = |text: &str| Fallback::Value {
         value: text.to_string(),
     };
     vec![
+        KeyFacts {
+            at_most: Some("items.children_max".to_string()),
+            ..facts("items.children_warn", Change::Count, Fallback::Required)
+        },
         facts("agents.let_on_allowance_usd", Change::Dollars, value("20.0")),
         facts("agents.env", Change::Names, value("[]")),
         facts("backup.repository", Change::Name, Fallback::Required),
-        facts("backup.keep", Change::Count, value("7")),
+        KeyFacts {
+            least: Some(1),
+            ..facts("backup.keep", Change::Count, value("7"))
+        },
         facts("projects._.repo", Change::Name, Fallback::Required),
         facts("projects._.main", Change::Name, Fallback::Required),
         facts("projects._.github.repository", Change::Name, Fallback::Required),
@@ -1024,6 +1041,22 @@ fn each_key_of_the_engines_table_is_listed_with_its_default_even_where_the_file_
     assert_eq!(
         key(&page, "backup", "keep").default,
         Some(Fallback::Value { value: "7".to_string() })
+    );
+    assert_eq!(
+        (
+            key(&page, "backup", "keep").least,
+            &key(&page, "backup", "keep").at_most
+        ),
+        (Some(1), &None),
+        "the least the engine takes of a count is on its row"
+    );
+    assert_eq!(
+        (
+            key(&page, "items", "children_warn").least,
+            &key(&page, "items", "children_warn").at_most
+        ),
+        (None, &Some("items.children_max".to_string())),
+        "the key a count may not pass is on its row"
     );
     let trial = page.projects.iter().find(|p| p.name == "trial").unwrap();
     let github = trial.tables.iter().find(|t| t.name == "projects.trial.github").unwrap();

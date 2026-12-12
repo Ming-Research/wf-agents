@@ -637,6 +637,10 @@ export interface SettingsKey {
   /// What the engine takes where the file leaves it out. Absent where the engine refuses a file without it, or the page
   /// does not change it.
   default?: Fallback;
+  /// The least a count may be, as the engine's reading of the file takes it. Absent where the engine names none.
+  least?: number;
+  /// The key whose value this key's may not pass, by its path. Absent where the engine names none.
+  atMost?: string;
 }
 
 export interface SettingsTable {
@@ -676,6 +680,9 @@ export interface ProgramFacts {
   compactRange: [number, number];
   /// Whether the program has accounts that are a login, besides those that are a token.
   logins: boolean;
+  /// How many minutes the program's service keeps a session in its prompt cache: a session is kept warm for fewer. None
+  /// for a program that keeps none.
+  cacheMinutes: number | null;
 }
 
 /// A project's settings: its tables of the installation's file, `[projects.<name>]` and those under it, and what the
@@ -697,6 +704,9 @@ export type DeclarationRead =
   | { kind: 'read'; at: string; tables: SettingsTable[] }
   | { kind: 'held'; why: string }
   | { kind: 'notRead' };
+
+/// What the owner chooses for the works going on as the engine restarts: they go on, or wait for the owner to let them on.
+export type OnRestart = 'GoOn' | 'Held';
 
 export interface SettingsChange {
   base: string;
@@ -809,7 +819,7 @@ export interface AccountDone {
   notLetGo: string | null;
 }
 
-async function send<T>(path: string, body: unknown): Promise<T> {
+async function post(path: string, body: unknown): Promise<Response> {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -821,7 +831,16 @@ async function send<T>(path: string, body: unknown): Promise<T> {
     // default: the engine's reason where it gave one, else the path and the status; the error is thrown either way.
     throw new Error(refusal?.error ?? `${path} answered ${response.status}`);
   }
-  return (await response.json()) as T;
+  return response;
+}
+
+async function send<T>(path: string, body: unknown): Promise<T> {
+  return (await (await post(path, body)).json()) as T;
+}
+
+/// A request the engine answers with no body (204), as it does a restart.
+async function sendOnly(path: string, body: unknown): Promise<void> {
+  await post(path, body);
 }
 
 /// What the system's and the settings' views read and send.
@@ -832,6 +851,9 @@ export interface SystemSource {
   loadUnderWay(): Promise<Going[]>;
   loadSettings(): Promise<SettingsPage>;
   saveSettings(change: SettingsChange): Promise<Saved>;
+  /// The engine stops once the rounds under way have ended, for the system to start it again, with the owner's choice for
+  /// the works going on kept with the stop.
+  restart(works: OnRestart): Promise<void>;
   loadAccounts(): Promise<AccountsPage>;
   account(asked: AccountAsked): Promise<AccountDone>;
   /// The owner opens the accounts: the engine looks under those not heard of lately.
@@ -844,6 +866,7 @@ export const INTERFACE: SystemSource = {
   loadUnderWay: () => read<Going[]>('/api/v1/system/under-way'),
   loadSettings: () => read<SettingsPage>('/api/v1/settings'),
   saveSettings: (change) => send<Saved>('/api/v1/settings', change),
+  restart: (works) => sendOnly('/api/v1/settings/restart', { works }),
   loadAccounts: () => read<AccountsPage>('/api/v1/settings/accounts'),
   account: (asked) => send<AccountDone>('/api/v1/settings/accounts', asked),
   look: () => send<Looking>('/api/v1/settings/accounts/look', {}),
@@ -859,6 +882,9 @@ export const FIXTURES: SystemSource = {
   saveSettings: async (change) => {
     console.info('settings', change);
     return { said: change.set.map((s) => `${s.key} = ${JSON.stringify(s.value)}`).join('; '), committed: false };
+  },
+  restart: async (works) => {
+    console.info('settings/restart', works);
   },
   loadAccounts: async () => (await import('./fixtures')).fixtureAccounts(),
   account: async (asked) => {

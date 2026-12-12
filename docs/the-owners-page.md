@@ -87,3 +87,47 @@ and those of its look.
     account in use and stands only where more than one program may have accounts; the words under the form, the sign-in
     command and the buttons are those of the picked program. The accounts of every program are listed, each marked with
     its program where more than one may have accounts, and each has Use, whichever program it is of.
+
+18. The Settings view is five sections, top to bottom: Accounts, Levels, Running, Projects and Others, each under a small
+    heading. The accounts' heading says that they take effect at once and are not saved with the page, since an account
+    is the engine's own state and no key of the settings file. Each section draws its own keys, and gives the page the
+    name each of its keys goes by in the list of what is not saved; the page itself holds nothing of any section. The
+    view's line writes the path of the settings file and, where the file's directory keeps it in git, that it is
+    committed, or that changes in it are not committed, which holds saving back.
+
+19. What the owner typed and has not saved is the one draft, kept in the browser; the list of what is not saved and what a
+    save sends are both worked out from it against the file, so that no control can hold a change the list does not
+    show, and no section can leave one out. A changed row has a bar of the accent at the left of its first cell, and its
+    control the one fill of what is not saved, lighter than a choice taken and a hover; a choice taken of a few has that
+    fill and a ring of the accent inside it. Pointing at the control says "In the file: <the file's value>. <the key>".
+    The mark means this and nothing else.
+
+20. While something is not saved, a bar stands at the foot of the page, in the page's own ground, under a line of the
+    accent and a shadow that falls upward, and covers none of the page, the last row included. It says "N changes not
+    saved" and how many of them take effect only after a restart, or that all take effect when saved (a project's slots
+    are taken at once; every other key as the engine starts again). Show changes opens the list, one line for each
+    change in the order of the page: its name, what it was and is to be, when it takes effect, and an Undo; Undo all
+    takes them all back. Save writes what changed. Save and restart, held back with its reason where no change waits for
+    a restart, asks in place of the buttons what the works running now do after the restart, to go on or to wait for the
+    owner to let them on, then saves, and restarts only where the save was taken. What is still to be given before a
+    save, a value no one can guess, is said in red in the bar and holds both saves back, as do changes not committed in
+    the file's directory; what the engine refuses of a save is said in the bar in its words, and the changes stay.
+
+21. A count is a number between two buttons, drawn as marks and not as characters, that lessen it and increase it, with
+    what it counts written after the control and not inside it. An end it has reached is grey and says on pointing why. A
+    value the engine does not take cannot be chosen: the engine's own limits (a count's least, the key it may not pass,
+    how long the program keeps a session in its cache) come from the engine's table of keys, and the page keeps no copy;
+    the ranges the engine gives none of are the page's own choice. A value the file holds outside a range is shown as it
+    is and goes back inside it only. A key the file leaves out says "default" while it is not changed.
+
+22. Others holds what is set once for the installation, in groups whose names are in the colour of the text, semibold,
+    side by side as the width allows, each column at least as wide as a label and its control need: Items, Agents, Waits,
+    Backup, GitHub App, Commits and the engine, Machines, and Look. Look is the page's accent, which is no setting of the
+    file: four colours, each a mark of the colour it gives, named on pointing at it, kept in this browser, taken as they
+    are picked, and never in the bar of what is not saved. The accent is one of the four or the default; a colour kept
+    by an earlier page that is none of them is dropped.
+
+23. Nothing runs past the window's right edge at the widths of the owner's windows (1280, 1512 and 1920 pixels), whatever
+    the length of a path, a name or the number of projects: a table is laid out in shares of its room with each cell on
+    one line, cut at its edge and whole on pointing at it. Two blocks of a section that belong together stand side by
+    side from 1200 pixels, with an edge between them to drag, and one above the other, under a line, below it.

@@ -86,7 +86,7 @@ describe("the accent's tones", () => {
     expect(turn('#6d9bf9', 'read')).toBe('#6d9bf9');
     expect(turning(null)('#d5e2ff', 'tint')).toBe('#d5e2ff');
     for (const p of PRESETS) expect(tones(p.colour).light.accent).toBe(p.colour);
-    expect(PRESETS.map((p) => p.name)).toEqual(['Blue', 'Indigo', 'Violet', 'Purple']);
+    expect(PRESETS.map((p) => p.name)).toEqual(['Blue', 'Violet', 'Magenta', 'Cyan']);
     expect(PRESETS[0].colour).toBe(DEFAULT_ACCENT);
   });
 
@@ -148,6 +148,23 @@ describe('a colour refused as the accent', () => {
     expect(refusal('#1e3a8a')).toBeNull();
   });
 
+  it('refuses a magenta that stands under the bound from red, and takes the one of each preset the view offers, which stands over it', () => {
+    // The magenta first drawn for the view stands 38.6 degrees from the red of a problem, under the 45 the accent keeps.
+    expect(refusal('#c2409a')).toBe('red');
+    expect(apart(lchOf('#c2409a').h, lchOf(LIGHT.red).h)).toBeLessThan(APART);
+    // The presets' hues stand over the bound from red, orange, yellow and green, in light and in dark.
+    for (const p of PRESETS) {
+      for (const names of Object.values(MEANINGS) as readonly (readonly string[])[]) {
+        for (const n of names) {
+          expect(apart(lchOf(p.colour).h, lchOf(LIGHT[n]).h), `${p.name} from ${n}`).toBeGreaterThanOrEqual(APART);
+          expect(apart(lchOf(p.colour).h, lchOf(DARK[n] ?? LIGHT[n]).h), `${p.name} from ${n} in dark`).toBeGreaterThanOrEqual(
+            APART,
+          );
+        }
+      }
+    }
+  });
+
   it('is never a preset, and is every colour a tone of which comes within the bound of a meaning', () => {
     for (const p of PRESETS) expect(refusal(p.colour), p.name).toBeNull();
     const hues = (Object.values(MEANINGS) as readonly (readonly string[])[]).flatMap((names) =>
@@ -193,6 +210,7 @@ describe('the tokens', () => {
       'line',
       'step',
       'window-shadow',
+      'shadow-up',
       'scrim',
       'on-colour',
       'track-ground',

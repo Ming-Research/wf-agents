@@ -1,4 +1,4 @@
-// The accent: the default, or a colour the owner picked in the Settings view, kept in this browser as light or dark is
+// The accent: the default, or one of the colours the Settings view offers, kept in this browser as light or dark is
 // (theme.ts). The tokens (styles/tokens.css) write each tone of the accent as its own one or the default's, in light
 // and in dark; a colour picked turns every tone of the default to its hue and strength, each tone keeping its
 // lightness, made lighter or darker only where it would read less well on its ground than the default's tone does, and
@@ -196,23 +196,24 @@ export function refusal(colour: string): Refusal | null {
   return nearest?.meaning ?? null;
 }
 
-/// The accents offered beside a colour of the owner's own, the default first: each the accent it gives in light, at the
-/// default's strength, from blue to purple, the hues free of the meanings; none of them near a colour of a meaning.
+/// The accents the Settings view offers, the default first: each the accent it gives in light, at the default's
+/// strength, none of them near a colour of a meaning (the hue of each stands more than `APART` degrees from red,
+/// orange, yellow and green, in light and in dark). A colour that is not one of them is no accent of this page.
 export const PRESETS: { name: string; colour: string }[] = [
   { name: 'Blue', colour: DEFAULT_ACCENT },
-  { name: 'Indigo', colour: '#5f68f6' },
-  { name: 'Violet', colour: '#8754f6' },
-  { name: 'Purple', colour: '#b026f1' },
+  { name: 'Violet', colour: '#8860db' },
+  { name: 'Magenta', colour: '#b947b3' },
+  { name: 'Cyan', colour: '#1284a6' },
 ];
 
 const KEY = 'wf-agents.accent';
 
 const HEX = /^#[0-9a-f]{6}$/;
 
-/// The accent in force, none for the default; and a colour kept in this browser that is refused now, with why.
-export type Accent = { colour: string | null; refused: { colour: string; why: Refusal } | null };
+/// The accent in force, none for the default.
+export type Accent = { colour: string | null };
 
-let state: Accent = { colour: null, refused: null };
+let state: Accent = { colour: null };
 const listeners = new Set<() => void>();
 
 function kept(): string | null {
@@ -252,13 +253,15 @@ function told(next: Accent) {
 }
 
 /// Draws the page in the accent kept in this browser, as the page starts: a kept value that is not a colour is taken as
-/// none, as a theme the page does not know is; one refused now is not drawn, and the Settings view says why.
+/// none, as a theme the page does not know is; so is a colour that is none of the accents the Settings view offers (one
+/// an earlier page offered), which is forgotten, since the view could show no choice as taken.
 export function startAccent(): void {
   const colour = kept();
-  const why = colour === null || colour === DEFAULT_ACCENT ? null : refusal(colour);
-  const taken = why === null && colour !== DEFAULT_ACCENT ? colour : null;
+  const offered = colour !== null && PRESETS.some((p) => p.colour === colour);
+  const taken = offered && colour !== DEFAULT_ACCENT ? colour : null;
+  if (colour !== null && !offered) keep(null);
   draw(taken);
-  told({ colour: taken, refused: why === null || colour === null ? null : { colour, why } });
+  told({ colour: taken });
 }
 
 /// Draws the page in `colour`, the default for none, and keeps it in this browser; or, where it is refused,
@@ -271,7 +274,7 @@ export function pickAccent(colour: string | null): Refusal | null {
   if (why !== null) return why;
   draw(taken);
   keep(taken);
-  told({ colour: taken, refused: null });
+  told({ colour: taken });
   return null;
 }
 
@@ -286,7 +289,7 @@ export function onAccent(listener: () => void): () => void {
   };
 }
 
-/// The accent in force, and a kept one refused now, followed as they change.
+/// The accent in force, followed as it changes.
 export function useAccent(): Accent {
   return useSyncExternalStore(onAccent, () => state);
 }

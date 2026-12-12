@@ -95,6 +95,7 @@ function sources(
     },
     loadSettings: async () => fixtureSettings(),
     saveSettings: async () => ({ said: '', committed: false }),
+    restart: async () => undefined,
     loadAccounts: async () => fixtureAccounts(),
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),

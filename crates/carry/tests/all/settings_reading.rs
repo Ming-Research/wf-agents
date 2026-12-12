@@ -460,3 +460,89 @@ fn each_key_of_the_table_is_of_the_kind_of_its_value_in_the_settings_and_so_is_i
     }
     assert_eq!(wrong, Vec::<String>::new());
 }
+
+/// Sets the value at the path of a table of the settings' file to this one.
+fn set_at(table: &mut toml::Table, path: &[String], value: toml::Value) {
+    let (last, parents) = path.split_last().expect("a path has a key");
+    let mut at = &mut *table;
+    for step in parents {
+        at = at
+            .get_mut(step)
+            .and_then(toml::Value::as_table_mut)
+            .unwrap_or_else(|| panic!("the file with every key has {step}"));
+    }
+    at.insert(last.clone(), value);
+}
+
+/// The first fault of the reading that names this key, or none.
+fn fault_of(table: &toml::Table, key: &str) -> Option<String> {
+    let text = toml::to_string(table).expect("written");
+    Settings::reading(&text, &both_programs())
+        .faults
+        .into_iter()
+        .find(|fault| fault.starts_with(&format!("{key}:")))
+}
+
+// The bounds the table gives a key are the reader's: a count at its least reads, one less is refused, naming the key,
+// and a count at the value of the key it may not pass reads, one more is refused. Fails where the table names a bound
+// the reader does not hold, or the reader holds one tighter than the table says. The reference is the settings' own
+// reading of a file with every key.
+#[test]
+fn the_bounds_the_table_gives_a_key_are_the_ones_the_reader_holds() {
+    let (every, leaves) = every_leaf();
+    let path_of = |pattern: &str| {
+        (leaves.iter())
+            .find(|leaf| stands_for(pattern, leaf))
+            .unwrap_or_else(|| panic!("{pattern} stands for a value of the file with every key"))
+            .clone()
+    };
+    let int = |n: u64| toml::Value::Integer(n as i64);
+    let mut bounded = 0;
+    for key in carry::settings::keys() {
+        let at = path_of(key.path);
+        let said = at.join(".");
+        if let Some(least) = key.least {
+            bounded += 1;
+            let mut table = every.clone();
+            set_at(&mut table, &at, int(least));
+            assert_eq!(fault_of(&table, &said), None, "{said} at its least {least} is refused");
+            let mut table = every.clone();
+            set_at(&mut table, &at, int(least - 1));
+            assert!(
+                fault_of(&table, &said).is_some(),
+                "{said} below its least {least} is taken, so the table's least is not the reader's"
+            );
+        }
+        if let (Some(other), carry::settings::Kind::Count) = (key.at_most, key.kind) {
+            bounded += 1;
+            let other_at = path_of(other);
+            let mut table = every.clone();
+            set_at(&mut table, &other_at, int(20));
+            set_at(&mut table, &at, int(20));
+            assert_eq!(fault_of(&table, &said), None, "{said} at {other} is refused");
+            set_at(&mut table, &at, int(21));
+            assert!(
+                fault_of(&table, &said).is_some(),
+                "{said} above {other} is taken, so the table's bound is not the reader's"
+            );
+        }
+    }
+    assert!(bounded >= 4, "the table names its bounds: {bounded}");
+    // A level of the same kind: the default level may not be above the highest level an item may be at.
+    let level = SAMPLE.replace("highest_level = \"3\"", "highest_level = \"1\"");
+    assert_ne!(level, SAMPLE, "the sample gives items.highest_level");
+    assert!(
+        says(&faults_of(&level), "items.default_level:"),
+        "{:?}",
+        faults_of(&level)
+    );
+    let level = SAMPLE.replace("highest_level = \"3\"", "highest_level = \"2\"");
+    assert!(
+        !says(&faults_of(&level), "items.default_level:"),
+        "{:?}",
+        faults_of(&level)
+    );
+    let keys = carry::settings::keys();
+    let at_most = |path: &str| keys.iter().find(|k| k.path == path).and_then(|k| k.at_most);
+    assert_eq!(at_most("items.default_level"), Some("items.highest_level"));
+}

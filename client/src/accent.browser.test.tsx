@@ -49,7 +49,7 @@ describe('the tokens, with an accent picked', () => {
       const before = Object.fromEntries(MEANINGS.map((m) => [m, drawnIn(m)]));
       const byDefault = drawnIn('--accent');
       expect(byDefault).toBe(rgb(DEFAULT_TONES[theme].accent));
-      const violet = PRESETS[2].colour;
+      const violet = PRESETS[1].colour;
       expect(pickAccent(violet)).toBeNull();
       const t = tones(violet)[theme];
       for (const tone of Object.keys(TONES[theme])) expect(drawnIn(`--${tone}`), tone).toBe(rgb(t[tone]));

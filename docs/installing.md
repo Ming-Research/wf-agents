@@ -87,7 +87,8 @@ shows each key whose written value is not the one the engine runs. The engine's 
 `POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does: no round begins, the engine ends once
 the rounds under way have, and the system's restart (`KeepAlive`, above) starts it again; where nothing starts the
 engine again, it only stops. The route is refused, and the engine not stopped, where the file as it stands would not
-start. The Settings view has no button or form for it. The owner chooses with the route what the works going on do when
+start. The Settings view's bar at the foot of the page asks for it with Save and restart, which saves first and calls the
+route only where the save was taken. The owner chooses what the works going on do when
 the engine starts again: `Held`, as every start does, pauses them in a batch of the engine's for the owner to let on with
 `wf-agents resume --all`, and `GoOn` leaves them going on. The choice is kept with the stop (the column `works` of
 `stops`), is read by the next start alone, and belongs to the latest request; `wf-agents stop` and `wf-agents install`

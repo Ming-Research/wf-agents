@@ -624,6 +624,7 @@ fn installed(
                 priced: !program.reports_cost(),
                 compact_range: program.compact_range(),
                 logins: program.logins(program.name()).is_some(),
+                cache_minutes: program.cache_ms().map(|ms| ms / 60_000),
             })
             .collect(),
         keys: key_facts(),
@@ -657,6 +658,8 @@ fn key_facts() -> Vec<web::settings::KeyFacts> {
                 KeyDefault::Unset => Fallback::Unset,
                 KeyDefault::Required => Fallback::Required,
             },
+            least: key.least,
+            at_most: key.at_most.map(String::from),
         })
         .collect()
 }
@@ -2723,6 +2726,17 @@ mod tests {
             })
             .collect();
         assert_eq!(facts, expected, "each program says what it takes");
+        assert_eq!(
+            (page.programs.iter()).map(|p| p.cache_minutes).collect::<Vec<_>>(),
+            (known.programs())
+                .map(|p| p.cache_ms().map(|ms| ms / 60_000))
+                .collect::<Vec<_>>(),
+            "each program says how long it keeps a session in its cache, as the program itself does"
+        );
+        assert!(
+            (page.programs.iter()).any(|p| p.name == "claude" && p.cache_minutes == Some(60)),
+            "Claude keeps a session an hour"
+        );
         assert_eq!(
             facts.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
             ["claude", "codex"],

@@ -23,6 +23,7 @@
   --space-8: 8px;
   --space-12: 12px;
   --space-16: 16px;
+  --space-24: 24px;
 
   /* Heights: the bar, the view's line under it, a row, a control, a tag. */
   --bar: 36px;
@@ -75,6 +76,18 @@
   --chart-main: 2px;
   --chart-dash: 4 3;
   --chart-hit: 8px;
+
+  /* The Settings view: the least width of a column of the Others section's groups, the width of a label of a group's row, the
+     width of the number in a stepper, of a box for a number or an id, the bar at the left of the first cell of a row not
+     saved, and the drawn marks on the stepper's buttons and a tag's cross. */
+  --others-column: 440px;
+  --field-label: 200px;
+  --stepper-value: 4ch;
+  --box-short: 14ch;
+  --accent-bar: 3px;
+  --stroke: 16px;
+  /* The shadow of the bar at the foot of the Settings view, which falls upward over the page. */
+  --shadow-up: 0 -6px 12px -3px #25292e14;
 
   /* The works page: how high an opened content grows in the panel before it scrolls. */
   --content-height: 320px;
@@ -305,16 +318,22 @@
   --choice-press: color-mix(in srgb, var(--accent) 24%, var(--card));
   --taken: color-mix(in srgb, var(--accent) 52%, var(--card));
   --turn-line: color-mix(in srgb, currentColor 45%, transparent);
+  /* The fill of what the owner typed and did not save: the accent mixed into the card, lighter than a choice taken. */
+  --unsaved: color-mix(in srgb, var(--accent) 30%, var(--card));
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     --taken: color-mix(in srgb, var(--accent) 52%, black);
+    --unsaved: color-mix(in srgb, var(--accent) 34%, var(--card));
+    --shadow-up: 0 -6px 12px -3px #01040999;
   }
 }
 
 :root[data-theme='dark'] {
   --taken: color-mix(in srgb, var(--accent) 52%, black);
+  --unsaved: color-mix(in srgb, var(--accent) 34%, var(--card));
+  --shadow-up: 0 -6px 12px -3px #01040999;
 }
 
 /* Tints: a colour at about a tenth over the card, for a fill that says the colour's meaning. Worked out from the

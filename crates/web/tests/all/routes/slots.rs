@@ -74,6 +74,8 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
             change: web::settings::Change::Count,
             takes: web::settings::Takes::AtOnce,
             default: web::settings::Fallback::Required,
+            least: None,
+            at_most: None,
         }],
         // A file the engine would not start with, for the tests of a restart: one that says so in a comment.
         start: Box::new(|text| web::settings::StartReading {

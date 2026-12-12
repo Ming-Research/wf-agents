@@ -1,12 +1,12 @@
 // The Settings view in a real browser (Chromium), where the page's styles apply and layout is the browser's own: the
 // command that signs an account of a login in holds the path of the data directory twice, and keeps inside the window
 // however long that path is, its button beside it; and the keys of a program that reports no cost keep inside a narrow
-// window. A stand-in for the browser has no layout, so only here can what runs past the
-// window's edge be seen.
+// window. A stand-in for the browser has no layout, so only here can what runs past the window's edge be seen.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
 import '../styles/system.css';
+import '../styles/settings.css';
 
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -46,6 +46,7 @@ async function drawn(
     loadUnderWay: async () => [],
     loadSettings: async () => settings,
     saveSettings: async () => ({ said: '', committed: false }),
+    restart: async () => undefined,
     loadAccounts: async () => accounts,
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
@@ -127,7 +128,7 @@ describe('the keys of a program that reports no cost', () => {
     const settings = fixtureSettings();
     settings.programs = [
       ...settings.programs,
-      { name: 'codex', priced: true, compactRange: [50_000, 1_000_000], logins: true },
+      { name: 'codex', priced: true, compactRange: [50_000, 1_000_000], logins: true, cacheMinutes: null },
     ];
     settings.tables.push({
       name: 'agents.programs.codex.models',
