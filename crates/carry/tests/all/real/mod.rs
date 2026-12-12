@@ -498,13 +498,16 @@ pub fn beside() -> flow::agents::Agents {
 
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
+    if let On::Deliver = on {
+        return repo_flows::deliver();
+    }
     let dir = match on {
         On::Trial | On::Testing | On::Entries | On::Head | On::Expected | On::AnewAtLimit => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
         On::Follows => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/follows"),
-        On::Deliver => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"),
+        On::Deliver => unreachable!("the deliver flow is the one of `repo_flows`"),
         On::Study => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/study"),
     };
     let mut source = flow::read(&dir).expect("the flow is read");
@@ -1191,9 +1194,9 @@ fn open(
 ) -> (Service, Inbox) {
     // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests',
     // unless the tests' own flow is that one.
-    let mut flows = vec![flow.clone(), home_flow()];
+    let mut flows = vec![flow.clone(), repo_flows::home()];
     if flow.name != "deliver" {
-        flows.push(deliver_flow());
+        flows.push(repo_flows::deliver());
     }
     let runnable: Vec<String> = (settings.programs(programs).iter())
         .map(|program| program.name().to_string())
@@ -1214,36 +1217,6 @@ fn open(
         driver::Launch::new("test", &runnable.iter().map(String::as_str).collect::<Vec<_>>()),
     )
     .expect("the loop opens")
-}
-
-/// The flow of the homes the tests' items stand under: the repository's deliver flow, named `home`, as one whose items
-/// stand at a root (`root = true`), so that a home is added with `--root` and only delivers what stands under it, where
-/// the repository's flow whose items stand at a root, the architect's, runs agents.
-fn home_flow() -> Compiled {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-    let mut source = flow::read(&dir).expect("the deliver flow is read");
-    source.flow = source
-        .flow
-        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
-    let has = Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
-        acts: BTreeSet::from(["deliver".to_string()]),
-        ..Default::default()
-    };
-    flow::compile(&source, &has).expect("the flow of the homes compiles")
-}
-
-/// The flow of the homes under the root of a project: the repository's deliver flow, whose items stand under an item, as
-/// a project has one root.
-fn deliver_flow() -> Compiled {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-    let source = flow::read(&dir).expect("the deliver flow is read");
-    let has = Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
-        acts: BTreeSet::from(["deliver".to_string()]),
-        ..Default::default()
-    };
-    flow::compile(&source, &has).expect("the flow of the homes compiles")
 }
 
 /// The project the tests' items belong to where a test names none.

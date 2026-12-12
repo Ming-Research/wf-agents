@@ -166,38 +166,6 @@ pub fn home() -> NewItem {
     }
 }
 
-/// The flow the root of the tree the items of the tests stand under runs on: the flow of a deliverable item as the
-/// repository defines it (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`), which no
-/// flow of the repository says yet.
-pub fn home_flow() -> Compiled {
-    let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
-        .expect("the deliver flow is read");
-    source.flow = source
-        .flow
-        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
-    let has = flow::Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
-        texts: driver::texts(),
-        acts: BTreeSet::from(["deliver".to_string()]),
-        ..Default::default()
-    };
-    flow::compile(&source, &has).expect("the deliver flow compiles")
-}
-
-/// The flow of the homes under the root of a project: the flow of a deliverable item as the repository defines it
-/// (`flow/deliver`). Its items stand under an item, as a project has one root.
-pub fn deliver_flow() -> Compiled {
-    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
-        .expect("the deliver flow is read");
-    let has = flow::Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
-        texts: driver::texts(),
-        acts: BTreeSet::from(["deliver".to_string()]),
-        ..Default::default()
-    };
-    flow::compile(&source, &has).expect("the deliver flow compiles")
-}
-
 /// When the tests' clock starts: 2026-11-10, at midnight.
 pub const START: Time = Time(1_794_268_800_000);
 
@@ -919,7 +887,7 @@ fn open(
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     // A project's root that keeps the items, where the loop has the tool it keeps them by.
-    let mut flows = vec![trial_flow(), home_flow(), deliver_flow()];
+    let mut flows = vec![trial_flow(), repo_flows::home(), repo_flows::deliver()];
     if forks.acting.is_some() {
         flows.push(keeper_flow());
     }

@@ -9943,7 +9943,7 @@ pub(crate) mod tests {
     // with a writer and one on none kept. Milliseconds.
     #[test]
     fn a_work_delivers_as_the_version_it_is_on_has_it_and_one_on_none_kept_is_its_own() {
-        let installed = only_delivers();
+        let installed = repo_flows::deliver();
         let work = Work::default();
         let stored = Stored::new(&installed.name);
         let of = |on: &driver::On| delivers(stored.kept(&installed, on, &work));
@@ -9952,45 +9952,18 @@ pub(crate) mod tests {
         assert!(!of(&driver::On::NotKept { end: End::Merged }));
     }
 
-    /// The flow of a deliverable item as the repository defines it (`flow/deliver`), whose one cell is the engine's.
-    fn only_delivers() -> flow::Compiled {
-        delivering("deliver", false)
-    }
-
-    /// The flow of a deliverable item as the repository defines it, named `home`, as one whose items stand at a root
-    /// (`root = true`): the flow of a home the works of a test stand under, which only delivers, where the repository's
-    /// flow whose items stand at a root, the architect's, runs agents.
-    fn home_flow() -> flow::Compiled {
-        delivering("home", true)
-    }
-
-    /// The flow of a deliverable item as the repository defines it, under this name, its items standing at a root where
-    /// `root` says so.
-    fn delivering(name: &str, root: bool) -> flow::Compiled {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-        let mut source = flow::read(&dir).expect("the deliver flow is read");
-        let named = format!("name = \"{name}\"\nroot = {root}");
-        source.flow = source.flow.replacen("name = \"deliver\"", &named, 1);
-        let has = Has {
-            sources: [driver::DEPENDENCIES.to_string()].into(),
-            acts: ["deliver".to_string()].into(),
-            ..Has::default()
-        };
-        compile(&source, &has).expect("the deliver flow compiles")
-    }
-
     // Whether a work's flow says its items stand at a root is as the version it is on has it, and a work on none kept
     // stands at none, no flow having said so then: the flow installed here says so, so that a reading of it fails both
     // a work on an earlier version that does not say so and one on none kept. Fails where the page reads the root from
     // the flow installed, or from a flow having no agent's cell. Milliseconds.
     #[test]
     fn a_work_stands_at_a_root_as_the_version_it_is_on_says_and_one_on_none_kept_at_none() {
-        let installed = home_flow();
+        let installed = repo_flows::home();
         let work = Work::default();
         let stored = Stored::new(&installed.name);
         let of = |on: &driver::On| root(stored.kept(&installed, on, &work));
         assert!(of(&driver::On::installed_flow(&installed)));
-        assert!(!of(&earlier(flow::Outline::of(&only_delivers()))));
+        assert!(!of(&earlier(flow::Outline::of(&repo_flows::deliver()))));
         assert!(!of(&driver::On::NotKept { end: End::Merged }));
     }
 
@@ -10773,7 +10746,7 @@ pub(crate) mod tests {
         let store = store::Store::in_memory().expect("the store is made");
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow, home_flow()],
+            vec![flow, repo_flows::home()],
             [("small".to_string(), 2)].into(),
             None,
             driver::ToolWords::default(),

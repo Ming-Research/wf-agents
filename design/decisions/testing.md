@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, and what it measures each night.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, what it measures each night, and what the tests of several crates take from one crate.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -91,3 +91,7 @@ Each night this repository measures the whole rebuild at each commit main took s
 - rejected: an agent proposed measuring after each merge under the gate; the owner rejected it, because each merge would wait for the machine to empty, ten-odd to fifty-odd times a day, and would build from nothing or keep an 8 GB build directory, and need a report of its own for failed runs.
 - rejected: an agent proposed only the `rust-build` measurement an agent asks for; the owner rejected it, because the merge that makes the whole rebuild grow must be named without anyone watching.
 - rejected: an agent proposed measuring each commit twice under the gate and taking the smaller; the owner rejected it, because a unit that swings draws its own line from its own history, and twice would double the gate's hold (data: `research/whole-rebuild-per-merge-measured.md`).
+
+### decision tests-take-the-repositorys-deliver-flow-compiled-once-from-one-crate
+The tests take the repository's deliver flow, compiled once for a process, and the root flows derived from it from the crate `repo_flows`; its tests hold the derived flow equal to a compiled one.
+- rejected: an agent proposed a cached helper in the tests of each crate that uses the flow, each deriving its own home; the owner rejected it, because the derivation and its guard test would stay in 5 to 8 copies that drift apart.

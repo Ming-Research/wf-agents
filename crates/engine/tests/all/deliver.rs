@@ -5,23 +5,9 @@
 //! (`engine_loop`); these hold what the deliver flow adds: the act starts only on the value its precondition looks for
 //! (decision conditions-and-preconditions), what people write of the item runs nothing, and the act finishes one run.
 
-use std::path::Path;
-
 use decide::{BlockId, Decision, End, Maker, Outsider, Pauser, Waited, decide};
 use engine::{Came, Effect, Event, Given, Handed, Spent, Time, Work, handle};
-use flow::{CardEntry, Compiled, Has, Kind, compile, read};
-
-/// The deliver flow as the repository defines it, compiled against what the engine has for it.
-fn deliver() -> Compiled {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-    let source = read(&dir).expect("the deliver flow is read");
-    let has = Has {
-        sources: ["dependencies".to_string()].into(),
-        acts: ["deliver".to_string()].into(),
-        ..Default::default()
-    };
-    compile(&source, &has).expect("the deliver flow compiles")
-}
+use flow::{CardEntry, Compiled, Kind};
 
 /// The block the outside writes: whether the items the work's item is made of have merged.
 fn dependencies(flow: &Compiled) -> BlockId {
@@ -63,7 +49,7 @@ fn delivered(flow: &Compiled) -> Vec<Handed> {
 
 #[test]
 fn the_deliver_flow_is_one_act_of_the_engines_held_until_the_items_it_is_made_of_have_merged() {
-    let flow = deliver();
+    let flow = repo_flows::deliver();
     assert_eq!(flow.name, "deliver");
     let [cell] = flow.flow.cells() else {
         panic!("the deliver flow has more than its one cell: {:?}", flow.flow.cells());
@@ -97,7 +83,7 @@ fn the_deliver_flow_is_one_act_of_the_engines_held_until_the_items_it_is_made_of
 
 #[test]
 fn a_work_waits_at_its_cell_until_its_items_have_merged_then_runs_it_once_and_has_ended() {
-    let flow = deliver();
+    let flow = repo_flows::deliver();
     let deps = dependencies(&flow);
     let mut work = Work::default();
     let mut at = 1_800_000_000_000;
@@ -169,7 +155,7 @@ struct Delivering {
 impl Delivering {
     fn new() -> Self {
         Self {
-            flow: deliver(),
+            flow: repo_flows::deliver(),
             work: Work::default(),
             at: 1_800_000_000_000,
         }
@@ -268,7 +254,7 @@ fn a_hand_in_beside_which_the_act_writes_what_it_may_not_is_sent_back_and_the_ne
 #[test]
 fn the_card_of_a_deliverable_item_shows_its_background_and_then_what_was_delivered() {
     assert_eq!(
-        deliver().card,
+        repo_flows::deliver().card,
         [
             CardEntry::Datum(BlockId::from("background")),
             CardEntry::Datum(BlockId::from("delivered"))

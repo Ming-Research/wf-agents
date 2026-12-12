@@ -12,9 +12,9 @@ use service::{Along, CallReply, Queued, Round, RoundReply, Rounds, Scripted, Too
 use store::{AccountAct, AccountKind, AccountRecord, AccountTaker, ItemChange, Storage, Store, WorkNumber};
 
 use crate::routes::{
-    START, add_item, deliver_flow, edit, get_json, greeted, home, home_flow, levels, not_homes, pass, post, post_as,
-    projects, refused, rooted, running, running_compiled, running_flow, running_on, running_scripted, times, trial_dir,
-    trial_flow, trial_has, trial_script,
+    START, add_item, edit, get_json, greeted, home, levels, not_homes, pass, post, post_as, projects, refused, rooted,
+    running, running_compiled, running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has,
+    trial_script,
 };
 
 /// The trial item's line once its plan's run reached its limit of returns and called the owner, call 2, five and a half
@@ -902,7 +902,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     let store = Store::open(dir.join("store.sqlite")).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, home_flow(), deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
@@ -960,7 +960,7 @@ fn cross_project_root(dir: &Path) -> Store {
     let store = Store::open(dir.join("store.sqlite")).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, home_flow(), deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),

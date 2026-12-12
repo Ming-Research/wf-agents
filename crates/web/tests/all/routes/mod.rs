@@ -274,39 +274,6 @@ pub(crate) fn trial_has_with_words(source: &Source) -> flow::Has {
     has
 }
 
-/// The flow the root of a project runs on, which is the first home of an item a test adds: the flow of a deliverable item
-/// as the repository defines it (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`): a home
-/// only delivers what stands under it, where the repository's flow whose items stand at a root, the architect's, runs
-/// agents and never ends.
-pub fn home_flow() -> flow::Compiled {
-    let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
-        .expect("the deliver flow is read");
-    source.flow = source
-        .flow
-        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
-    let has = flow::Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
-        texts: driver::texts(),
-        acts: BTreeSet::from(["deliver".to_string()]),
-        ..Default::default()
-    };
-    flow::compile(&source, &has).expect("the deliver flow compiles")
-}
-
-/// The flow of the homes after the first under the root of a project: the flow of a deliverable item as the repository
-/// defines it (`flow/deliver`), whose items stand under an item, as a project has one root.
-pub fn deliver_flow() -> flow::Compiled {
-    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
-        .expect("the deliver flow is read");
-    let has = flow::Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
-        texts: driver::texts(),
-        acts: BTreeSet::from(["deliver".to_string()]),
-        ..Default::default()
-    };
-    flow::compile(&source, &has).expect("the deliver flow compiles")
-}
-
 /// A flow whose first cell is the act that starts a work, and whose second merges it: the files of the flow `placing`.
 pub fn placing_flow() -> Source {
     let flow = r#"
@@ -463,7 +430,7 @@ pub fn running_compiled(
     let clock = Arc::new(TokioClock::new(work::Time(START)));
     let (service, inbox) = Service::open(
         store,
-        vec![flow, home_flow(), deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         carriers,
         clock,
         driver::Launch::new("test", &["claude"]),
@@ -652,7 +619,7 @@ pub async fn add_item(router: &Router, item: &Value) -> (StatusCode, Value) {
 }
 
 /// Adds this item through a driver as the owner's page does, under a home added first as [`home`] adds it, the flow whose
-/// items stand at a root ([`home_flow`]) being one the driver must hold: the item has the number of its home and one, and
+/// items stand at a root (`repo_flows::home`) being one the driver must hold: the item has the number of its home and one, and
 /// so has its work.
 pub fn add_under_home(
     driver: &mut driver::Driver,
