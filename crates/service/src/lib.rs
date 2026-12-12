@@ -3793,11 +3793,11 @@ mod tests {
         assert_eq!(fork_events(RunId(7), 1, &Ok(forked(2)), false), [left(2), took.clone()]);
         let failed = |left| ForkFailed {
             why: "The fork wrote no answer.".to_string(),
-            diagnostic: ForkDiagnostic::started(ForkProgress {
+            diagnostic: Box::new(ForkDiagnostic::started(ForkProgress {
                 end: ForkEnd::MissingReturn,
                 question_calls: None,
                 problem: None,
-            }),
+            })),
             took: Some(cost),
             left,
         };

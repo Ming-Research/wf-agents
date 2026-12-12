@@ -128,7 +128,9 @@ pub fn classified(
     }
     let reached = spent.is_some_and(|s| s.took.uncached_tokens + s.took.cached_tokens + s.took.output_tokens > 0);
     let class = (said.status.and_then(Class::of)).or_else(|| said.limited.then_some(Class::Limit));
-    let told = (said.kind()).or_else(|| class.map(|class| class.kind(words)));
+    let typed = said.kind();
+    let status = class.map(|class| class.kind(words));
+    let told = typed.or(status);
     let kind = match (told, words) {
         // A connection that failed after the round had spent tokens is that round's own, cut or ended early, and no
         // sign the network has gone.
@@ -143,7 +145,13 @@ pub fn classified(
         (None, None) if !reached && !said.began => Failure::CannotRun,
         (None, None) => Failure::Passing,
     };
-    (told.or(words), kind)
+    // A broad policy kind such as "try again" can mask a status or a more specific error in the report.
+    let specific = |kind: &Failure| !matches!(kind, Failure::Passing | Failure::Other | Failure::CannotRun);
+    let reported = typed
+        .filter(specific)
+        .or(status.filter(specific))
+        .or(words.filter(specific));
+    (reported, kind)
 }
 
 /// How long after a time it said a reset is still taken as just passed, and so as now: the time read and the clock

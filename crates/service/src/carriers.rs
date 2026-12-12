@@ -295,7 +295,7 @@ pub struct ForkLeft {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ForkFailed {
     pub why: String,
-    pub diagnostic: ForkDiagnostic,
+    pub diagnostic: Box<ForkDiagnostic>,
     pub took: Option<Took>,
     pub left: usize,
 }
@@ -304,10 +304,10 @@ impl ForkFailed {
     pub fn before_start(why: impl Into<String>, problem: ForkPreparation) -> Self {
         Self {
             why: why.into(),
-            diagnostic: ForkDiagnostic {
+            diagnostic: Box::new(ForkDiagnostic {
                 attempt: ForkAttempt::NotStarted(problem),
                 earlier: None,
-            },
+            }),
             took: None,
             left: 0,
         }

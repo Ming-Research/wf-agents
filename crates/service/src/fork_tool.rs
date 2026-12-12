@@ -129,7 +129,7 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
 
 /// The tool uses only the facts in the diagnostic. The internal failure text is for the command line.
 pub fn failure(tool: &Tool, into: &str, failed: &ForkFailed) -> String {
-    let reply = describe(tool, into, failed.diagnostic, None);
+    let reply = describe(tool, into, *failed.diagnostic, None);
     if let Some(took) = failed.took {
         let more = if took.unpriced {
             said(tool, "unpriced", &[])

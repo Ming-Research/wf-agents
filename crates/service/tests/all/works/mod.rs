@@ -1025,11 +1025,11 @@ impl Rounds for Warm {
                     .expect("the way to cut it is not dropped");
                 return Err(service::ForkFailed {
                     why: "The fork's program was stopped before it ended.".to_string(),
-                    diagnostic: service::ForkDiagnostic::started(service::ForkProgress {
+                    diagnostic: Box::new(service::ForkDiagnostic::started(service::ForkProgress {
                         end: service::ForkEnd::Stopped,
                         question_calls: None,
                         problem: None,
-                    }),
+                    })),
                     took: Some(what_a_cut_fork_took()),
                     left: 0,
                 });

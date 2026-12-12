@@ -43,6 +43,10 @@ A cell of the engineer or the study flow asks a fork of a past round by the tool
 - rejected: an agent proposed writing the calls of `run_tests` and of `fork` as one datum; the owner rejected it, because it changes the name and meaning of the datum the test review reads and the words of its task, and mixes two very different results in one.
 - rejected: an agent proposed no datum of the calls, the implementation giving the fork's answer in its evidence; the owner rejected it, because the test review could then only trust what the implementation wrote, which breaks article 2.
 
+### decision a-fork-tool-failure-gives-only-known-facts
+A failed fork tool result gives the start, stage, recognized error and model-call evidence it knows, says what is unknown, and omits raw program output.
+- rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.
+
 ### decision tests-run-where-the-host-checks
 `run_tests` runs the tests an agent names, on the commit named or else the branch's last: on GitHub by the fast workflow, on a branch of its own; on a local host by the check command, on a checkout.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
@@ -75,10 +79,6 @@ A project's tests meet one contract: JUnit results, one name each, fast and full
 - replaced: A declaration that may leave out the fast or the full workflow was on main; the owner changed it, because `run_tests` runs only the fast workflow and the check before the merge only the full ones, so a project without one cannot have its tests run or its work checked.
 - replaced: A declaration that names one runner for each workflow (`runner`) was on main; the owner changed it, because the engine picks among machines, so each workflow names those it may run on in order (`runners`) and takes the one picked as an input.
 - rejected: an agent proposed also reading the old `runner` key as a list of one while projects change; the owner rejected it, because it would be a second way to write the same thing, which someone must remember to remove.
-
-### decision a-fork-tool-failure-gives-only-known-facts
-A failed fork tool result gives the start, stage, recognized error and model-call evidence it knows, says what is unknown, and omits raw program output.
-- rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.
 
 ### decision agents-read-the-records-by-one-query
 An agent reads the engine's records through `query`, a read-only SQL query asked for in its return, and its cell's data by `version`; the architect also reads through `look` what the engine works out.

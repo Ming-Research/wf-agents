@@ -272,6 +272,14 @@ async fn asked_once(
     trial.act(first, Act::Resume { why: None }).unwrap();
     trial.drive(first).await;
     trial.until_released().await;
+    ask_again(trial, answers).await
+}
+
+/// Asks the same target from a new work once the original work has ended.
+async fn ask_again(
+    trial: &mut Trial,
+    answers: Vec<Result<Forked, service::ForkFailed>>,
+) -> (WorkNumber, String, Vec<service::Fork>) {
     let own = trial.forks.asked.lock().expect("the forks asked").len();
     for answer in answers {
         trial.will_answer(answer);
@@ -318,26 +326,33 @@ async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_
     let refused = ForkFailed::before_start("The line of the session is busy.", ForkPreparation::SessionBusy);
     let broke = ForkFailed {
         why: "The program ended with no answer.".to_string(),
-        diagnostic: ForkDiagnostic::started(ForkProgress {
+        diagnostic: Box::new(ForkDiagnostic::started(ForkProgress {
             end: ForkEnd::MissingReturn,
             question_calls: None,
             problem: None,
-        }),
+        })),
         took: Some(took()),
         left: 0,
     };
-    for (failed, kept, wanted) in [
-        (refused, 0, "The fork's program did not start. The session is busy"),
-        (broke, 1, "The program ended without a structured return."),
-    ] {
-        let why = failed.why.clone();
-        let mut trial = Trial::asking_forks(REQUEST);
-        let (_, result, asked) = asked_once(&mut trial, vec![Err(failed)]).await;
-        assert!(result.starts_with(wanted), "{result}");
-        assert_eq!(asked.len(), 1, "the fork was asked once");
-        // The first work's own call asked a fork too.
-        assert_eq!(trial.work(WorkNumber(3)).forked.len(), kept + 1, "{why}");
-    }
+    let mut trial = Trial::asking_forks(REQUEST);
+    let (_, result, asked) = asked_once(&mut trial, vec![Err(refused)]).await;
+    assert!(
+        result.starts_with("The fork's program did not start. The session is busy"),
+        "{result}"
+    );
+    assert_eq!(asked.len(), 1, "the fork was asked once");
+    assert_eq!(
+        trial.work(WorkNumber(3)).forked.len(),
+        1,
+        "only the first work's own call"
+    );
+    let (_, result, asked) = ask_again(&mut trial, vec![Err(broke)]).await;
+    assert!(
+        result.starts_with("The program ended without a structured return."),
+        "{result}"
+    );
+    assert_eq!(asked.len(), 1, "the fork was asked once");
+    assert_eq!(trial.work(WorkNumber(3)).forked.len(), 2, "keep the call that ran");
 }
 
 #[tokio::test(start_paused = true)]
@@ -353,91 +368,114 @@ async fn a_fork_tool_failure_says_its_stage_without_copying_internal_details() {
 // These strings come from different parts of the carrier's diagnostic and the program's attempted answer.
 const PRIVATE_DETAILS: &str = "unrelated-comment /private/fork-test/credential rejected-attempt raw-stop-line";
 
-#[tokio::test(start_paused = true)]
-async fn a_program_error_and_plain_text_have_distinct_safe_fork_tool_results() {
-    for (end, problem, activity, cause) in [
-        (
-            ForkEnd::ProgramError,
-            Some(Failure::Unavailable),
-            Some(true),
-            "The model service was unavailable.",
-        ),
-        (
-            ForkEnd::ProgramError,
-            None,
-            Some(true),
-            "The specific cause is unknown.",
-        ),
-        (
-            ForkEnd::PlainText,
-            None,
-            Some(false),
-            "The program ended with plain text and no structured return.",
-        ),
-    ] {
-        let forked = Forked {
-            answer: None,
-            text: PRIVATE_DETAILS.to_string(),
-            diagnostic: ForkDiagnostic::started(ForkProgress {
-                end,
-                question_calls: activity,
-                problem: problem.map(ForkProblem::Reported),
-            }),
-            ..answered(took())
-        };
-        let mut trial = Trial::asking_forks(REQUEST);
-        let (_, result, _) = asked_once(&mut trial, vec![Ok(forked)]).await;
-        assert!(result.contains(cause), "{result}");
-        let activity = if activity == Some(true) {
-            "reported a model call for the question"
-        } else {
-            "reported no model call for the question"
-        };
-        assert!(result.contains(activity), "{result}");
-        for private in PRIVATE_DETAILS.split_whitespace() {
-            assert!(!result.contains(private), "{result}");
-        }
+async fn assert_diagnostic(fork: Result<Forked, ForkFailed>, messages: &[&str]) {
+    let mut trial = Trial::asking_forks(REQUEST);
+    let (_, result, _) = asked_once(&mut trial, vec![fork]).await;
+    for message in messages {
+        assert!(result.contains(message), "missing {message:?} in {result}");
+    }
+    for private in PRIVATE_DETAILS.split_whitespace() {
+        assert!(!result.contains(private), "{result}");
+    }
+}
+
+fn text_without_return(end: ForkEnd, problem: Option<ForkProblem>, question_calls: bool) -> Forked {
+    Forked {
+        answer: None,
+        text: PRIVATE_DETAILS.to_string(),
+        diagnostic: ForkDiagnostic::started(ForkProgress {
+            end,
+            problem,
+            question_calls: Some(question_calls),
+        }),
+        ..answered(took())
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_fork_tool_result_reports_incomplete_and_stopped_attempts_with_the_evidence_it_has() {
-    for (end, problem, stage, cause) in [
-        (
-            ForkEnd::Incomplete { ended: 1, expected: 2 },
-            None,
+async fn the_fork_tool_gives_a_recognized_program_error_without_raw_output() {
+    let forked = text_without_return(
+        ForkEnd::ProgramError,
+        Some(ForkProblem::Reported(Failure::Unavailable)),
+        true,
+    );
+    assert_diagnostic(
+        Ok(forked),
+        &[
+            "The program reported an error",
+            "The model service was unavailable.",
+            "The program reported a model call for the question.",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fork_tool_says_when_the_cause_of_a_program_error_is_unknown() {
+    let forked = text_without_return(ForkEnd::ProgramError, None, true);
+    assert_diagnostic(
+        Ok(forked),
+        &[
+            "The program reported an error",
+            "The specific cause is unknown.",
+            "The program reported a model call for the question.",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fork_tool_distinguishes_plain_text_from_a_structured_reply() {
+    let forked = text_without_return(ForkEnd::PlainText, None, false);
+    assert_diagnostic(
+        Ok(forked),
+        &[
+            "The program ended with plain text and no structured return.",
+            "The program reported no model call for the question.",
+        ],
+    )
+    .await;
+}
+
+fn interrupted(end: ForkEnd, problem: Option<ForkProblem>) -> ForkFailed {
+    ForkFailed {
+        why: PRIVATE_DETAILS.to_string(),
+        diagnostic: Box::new(ForkDiagnostic::started(ForkProgress {
+            end,
+            problem,
+            question_calls: None,
+        })),
+        took: Some(took()),
+        left: 0,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fork_tool_reports_an_incomplete_attempt_and_its_missing_evidence() {
+    let failed = interrupted(ForkEnd::Incomplete { ended: 1, expected: 2 }, None);
+    assert_diagnostic(
+        Err(failed),
+        &[
             "ended only 1 of 2 messages",
             "The specific cause is unknown.",
-        ),
-        (
-            ForkEnd::Stopped,
-            Some(Failure::PromptTooLong),
+            "Whether the question reached the model is unknown.",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fork_tool_reports_why_a_program_was_stopped_without_the_raw_stop_line() {
+    let failed = interrupted(ForkEnd::Stopped, Some(ForkProblem::Reported(Failure::PromptTooLong)));
+    assert_diagnostic(
+        Err(failed),
+        &[
             "The program started and was stopped.",
             "The prompt exceeded the model's limit.",
-        ),
-    ] {
-        let failed = ForkFailed {
-            why: PRIVATE_DETAILS.to_string(),
-            diagnostic: ForkDiagnostic::started(ForkProgress {
-                end,
-                question_calls: None,
-                problem: problem.map(ForkProblem::Reported),
-            }),
-            took: Some(took()),
-            left: 0,
-        };
-        let mut trial = Trial::asking_forks(REQUEST);
-        let (_, result, _) = asked_once(&mut trial, vec![Err(failed)]).await;
-        assert!(result.contains(stage), "{result}");
-        assert!(result.contains(cause), "{result}");
-        assert!(
-            result.contains("Whether the question reached the model is unknown."),
-            "{result}"
-        );
-        for private in PRIVATE_DETAILS.split_whitespace() {
-            assert!(!result.contains(private), "{result}");
-        }
-    }
+            "Whether the question reached the model is unknown.",
+        ],
+    )
+    .await;
 }
 
 #[tokio::test(start_paused = true)]

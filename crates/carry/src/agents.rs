@@ -2845,7 +2845,7 @@ impl Inner {
         };
         let failed = |why, end, problem, took, left| ForkFailed {
             why,
-            diagnostic: diagnostic(end, problem),
+            diagnostic: Box::new(diagnostic(end, problem)),
             took,
             left,
         };
@@ -6056,7 +6056,7 @@ mod tests {
             "The fork's question was not answered: its program ended 1 of the fork's 2 messages."
         );
         assert_eq!(
-            failed.diagnostic,
+            *failed.diagnostic,
             ForkDiagnostic::started(ForkProgress {
                 end: ForkEnd::Incomplete { ended: 1, expected: 2 },
                 question_calls: None,
@@ -6130,11 +6130,11 @@ mod tests {
         };
         let first = ForkFailed {
             why: "The program reached its usage limit.".to_string(),
-            diagnostic: ForkDiagnostic::started(ForkProgress {
+            diagnostic: Box::new(ForkDiagnostic::started(ForkProgress {
                 end: ForkEnd::ProgramError,
                 question_calls: Some(true),
                 problem: Some(ForkProblem::Reported(Failure::UsageLimit)),
-            }),
+            })),
             took: Some(took),
             left: 2,
         };

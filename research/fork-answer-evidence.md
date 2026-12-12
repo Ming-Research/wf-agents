@@ -96,7 +96,7 @@ checking whether the tool now preserves a reason the reader supplies.
 
 ## Instruction count for the live path
 
-The existing account-limit retry test runs the carrier with both a failed start and a completed reply. Compare its
+The existing account-limit retry test runs the carrier with both a failed attempt and a completed reply. Compare its
 user-space instruction count on the same fixture before and after the change using `test-instructions`. The twin
 of the base gives the noise of the comparison. A candidate reliably above the base by more than the declared 1%
 resolution would reject the expectation that using one stream reading avoids a runtime regression on this path.
