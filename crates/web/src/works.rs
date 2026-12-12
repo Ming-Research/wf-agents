@@ -5838,14 +5838,16 @@ impl Act {
 }
 
 impl NewItem {
-    /// The item as the driver adds it, at the level it asks for or else at the default of these levels, of the project
-    /// it asks for among these; or why it cannot be, in words.
+    /// The item as the driver adds it, at the level it asks for, or where it asks for none at the level of its flow's
+    /// root or else the default of these levels, of the project it asks for among these; or why it cannot be, in
+    /// words.
     pub fn taken(self, levels: &Levels, projects: &Projects) -> Result<driver::NewItem, String> {
         levels
             .title_fits(&self.title)
             .map_err(|why| format!("The item's title: {why}"))?;
-        let level = levels
-            .of_item(self.level.as_deref())
+        let level = (self.level.as_deref())
+            .map(|asked| levels.of_item(Some(asked)))
+            .transpose()
             .map_err(|why| format!("The item's level: {why}"))?;
         let project = projects
             .of_item(&self.project)
@@ -5853,6 +5855,7 @@ impl NewItem {
         Ok(driver::NewItem {
             title: self.title,
             level,
+            default_level: levels.default().to_string(),
             project,
             depends_on: self.depends_on.into_iter().map(ItemNumber).collect(),
             tags: self.tags,
@@ -10756,7 +10759,8 @@ pub(crate) mod tests {
         .expect("the driver opens");
         let home = driver::NewItem {
             title: "Home".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: "small".to_string(),
             flow: "home".to_string(),
             why: Some("The work stands under it.".to_string()),
@@ -10768,7 +10772,8 @@ pub(crate) mod tests {
             .expect("the home is added");
         let new = driver::NewItem {
             title: "A work".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: "small".to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),

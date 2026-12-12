@@ -387,6 +387,7 @@ export function fixtureSettings(): SettingsPage {
         leftOut: false,
         keys: [
           setting('default_level', '"2"', level, { atMost: 'items.highest_level' }),
+          setting('root_level', '"3"', level, { atMost: 'items.highest_level' }),
           setting('highest_level', '"3"', level, { default: { kind: 'unset' } }),
           setting('title_max', '20', count),
           setting('children_warn', '10', count, { atMost: 'items.children_max' }),

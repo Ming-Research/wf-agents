@@ -187,6 +187,7 @@ fn opened_with(keeper: Compiled) -> Opened {
         slots: slots(),
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
+        root_level: None,
         tokens: Arc::new(service::KeptTokens::new()),
         account_programs: Vec::new(),
         halts: Scripted::halts(),
@@ -253,7 +254,8 @@ async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it
     let service = &mut opened.service;
     let root = NewItem {
         title: "Keep the items".to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: "trial".to_string(),
         flow: "keeper".to_string(),
         root: true,
@@ -335,7 +337,8 @@ async fn a_round_given_new_entries_as_a_queue_is_given_the_items_of_the_earliest
     let service = &mut opened.service;
     let root = NewItem {
         title: "Keep the items".to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: "trial".to_string(),
         flow: "keeper".to_string(),
         root: true,

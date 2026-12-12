@@ -139,6 +139,15 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
         Failed::BadContinues(continues) => bad_continues(continues),
         Failed::NoStart(flow) => no_start(flow),
         Failed::NoPlace(placing) => no_place(placing),
+        Failed::WrongLevel {
+            flow,
+            asked,
+            root_level,
+        } => format!(
+            "an item on the flow {flow}, whose items stand at a root, is at level {root_level} \
+             (items.root_level in the settings), and level {asked} is another: leave the level out or give \
+             {root_level}"
+        ),
         Failed::NoSuchWork(work) => format!("there is no work {work}"),
         Failed::NoSuchFlow(flow) => format!("there is no flow named {flow}"),
         // Said in the words beside the flow, which the driver filled as it refused ([`driver::refused_clause`]).
@@ -408,6 +417,10 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
         Unchangeable::LettingGo => {
             format!("the cancel of {item} is still letting go of what its work held: reopen it once that is done")
         }
+        Unchangeable::RootLevel(level) => format!(
+            "{item} stands at a root of its project, and an item there is at level {level} \
+             (items.root_level in the settings), so it is put at no other level"
+        ),
     }
 }
 
@@ -569,7 +582,7 @@ mod tests {
         let item = ItemNumber(7);
         let on = ItemNumber(3);
         let n = |numbers: &[u64]| numbers.iter().map(|n| ItemNumber(*n)).collect::<Vec<_>>();
-        let cases: [(Unchangeable, &[&str]); 16] = [
+        let cases: [(Unchangeable, &[&str]); 17] = [
             (Unchangeable::Ended(End::Merged), &["#7 has merged", "takes no change"]),
             (
                 Unchangeable::Ended(End::MergedOutside),
@@ -634,6 +647,10 @@ mod tests {
                 &["#7 is not cancelled", "only a cancelled item is reopened"],
             ),
             (Unchangeable::LettingGo, &["cancel of #7 is still letting go"]),
+            (
+                Unchangeable::RootLevel("3".to_string()),
+                &["#7 stands at a root", "level 3", "items.root_level", "no other level"],
+            ),
         ];
         let mut all = BTreeSet::new();
         for (why, parts) in cases {
@@ -641,7 +658,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 16, "two reasons are said alike: {all:?}");
+        assert_eq!(all.len(), 17, "two reasons are said alike: {all:?}");
     }
 
     #[test]
@@ -869,6 +886,22 @@ mod tests {
                 && has.contains("under #953")
                 && has.contains("--under"),
             "{has}"
+        );
+    }
+
+    #[test]
+    fn an_item_added_at_a_level_its_flow_does_not_hold_its_items_to_is_told_the_level() {
+        let said = failed_words(&Failed::WrongLevel {
+            flow: "architect".to_string(),
+            asked: "2".to_string(),
+            root_level: "3".to_string(),
+        });
+        assert!(
+            said.contains("flow architect")
+                && said.contains("is at level 3")
+                && said.contains("items.root_level")
+                && said.contains("level 2 is another"),
+            "{said}"
         );
     }
 

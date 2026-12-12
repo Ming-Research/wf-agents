@@ -696,6 +696,9 @@ impl Service {
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
+        if let Some(level) = carriers.root_level.clone() {
+            driver.hold_root_level(level);
+        }
         // What the engine could not hold of a work's records as it started is told the architect beside the others.
         // From here a failure of opening ends the launch the driver kept as a fault, as one of the driver's own does.
         let observed = match driver.note_unreadable(now, &carriers.engine_project) {
@@ -3954,7 +3957,8 @@ mod tests {
             .expect("it opens");
             let home = NewItem {
                 title: "Home".to_string(),
-                level: "1".to_string(),
+                level: Some("1".to_string()),
+                default_level: "1".to_string(),
                 project: "trial".to_string(),
                 flow: "home".to_string(),
                 why: Some("The work stands under it.".to_string()),
@@ -3972,7 +3976,8 @@ mod tests {
             let (home, _, _) = answer.try_recv().expect("answered").expect("the home is added");
             let item = NewItem {
                 title: "Greet the user".to_string(),
-                level: "1".to_string(),
+                level: Some("1".to_string()),
+                default_level: "1".to_string(),
                 project: "trial".to_string(),
                 depends_on: Vec::new(),
                 tags: Vec::new(),

@@ -363,7 +363,8 @@ impl S {
         .unwrap();
         let home = NewItem {
             title: "Home".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: PROJECT.to_string(),
             flow: support::HOME.to_string(),
             why: Some("The works of the tests stand under it.".to_string()),
@@ -377,7 +378,8 @@ impl S {
         // say nothing of their calls, and so add nothing to it.
         let earlier = NewItem {
             title: "Before".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: PROJECT.to_string(),
             tags: Vec::new(),
             continues: None,
@@ -434,7 +436,8 @@ impl S {
         }
         let new = NewItem {
             title: "Greet".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: PROJECT.to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),
@@ -475,7 +478,8 @@ impl S {
     fn another(&mut self) -> (WorkNumber, RunId) {
         let new = NewItem {
             title: "Another".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: PROJECT.to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),
@@ -1830,7 +1834,8 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
     let mut add = |level: &str| {
         let new = NewItem {
             title: format!("Greet at {level}"),
-            level: level.to_string(),
+            level: Some(level.to_string()),
+            default_level: level.to_string(),
             project: PROJECT.to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),

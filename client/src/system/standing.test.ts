@@ -189,6 +189,7 @@ describe('the settings the page changes', () => {
       ['agents.programs.claude.models.2', 'claude-sonnet-5-5', null, false],
       ['agents.programs.claude.models.3', 'claude-opus-5-5', null, false],
       ['items.default_level', '2', null, false],
+      ['items.root_level', '3', null, false],
       ['items.highest_level', '3', null, false],
       ['items.title_max', '20', null, false],
       ['items.children_warn', '10', null, false],

@@ -603,7 +603,8 @@ fn planned_on(
 ) -> store::WorkNumber {
     let new = driver::NewItem {
         title: "Plan".to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: project.to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),
@@ -1091,7 +1092,8 @@ fn asking_for(
 ) -> (store::WorkNumber, decide::HaltId) {
     let new = driver::NewItem {
         title: "Ask".to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: "trial".to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),
@@ -1363,7 +1365,8 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
     );
     let new = driver::NewItem {
         title: "Plan".to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: "trial".to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),

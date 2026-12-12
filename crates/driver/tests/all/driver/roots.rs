@@ -698,3 +698,106 @@ fn an_item_added_under_an_item_it_depends_on_is_refused_as_a_circle() {
         }]
     ));
 }
+
+/// The level of the item of this work, as the driver holds it.
+fn level_of(h: &H, work: WorkNumber) -> Option<String> {
+    h.d().work(work).expect("the work is there").item.level.clone()
+}
+
+// The level of a project's root: an item added on a flow whose items stand at a root is at the level the installation
+// holds them to where it asks for none, is refused at another, and is taken at that one; an item on any other flow is at
+// the level it asks for. Fails where an item asked for no level is given the default, or where another level is taken.
+#[test]
+fn an_item_on_a_flow_whose_items_stand_at_a_root_is_added_at_the_root_level_and_at_no_other() {
+    let mut h = H::new();
+    h.hold_root_level("2");
+    let wrong = NewItem {
+        root: true,
+        level: Some("1".to_string()),
+        ..new_item("home", &[], support::HOME)
+    };
+    let failed = h.refused(|driver, now| driver.add(now, wrong, &work::Actor::Owner).map(drop));
+    assert_eq!(
+        failed,
+        Failed::WrongLevel {
+            flow: support::HOME.to_string(),
+            asked: "1".to_string(),
+            root_level: "2".to_string()
+        }
+    );
+    // Asked for none, it is given the root level, not the default "1".
+    let (_, unasked) = h.add(NewItem {
+        root: true,
+        level: None,
+        ..new_item("home", &[], support::HOME)
+    });
+    assert_eq!(level_of(&h, unasked).as_deref(), Some("2"));
+    // Another flow's items are at the level they ask for, the root level held or not.
+    let (_, other) = h.add(new_item("other", &[], "short"));
+    assert_eq!(level_of(&h, other).as_deref(), Some("1"));
+}
+
+#[test]
+fn an_item_on_a_flow_whose_items_stand_at_a_root_is_taken_at_the_root_level_asked_for() {
+    let mut h = H::new();
+    h.hold_root_level("2");
+    let (_, asked) = h.add(NewItem {
+        root: true,
+        level: Some("2".to_string()),
+        ..new_item("home", &[], support::HOME)
+    });
+    assert_eq!(level_of(&h, asked).as_deref(), Some("2"));
+}
+
+#[test]
+fn where_no_root_level_is_held_the_level_asked_for_or_the_default_is_taken_as_before() {
+    let mut h = H::new();
+    let (_, asked) = h.add(NewItem {
+        root: true,
+        level: Some("1".to_string()),
+        default_level: "2".to_string(),
+        ..new_item("home", &[], support::HOME)
+    });
+    assert_eq!(level_of(&h, asked).as_deref(), Some("1"));
+}
+
+#[test]
+fn the_root_of_a_project_is_put_at_no_other_level_than_the_root_level_alone_or_among_changes() {
+    let mut h = H::new();
+    h.hold_root_level("2");
+    let root = h
+        .add(NewItem {
+            root: true,
+            level: None,
+            ..new_item("home", &[], support::HOME)
+        })
+        .0;
+    let (other, _) = h.add(new_item("other", &[], "short"));
+    let refusal = |why: Unchangeable| Failed::NotChanged {
+        asked: 1,
+        refused: vec![NotMade {
+            at: 0,
+            item: root,
+            why: Refused::Unchangeable(why),
+        }],
+    };
+    let down = (root, Asked::Item(ItemChange::Level("1".to_string())));
+    assert_eq!(
+        refused(&mut h, vec![down.clone()]),
+        refusal(Unchangeable::RootLevel("2".to_string()))
+    );
+    // Among changes of other items, it is still the one refused, and none is made.
+    let also = (other, Asked::Item(ItemChange::Level("2".to_string())));
+    match refused(&mut h, vec![also.clone(), down]) {
+        Failed::NotChanged { asked: 2, refused } => {
+            assert_eq!(refused.len(), 1, "{refused:?}");
+            assert_eq!((refused[0].at, refused[0].item), (1, root));
+        }
+        other => panic!("{other:?}"),
+    }
+    // The level it is at is no change, and another item is put at any level.
+    taken(
+        &mut h,
+        vec![(root, Asked::Item(ItemChange::Level("2".to_string()))), also],
+    );
+}

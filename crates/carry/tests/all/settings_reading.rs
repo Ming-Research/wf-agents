@@ -546,3 +546,29 @@ fn the_bounds_the_table_gives_a_key_are_the_ones_the_reader_holds() {
     let at_most = |path: &str| keys.iter().find(|k| k.path == path).and_then(|k| k.at_most);
     assert_eq!(at_most("items.default_level"), Some("items.highest_level"));
 }
+
+// The level of a project's root has no default: settings without it, or with a level that is none or above the highest
+// an item may be at, are refused naming `items.root_level`. Fails where a missing level is read as the default level,
+// as the one an item is added at, or where a root may be put above the highest level of an item.
+#[test]
+fn the_level_of_a_projects_root_is_required_and_no_higher_than_an_item_may_be_at() {
+    assert!(!says(&faults_of(SAMPLE), "items.root_level"), "{:?}", faults_of(SAMPLE));
+    let missing = SAMPLE.replace("root_level = \"3\"\n", "");
+    assert_ne!(missing, SAMPLE, "the sample gives items.root_level");
+    assert!(
+        names(&faults_of(&missing), "missing field `root_level`"),
+        "{:?}",
+        faults_of(&missing)
+    );
+    let none = SAMPLE.replace("root_level = \"3\"", "root_level = \"9\"");
+    assert!(
+        says(&faults_of(&none), "items.root_level: there is no level \"9\""),
+        "{:?}",
+        faults_of(&none)
+    );
+    let above = SAMPLE.replace("highest_level = \"3\"", "highest_level = \"2\"");
+    assert!(says(&faults_of(&above), "items.root_level:"), "{:?}", faults_of(&above));
+    let keys = carry::settings::keys();
+    let at_most = |path: &str| keys.iter().find(|k| k.path == path).and_then(|k| k.at_most);
+    assert_eq!(at_most("items.root_level"), Some("items.highest_level"));
+}

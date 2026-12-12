@@ -1113,7 +1113,8 @@ pub const PROJECT: &str = "one";
 pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
     NewItem {
         title: title.to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: PROJECT.to_string(),
         depends_on: depends_on.to_vec(),
         tags: Vec::new(),
@@ -3049,6 +3050,11 @@ impl H {
     /// Holds every act from now on to how many open children it may leave an item with.
     pub fn hold_children(&mut self, children: Children) {
         self.dm().hold_children(children);
+    }
+
+    /// Holds every item on a flow whose items stand at a root to this level from now on.
+    pub fn hold_root_level(&mut self, level: &str) {
+        self.dm().hold_root_level(level.to_string());
     }
 
     /// What the work does next, as its view says.

@@ -723,6 +723,9 @@ pub struct Driver {
     /// How many open children an act may leave an item with, as it was given ([`Driver::hold_children`]); none where
     /// it was given none, when no act is held to a number of them.
     children: Option<Children>,
+    /// The level of an item on a flow whose items stand at a root, as it was given ([`Driver::hold_root_level`]); none
+    /// where it was given none, when no such item is held to a level.
+    root_level: Option<String>,
     /// The works whose records the engine refused as it started, which it holds at fault, with what it refused: the
     /// observations that say it are added once the engine's own project is known ([`Driver::note_unreadable`]).
     unreadable: Vec<(WorkNumber, Refused)>,
@@ -1337,8 +1340,11 @@ impl<'a> Kept<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NewItem {
     pub title: String,
-    /// The name of the level it is given, which whoever adds it has checked against the installation's levels.
-    pub level: String,
+    /// The name of the level it is asked to be at, which whoever adds it has checked against the installation's
+    /// levels; none where none was asked, when it is given the level of its flow's root, or else `default_level`.
+    pub level: Option<String>,
+    /// The level it is given where none is asked and its flow holds its items to none: the installation's default.
+    pub default_level: String,
     /// The name of the project it belongs to, which whoever adds it has checked against the installation's projects.
     pub project: String,
     /// The items it depends on, of its own project or another.
@@ -1471,6 +1477,13 @@ pub enum Failed {
     Orphaned(Vec<Orphan>),
     /// An item was to be added without a place in the tree it may have. Nothing was changed.
     NoPlace(Placing),
+    /// An item was to be added on a flow whose items stand at a root, at a level other than the root level the
+    /// installation holds them to. Nothing was changed.
+    WrongLevel {
+        flow: String,
+        asked: String,
+        root_level: String,
+    },
     /// An item was to be added, or changes asked together were to be made, that were refused for more than one of the
     /// reasons [`Failed::Crowded`], [`Failed::Detour`], [`Failed::NotMain`] and [`Failed::Orphaned`] give, each given
     /// here. Nothing was changed.
@@ -1724,6 +1737,7 @@ impl Driver {
             queue_lines: RefCell::default(),
             stood: RefCell::default(),
             children: None,
+            root_level: None,
             unreadable: Vec::new(),
             loops_said: BTreeMap::new(),
             watched: BTreeMap::new(),
@@ -2065,6 +2079,13 @@ impl Driver {
                 root,
             }));
         }
+        let level = changes::added_at(&flow, self.root_level.as_deref(), new.level, new.default_level).map_err(
+            |(asked, root_level)| Failed::WrongLevel {
+                flow: new.flow.clone(),
+                asked,
+                root_level,
+            },
+        )?;
         let mut depends_on = new.depends_on;
         depends_on.sort();
         depends_on.dedup();
@@ -2138,7 +2159,7 @@ impl Driver {
         );
         let first = First {
             title: new.title,
-            level: Some(new.level),
+            level: Some(level),
             project: Some(new.project),
             depends_on,
             tags,
@@ -2162,6 +2183,7 @@ impl Driver {
                     letting_go: false,
                     placed: false,
                     starts: changes::starts(&flow),
+                    root_level: changes::root_level(&flow, self.root_level.as_deref()),
                     main_dependent: None,
                 },
             );
@@ -2292,6 +2314,7 @@ impl Driver {
                     letting_go: held.letting_go(),
                     placed: changes::placed(&held.flow, &held.work),
                     starts: changes::starts(&held.flow),
+                    root_level: changes::root_level(&held.flow, self.root_level.as_deref()),
                     main_dependent: self.mains.get(&held.item.number).copied(),
                 };
                 (held.item.number, planned)
@@ -2304,6 +2327,12 @@ impl Driver {
     /// past the warning they are done and said to have left it so.
     pub fn hold_children(&mut self, children: Children) {
         self.children = Some(children);
+    }
+
+    /// Sets the level of an item on a flow whose items stand at a root ([`changes::root_level`]): from now on, such an
+    /// item is added at it where it is asked for none and is refused at another, and is changed to no other level.
+    pub fn hold_root_level(&mut self, level: String) {
+        self.root_level = Some(level);
     }
 
     /// How each item's work has ended, none for one that has not, as they stand.
@@ -7727,7 +7756,8 @@ mod tests {
                 now.0 += 1_000;
                 let new = NewItem {
                     title: "Root".to_string(),
-                    level: "1".to_string(),
+                    level: Some("1".to_string()),
+                    default_level: "1".to_string(),
                     project: "small".to_string(),
                     flow: "home".to_string(),
                     why: Some("The works of a test stand under it.".to_string()),
@@ -7740,7 +7770,8 @@ mod tests {
         now.0 += 1_000;
         let new = NewItem {
             title: "Home".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: "small".to_string(),
             flow: "deliver".to_string(),
             why: Some("The works of a test stand under it.".to_string()),
@@ -7821,7 +7852,8 @@ mod tests {
             now.0 += 1_000;
             let new = NewItem {
                 title: format!("Work {i}"),
-                level: "1".to_string(),
+                level: Some("1".to_string()),
+                default_level: "1".to_string(),
                 project: "small".to_string(),
                 depends_on: Vec::new(),
                 tags: Vec::new(),
@@ -7944,7 +7976,8 @@ mod tests {
         now.0 += 1_000;
         let new = NewItem {
             title: "Work".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: "small".to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),
@@ -8158,7 +8191,8 @@ mod tests {
             now.0 += 1_000;
             let new = NewItem {
                 title: "Work".to_string(),
-                level: "1".to_string(),
+                level: Some("1".to_string()),
+                default_level: "1".to_string(),
                 project: "small".to_string(),
                 depends_on,
                 tags: Vec::new(),
@@ -8444,7 +8478,8 @@ mod tests {
         now.0 += 1_000;
         let new = NewItem {
             title: "Endless".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: "small".to_string(),
             flow: "endless".to_string(),
             why: Some("The project's root.".to_string()),
@@ -8822,7 +8857,8 @@ mod tests {
         now.0 += 1_000;
         let new = NewItem {
             title: "Endless too".to_string(),
-            level: "1".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
             project: "other".to_string(),
             flow: "endless".to_string(),
             why: Some("The root of another project.".to_string()),

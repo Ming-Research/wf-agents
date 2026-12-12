@@ -64,7 +64,10 @@ items that are the project's roots today go under it, so that the root depends o
 the engine refuses a second item on a flow whose items stand at a root, as a root or under an item, whatever has
 become of the first one's work (decision `a-project-has-one-root`). The owner adds the root as the project's first
 item, with `add --root --flow architect`, and it is added paused: the owner lets it on as he lets on any work. The
-root and its work stay for good. Every work held after the engine starts again is held the same way, the architect's
+root is at the level the installation's settings give for it, `items.root_level`, so that the architect's rounds always
+run on the model of that level: an add that names no level is given it, an add that names another is refused, and so
+is a change of the root to another level (decision `a-project-roots-level-is-an-installation-setting`). The root and
+its work stay for good. Every work held after the engine starts again is held the same way, the architect's
 too. An item that only items of other projects depend on, which today stands at a root of its own, stands under its
 project's root.
 

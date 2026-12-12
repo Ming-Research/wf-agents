@@ -912,7 +912,8 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     .unwrap();
     let home = driver::NewItem {
         title: "Home".to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: "trial".to_string(),
         flow: "home".to_string(),
         why: Some("The home of the items.".to_string()),
@@ -924,7 +925,8 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     for n in 1..=items {
         let new = driver::NewItem {
             title: format!("Item {n}"),
-            level: "2".to_string(),
+            level: Some("2".to_string()),
+            default_level: "2".to_string(),
             project: "trial".to_string(),
             flow: "trial".to_string(),
             why: Some("Held.".to_string()),
@@ -971,7 +973,8 @@ fn cross_project_root(dir: &Path) -> Store {
     let mut add = |title: &str, project: &str, flow: &str, root: bool, under: Vec<store::ItemNumber>| {
         let new = driver::NewItem {
             title: title.to_string(),
-            level: "2".to_string(),
+            level: Some("2".to_string()),
+            default_level: "2".to_string(),
             project: project.to_string(),
             flow: flow.to_string(),
             why: Some("Held.".to_string()),

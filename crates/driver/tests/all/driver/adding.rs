@@ -59,7 +59,8 @@ fn an_item_keeps_the_level_it_is_added_at_when_the_driver_opens_again() {
     let mut h = H::new();
     let (_, easy) = h.add(new_item("a", &[], "judged"));
     let (_, hard) = h.add(NewItem {
-        level: "3".to_string(),
+        level: Some("3".to_string()),
+        default_level: "3".to_string(),
         ..new_item("b", &[], "judged")
     });
     let level = |h: &H, work| h.d().work(work).expect("the work is there").item.level.clone();

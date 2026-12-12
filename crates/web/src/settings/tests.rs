@@ -51,6 +51,7 @@ output = 4.0
 
 [items]
 default_level = "1"
+root_level = "2"
 title_max = 40
 children_warn = 10
 children_max = 15
@@ -102,6 +103,7 @@ const KNOWN: [(&str, &[&str]); 3] = [
         "items",
         &[
             "default_level",
+            "root_level",
             "highest_level",
             "title_max",
             "children_warn",
@@ -473,7 +475,7 @@ fn a_change_is_written_with_the_files_comments_and_layout_kept() {
     assert!(text.contains("\n2 = \"claude-opus-5-5\"\n"), "{text}");
     assert!(
         text.contains(
-            "[items]\ndefault_level = \"1\"\ntitle_max = 40\nchildren_warn = 10\nchildren_max = 15\n\
+            "[items]\ndefault_level = \"1\"\nroot_level = \"2\"\ntitle_max = 40\nchildren_warn = 10\nchildren_max = 15\n\
              highest_level = \"2\"\n"
         ),
         "{text}"

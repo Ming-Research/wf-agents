@@ -1382,6 +1382,7 @@ impl Real {
             },
             items: Items {
                 default_level: "1".to_string(),
+                root_level: "1".to_string(),
                 highest_level: None,
                 title_max: 20,
                 children_warn: 10,
@@ -1544,7 +1545,8 @@ impl Real {
     fn add_placed(&mut self, flow: &str, root: bool, under: Vec<ItemNumber>) -> ItemNumber {
         let home = NewItem {
             title: "Home".to_string(),
-            level: self.level.clone(),
+            level: None,
+            default_level: self.level.clone(),
             project: self.project.clone(),
             flow: flow.to_string(),
             why: Some("The home of an item a test adds.".to_string()),
@@ -1589,7 +1591,8 @@ impl Real {
         });
         let item = NewItem {
             title: self.title.clone(),
-            level: self.level.clone(),
+            level: Some(self.level.clone()),
+            default_level: self.level.clone(),
             project: self.project.clone(),
             depends_on: depends_on.to_vec(),
             tags: Vec::new(),

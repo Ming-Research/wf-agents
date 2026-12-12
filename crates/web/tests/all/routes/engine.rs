@@ -262,7 +262,8 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
         .unwrap();
         let new = driver::NewItem {
             title: "First".to_string(),
-            level: "2".to_string(),
+            level: Some("2".to_string()),
+            default_level: "2".to_string(),
             project: "trial".to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),

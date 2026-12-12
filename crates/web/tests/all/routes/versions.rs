@@ -34,7 +34,8 @@ fn kept(path: &Path) {
     for title in ["First", "Second"] {
         let new = driver::NewItem {
             title: title.to_string(),
-            level: "2".to_string(),
+            level: Some("2".to_string()),
+            default_level: "2".to_string(),
             project: "trial".to_string(),
             depends_on: Vec::new(),
             tags: Vec::new(),

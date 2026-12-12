@@ -660,6 +660,10 @@ pub struct Level {
 pub struct Items {
     /// The level an item is added at where it is given none, by its name among the levels.
     pub default_level: String,
+    /// The level of an item on a flow whose items stand at a root (`root = true`): a project's root, whose work is its
+    /// architect. It is added at this level where it is given none and is refused at another, by its name among the
+    /// levels, at most the highest an item may be at. There is no default: the installation names it.
+    pub root_level: String,
     /// The highest level an item may be at, by its name among the levels: an item above it is refused as it is added;
     /// with none, the top level. A round's own highest is `agents.highest_level`.
     pub highest_level: Option<String>,
@@ -732,7 +736,8 @@ const ONE_PROJECT: &str = "{key}: an installation names each of its projects now
 const ONE_MODEL: &str = "agents.model: rounds no longer run on one model: each item has a level, and each agents' \
      program names its model for each level. Take out agents.model; add a table [agents.levels.<name>] with desc for \
      each level, a model for each level in [agents.programs.<program>.models], and a table [items] with \
-     default_level, the level an item is added at where it is given none, and, if you like, highest_level. \
+     default_level, the level an item is added at where it is given none, root_level, the level of a project's \
+     root item, and, if you like, highest_level. \
      install.sample.toml shows them.";
 
 /// What the settings are told where they name a key that is an agents' program's own, which each program's table
@@ -1238,7 +1243,8 @@ impl Settings {
             items.highest_level.as_deref(),
             self.agents.highest_level.as_deref(),
         );
-        made.map(|levels| levels.with_title_max(items.title_max as usize))
+        made.and_then(|levels| levels.with_root(&items.root_level))
+            .map(|levels| levels.with_title_max(items.title_max as usize))
             .map_err(|fault| match fault {
                 LevelsFault::None => "agents.levels: there is at least one level".to_string(),
                 LevelsFault::NoSuchDefault(name) => format!("items.default_level: there is no level {name:?}"),
@@ -1248,6 +1254,10 @@ impl Settings {
                     format!(
                         "items.default_level: {default:?} is above {highest:?}, the highest level an item may be at"
                     )
+                }
+                LevelsFault::NoSuchRoot(name) => format!("items.root_level: there is no level {name:?}"),
+                LevelsFault::RootAboveItemsHighest { root, highest } => {
+                    format!("items.root_level: {root:?} is above {highest:?}, the highest level an item may be at")
                 }
                 LevelsFault::ItemsHighestAboveRounds { items, rounds } => format!(
                     "items.highest_level: {items:?} is above {rounds:?}, the highest level one round may run at \

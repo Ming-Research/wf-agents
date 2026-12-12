@@ -27,7 +27,8 @@ fn add_at(
 ) -> (ItemNumber, WorkNumber) {
     let new = driver::NewItem {
         title: title.to_string(),
-        level: "2".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
         project: project.to_string(),
         depends_on: depends_on.to_vec(),
         flow: "trial".to_string(),

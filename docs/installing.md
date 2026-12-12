@@ -78,7 +78,9 @@ leaves out, what the engine takes for it. A key is changed through it as the fil
 written only where the file has not changed since it was read and its directory's git has nothing uncommitted of it, and
 committed there. A key can be left out of the file again; one
 the engine refuses the file without cannot. A project is added by writing its tables, its own and its GitHub table, in
-one change. The settings the engine would not start with are never written: the page checks the file as it would be with
+one change. The project's root item, which holds its architect, is added after it on the flow `architect`; it is at the
+level `items.root_level` names, which every installation sets, since the architect's rounds run on that level's model.
+The settings the engine would not start with are never written: the page checks the file as it would be with
 the functions the engine's own start runs, on the flows and the files beside them the running engine holds, and refuses
 the change with every fault at once; a project it would only hold is written, and the answer says which.
 

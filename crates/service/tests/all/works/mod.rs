@@ -56,7 +56,8 @@ use work::{Ask, Halt, RanOn, Spent, Time, Took, Work};
 pub fn new_item(title: &str, depends_on: &[u64]) -> NewItem {
     NewItem {
         title: title.to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: "trial".to_string(),
         depends_on: depends_on.iter().copied().map(ItemNumber).collect(),
         tags: Vec::new(),
@@ -157,7 +158,8 @@ pub fn add_home(service: &mut Service, project: &str) -> ItemNumber {
 pub fn home() -> NewItem {
     NewItem {
         title: "Home".to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: "trial".to_string(),
         flow: "home".to_string(),
         why: Some("The home of the items a test adds with no place.".to_string()),
@@ -877,6 +879,7 @@ fn open(
         slots: slots(),
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
+        root_level: None,
         tokens: Arc::new(service::KeptTokens::new()),
         account_programs: Vec::new(),
         halts: halts.clone(),

@@ -138,6 +138,7 @@ pub fn keys() -> Vec<Key> {
         required("agents.programs._.compact_at._", Count),
         by_default("agents.programs._.warm_minutes", Count, json!(warm_minutes())),
         no_more_than(required("items.default_level", Level), "items.highest_level"),
+        no_more_than(required("items.root_level", Level), "items.highest_level"),
         key("items.highest_level", Level, Default::Unset),
         required("items.title_max", Count),
         no_more_than(required("items.children_warn", Count), "items.children_max"),

@@ -20,6 +20,8 @@ pub struct Levels {
     /// Where among them the highest level one round may run at is: no lower than `items_highest`, so that a round of
     /// an item at its highest level can run at it.
     rounds_highest: usize,
+    /// Where among them the level of a project's root is, where the settings name one: no higher than `items_highest`.
+    root: Option<usize>,
     /// Whether the levels are the settings', whose keys a refusal names.
     from_settings: bool,
     /// The most words an item's title may have, as [`crate::word_count`] counts them; none, any number. These are the
@@ -49,6 +51,10 @@ pub enum LevelsFault {
     DefaultAboveItemsHighest { default: String, highest: String },
     /// The highest level an item may be at is above the highest level one round may run at.
     ItemsHighestAboveRounds { items: String, rounds: String },
+    /// The level of a project's root is not among them.
+    NoSuchRoot(String),
+    /// The level of a project's root is above the highest an item may be at.
+    RootAboveItemsHighest { root: String, highest: String },
 }
 
 /// The level a round runs at, and how far it was raised.
@@ -121,6 +127,7 @@ impl Levels {
             default: default_at,
             items_highest: items_at,
             rounds_highest: rounds_at,
+            root: None,
             from_settings: true,
             title_max: None,
         })
@@ -137,9 +144,25 @@ impl Levels {
             default: 0,
             items_highest: 0,
             rounds_highest: 0,
+            root: None,
             from_settings: false,
             title_max: None,
         }
+    }
+
+    /// These levels, with the level of a project's root: the level of an item on a flow whose items stand at a root,
+    /// which is among them and no higher than the highest an item may be at.
+    pub fn with_root(mut self, root: &str) -> Result<Levels, LevelsFault> {
+        let at = (self.levels.iter().position(|l| l.name == root))
+            .ok_or_else(|| LevelsFault::NoSuchRoot(root.to_string()))?;
+        if at > self.items_highest {
+            return Err(LevelsFault::RootAboveItemsHighest {
+                root: root.to_string(),
+                highest: self.items_highest().to_string(),
+            });
+        }
+        self.root = Some(at);
+        Ok(self)
     }
 
     /// These levels, holding a title to this many words at most.
@@ -169,6 +192,11 @@ impl Levels {
     /// The highest level an item may be at.
     pub fn items_highest(&self) -> &str {
         &self.levels[self.items_highest].name
+    }
+
+    /// The level of a project's root, where the settings name one: none for the one level of no settings.
+    pub fn root(&self) -> Option<&str> {
+        self.root.map(|at| self.levels[at].name.as_str())
     }
 
     /// The key of the settings that holds a round to its highest level, which a page says on pointing at a round it
@@ -378,5 +406,25 @@ mod tests {
             }),
             "an items' highest left out is the top level, above the rounds'"
         );
+    }
+
+    #[test]
+    fn the_level_of_a_projects_root_is_one_of_the_levels_and_no_higher_than_an_item_may_be_at() {
+        let levels = made(&["1", "2", "3", "4"], "2", Some("3"), None).unwrap();
+        assert_eq!(levels.root(), None, "none until the settings name one");
+        let rooted = levels.clone().with_root("3").unwrap();
+        assert_eq!(rooted.root(), Some("3"));
+        assert_eq!(
+            levels.clone().with_root("5"),
+            Err(LevelsFault::NoSuchRoot("5".to_string()))
+        );
+        assert_eq!(
+            levels.with_root("4"),
+            Err(LevelsFault::RootAboveItemsHighest {
+                root: "4".to_string(),
+                highest: "3".to_string()
+            })
+        );
+        assert_eq!(Levels::one("1", "all work").root(), None, "no settings, no root level");
     }
 }

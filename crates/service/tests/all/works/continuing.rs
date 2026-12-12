@@ -121,7 +121,8 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
     .expect("the loop opens");
     let item = NewItem {
         title: "Continue the old work".to_string(),
-        level: "1".to_string(),
+        level: Some("1".to_string()),
+        default_level: "1".to_string(),
         project: "trial".to_string(),
         depends_on: Vec::new(),
         tags: Vec::new(),

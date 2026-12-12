@@ -639,6 +639,7 @@ pub fn add_under_home(
             let home = driver::NewItem {
                 title: "Home".to_string(),
                 level: new.level.clone(),
+                default_level: new.default_level.clone(),
                 project: new.project.clone(),
                 flow: "deliver".to_string(),
                 why: Some("The home of an item a test adds.".to_string()),
@@ -651,6 +652,7 @@ pub fn add_under_home(
             let root = driver::NewItem {
                 title: "Home".to_string(),
                 level: new.level.clone(),
+                default_level: new.default_level.clone(),
                 project: new.project.clone(),
                 flow: "home".to_string(),
                 why: Some("The root of the items a test adds.".to_string()),

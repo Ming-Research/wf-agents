@@ -93,6 +93,7 @@ export function othersGroups(page: SettingsPage, keys: Changeable[]): Group[] {
       name: 'Items',
       rows: rows([
         { key: 'items.default_level', label: 'A new item starts at', control: { kind: 'levels' } },
+        { key: 'items.root_level', label: 'A project’s root item is at', control: { kind: 'levels' } },
         count('items.title_max', 'A title has at most', 'words', OWN.title),
         count('items.children_warn', 'Warn past', 'open children', OWN.children),
         count('items.children_max', 'Refuse past', 'open children', OWN.children),
