@@ -36,3 +36,9 @@ A fork is recorded as begun before its program starts and its stream is kept as 
 ### decision a-fork-holds-its-sessions-line-only-where-it-begins-at-the-sessions-end
 A fork begins at the asked round's last message where its program can and the session went on or the work goes on, and holds its session's line only where it begins at the session's end.
 - replaced: A fork holding its session's line for its whole run, and refused where a round or a ping of the line was under way, was on main; the owner changed it, because the architect's session is under way almost always, so a fork of its rounds could never be asked.
+
+### decision a-fork-compacts-at-its-programs-most
+A fork is given the most its program takes as where it compacts, not its round's point, so that it begins at its round's end with no compaction before its first request.
+- replaced: A fork given its round's compaction point was on main; the owner changed it, because a round that ended near that point had the fork compact its session before its first request, so it answered from a summary (data: `research/fork-before-compaction.md`).
+- rejected: an agent proposed giving a fork its round's point plus a fixed margin; the owner rejected it, because it is one more number to set and the engine does not know each model's window, so a margin either passes the window or still compacts first.
+- rejected: an agent proposed giving a fork its round's end context plus an estimate of the new messages; the owner rejected it, because it needs an estimate of tokens and the program's own count differs from the engine's record by about 20,000 in the case that showed the fault.

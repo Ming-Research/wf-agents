@@ -1477,17 +1477,28 @@ impl Inner {
     }
 
     /// The context at which this program, which the call runs with, is told to compact a session of a line, for a
-    /// round, a keep-warm ping or a fork of it at this level: the installation's number of the level for the program;
+    /// round or a keep-warm ping of it at this level: the installation's number of the level for the program;
     /// or, of a line whose file says `anew_at_limit`, the most the program takes, so that the program compacts the
     /// session no sooner than its model's window makes it, and the engine begins a new session of the line at the
-    /// installation's number instead (decision `a-session-is-compacted-at-the-installations-number`). A round, a ping
-    /// and a fork of one session are given the same, so that none of them compacts what another goes on in.
+    /// installation's number instead (decision `a-session-is-compacted-at-the-installations-number`). A round and a
+    /// ping of one session are given the same, so that neither compacts what the other goes on in; a fork is given
+    /// [`Inner::fork_compact_at`] whatever its line says.
     fn compact_at(&self, program: &dyn Program, anew_at_limit: bool, level: &str) -> Result<u64, String> {
         if anew_at_limit {
             let (_, most) = program.compact_range();
             return Ok(most);
         }
         self.settings.compact_at(program.name(), level)
+    }
+
+    /// The context at which the program is told to compact a fork's session: the most it takes (decision
+    /// `a-fork-compacts-at-its-programs-most`). A fork goes on in a copy of its session, so its compaction touches
+    /// no other call's, and a round that ended near the level's number must find room in it, not compact before the
+    /// fork's first request. Unlike a line that says `anew_at_limit`, whose new session the engine begins at the
+    /// installation's number before the program reaches its window, a fork relies on the program holding a number
+    /// above its model's window to the window.
+    fn fork_compact_at(&self, program: &dyn Program) -> u64 {
+        program.compact_range().1
     }
 
     /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
@@ -2125,16 +2136,7 @@ impl Inner {
         let reads_only = flow.lines.get(line).is_some_and(|l| l.reads_only);
         let anew_at_limit = flow.lines.get(line).is_some_and(|l| l.anew_at_limit);
         let made = self
-            .session_line(
-                &line_of,
-                reads_only,
-                anew_at_limit,
-                work,
-                ping.work,
-                line,
-                ping.session,
-                of,
-            )
+            .session_line(&line_of, reads_only, work, ping.work, line, ping.session, of)
             .map_err(|no| match no {
                 NoLine::Round => failed(fill(&said.no_round, &[("line", line)])),
                 NoLine::System(why) => failed(fill(&said.no_system, &[("why", &why)])),
@@ -2299,9 +2301,6 @@ struct SessionLine {
     system: String,
     form: String,
     permissions: Permissions,
-    /// The line's session is not compacted, as the version of the flow the work is on says (`anew_at_limit`): the
-    /// program is given the most it takes as where it compacts it ([`Inner::compact_at`]).
-    anew_at_limit: bool,
 }
 
 /// Why a session's command line cannot be made: no round of it ran, or what it began with was not kept, with why.
@@ -2312,14 +2311,12 @@ enum NoLine {
 
 impl Inner {
     /// The command line of the session of this number of the line in the work, as [`SessionLine`] says: the line of
-    /// each run's cell as `line_of` tells it, of the version the work is on, whether the line's agents only read, and
-    /// whether its session is not compacted.
+    /// each run's cell as `line_of` tells it, of the version the work is on, and whether the line's agents only read.
     #[allow(clippy::too_many_arguments)]
     fn session_line(
         &self,
         line_of: &dyn Fn(&CellId) -> Option<String>,
         reads_only: bool,
-        anew_at_limit: bool,
         work: &Work,
         number: WorkNumber,
         line: &str,
@@ -2362,7 +2359,6 @@ impl Inner {
             system: began(system::Begun::System)?,
             form: began(system::Begun::Form)?,
             permissions: Permissions::of(reads_only, &of.beside.allowed.may, &worktree, &self.temp, &refused),
-            anew_at_limit,
         })
     }
 
@@ -2401,19 +2397,9 @@ impl Inner {
             .find(|l| l.name == line)
             .and_then(|l| l.reads_only)
             .ok_or("The version of the flow the work is on does not say whether the line's agents only read.")?;
-        let anew_at_limit = (outline.lines.iter()).any(|l| l.name == line && l.anew_at_limit);
         let of_session = work::sessions::number_at(work, &line, work::sessions::start(work, fork.run, fork.round));
         let made = self
-            .session_line(
-                &line_of,
-                reads_only,
-                anew_at_limit,
-                work,
-                fork.work,
-                &line,
-                of_session,
-                of,
-            )
+            .session_line(&line_of, reads_only, work, fork.work, &line, of_session, of)
             .map_err(|no| match no {
                 NoLine::Round => "No round of the session ran.".to_string(),
                 NoLine::System(why) => format!("What the session began with was not kept: {why}."),
@@ -2759,7 +2745,7 @@ impl Inner {
             permissions: &made.permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &at("files"),
-            compact_at: self.compact_at(using.program.as_ref(), made.anew_at_limit, &made.on.level)?,
+            compact_at: self.fork_compact_at(using.program.as_ref()),
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",
@@ -5835,6 +5821,9 @@ mod tests {
         assert_eq!(after("--json-schema"), Some(FORK_FORM));
         assert_eq!(after("--model"), Some("claude-sonnet-5-5"));
         assert_eq!(after("--effort"), Some("high"));
+        // Its program is told to compact it at the most it takes, not at the installation's 500,000 its round was
+        // given, so that a round that ended near that number finds room in it.
+        assert_eq!(after("--autocompact"), Some("1000000"));
         assert_eq!(after("--resume"), Some(session.to_string().as_str()));
         assert_eq!(args.last(), Some(&"--fork-session"));
         // The session's line is given the worktree as a round of it is: its edits allowed by its absolute path, and
@@ -6962,6 +6951,13 @@ mod tests {
         let session = session::session(Uuid::nil(), WorkNumber(3), "engineer", 0).to_string();
         assert!(args.lines().any(|a| a == session), "it goes on in the session: {args}");
         assert!(!args.contains("sk-ant"), "{args}");
+        // Its program is told to compact the session at the installation's number of the level, as its round's is,
+        // not at the most it takes, which a fork's is.
+        assert_eq!(
+            args.lines().skip_while(|a| *a != "--autocompact").nth(1),
+            Some("500000"),
+            "{args}"
+        );
         // It goes on in the session itself, and is let use no tool but the return: a hook refuses every other, so that
         // beside the rounds of the work's other lines it changes nothing in their worktree.
         assert!(

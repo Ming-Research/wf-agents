@@ -90,7 +90,10 @@ first call with the round's last call.
 - One sent 0.07: W376 run 86's fork 1, 31,297 tokens against 458,143. It began at the round's end, but the round had
   ended near the compaction point, and the fork, given that point too, compacted the session before its first call
   (its stream's `compact_boundary`, 479,811 tokens before), so it answered from a summary. The stream says so itself:
-  the carrier marks a compaction before the first call (`compacted_first`).
+  the carrier marks a compaction before the first call (`compacted_first`). Forks are given the most their program
+  takes as where it compacts since, not their round's point; that no fork now compacts before its first call below the
+  model's window is not measured here (inferred from the number held to the window, and from the point not being part of
+  the request).
 - 65 of the 144 first calls read under half of the round's last prompt from the cache. Today's words call each a fork
   that did not begin as the session did; only one of them did not hold what its round held, and it had begun where it
   was asked.
