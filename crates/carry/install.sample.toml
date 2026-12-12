@@ -109,11 +109,10 @@ slots = 2
 # private_key = "/path/to/the/app.private-key.pem"
 
 [agents]
-# The agents' program the rounds are run with, by its name: one the engine knows, `claude` (Claude Code) or `codex`
-# (Codex). Its own settings are in its table, [agents.programs.<name>] below, which the Settings view writes with the
-# choice where the file gives none. The engine reads this as it starts, and uses only the accounts added for this
-# program.
-program = "claude"
+# A round runs with the agents' program of the account it runs under: the one pinned to its item, else the one in use,
+# which the owner takes on the Settings view (Use) and the engine takes at a usage limit. No setting names a program;
+# `claude` (Claude Code) and `codex` (Codex) are the ones the engine knows, and each has its own settings in its table,
+# [agents.programs.<name>] below, which an account can be added for.
 # The highest level one round may run at: a round of a line that runs above its item's level goes no higher. It is no
 # lower than items.highest_level, so that a round of an item at its highest level can run at it. Left out, the top
 # level.
@@ -168,7 +167,7 @@ desc = "Work level 2 cannot do: an item is raised to it only when that is really
 desc = "The hardest work"
 
 # What is the installation's of each agents' program, a table named by the program. Each number is checked against
-# what its own program takes, so that agents.program can name any program with a table here.
+# what its own program takes, so that any program with a table here can be the program of the account in use.
 [agents.programs.claude]
 # The command that starts the program: `claude`, or a path to it. Every agent is refused every program's command, so
 # that no agent runs one itself, where nothing counts what it spends. What agents may do is not set here: it is
@@ -201,11 +200,10 @@ warm_minutes = 55
 3 = 500000
 4 = 500000
 
-# Codex's command line, `codex`, which an installation runs its agents with where agents.program names it. Its rounds
-# run under accounts added on the Settings view: an OpenAI API key, or a login signed in with `codex login` in a
-# directory of the account's own, added for it once the engine runs it. Choosing `codex` as the program on the Settings
-# view writes this table with the choice; or take out the first `#` of each line below to use it: a line that says what
-# a setting is, written `##`, stays a comment.
+# Codex's command line, `codex`, which an installation runs its agents with where an account added for it is the one in
+# use. Its rounds run under accounts added on the Settings view: an OpenAI API key, or a login signed in with `codex
+# login` in a directory of the account's own, added for it once this table is here. Take out the first `#` of each line
+# below to write the table: a line that says what a setting is, written `##`, stays a comment.
 #
 # [agents.programs.codex]
 ## The command that starts the program: `codex`, or a path to it.

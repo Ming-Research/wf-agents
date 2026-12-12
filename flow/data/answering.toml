@@ -1,0 +1,12 @@
+# Whether the owner has switched on that the architects answer the questions put to the owner: the engine writes it, in
+# the work of each project's root, as the owner turns the switch on or off, and does not write it before it is first
+# turned on, the switch standing off until then. It is a version of the datum each time it changes, so that the cell
+# that watches it runs again to go through the questions that wait while it is on. It is the engine's own state kept in
+# the store, not a part of the cell's prompt, which a session cannot change midway.
+what = "Whether the owner has switched on that the architect answers the questions put to the owner."
+from = "answering"
+
+# What the engine writes for each state of the switch.
+[writes]
+on = "The owner has switched on that you answer the questions put to the owner, as your rules say."
+off = "The owner has switched off that you answer the questions put to the owner: you answer only the question of how a work is split."

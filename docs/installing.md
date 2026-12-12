@@ -24,15 +24,17 @@ the one before it held; the first three change nothing:
 1. It asks GitHub, as the engine's GitHub App, which commit the engine's own project's main is at, and finds the run of
    `build.yml` that built it. Only a run that completed and succeeded is installed: where the head has no run yet (one is
    made within seconds of a push), it is still going, or it ended red, the command says which, with the run's address,
-   and stops. It never installs the build of an earlier commit instead. It reads only what it needs of the settings, to
-   find the repository and the App: a key that only the new program knows does not stop it here, since the new program's
-   check, in step 3, has the last word on the settings.
+   and stops. It never installs the build of an earlier commit instead. It reads only what it needs of the settings (the
+   engine's own project, its main branch, its repository on GitHub and the App), to find the repository and the App: a
+   key that only the new program knows, one that it has dropped, or one that only it requires does not stop it here,
+   since the new program's check, in step 3, has the last word on the settings. A settings format may therefore change
+   between two builds without a manual crossing.
 2. It downloads the run's artifact into a new directory of its own and unpacks it there, and says how long the build took
    and how big the artifact was. The program it unpacked must say, in `--version`, that it was built from that commit.
-3. It runs that new program's `settings check` for the flows the running engine runs, which it reads from the engine
-   (`--program-flow` names them where no engine answers): the settings, the flows and each project's declaration, as the
-   engine would read them as it starts, and what the engine reads of GitHub and of the agents' program. The agents'
-   accounts are read from the store without changing it; where the store lacks migrations the new program has, which the
+3. It runs that new program's `settings check`, which checks every flow the new program carries and that the store holds
+   no work of a flow it does not carry: the settings, the flows and each project's declaration, as the engine would read
+   them as it starts, and what the engine reads of GitHub and of the agents' program. The agents'
+   accounts and the flows of the works are read from the store without changing it; where the store lacks migrations the new program has, which the
    engine applies as it starts, they are read from a copy of the store with those migrations done, made in the check's
    own temporary directory and removed with it. A fault stops the install, with the faults said, before the engine is
    touched: a fault it names would keep the new engine from starting, hold a project's works, or stop its calls.
@@ -67,6 +69,30 @@ The store is not copied by the command: the program makes a copy of the store as
 change (`backups/before-migration-*`, the latest seven kept), and the engine keeps a copy each day. A program kept beside
 the installed one cannot run on a store that a later program migrated, which refuses a store with migrations it does not
 have: to go back, put the store's copy from before the migration back with the kept program.
+
+## The settings on the Settings view, and a restart from it
+
+The engine's settings route, which the Settings view reads and writes, lists every key of `install.toml` that the
+engine takes, each with the value written, the value the engine runs with where it differs, and, for a key the file
+leaves out, what the engine takes for it. A key is changed through it as the file is: its comments and layout kept,
+written only where the file has not changed since it was read and its directory's git has nothing uncommitted of it, and
+committed there. A key can be left out of the file again; one
+the engine refuses the file without cannot. A project is added by writing its tables, its own and its GitHub table, in
+one change. The settings the engine would not start with are never written: the page checks the file as it would be with
+the functions the engine's own start runs, on the flows and the files beside them the running engine holds, and refuses
+the change with every fault at once; a project it would only hold is written, and the answer says which.
+
+Only a project's slots are taken by the engine at once; every other key is read as the engine starts, and the listing
+shows each key whose written value is not the one the engine runs. The engine's restart route,
+`POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does: no round begins, the engine ends once
+the rounds under way have, and the system's restart (`KeepAlive`, above) starts it again; where nothing starts the
+engine again, it only stops. The route is refused, and the engine not stopped, where the file as it stands would not
+start. The Settings view's bar at the foot of the page asks for it with Save and restart, which saves first and calls the
+route only where the save was taken. The owner chooses what the works going on do when
+the engine starts again: `Held`, as every start does, pauses them in a batch of the engine's for the owner to let on with
+`wf-agents resume --all`, and `GoOn` leaves them going on. The choice is kept with the stop (the column `works` of
+`stops`), is read by the next start alone, and belongs to the latest request; `wf-agents stop` and `wf-agents install`
+ask for `Held`.
 
 ## What the engine keeps of each run
 
@@ -103,7 +129,7 @@ The program that has no command is installed by hand, once, with the same checks
 succeeded; download its artifact into a new, empty directory (`gh run download <run> -n
 wf-agents-macos-arm64-<commit> -D <the directory>`) and unpack it there (`tar -xf wf-agents-macos-arm64.tar`); check that
 `<the directory>/wf-agents --version` ends with the commit and that `<the directory>/wf-agents settings check --data <the
-data directory> --program-flow <name>...` exits 0; have the engine stop (`wf-agents stop`) and wait until its process has
+data directory>` exits 0; have the engine stop (`wf-agents stop`) and wait until its process has
 ended, which `wf-agents stop` does not tell; remove the installed program and copy the new one in its place; start the
 engine. This section goes once the installed program has `install`.
 
@@ -116,13 +142,18 @@ fault. A red run of the head is one: the commit does not build on macOS, and the
 ## The agents' accounts
 
 The agents' program runs under no credential but the accounts added on the Settings view (decision
-no-default-credential). An account is a name and one of two credentials, and belongs to the agents' program the engine
-ran when it was added: for work pinned to no account the engine uses only the accounts of the program it runs, and keeps
-the others as they are, to be used again where their program is run again; an item pinned to an account (below) runs
-under that account with the program it belongs to, whichever program the engine runs. A name is one account's,
-whichever program it belongs to. Switching the
-program on the Settings view takes effect as the engine starts again, which holds every work as it starts; the program
-then has no account in use until one is added for it, which can be done only once the engine runs it, and taken.
+no-default-credential). An account is a name and one of two credentials, and belongs to the agents' program the owner
+picks in the form as they add it: the form picks among the programs the settings give a table of (the program of the
+account in use first), and the engine checks the account with that program and says its way of getting a token or
+signing in. A round runs with the program of the account it runs under: an item pinned to an account (below) runs under
+that account, any other under the one account in use, whichever program either belongs to, with that program's model for
+the item's level, its compact point and its prices. The accounts of every program are listed, checked for their usage,
+and taken or removed on the Settings view, and taking one as the one in use changes the program the rounds run with, from
+the line's next round: no setting names the program, and no restart is needed. A line whose session was begun under
+another program begins a new session there, since a session belongs to its program; one whose account changes within a
+program goes on with its session. A name is one account's, whichever program it belongs to. A program the settings give
+no table of cannot run: an account added for it is refused as the one in use, and the engine does not start, nor does
+`settings check` pass, with such an account in use.
 
 - A token, which the form takes once and the engine keeps in the macOS login keychain: Claude's, made by
   `claude setup-token` while the browser is signed in to the account, or an OpenAI API key made on its page of API keys
@@ -173,8 +204,8 @@ architect's own acts set neither:
   question is asked by the check, so an item set to hold after its work's check has passed asks nothing and its work
   merges: set it while the work is still paused, before it goes on.
 
-A login account of a program other than the one in use is run in the login directory of its own program, which is
-`logins/<name>/` as for the program in use.
+A login account is run in the login directory of its own program, which is `logins/<name>/`, and removing it deletes
+that directory.
 
 ## The engine's GitHub App
 

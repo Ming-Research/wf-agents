@@ -483,6 +483,42 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(words(run.querySelector('.failed'))).toBe('Nothing was done, as the batch was refused:The talk of #43 has no message 9.');
   });
 
+  // A past round that answered with the act the engine no longer takes, `answer_split`, is drawn by that act's words, as the
+  // act that took its place is by its own, and an act the page knows by neither is drawn by its name. Fails where a past
+  // round's act is drawn by its key.
+  it('draws an act the engine no longer takes by its words, and the act that replaced it by its own', async () => {
+    const { item, page } = architectPage(Date.now());
+    const act = (name: string) => ({
+      act: { text: name, cut: false },
+      names: { text: `#${LET_ON}`, cut: false },
+      item: LET_ON,
+      own: null,
+      sets: [],
+    });
+    const past: DidBlock = {
+      ...manyRuns(1, Date.now())[0],
+      at: 96,
+      run: 8,
+      batches: [
+        {
+          halt: 12,
+          why: { text: 'Answer for the owner.', cut: false },
+          acts: [act('answer_split'), act('answer'), act('no_such_act')],
+          actsMore: 0,
+          answer: { text: 'Every act was made.', cut: false },
+          made: true,
+        },
+      ],
+    };
+    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), past]) });
+    const run = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
+    expect([...run.querySelectorAll('.cw-did li')].map(words)).toEqual([
+      `Answered how to split #${LET_ON}`,
+      `Answered #${LET_ON}`,
+      `no_such_act #${LET_ON}`,
+    ]);
+  });
+
   // A block draws every batch of its run, the latest first: K1 added #9 and paused #8 in its first round, both made, and
   // asked for a talk the engine refused in its second; the block says the refusal and both acts made, each act's item
   // with its title as the page holds it. Fails where a run whose last batch was refused reads as having done nothing,

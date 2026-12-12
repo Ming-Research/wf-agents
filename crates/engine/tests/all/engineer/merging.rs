@@ -586,6 +586,7 @@ fn an_early_protected_question_answered_as_it_recommends_stops_nothing_and_taken
             question: words.name.clone(),
             version: version(&w, &words.name),
             option,
+            why: None,
         };
         let effects = w.on(answer);
         let stopped = effects.contains(&Effect::Stop { run: review });
@@ -652,6 +653,7 @@ fn the_check_waits_for_the_answer_to_an_early_protected_question() {
         question: words.name.clone(),
         version: version(&w, &words.name),
         option: words.merges,
+        why: None,
     });
     assert_eq!(w.round().1, "M1", "the answer runs the check");
     assert_eq!(runs(&w, "I1"), implementing, "the implementation does not run again");
@@ -733,6 +735,7 @@ fn the_owners_answer_alone_to_the_checks_question_leads_to_the_merge() {
         question: "protected_files".to_string(),
         version,
         option: 1,
+        why: None,
     });
     w.hands_in("I1", &[], Vec::new());
     // The answer runs the check again by itself, which passes now, and the merge follows.
@@ -796,6 +799,7 @@ fn a_hold_before_the_merge_waits_for_the_owner_and_the_answer_alone_leads_to_the
         question: name,
         version,
         option: 1,
+        why: None,
     });
     // The answer is a version of the questions of the cell the flow names for what the engine asks, which that cell
     // watches: it is told of it once, has nothing to do, and the check follows.
@@ -835,6 +839,7 @@ fn main_moving_while_the_hold_before_the_merge_waits_does_not_run_the_check_befo
         question: name,
         version,
         option: 1,
+        why: None,
     });
     w.hands_in("I1", &[], Vec::new());
     w.looks();

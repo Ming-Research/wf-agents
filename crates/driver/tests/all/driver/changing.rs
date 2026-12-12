@@ -105,8 +105,8 @@ fn an_item_may_come_to_depend_on_one_added_after_it_but_never_in_a_circle() {
     );
     assert_eq!(circle(&mut h, c, c), unchangeable(c, Unchangeable::Circle(vec![c])));
     assert_eq!(
-        circle(&mut h, c, ItemNumber(9)),
-        not_made(c, Refused::NoSuchItem(ItemNumber(9)))
+        circle(&mut h, c, ItemNumber(99)),
+        not_made(c, Refused::NoSuchItem(ItemNumber(99)))
     );
     // What is changed is what the driver holds when it opens again.
     h.reopen();
@@ -970,7 +970,7 @@ fn an_item_reopened_is_waited_for_again_by_those_that_depend_on_it_and_have_not_
     let kept = h.d().work(wb).expect("the work is there");
     assert_eq!(
         dependencies_text(kept.flow, kept.work).as_deref(),
-        Some("Waits for the items #2 to merge.")
+        Some("Waits for the items #3 to merge.")
     );
     assert_eq!(h.let_on(wb), vec![]);
     assert_eq!(h.decision(wb), waits_for_dependencies("draft"));

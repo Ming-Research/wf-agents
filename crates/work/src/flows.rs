@@ -116,6 +116,7 @@ impl Work {
     /// through this reading. Nothing else is added to the work before it is saved, so that what the store holds of it
     /// before the entry is what it held already.
     pub fn onto(&mut self, now: Taken, version: Option<String>, reading: Reading) {
+        let now = self.not_before_last(now);
         let at = self.tick();
         self.read(at, reading);
         self.flows.push(OnFlow { at, version });

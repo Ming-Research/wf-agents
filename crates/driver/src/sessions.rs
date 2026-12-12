@@ -62,21 +62,25 @@ use crate::history::Tally;
 pub struct Policy {
     /// How many values of a history a line is worked out from at least ([`crate::history`]).
     pub samples: usize,
-    /// The agents' program the rounds run with now, by its name.
-    pub program: String,
+    /// The agents' program the rounds of an item pinned to no account run with now, by its name: the program of the
+    /// account in use, which the driver sets as it opens, whatever this names, and as accounts are taken and removed;
+    /// none where no account is in use (decision `the-program-follows-the-account-in-use`). What a caller writes here
+    /// is for the functions of this module that are given a policy alone, never for the driver.
+    pub program: Option<String>,
     /// The model a try ran on, by its program's name and the program's name of the model: the name of the model
     /// whatever the program writes beside it for how it runs it, by which the history, the prices and the judgments
     /// tell the model. The program says it; the driver names none.
     #[allow(clippy::type_complexity)]
     pub model_of: Box<dyn Fn(&str, &str) -> String + Send>,
-    /// The model a round of the cell, for the item, runs on now; none where it cannot run.
+    /// The model a round of the cell, for the item, runs on now with the agents' program of this name; none where it
+    /// cannot run.
     #[allow(clippy::type_complexity)]
-    pub model: Box<dyn Fn(&Item, &CellSpec) -> Option<String> + Send>,
-    /// The installation's number for the level a round of the cell, for the item, runs at: the context, in tokens, at
-    /// which the agents' program compacts a session, and at which a line whose file says `anew_at_limit` begins a new
-    /// one instead; none where the cell cannot run.
+    pub model: Box<dyn Fn(&str, &Item, &CellSpec) -> Option<String> + Send>,
+    /// The installation's number for the level a round of the cell, for the item, runs at with the agents' program of this
+    /// name: the context, in tokens, at which the program compacts a session, and at which a line whose file says
+    /// `anew_at_limit` begins a new one instead; none where the cell cannot run.
     #[allow(clippy::type_complexity)]
-    pub compact_at: Box<dyn Fn(&Item, &CellSpec) -> Option<u64> + Send>,
+    pub compact_at: Box<dyn Fn(&str, &Item, &CellSpec) -> Option<u64> + Send>,
     /// Whether a new session of the cell's line, in the work, for the item, would begin with another system prompt or
     /// form of return now than the line's session of this number began with, as the carriers kept them, or with one
     /// that cannot be made: no where the session began with none kept. None where the carriers keep no sessions.
@@ -89,16 +93,30 @@ pub struct Policy {
 
 impl Policy {
     /// The agents' program the rounds of the work of this item run with: the program of the account the item is pinned
-    /// to, else the one the installation names.
-    pub fn program_of<'a>(&'a self, item: &'a Item) -> &'a str {
-        // default: an item pinned to none runs with the program the installation names.
-        (item.account.as_ref()).map_or(self.program.as_str(), |pin| pin.program.as_str())
+    /// to, else the program of the account in use; none where it is pinned to none and no account is in use.
+    pub fn program_of<'a>(&'a self, item: &'a Item) -> Option<&'a str> {
+        match &item.account {
+            Some(pin) => Some(pin.program.as_str()),
+            None => self.program.as_deref(),
+        }
+    }
+
+    /// The model a round of the cell runs on now, for the item, with the program its rounds run with; none where it
+    /// cannot run or no program is known.
+    pub fn model_for(&self, item: &Item, cell: &CellSpec) -> Option<String> {
+        (self.model)(self.program_of(item)?, item, cell)
+    }
+
+    /// The context at which the program compacts the session of a round of the cell, for the item; none where it cannot
+    /// run or no program is known.
+    pub fn compact_at_for(&self, item: &Item, cell: &CellSpec) -> Option<u64> {
+        (self.compact_at)(self.program_of(item)?, item, cell)
     }
 
     /// How the sessions of the work of this item are kept warm: as the program its rounds run with says; none where
     /// that program keeps no prompt cache.
     pub fn warm_of(&self, item: &Item) -> Option<&Warm> {
-        self.warm.get(self.program_of(item))
+        self.warm.get(self.program_of(item)?)
     }
 }
 
@@ -235,8 +253,8 @@ fn line_of_run<'a>(flow: &'a Compiled, tally: &Tally, run: RunId) -> Option<&'a 
 }
 
 /// The new session the line of the work of this number begins at its next round, as the policy says: where its
-/// session's rounds ran on another agents' program than the one the rounds run with now, which can go on in no
-/// session another program made; where they ran on another model than the line's rounds run on now; or where a new
+/// session's rounds ran on another agents' program than the one the rounds run with now (the program of the account the
+/// item is pinned to, else of the account in use), which can go on in no session another program made; where they ran on another model than the line's rounds run on now; or where a new
 /// session of it would begin
 /// with another system prompt or form of return than its session began with, or with one that cannot be made, the
 /// record holding the context of the session it leaves where one was told; or, of a line whose file says
@@ -255,8 +273,8 @@ pub fn due(
 ) -> Option<Event> {
     let session = tally.number_at(line, work.tick());
     let began = tally.began_on(work, line, session);
-    if let Some(began) = began
-        && began.program != policy.program_of(item)
+    if let (Some(began), Some(program)) = (began, policy.program_of(item))
+        && began.program != program
     {
         return Some(Event::Anew {
             line: line.to_string(),
@@ -269,7 +287,7 @@ pub fn due(
     // its round says when it fails. Any cell of the line will do: the levels above the item's that a round runs at are
     // the line's, so a line's model does not depend on which cell runs.
     let cell = flow.cells.iter().find(|cell| cell.line.as_deref() == Some(line));
-    let now = cell.and_then(|cell| (policy.model)(item, cell));
+    let now = cell.and_then(|cell| policy.model_for(item, cell));
     if let (Some(began), Some(now)) = (began, &now)
         && began.model != *now
     {
@@ -317,7 +335,7 @@ fn at_limit(
     if !flow.lines.get(line).is_some_and(|l| l.anew_at_limit) {
         return None;
     }
-    let limit = (policy.compact_at)(item, cell)?;
+    let limit = policy.compact_at_for(item, cell)?;
     let context = tally.context_before(line, session, work.tick())?;
     if context < limit {
         return None;

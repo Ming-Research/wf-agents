@@ -27,11 +27,21 @@ The architect changes items without the owner's approval and says why with every
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
 
 ### decision what-waits-for-a-person-is-the-owners
-What the engine holds for a person belongs to the owner: the architect tells him about it and decides none of it, except a cell's question of how its work is to be split.
+What the engine holds for a person (a cell at its limit, a spent budget, a work held after a restart) belongs to the owner: the architect tells him about it and decides none of it.
 - rejected: an agent proposed letting the architect give, in the owner's place, what the engine holds for a person, such as the resume of every work after a restart; the owner rejected it, because those things are his, not the architect's.
+
+### decision the-architect-answers-the-owners-questions-while-his-switch-is-on
+While the owner's switch is on, the architect answers a question with the option its asker recommends, for a reason it gives; it never answers the policy, a hold before a merge, passwords or money.
+- replaced: The architect answering only the question of how a work is split, and no other question, was on main; the owner changed it, because with the owner away the questions piled up and the works stopped at them.
+- rejected: an agent proposed letting the architect answer the question that releases a work the owner chose to hold before its merge, like the others; the owner rejected it, because a hold still means the owner looks before the merge.
+- rejected: an agent proposed that the architect never answer the question about protected files; the owner rejected it, because nearly every work changes protected files, so nearly every work would still wait for the owner at that question.
 
 ### decision the-architects-item-tab-shows-what-it-did-its-talk-its-policy-and-its-notes
 The architect's Item tab shows what it did, its talk, its policy with a draft not yet adopted inside it, and its notes folded; it has no Now, Rounds or Agents section.
 - replaced: An Agents section in the architect's Item tab was on main; the owner changed it, because the only cell that takes the owner's words is P1, whose box stands by the draft.
 - replaced: A Now section was on main; the owner changed it, because everything it showed is shown elsewhere: the round under way and the state in the window's head, and what waits on the owner in the counts at the top of the page.
 - replaced: A Rounds section of every run was on main; the owner changed it, because the owner reads there what the architect did, one block for each run that did something, and a run that only read did nothing.
+
+### decision the-architect-gathers-what-happened-and-what-architects-say
+K1 gathers what happened and what other architects say, running at twenty new versions or when the earliest has waited ten minutes, and at once on the owner's words, the policy and the switch.
+- replaced: A round of K1 for each thing that happened was on main; the owner changed it, because a round costs about the same for one entry as for twenty.

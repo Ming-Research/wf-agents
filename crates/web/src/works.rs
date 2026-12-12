@@ -1025,6 +1025,14 @@ pub enum Waited {
     /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one,
     /// by the flow's declaration of the block.
     New { block: String, by: Vec<Maker> },
+    /// The cell gathers what runs it: the engine runs it at `until`, once the earliest version it gathered has waited
+    /// as long as its file says, or at once when `versions` of the data it gathers are new; `gathered` are new now.
+    Gathering {
+        until: u64,
+        gathered: u32,
+        versions: u32,
+        data: Vec<String>,
+    },
 }
 
 /// A person who can give what a work waits for.
@@ -2828,6 +2836,10 @@ pub struct Engine {
     /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches, on
     /// until they switch it off.
     pub keep_warm: bool,
+    /// Whether the architects answer the questions put to the owner: the engine's own state, which the owner switches,
+    /// off until they switch it on.
+    #[serde(default)]
+    pub architect_answers: bool,
     /// The stop the engine was asked for, while it stands: no round of any work begins, and the engine ends once what
     /// is under way has, or at once.
     #[serde(default)]
@@ -2872,12 +2884,14 @@ pub struct Running {
     pub since: u64,
 }
 
-/// A stop of the engine that stands: since when it was asked for, and whether at once.
+/// A stop of the engine that stands: since when it was asked for, whether at once, and what the owner chose for the
+/// works going on when the engine starts again (`Held` or `GoOn`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stopping {
     pub since: u64,
     pub at_once: bool,
+    pub works: store::OnRestart,
 }
 
 /// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
@@ -2897,7 +2911,9 @@ pub struct PausedTogether {
 
 /// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: Pause all, Start
 /// all and the switch that keeps sessions warm are the owner's on the pages, and the stop is asked for on the
-/// command line alone, by whoever installs a new build.
+/// command line, by whoever installs a new build, which holds the works going on as every start does. The owner's
+/// restart on the Settings view is a stop of its own route (`POST /api/v1/settings/restart`), which checks the settings
+/// first and keeps the owner's choice for the works with the stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -2915,6 +2931,8 @@ pub enum EngineAct {
     /// Keeps the sessions of works that wait warm, or keeps them so no longer, as `on` says: one act for a switch the
     /// owner sets either way, so that it says where the switch now stands and not which way it was moved.
     KeepWarm { on: bool },
+    /// Lets the architects answer the questions put to the owner, as their rules say, or does not, as `on` says.
+    ArchitectAnswers { on: bool },
     /// Stops the engine: no round of any work begins from then, and it ends once what is under way has ended, or, where
     /// `now`, at once, cutting that off.
     Stop { now: bool },
@@ -4089,6 +4107,7 @@ impl Now {
                                 question: question.clone(),
                             },
                             WaitedOf::Outside { source, run, block } => outside(work, source, *run, block)?,
+                            WaitedOf::Gathering { gathered, .. } => gathering(&kept, at, *gathered, decision)?,
                         })
                     })
                     .collect::<Result<_, Broken>>()?,
@@ -5871,9 +5890,11 @@ impl Engine {
             going: driver.works_going_on() as u64,
             paused_together: PausedTogether::of(driver.paused_together()),
             keep_warm: driver.keeping_warm(),
+            architect_answers: driver.architect_answers(),
             stopping: driver.stopping().map(|stop| Stopping {
                 since: stop.since.0,
                 at_once: stop.at_once,
+                works: stop.works,
             }),
         }
     }
@@ -6041,6 +6062,26 @@ fn cell_of(work: &Work, run: RunId) -> Result<String, Broken> {
 
 /// What a work waits for from a source outside it, as the run that said so gives it: its cell, and what it wrote in the
 /// block that keeps the work, in its own words.
+/// What the work waits for while the cell `at` gathers, so many of what it gathers being new, as the decision says:
+/// when the engine will run it, and the count of new versions that runs it at once, as its flow says.
+fn gathering(kept: &Kept<'_>, at: &CellId, gathered: u32, decision: &Decision) -> Result<Waited, Broken> {
+    let flow = &kept.flow.flow;
+    let gathers = (flow.place(at))
+        .and_then(|place| flow.cells()[place].gathers.as_ref())
+        .ok_or_else(|| Broken(format!("the cell {at} gathers nothing")))?;
+    let until = engine::gathered_until_of(kept.flow, kept.work, decision).ok_or_else(|| {
+        Broken(format!(
+            "no time is known when the cell {at} will have gathered long enough"
+        ))
+    })?;
+    Ok(Waited::Gathering {
+        until: until.0,
+        gathered,
+        versions: gathers.versions.get(),
+        data: gathers.blocks.iter().map(BlockId::to_string).collect(),
+    })
+}
+
 fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Waited, Broken> {
     let finished = (work.records.finished.iter()).find(|f| f.run == run);
     let finished = finished.ok_or_else(|| Broken(format!("run {} never finished", run.0)))?;
@@ -10519,6 +10560,60 @@ pub(crate) mod tests {
         assert_eq!(now(&at_rest, Some(Holder::Turn(theirs)), Some(900)), Ok(stopped));
     }
 
+    // What the page says of a work whose cell gathers (decision a-cell-may-gather-what-runs-it): that it waits there for
+    // the engine, which runs it at the time of the earliest version gathered and as long after as its file says, or at
+    // once when its count of versions is new, with how many are new now and of what; and that the work's state is
+    // waiting. Fails where the page gives no time, or a time other than the engine's, or leaves out the count.
+    #[test]
+    fn a_gathering_cell_is_said_with_when_the_engine_runs_it_and_at_what_count() {
+        let text = "name = \"gathering\"\norder = [\"write\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n";
+        let parts = [
+            ("lines/main.toml", ""),
+            ("blocks/main.toml", "from = \"main\"\n"),
+            ("blocks/text.toml", "shown = true\n"),
+        ];
+        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                     watches = [\"main\"]\noutputs = [\"text\"]\n[kinds]\nmain = \"last_and_latest\"\n\
+                     [gathers]\ndata = [\"main\"]\nwait = \"10m\"\nversions = 20\n";
+        let flow = compiled(text, &parts, &[("write", write)]);
+        let mut work = Work::default();
+        let head = engine::Event::Wrote {
+            block: "main".into(),
+            by: Outsider::Outside,
+            content: "Main is at 1.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let effects = engine::handle(&flow, &mut work, Time(1_000_000).into(), head).expect("the head is taken");
+        assert!(effects.is_empty(), "the head began something: {effects:?}");
+        let decision = decide::decide(&flow.flow, &work.records);
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let outages = Outages {
+            agents: None,
+            host: None,
+            pinned: BTreeMap::new(),
+            in_use: None,
+            stopping: None,
+        };
+        let others = Others {
+            waited_for: Vec::new(),
+            paused_for: Vec::new(),
+        };
+        let now = Now::of(stored.kept(&flow, &on, &work), &decision, None, &outages, &[], &others);
+        let gathering = Now::Waits {
+            at: "write".to_string(),
+            on: vec![Waited::Gathering {
+                until: 1_600_000,
+                gathered: 1,
+                versions: 20,
+                data: vec!["main".to_string()],
+            }],
+        };
+        assert_eq!(now, Ok(gathering.clone()));
+        assert_eq!(State::of(&gathering, &[], &[]), State::Waiting);
+    }
+
     // What the page says of a work whose cell is at its limit of send-backs: that it waits for the owner at that cell,
     // with the cell that sent it back and how many times in a row, as the walk gives them. Fails where the page leaves
     // the sender out, says another cell's, or gives the count of another.
@@ -10654,7 +10749,7 @@ pub(crate) mod tests {
             None,
             driver::ToolWords::default(),
             Time(1000),
-            driver::Launch::new("test", "claude"),
+            driver::Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let home = driver::NewItem {

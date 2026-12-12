@@ -186,7 +186,8 @@ async fn engine_act(State(handle): State<Handle>, by: Option<Extension<Actor>>, 
             return fail(StatusCode::BAD_REQUEST, crate::guard::names_nobody());
         }
         (EngineAct::KeepWarm { on }, _) => handle.keep_warm(on).await,
-        (EngineAct::Stop { now }, _) => handle.stop(now).await,
+        (EngineAct::ArchitectAnswers { on }, _) => handle.set_architect_answers(on).await,
+        (EngineAct::Stop { now }, _) => handle.stop(now, store::OnRestart::Held).await,
     };
     match done {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

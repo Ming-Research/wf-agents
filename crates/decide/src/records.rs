@@ -126,6 +126,11 @@ pub struct Lists {
     /// the engine kept them have none, and read so.
     #[serde(default)]
     pub merge_settled: List<MergeSettled>,
+    /// Each time the engine found a cell's gathering long enough: the earliest version it gathered had waited as long as
+    /// the cell's file says, and the cell runs for what it gathered ([`crate::flow::Gathers`]). Records kept before cells
+    /// gathered have none, and read so.
+    #[serde(default)]
+    pub gathered: List<Gathered>,
 }
 
 /// Records are read as their lists. No `DerefMut`: a list is changed only by the methods of [`Records`].
@@ -196,6 +201,7 @@ adding! {
     read_marks: ReadMark => push_read_marks, extend_read_marks;
     merge_sent: MergeSent => push_merge_sent, extend_merge_sent;
     merge_settled: MergeSettled => push_merge_settled, extend_merge_settled;
+    gathered: Gathered => push_gathered, extend_gathered;
 }
 
 impl Records {
@@ -260,6 +266,7 @@ impl Records {
         hold(&mut l.read_marks, place, |e| e.at);
         hold(&mut l.merge_sent, place, |e| e.at);
         hold(&mut l.merge_settled, place, |e| e.at);
+        hold(&mut l.gathered, place, |e| e.at);
         true
     }
 
@@ -291,6 +298,7 @@ impl Records {
             && l.read_marks.held_from() == 0
             && l.merge_sent.held_from() == 0
             && l.merge_settled.held_from() == 0
+            && l.gathered.held_from() == 0
     }
 
     /// The index kept of the records, which a reading takes out and puts back ([`Records::with_index`]).
@@ -398,6 +406,7 @@ impl Records {
             read_marks: kept(&self.read_marks, |e| e.at, place),
             merge_sent: kept(&self.merge_sent, |e| e.at, place),
             merge_settled: kept(&self.merge_settled, |e| e.at, place),
+            gathered: kept(&self.gathered, |e| e.at, place),
         })
     }
 
@@ -428,6 +437,7 @@ impl Records {
             .chain(self.reopens.tail_from(0).iter().copied())
             .chain(self.outside_merges.tail_from(0).iter().map(|e| e.at))
             .chain(self.releases.tail_from(0).iter().copied())
+            .chain(self.gathered.tail_from(0).iter().map(|e| e.at))
     }
 
     /// The place the next entry would take: one after the latest of every entry's, every entry counted as read.
@@ -825,6 +835,14 @@ pub enum Who {
 /// The owner let the cell go on after it reached its limit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LetGo {
+    pub cell: CellId,
+    pub at: Seq,
+}
+
+/// The engine found the cell's gathering long enough: the earliest version it gathered, before this place, had waited
+/// as long as the cell's file says. What the cell gathered before this place runs it ([`crate::flow::Gathers`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gathered {
     pub cell: CellId,
     pub at: Seq,
 }

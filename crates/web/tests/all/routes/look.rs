@@ -9,7 +9,7 @@ use service::{HostBranch, HostRead, OpenPull, Views};
 use store::{ItemNumber, Store, WorkNumber};
 use web::look::Looking;
 
-use crate::routes::{START, home_flow, levels, project_slots, trial_dir, trial_has};
+use crate::routes::{START, deliver_flow, home_flow, levels, project_slots, trial_dir, trial_has};
 
 const S: u64 = 1000;
 
@@ -48,21 +48,21 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
     let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
     let policy = driver::Policy {
         samples: 2,
-        program: "claude".to_string(),
+        program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        model: Box::new(|_, _| Some(opus().model)),
-        compact_at: Box::new(|_, _| None),
+        model: Box::new(|_, _, _| Some(opus().model)),
+        compact_at: Box::new(|_, _, _| None),
         changed: None,
         warm: Default::default(),
     };
     let (driver, _) = driver::Driver::open(
-        Box::new(store),
-        vec![flow, home_flow()],
+        Box::new(crate::routes::with_account_in_use(store, "claude")),
+        vec![flow, home_flow(), deliver_flow()],
         project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
         work::Time(START),
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     (dir, driver)

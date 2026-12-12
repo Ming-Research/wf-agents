@@ -50,9 +50,11 @@ follows = "the work takes the change back. It does not merge while it changes th
 # anything: the work stays at the check. It is answered, with the option `merges` names, to let the check go on; asked
 # once, it is not asked again where the check is made again, as where main moved or the work's head changed, and an
 # item that holds no more does not withdraw it, the check not being run while it waits. Cancelling the item merges
-# nothing.
+# nothing. The hold is the owner's own stop before a merge, so a project's architect does not answer this question,
+# whatever else the owner has it answer (`owner_only`).
 [hold]
 name = "hold_before_merge"
+owner_only = true
 ask = "This work is held before its merge, as its item says. Everything that comes before the check has passed. The host has not been asked to build or test it and nothing has merged. Let it merge, or cancel the item to merge nothing."
 merges = 1
 

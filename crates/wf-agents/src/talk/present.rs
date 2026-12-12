@@ -195,6 +195,16 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             let by: Vec<String> = by.iter().map(maker).collect();
             format!("{}: a new version of {block}", by.join(" or "))
         }
+        Waited::Gathering {
+            until,
+            gathered,
+            versions,
+            data,
+        } => format!(
+            "the engine to run it at {}, or once {versions} versions of {} are new ({gathered} now)",
+            utc(*until),
+            data.join(", ")
+        ),
     }
 }
 
@@ -665,5 +675,21 @@ mod tests {
             "halt 2, the tool run_tests (its input is in `wf-agents show 4`)"
         );
         assert!(waited(&tool, Fit::Whole).contains(&"lint".repeat(1_000)));
+    }
+
+    // A cell that gathers is said as waiting for the engine, with the time it runs, the count of new versions that runs
+    // it at once and how many are new now, so that `list`, `show` and `wait` say when it will run.
+    #[test]
+    fn a_gathering_cell_is_said_with_when_and_at_how_many_it_runs() {
+        let gathering = Waited::Gathering {
+            until: 1_800_000_600_000,
+            gathered: 3,
+            versions: 20,
+            data: vec!["happened".to_string(), "architects".to_string()],
+        };
+        assert_eq!(
+            waited(&gathering, Fit::Excerpt(4)),
+            "the engine to run it at 2027-01-15 08:10 UTC, or once 20 versions of happened, architects are new (3 now)"
+        );
     }
 }

@@ -299,13 +299,15 @@ fn write(work: &mut Work, block: &BlockId, content: String, matters: bool) {
 /// Takes the owner's answer to the version of the question of this number ([`number_of`]): kept, and written as the
 /// next version of the questions of the cell whose question it is, in the words of their file, changing their meaning
 /// where it answers the question as last asked with another option than the one the work goes by; or why it cannot be
-/// one, as where it answers an earlier version or takes the option the latest is answered with already.
+/// one, as where it answers an earlier version or takes the option the latest is answered with already. The answer
+/// keeps `why`, the reason whoever answers gave.
 pub(crate) fn answer(
     flow: &Compiled,
     work: &mut Work,
     question: String,
     version: u64,
     option: u64,
+    why: Option<String>,
 ) -> Result<(), Refused> {
     let r = &work.records;
     let Some(latest) = r.latest_asked(&question) else {
@@ -361,7 +363,7 @@ pub(crate) fn answer(
         question: question.clone(),
         version: place,
         option,
-        why: None,
+        why,
         at,
     });
     if let Some(block) = questions_of(flow, &cell) {

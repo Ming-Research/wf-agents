@@ -95,7 +95,10 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "held_by_engine",
             "drawn_under",
             "not_merged",
-            "not_split",
+            "answering_off",
+            "owners_only",
+            "not_recommended",
+            "no_recommended",
             "no_such_add",
             "add_refused",
             "too_many",
@@ -113,6 +116,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "other_observation",
             "taken_in",
             "cancelled",
+            "not_yours",
             "pull_twice",
             "observation_twice",
             "comment",
@@ -224,6 +228,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "waited_turn",
             "waited_items",
             "waited_new",
+            "waited_gathering",
             "maker_source",
             "maker_cell",
             "or",
@@ -2268,6 +2273,10 @@ pub struct AskHold {
     pub options: Vec<AskOption>,
     /// The number of the option, counted from 1, by which the owner lets the check go on to the merge.
     pub merges: u64,
+    /// The question is the owner's alone: a project's architect does not answer it, whatever else the owner has it
+    /// answer, as the hold is the owner's own stop before a merge.
+    #[serde(default)]
+    pub owner_only: bool,
 }
 
 /// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]), of the
@@ -3464,6 +3473,7 @@ pub struct Acts {
     pub merge: Merge,
     pub deliver: Deliver,
     pub conclude: Conclude,
+    pub complete: Complete,
     pub adopt: Adopt,
     pub place: Place,
     pub tree: Tree,
@@ -3521,6 +3531,16 @@ pub struct Deliver {
 /// `agents/acts/conclude.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Conclude {
+    /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
+    /// flow's version ([`crate::source::act_file`]), where the act's file says it.
+    #[serde(default)]
+    pub ends_work: bool,
+    pub text: String,
+}
+
+/// `agents/acts/complete.toml`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Complete {
     /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
     /// flow's version ([`crate::source::act_file`]), where the act's file says it.
     #[serde(default)]
@@ -4231,6 +4251,7 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
         merge: from.file(&at.join("merge.toml"), unknown)?,
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,
+        complete: from.file(&at.join("complete.toml"), unknown)?,
         adopt: from.file(&at.join("adopt.toml"), unknown)?,
         place: from.file(&at.join("place.toml"), unknown)?,
         tree,

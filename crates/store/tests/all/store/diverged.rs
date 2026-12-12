@@ -28,6 +28,12 @@ fn held() -> (Db, Store, WorkNumber, Work) {
         checked: "0123abc".to_string(),
         landed: true,
     });
+    // The engine found a cell's gathering long enough.
+    let at = d.work.tick();
+    d.work.records.push_gathered(decide::Gathered {
+        cell: "write".into(),
+        at,
+    });
     held_as(d.work)
 }
 
@@ -146,6 +152,13 @@ fn changes() -> Vec<Change> {
                 let e = r.let_go.last_mut().expect("an entry");
                 e.cell = "elsewhere".into();
                 ("let_go", Entry::At(e.at))
+            })
+        },
+        |w| {
+            w.records.change_in_place(|r| {
+                let e = r.gathered.last_mut().expect("an entry");
+                e.cell = "elsewhere".into();
+                ("gathered", Entry::At(e.at))
             })
         },
         |w| {
@@ -314,6 +327,10 @@ fn removals() -> Vec<Change> {
         },
         |w| {
             w.records
+                .change_in_place(|r| ("gathered", Entry::At(r.gathered.pop().expect("a finding").at)))
+        },
+        |w| {
+            w.records
                 .change_in_place(|r| ("follows", Entry::At(r.follows.pop().expect("a follow").at)))
         },
         |w| {
@@ -424,7 +441,7 @@ fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_
     let changes = changes();
     let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
     // Every table of the records and of the work, but `released` (see [`changes`]).
-    assert_eq!(tables.len(), 29, "a table has no change: {tables:?}");
+    assert_eq!(tables.len(), 30, "a table has no change: {tables:?}");
     // Each save is refused and leaves the database as it was, so it is the same before every save.
     let before = dump(&db.path);
     for change in changes {

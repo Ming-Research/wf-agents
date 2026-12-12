@@ -14,8 +14,8 @@ project's CI run the check. Where they say subagents only do chores and never st
 subagents do build the fix of a serious fault of the system, each ending in a pull request (section 2). It starts at
 most `agents.subagents.most` of them. `wf-agents help` says every command and how it is used.
 
-`wait` gives each thing when the mark it is asked with has not seen it: once as it comes, again only where what is to
-be done about it changed, and never again for the time that passes. So the overseer keeps `wf-agents wait --since
+`wait` gives each thing once as it comes, and again only where what is to be done about it changed, never for the time
+that passes. So the overseer keeps `wf-agents wait --since
 <mark>`, the mark of the last answer, waiting in the background, and is woken only by what is new. At the start of a
 session and after the session is compressed it asks once with no mark (`wf-agents wait --for 0`), which gives
 everything that stands now, most pressing first, at most twenty lines and the mark to ask the rest with.
@@ -45,8 +45,11 @@ An architect may ask for five kinds of thing:
 
 The overseer refuses anything else in its answer, saying why.
 
-A request is an architect's words, and the overseer judges them. It does what the request needs as it understands it.
-It never runs a command a request names without understanding what the command does.
+A request is an architect's words, and the overseer judges them: it never runs a command a request names without
+understanding what it does.
+
+A line of `wait` for an item on the flow `outside` is a step to do. The overseer writes `wf-agents write <work>
+outside_step --value done|owner --text <what was done, or why not and what the owner is to do> --why <reason>`.
 
 ## 3. What it asks the owner first
 
@@ -62,16 +65,16 @@ the engine cannot read, a turn to merge held too long, a round waiting for a run
 machine. Three lines of `wait` no architect is told of by its own data: items standing at no root of their project, a
 work waiting for items none of which is going on, and a pause the owner made with no reason. The overseer tells the
 project's architect of each with `tell`, and adds an observation of the engine's project, `engine.project`, that the
-architect is not told of it, unless one is open. Every other line of `wait` is a project's architect's to handle, or the
-owner's where it is what waits on the owner, which the page counts, and the overseer leaves it.
+architect is not told of it, unless one is open. Every other line of `wait` is a project's architect's, or the owner's
+where it waits on the owner, and the overseer leaves it.
 
-The overseer tells an architect something it did not ask only where the architect must act on it, such as the engine
-being started again at a set time.
+The overseer tells an architect something it did not ask only where it must act on it, such as the engine being started
+again at a set time.
 
 ## 5. Talking with the owner
 
-The overseer talks with the owner about one matter at a time, and while it is open brings up nothing else. The only
-exception is a fault that needs action at once, such as the engine or another service being down, a token being lost,
+The overseer talks with the owner about one matter at a time, and brings up nothing else while it is open, but a fault
+that needs action at once, such as the engine or another service being down, a token being lost,
 or GitHub's API limit being used up.
 
 What the engine holds for a person is the owner's: every work held after the engine starts again, a cell at its limit,
@@ -88,7 +91,7 @@ state that reads as done, in at most `items.title_max` words, a Chinese characte
 
 ## 7. Writing
 
-Everything the overseer writes, to the owner or to an architect, is plain and exact: short sentences, each naming its
+Everything the overseer writes is plain and exact: short sentences, each naming its
 subject.
 
 ## 8. What the session builds or measures

@@ -5,8 +5,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 
 use crate::engine::{
-    Engine, Place, SCRIPT, home_waits, is_time, launches, plain, plain_line, run, run_on, run_plain_on, trial,
-    unstamped,
+    Engine, Place, SCRIPT, home_flow, home_waits, is_time, launches, plain, plain_line, root_waits, run, run_on,
+    run_plain_on, trial, unstamped,
 };
 
 #[test]
@@ -85,12 +85,10 @@ fn a_directory_that_holds_no_store_is_refused_without_new_and_nothing_is_made_in
 fn a_directory_refused_for_holding_no_store_has_none_of_the_programs_flows_or_its_hold_made_in_it() {
     let place = Place::new(SCRIPT);
     let data = place.data();
-    let flows = defined_flows();
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
         .arg("run")
         .arg("--data")
         .arg(&data)
-        .args(["--program-flow", &flows[0]])
         .arg("--script")
         .arg(place.script())
         .args(["--port", "0"])
@@ -138,44 +136,6 @@ fn a_directory_that_holds_a_store_is_refused_new_and_nothing_is_made_in_it() {
 }
 
 #[test]
-fn a_flow_the_program_does_not_carry_keeps_the_engine_from_starting_and_changes_nothing() {
-    let place = Place::new(SCRIPT);
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
-        .arg("run")
-        .arg("--data")
-        .arg(place.data())
-        // The data directory holds no store yet, which `--new` makes, so that the flow is what refuses it.
-        .args(["--new", "--program-flow", "nowhere", "--port", "0"])
-        .arg("--script")
-        .arg(place.script())
-        .output()
-        .expect("the command runs");
-    assert!(!out.status.success());
-    let said = unstamped(&out.stderr);
-    assert!(
-        said.starts_with("no flow nowhere is carried by this program, which carries "),
-        "{said}"
-    );
-    assert!(out.stdout.is_empty());
-    assert!(
-        !place.data().join("flows").exists() && !place.data().join("flows.new").exists(),
-        "the flows' directory was made"
-    );
-}
-
-#[test]
-fn flows_of_directories_and_the_programs_own_are_not_given_together() {
-    let place = Place::new(SCRIPT);
-    let out = run(&place.data(), &place.script())
-        .args(["--program-flow", "anything"])
-        .output()
-        .expect("the command runs");
-    assert!(!out.status.success());
-    let said = unstamped(&out.stderr);
-    assert!(said.contains("cannot be used with"), "{said}");
-}
-
-#[test]
 fn a_command_with_no_engine_to_talk_to_says_so() {
     let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .unwrap()
@@ -209,8 +169,8 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "--write",
         "request=Please.",
     ]);
-    engine.says(&["resume", "2"]);
-    engine.until(&["show", "2"], |line| {
+    engine.says(&["resume", "3"]);
+    engine.until(&["show", "3"], |line| {
         line.starts_with("Now: waits at plan for the owner")
     });
     drop(engine);
@@ -224,9 +184,10 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{held}; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for the owner, 1 waiting for items).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: waits at plan for the owner to \
+            "{held}; slots taken: script 0 of 2.\nscript: 3 not ended (1 waiting for the owner, 2 waiting for items).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: waits at plan for the owner to \
              answer halt 2: its run reached its limit, 2 returns having been sent back\n",
-            home_waits(2)
+            root_waits(1),
+            home_waits(3)
         )
     );
     // `wait` says first, of what stands, that the engine waits for the owner.
@@ -236,7 +197,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "{said}"
     );
     // The answer is taken, and the plan's next round waits for the owner to let the work on.
-    engine.says(&["let-go", "2", "--halt", "2"]);
+    engine.says(&["let-go", "3", "--halt", "2"]);
     engine.until(&["list"], |line| {
         plain_line(line).contains("paused at plan by the engine.")
     });
@@ -281,8 +242,9 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: not started, paused at plan\n",
-            home_waits(2)
+            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 not started).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: not started, paused at plan\n",
+            root_waits(1),
+            home_waits(3)
         )
     );
     // The refused start kept no launch of its own, and the first launch has not ended.
@@ -423,20 +385,16 @@ fn now_ms() -> u64 {
 }
 
 #[test]
-fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its_version() {
+fn the_engine_runs_every_flow_the_program_carries_in_the_order_of_their_names_and_says_its_version() {
     // Reference: the repository's `flow/` read from the disk by the test itself, and `wf-agents --version`, which says
     // the same version as the engine's start line.
     let place = Place::new("[took]\nms = 0\n");
-    let mut flows = defined_flows();
+    let flows = defined_flows();
     assert!(flows.len() >= 2, "the repository defines at least two flows: {flows:?}");
-    // The last by name first, so that the order given is not the order the directory lists them in.
-    flows.reverse();
+    // No flow is named: the engine runs every flow the program carries.
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"));
     // The place's data directory holds no store yet, which `--new` makes.
     command.arg("run").arg("--data").arg(place.data()).arg("--new");
-    for name in &flows {
-        command.args(["--program-flow", name]);
-    }
     command.arg("--script").arg(place.script()).args(["--port", "0"]);
     let before = now_ms();
     let mut engine = Engine::start_with(command);
@@ -489,7 +447,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
     let in_list = first.strip_prefix(&format!("Runs wf-agents {program} since "));
     assert!(in_list.is_some_and(|time| time.ends_with(" UTC.")), "{first}");
     // The store keeps the same launch: the program and the time the engine says, and a version for each flow it runs,
-    // of the flows named.
+    // of the flows the program carries.
     let db = rusqlite::Connection::open(place.data().join("store.sqlite")).expect("the store opens");
     let kept: (String, u64) = db
         .query_row("SELECT program, time FROM launches", [], |row| {
@@ -505,9 +463,10 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         .collect::<Result<_, _>>()
         .expect("the rows are read");
     kept_flows.sort();
-    let mut named = flows.clone();
-    named.sort();
-    assert_eq!(kept_flows, named);
+    assert_eq!(
+        kept_flows, flows,
+        "the names are sorted, as the repository's flows are listed"
+    );
     // The files the engine runs on are the program's, taken out of the repository's `flow/` of the build.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     for name in &flows {
@@ -523,7 +482,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
             .expect("what is said to every agent is taken out beside the flows"),
         std::fs::read(root.join(flow::agents::RULES_FILE)).unwrap()
     );
-    // The flow page lists every flow named, in the order named, each on the version the engine runs it on, which the
+    // The flow page lists every flow the program carries, in the order of their names, each on the version the engine runs it on, which the
     // files the page reads still make.
     let listed = get_json(engine.port, "/api/v1/flows");
     let rows = listed["flows"].as_array().expect("the rows");
@@ -550,15 +509,8 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         flows.len(),
         "each flow has a version of its own: {listed}"
     );
-    // What the install reads of an engine that runs, decoded as the install decodes it: the flows it runs, by the names it
-    // was given with `--program-flow`, which a new program checks under the same names; the commit its program was built
+    // What the install reads of an engine that runs, decoded as the install decodes it: the commit its program was built
     // from, which is the one `--version` says; and how many works it paused as it started.
-    let names: web::view::Names =
-        serde_json::from_value(listed.clone()).expect("the install reads the names of the flows");
-    assert_eq!(
-        names.flows.iter().map(|flow| flow.name.as_str()).collect::<Vec<_>>(),
-        flows.iter().map(String::as_str).collect::<Vec<_>>()
-    );
     let built: web::build::Built = serde_json::from_value(get_json(engine.port, "/api/v1/engine/build"))
         .expect("the install reads the commit the engine's program was built from");
     let said = version
@@ -577,7 +529,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         .find(|r| r["name"] == "deliver")
         .expect("the deliver flow is listed");
     assert_eq!(deliver["cells"], serde_json::json!(["V1"]), "{deliver}");
-    // Every flow named runs: an item is added as a root of each. A flow whose definition says its items stand at a root
+    // Every flow the program carries runs: an item is added as a root of each. A flow whose definition says its items stand at a root
     // takes it, and every other refuses it for that alone, which only a flow the engine runs is. The background is
     // written where the flow has one: the architect's root has none. Fails where a flow that says so refuses a root, or
     // one that does not says so takes it.
@@ -634,6 +586,74 @@ fn stands_at_a_root(name: &str) -> bool {
     }
 }
 
+// A store that holds a work of a flow the engine is not given is found by `settings check`, which says the work and the
+// flow, and the engine started on the same store and the same flows refuses it for that cause. Fails where the check
+// passes such a store, says another flow, or agrees with an engine that starts; and where the engine starts on it.
+#[test]
+fn the_check_and_the_engine_refuse_a_store_that_holds_a_work_of_a_flow_not_given_for_the_same_cause() {
+    let place = Place::new(SCRIPT);
+    let data = place.data();
+    drop(store::Store::open(data.join("store.sqlite")).expect("the store is made"));
+    let db = rusqlite::Connection::open(data.join("store.sqlite")).expect("the store opens");
+    db.execute("INSERT INTO items (title, added) VALUES ('an item', 1)", [])
+        .expect("an item is kept");
+    db.execute("INSERT INTO works (item, flow, added) VALUES (1, 'gone', 1)", [])
+        .expect("a work of a flow that is not given is kept");
+    drop(db);
+    let checked = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
+        .args(["settings", "check", "--data"])
+        .arg(&data)
+        .arg("--flow")
+        .arg(trial())
+        .arg("--flow")
+        .arg(home_flow())
+        .arg("--settings")
+        .arg(place.dir.path().join("install.toml"))
+        .output()
+        .expect("the command runs");
+    assert!(!checked.status.success(), "{checked:?}");
+    let said = String::from_utf8_lossy(&checked.stderr);
+    assert!(
+        said.contains("the flow gone is none of the flows the engine would run")
+            && said.contains("1 work on it, the first W1"),
+        "{said}"
+    );
+    let ran = run_plain_on(&data, &trial(), &place.script(), 0)
+        .output()
+        .expect("the command runs");
+    assert!(!ran.status.success(), "{ran:?}");
+    let refused = unstamped(&ran.stderr);
+    assert!(
+        refused.contains("W1 runs on the flow gone, which was not given"),
+        "{refused}"
+    );
+}
+
+// Flows given as directories run, and are listed on the flow page, in the order they are given. Fails where they are
+// put in the order of their names, as the program's own are.
+#[test]
+fn flows_given_as_directories_are_listed_in_the_order_given() {
+    let place = Place::new("[took]\nms = 0\n");
+    let mut flows = defined_flows();
+    // The last by name first: the order given is not the order of the names.
+    flows.reverse();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"));
+    command.arg("run").arg("--data").arg(place.data()).arg("--new");
+    for name in &flows {
+        command.arg("--flow").arg(root.join(name));
+    }
+    command.arg("--script").arg(place.script()).args(["--port", "0"]);
+    let engine = Engine::start_with(command);
+    let listed = get_json(engine.port, "/api/v1/flows");
+    let rows = listed["flows"].as_array().expect("the rows");
+    assert_eq!(
+        rows.iter().map(|r| r["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        flows.iter().map(String::as_str).collect::<Vec<_>>(),
+        "{listed}"
+    );
+}
+
 #[test]
 fn the_version_the_program_says_is_its_own_and_there_is_no_version_command() {
     let said = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
@@ -655,8 +675,7 @@ fn the_version_the_program_says_is_its_own_and_there_is_no_version_command() {
 }
 
 // The installation's sample, its Codex table taken in as the sample says (the first `#` of each of its lines taken
-// out, and each price written in place of `<dollars>`) and Codex named the program in use, reads under the
-// programs the binary registers, each level given the model and the context to compact at the sample gives it. The
+// out, and each price written in place of `<dollars>`), reads under the programs the binary registers, each level given the model and the context to compact at the sample gives it. The
 // reference is the sample's own word that its Codex table is there to be used, and `docs/installing.md`, which sends an
 // installation's settings to it. Fails where the sample's Codex numbers are outside what Codex takes, a model it names
 // is one Codex does not, or a model lacks the prices a program that reports no cost needs: an owner following the
@@ -677,22 +696,14 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
             uncommented.replace("<dollars>", "1.25")
         })
         .collect();
-    let text = format!("{}{}{}", &sample[..start], taken.join("\n"), &sample[end..]).replacen(
-        "\nprogram = \"claude\"\n",
-        "\nprogram = \"codex\"\n",
-        1,
-    );
-    assert!(
-        text.contains("\nprogram = \"codex\"\n"),
-        "the sample names the program in use"
-    );
+    let text = format!("{}{}{}", &sample[..start], taken.join("\n"), &sample[end..]);
     let programs = carry::Registry::new(
         vec![std::sync::Arc::new(claude::Claude), std::sync::Arc::new(codex::Codex)],
         claude::NAME,
     )
     .expect("two programs");
     let settings = carry::Settings::read(&text, &programs).unwrap_or_else(|why| panic!("{why}"));
-    let codex = settings.program();
+    let codex = settings.program_named(codex::NAME).expect("the Codex table is given");
     for (level, model, at) in [
         ("1", "gpt-6-luna", 230_000),
         ("2", "gpt-6.1-terra", 430_000),
@@ -704,11 +715,7 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
             Some(model),
             "level {level}"
         );
-        assert_eq!(
-            settings.compact_at(&settings.agents.program, level),
-            Ok(at),
-            "level {level}"
-        );
+        assert_eq!(settings.compact_at(codex::NAME, level), Ok(at), "level {level}");
         assert!(codex.prices.contains_key(model), "{model} is priced");
     }
 }

@@ -153,6 +153,10 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
             format!("an account named {name} is added already, for {program}: give the new one another name")
         }
         Failed::NoSuchAccount(name) => format!("there is no account named {name}"),
+        Failed::ProgramCannotRun { name, program } => format!(
+            "{name} was added for {program}, which the settings give no table [agents.programs.{program}]: no round \
+             would run under it, so it is not taken; write the table in the settings first"
+        ),
         Failed::RemovingInUse(name) => {
             format!("the agents run under {name}: take another account first, then remove it")
         }
@@ -267,13 +271,19 @@ pub fn crowded_words(crowded: &Crowded) -> String {
 /// Why an item is refused for the place it was added at, as a clause.
 fn no_place(placing: &Placing) -> String {
     match placing {
-        Placing::Nowhere => "an item is added under the item of its own project that waits for it (--under), or as a \
-                             new root named with the owner (--root): say which"
-            .to_string(),
+        Placing::Nowhere => {
+            "an item is added under the item of its own project that waits for it (--under), or, where \
+                             its project has no root yet, as the root of the project (--root): say which"
+                .to_string()
+        }
         Placing::UnderAndRoot => "an item added under an item (--under) is no root (--root): say only one".to_string(),
         Placing::NotARoot(flow) => format!(
             "a root is an item on a flow whose items stand at a root (root = true in its flow.toml), and flow {flow} \
              says no such thing: add the item under the item of its own project that waits for it (--under)"
+        ),
+        Placing::HasRoot { project, root } => format!(
+            "project {project} has its root already, {root}, and a project has one: add the item under {root} or under an \
+             item below it (--under), on a flow whose items do not stand at a root"
         ),
     }
 }
@@ -465,6 +475,10 @@ fn driver_fault(fault: &driver::Fault) -> String {
             driver::DEPENDENCIES
         ),
         F::NoSuchFlow { work, flow } => format!("{work} runs on the flow {flow}, which was not given"),
+        F::AccountInUseCannotRun { account, program } => format!(
+            "the account in use, {account}, was added for {program}, which the settings give no table \
+             [agents.programs.{program}]: no round would run under it; write the table in the settings"
+        ),
         F::NotOneWork(item) => format!("the store holds {item} without exactly one work"),
         F::Outline { version, why } => format!("the outline kept of version {version} of a flow does not read: {why}"),
         F::NoSuchVersion { work, version } => {
@@ -825,13 +839,26 @@ mod tests {
     #[test]
     fn an_item_added_with_no_place_or_a_wrong_one_is_told_how_to_say_where_it_stands() {
         let nowhere = failed_words(&Failed::NoPlace(Placing::Nowhere));
-        assert!(nowhere.contains("--under") && nowhere.contains("--root"), "{nowhere}");
+        assert!(
+            nowhere.contains("--under") && nowhere.contains("--root") && nowhere.contains("has no root yet"),
+            "{nowhere}"
+        );
         let both = failed_words(&Failed::NoPlace(Placing::UnderAndRoot));
         assert!(both.contains("say only one"), "{both}");
         let works = failed_words(&Failed::NoPlace(Placing::NotARoot("engineer".to_string())));
         assert!(
             works.contains("root = true") && works.contains("flow engineer says no such thing"),
             "{works}"
+        );
+        let has = failed_words(&Failed::NoPlace(Placing::HasRoot {
+            project: "wf".to_string(),
+            root: ItemNumber(953),
+        }));
+        assert!(
+            has.contains("project wf has its root already, #953")
+                && has.contains("under #953")
+                && has.contains("--under"),
+            "{has}"
         );
     }
 

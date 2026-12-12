@@ -53,10 +53,10 @@ async fn a_deliverable_is_delivered_saying_what_it_was_made_of_touching_nothing_
         assert_eq!(spent, [Spent::NOTHING], "the act took nothing");
     }
     assert_eq!(latest(&real, alone, "delivered"), "Delivered, made of no other item.");
-    assert_eq!(latest(&real, of_one, "delivered"), "Delivered, made of the item #2.");
+    assert_eq!(latest(&real, of_one, "delivered"), "Delivered, made of the item #3.");
     assert_eq!(
         latest(&real, of_two, "delivered"),
-        "Delivered, made of the items #2 and #4."
+        "Delivered, made of the items #3 and #5."
     );
     assert!(real.calls().is_empty(), "an agent ran");
     assert_eq!(repository(&real), before, "the act changed the repository");

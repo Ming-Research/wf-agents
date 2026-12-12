@@ -8,8 +8,9 @@ An item and its one work are added in one transaction, with the work paused, and
 - rejected: an agent proposed starting an item as it is added when whoever adds it says so; the owner rejected it, because a work that starts by itself is a defect.
 
 ### decision pause-all-is-a-pause-of-each-work
-Pause all and the engine's pause at start pause each work going on, as one batch; Start all lets on the works whose latest pause is a batch's; the installation has no pause of its own.
+Pause all and the engine's pause at start, left out after a go-on stop, pause each work going on as one batch; Start all lets on works whose latest pause is a batch's; the installation has none.
 - replaced: A pause of every work kept as one record of the installation, apart from each work's own pause, was on main; the owner changed it, because two stops laid over each other had arrangements no one could state or check, and he could not let one work go on without letting all go.
+- replaced: The engine's pause of every work going on at every start, whatever the stop before it, was on main; the owner changed it, because an owner who restarts the engine on the page and chooses there that the works go on has seen the state.
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
 ### decision a-paused-work-holds-an-answer-and-answers-words

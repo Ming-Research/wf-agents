@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::api::{Api, Latest, Past};
 use super::{App, Credential, Gh};
-use crate::settings::Settings;
+use crate::settings::InstallNeeds;
 
 /// The workflow that builds the program, by the name of its file in `.github/workflows/`.
 pub const WORKFLOW: &str = "build.yml";
@@ -78,7 +78,7 @@ impl Building<Gh> {
     /// directory's `gh/`, where the engine keeps it. Why not, where the settings give no such project, repository or
     /// App, or the App's private key cannot be read.
     pub fn of_settings(
-        settings: &Settings,
+        settings: &InstallNeeds,
         data: &Path,
         clock: Arc<dyn service::Clock>,
     ) -> Result<Building<Gh>, String> {

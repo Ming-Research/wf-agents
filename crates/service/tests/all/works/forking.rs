@@ -288,7 +288,11 @@ async fn a_fork_asked_once_the_engine_is_to_stop_is_refused_and_kept_nowhere() {
     trial.act(work, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(work).await;
     let (reply, _) = tokio::sync::oneshot::channel();
-    trial.take(Message::Stop { at_once: false, reply });
+    trial.take(Message::Stop {
+        at_once: false,
+        works: store::OnRestart::Held,
+        reply,
+    });
     trial.will_answer(Ok(answered(took())));
     let asked = trial.fork(work, run, "Which words can be read two ways?").await;
     let Ok(Some(Err(said))) = asked else {
@@ -471,6 +475,7 @@ async fn a_fork_asked_once_the_engine_is_to_stop_at_once_is_refused_too() {
     let (stop_reply, _) = tokio::sync::oneshot::channel();
     trial.take(Message::Stop {
         at_once: true,
+        works: store::OnRestart::Held,
         reply: stop_reply,
     });
     let (reply, mut answer) = tokio::sync::oneshot::channel();

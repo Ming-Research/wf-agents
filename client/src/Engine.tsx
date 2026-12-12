@@ -1,7 +1,8 @@
 // The engine's part of the bar, at its right: how the engine stands, in a dot and a few words, stopping among them while
 // a stop it was asked for on the command line stands, and how many works stand paused together; "Pause all" while works
 // go on and "Start all" while works stand paused together, each as its own condition says, so that both show where
-// some work was let on from a batch; the switch that keeps waiting sessions warm; and the slots in use, of every project
+// some work was let on from a batch; the switch that keeps waiting sessions warm; the switch that has the architects
+// answer the questions put to the owner, saying so while it is on; and the slots in use, of every project
 // together, each project's said on pointing at them. All of them are
 // the engine's own, and with the mocks shown (`mock-data.ts`) the made-up ones of engine-mock.ts stand in for them.
 
@@ -13,7 +14,7 @@ import { Button, Switch } from './parts';
 import type { Engine as EngineState, EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
 import { useStillOld } from './served';
-import { SERVED_WORDS, clock } from './works/words';
+import { ARCHITECT_ANSWERS_WORDS, SERVED_WORDS, clock } from './works/words';
 import { useChanges, useItems, useReading, useSource } from './works/source';
 
 /// The sum of these numbers.
@@ -69,6 +70,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   // default: an engine not read yet, or whose source gives none, has no earliest batch.
   const since = mocks ? null : (real?.pausedTogether.since ?? null);
   const warm = mocks ? mock.keepWarm : real !== null && real.keepWarm;
+  const answering = mocks ? mock.architectAnswers : real !== null && real.architectAnswers;
   // Sends an act on the engine, once at a time. The engine is read again whether it took the act or not, and a refusal is
   // said beside the buttons until the next act.
   const send = (act: EngineAct) => {
@@ -88,6 +90,13 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
       return;
     }
     send({ kind: 'keepWarm', on });
+  };
+  const setAnswering = (on: boolean) => {
+    if (mocks) {
+      change({ architectAnswers: on });
+      return;
+    }
+    send({ kind: 'architectAnswers', on });
   };
   const act = (kind: 'pause' | 'resume') => {
     if (mocks) {
@@ -182,6 +191,20 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
               />
             </span>
           )}
+          <span className="engine-warm">
+            <span className={answering ? undefined : 'muted'}>
+              {answering ? ARCHITECT_ANSWERS_WORDS.on : ARCHITECT_ANSWERS_WORDS.name}
+            </span>
+            <Switch<'on' | 'off'>
+              label={ARCHITECT_ANSWERS_WORDS.name}
+              value={answering ? 'on' : 'off'}
+              onChange={(v) => setAnswering(v === 'on')}
+              choices={[
+                { value: 'on', name: 'On', title: ARCHITECT_ANSWERS_WORDS.onTitle },
+                { value: 'off', name: 'Off', title: ARCHITECT_ANSWERS_WORDS.offTitle },
+              ]}
+            />
+          </span>
           <span className="muted" title={slotsTitle(mocks ? null : real)}>
             Slots{' '}
             {mocks || real === null

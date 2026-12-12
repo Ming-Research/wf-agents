@@ -164,8 +164,9 @@ pub enum FlowFault {
     /// block's only writer may: the block says which of two cells is in charge, which the cell decides for its own
     /// next round (design document `data-and-context`, 27).
     ConditionOnOwnOutput(CellId),
-    /// A cell that ends the work has a condition: a work ends only as such a cell's run finishes, so the cell always
-    /// runs where the walk comes to it.
+    /// The last cell that ends the work has a condition: a work ends only as such a cell's run finishes, so the walk,
+    /// coming to the end of the flow, must come to a cell that always runs. A cell that ends the work before it may have
+    /// one, and is passed where it does not hold.
     EndHasCondition(CellId),
     /// The cell's limit is zero: it could never run again once a cell after it sent it back, nor be let go on.
     NoLimit(CellId),
@@ -186,7 +187,7 @@ impl Flow {
         if cells.is_empty() {
             return Err(FlowFault::Empty);
         }
-        if let Some(end) = cells.iter().find(|c| c.ends && !c.applies.is_empty()) {
+        if let Some(end) = cells.iter().rev().find(|c| c.ends).filter(|c| !c.applies.is_empty()) {
             return Err(FlowFault::EndHasCondition(end.id.clone()));
         }
         for (i, cell) in cells.iter().enumerate() {
@@ -324,6 +325,10 @@ pub struct Cell {
     /// only those; the later ones stay new and run the cell again (design document `data-and-context`, 8). A block not
     /// here is told as its latest.
     pub told_at_most: BTreeMap<BlockId, NonZeroU32>,
+    /// What the cell gathers before it runs, where its file says it gathers: while every block new to it is one of
+    /// these, fewer versions are new than the count and the engine has not found the earliest waited long enough, the
+    /// work waits at it ([`crate::Waited::Gathering`]). How long it waits is the engine's to read.
+    pub gathers: Option<Gathers>,
     /// Of each group of blocks the cell watches, by the group's name, the group's blocks, each among those that run the
     /// cell. A return names such a group as dealt with by its name ([`stands_on`]).
     pub groups: BTreeMap<BlockId, Vec<BlockId>>,
@@ -364,6 +369,14 @@ pub struct Cell {
     pub judges: BTreeMap<BlockId, Vec<BlockId>>,
 }
 
+/// The blocks a cell gathers new versions of before it runs, and how many new versions of them, all together, run it at
+/// once. Each is a block that runs the cell, and none is one the owner turns to a cell by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gathers {
+    pub blocks: Vec<BlockId>,
+    pub versions: NonZeroU32,
+}
+
 /// A judge's verdict: the value of it that does not pass, and the dialogue the judge writes its points in, which the
 /// flow pairs with it by the cell that writes both.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,6 +404,7 @@ impl Cell {
             requires: Vec::new(),
             runs_on: Vec::new(),
             told_at_most: BTreeMap::new(),
+            gathers: None,
             groups: BTreeMap::new(),
             outputs: Vec::new(),
             limit: 3,

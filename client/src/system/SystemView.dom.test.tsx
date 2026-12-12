@@ -34,6 +34,7 @@ function sources(
     going: 2,
     pausedTogether: { byOwner: 0, byEngine: 0, since: null },
     keepWarm: true,
+    architectAnswers: false,
   },
 ) {
   const listening = new Set<{ onChanged: (c: Changed) => void; onOpened: () => void }>();
@@ -94,6 +95,7 @@ function sources(
     },
     loadSettings: async () => fixtureSettings(),
     saveSettings: async () => ({ said: '', committed: false }),
+    restart: async () => undefined,
     loadAccounts: async () => fixtureAccounts(),
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
@@ -232,6 +234,7 @@ describe('the System view', () => {
       going: 4,
       pausedTogether: { byOwner: 5, byEngine: 0, since: Date.now() },
       keepWarm: true,
+      architectAnswers: false,
     });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
@@ -352,6 +355,7 @@ describe('the System view', () => {
       going: 3,
       pausedTogether: { byOwner: 0, byEngine: 0, since: null },
       keepWarm: true,
+      architectAnswers: false,
     });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
@@ -368,6 +372,7 @@ describe('the System view', () => {
       going: 2,
       pausedTogether: { byOwner: 0, byEngine: 0, since: null },
       keepWarm: true,
+      architectAnswers: false,
       stopping: { since: Date.now(), atOnce: false },
     });
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round');
@@ -678,6 +683,7 @@ describe('the System view', () => {
       going: 2,
       pausedTogether: { byOwner: 0, byEngine: 0, since: null },
       keepWarm: true,
+      architectAnswers: false,
     };
     s.works.loadEngine = async () => engine;
     draw(<SystemView period="week" />, s);

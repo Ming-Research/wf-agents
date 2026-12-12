@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Spent, Summary, Wait, Waited } from '../works-api';
 import { keyed } from '../testing';
 import { fixtureItems } from '../works/fixtures';
-import { atOnce, changeables, problem, unquoted } from './SettingsView';
+import { atOnce, changeables, problem, unquoted } from './settings/model';
 import { fixtureSettings } from './fixtures';
 import { STANDING_WORDS } from '../works/words';
 import { cacheShare, mergeAverages, nextWeekStart, standingOf, summed, weekStarts } from './standing';
@@ -166,36 +166,76 @@ describe('the settings the page changes', () => {
     const keys = changeables(fixtureSettings());
     expect(keys.map((k) => [k.key, k.value, k.running, k.leftOut])).toEqual([
       ['owner.language', 'Chinese', null, false],
-      ['agents.program', 'claude', null, false],
+      ['engine.project', 'wf-agents', null, false],
+      ['commits.name', 'wf-agents', null, false],
+      ['commits.email', 'engine@example.com', null, false],
+      ['github_app.app_id', '12345', null, false],
+      ['github_app.installation_id', '67890', null, false],
+      ['github_app.private_key', '/data/app.pem', null, false],
       ['agents.highest_level', '', null, true],
+      ['agents.env', '["HTTPS_PROXY"]', null, false],
+      ['agents.work_budget_usd', '5.0', null, false],
+      ['agents.let_on_allowance_usd', '1.0', '1.0', true],
+      ['agents.subagents.most', '4', null, false],
+      ['agents.levels.1.desc', 'Easy work', null, false],
+      ['agents.levels.2.desc', 'Work of ordinary difficulty', null, false],
+      ['agents.levels.3.desc', 'Hard work', null, false],
       ['agents.programs.claude.command', 'claude', null, false],
+      ['agents.programs.claude.warm_minutes', '55', null, false],
       ['agents.programs.claude.compact_at.1', '500000', null, false],
       ['agents.programs.claude.compact_at.2', '500000', null, false],
       ['agents.programs.claude.compact_at.3', '500000', null, false],
       ['agents.programs.claude.models.1', 'claude-haiku-5-5', null, false],
       ['agents.programs.claude.models.2', 'claude-sonnet-5-5', null, false],
       ['agents.programs.claude.models.3', 'claude-opus-5-5', null, false],
+      ['items.default_level', '2', null, false],
       ['items.highest_level', '3', null, false],
+      ['items.title_max', '20', null, false],
+      ['items.children_warn', '10', null, false],
+      ['items.children_max', '15', null, false],
+      ['wait.turn_minutes', '30', null, false],
+      ['wait.queued_minutes', '20', '20', true],
+      ['wait.machine_minutes', '45', '45', true],
+      ['machines.engine_only', '[]', '[]', true],
+      ['backup.repository', '/backups/wf-agents.git', null, false],
+      ['backup.keep', '20', '20', true],
+      ['backup.gh', 'gh', '"gh"', true],
+      ['projects.wf-agents.repo', '/path/to/wf-agents', null, false],
+      ['projects.wf-agents.main', 'main', null, false],
       ['projects.wf-agents.slots', '3', '2', false],
+      ['projects.wf-agents.allowed_config', '[]', '[]', true],
+      ['projects.wf-agents.github.repository', 'owner/wf-agents', null, false],
+      ['projects.wf-agents.github.remote', 'upstream', null, false],
+      ['projects.wf-agents.github.start_minutes', '30', '30', true],
+      ['projects.wf-agents.github.gh', 'gh', '"gh"', true],
+      ['projects.wf-agents.github.runners', '["github", "14900k"]', null, false],
+      ['projects.site.repo', '/path/to/site', null, false],
+      ['projects.site.main', 'trunk', null, false],
       ['projects.site.slots', '1', null, false],
+      ['projects.site.allowed_config', '[]', '[]', true],
+      ['projects.notes.repo', '/path/to/notes', null, false],
+      ['projects.notes.main', 'main', null, false],
       ['projects.notes.slots', '1', null, false],
+      ['projects.notes.allowed_config', '[]', '[]', true],
+      ['projects.drafts.repo', '/path/to/drafts', 'none', false],
+      ['projects.drafts.main', 'main', 'none', false],
       ['projects.drafts.slots', '1', 'none', false],
     ]);
-    // Each project's slots are the project's, shown in its section; the rest are the installation's.
-    expect(keys.filter((k) => k.project !== undefined).map((k) => k.project)).toEqual([
+    // A project's keys are the project's, and the installation's own have none.
+    expect([...new Set(keys.flatMap((k) => (k.project === undefined ? [] : [k.project])))]).toEqual([
       'wf-agents',
       'site',
       'notes',
       'drafts',
     ]);
-    expect(keys.filter((k) => atOnce(k.key)).map((k) => k.key)).toEqual([
+    expect(keys.filter((k) => k.project === undefined).every((k) => !k.key.startsWith('projects.'))).toBe(true);
+    expect(keys.filter(atOnce).map((k) => k.key)).toEqual([
       'projects.wf-agents.slots',
       'projects.site.slots',
       'projects.notes.slots',
       'projects.drafts.slots',
     ]);
-    expect(atOnce('projects."a b".slots')).toBe(true);
-    expect(atOnce('agents.slots')).toBe(false);
+    expect(atOnce(keys.find((k) => k.key === 'owner.language')!)).toBe(false);
     expect(unquoted('"a \\"b\\""')).toBe('a "b"');
     expect(unquoted("'c'")).toBe('c');
     expect(unquoted('12')).toBe('12');
@@ -204,7 +244,7 @@ describe('the settings the page changes', () => {
   it("refuse a value of another kind than the key's, and leave the rest to the engine", () => {
     const keys = changeables(fixtureSettings());
     const of = (key: string) => keys.find((k) => k.key === key)!;
-    const named = { levels: ['1', '2', '3'], programs: ['claude', 'other'] };
+    const named = { levels: ['1', '2', '3'] };
     expect(problem(of('projects.wf-agents.slots'), '4', named)).toBeNull();
     expect(problem(of('projects.wf-agents.slots'), '64', named)).toBeNull();
     // No slots at all is the engine's to refuse, as the change is saved.
@@ -215,10 +255,6 @@ describe('the settings the page changes', () => {
     expect(problem(of('items.highest_level'), '9', named)).toBe('items.highest_level is one of the levels: 1, 2, 3');
     expect(problem(of('agents.highest_level'), '9', named)).toBe('agents.highest_level is one of the levels: 1, 2, 3');
     expect(problem(of('agents.highest_level'), '3', named)).toBeNull();
-    expect(problem(of('agents.program'), 'other', named)).toBeNull();
-    expect(problem(of('agents.program'), 'codex', named)).toBe(
-      "agents.program is one of the agents' programs the engine knows: claude, other",
-    );
     const price = { key: 'agents.programs.codex.prices.m.input', change: { kind: 'price' as const }, value: '', running: null, leftOut: true };
     expect(problem(price, '2.5', named)).toBeNull();
     expect(problem(price, '3', named)).toBeNull();
@@ -226,6 +262,33 @@ describe('the settings the page changes', () => {
       expect(problem(price, wrong, named)).toBe(
         'agents.programs.codex.prices.m.input is a number of dollars a million tokens, none below nothing',
       );
+    }
+  });
+
+  it('refuse a value of a key that is dollars, a project or a list of names, as the route does', () => {
+    const named = { levels: ['1', '2', '3'] };
+    const key = (path: string, kind: 'dollars' | 'project' | 'names') => ({
+      key: path,
+      change: { kind },
+      value: '',
+      running: null,
+      leftOut: true,
+    });
+    const dollars = key('commits.budget', 'dollars');
+    expect(problem(dollars, '12.5', named)).toBeNull();
+    expect(problem(dollars, '0', named)).toBeNull();
+    for (const wrong of ['-1', '', 'ten', '1e3']) {
+      expect(problem(dollars, wrong, named)).toBe('commits.budget is a number of dollars, none below nothing');
+    }
+    const project = key('engine.project', 'project');
+    expect(problem(project, ' wf-agents ', named)).toBeNull();
+    for (const wrong of ['', '  ', 'a\nb']) {
+      expect(problem(project, wrong, named)).toBe('engine.project is the name of one of the projects');
+    }
+    const names = key('agents.env', 'names');
+    for (const right of ['["A","B"]', 'A, B', 'A', '']) expect(problem(names, right, named)).toBeNull();
+    for (const wrong of ['[1]', '["a\\nb"]', '[""]', 'A,,B', '["A"', 'A\nB']) {
+      expect(problem(names, wrong, named), wrong).toBe('agents.env is a list of names, each on one line');
     }
   });
 });

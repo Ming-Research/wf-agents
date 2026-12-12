@@ -121,6 +121,14 @@ impl Storage for Unreadable {
         self.store.set_moving_on(moving, at)
     }
 
+    fn architect_answers(&self) -> Result<bool, Fault> {
+        self.store.architect_answers()
+    }
+
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), Fault> {
+        self.store.set_architect_answers(answering, at)
+    }
+
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
         self.store.accounts()
     }
@@ -334,12 +342,12 @@ fn kept(path: &Path) {
     let store = Store::open(path).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::home_flow()],
+        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
         crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         at(0),
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     for title in ["First", "Second"] {

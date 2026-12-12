@@ -89,8 +89,8 @@ fn faults_of_every_kind_are_said_in_one_run() {
         .replacen("main = \"main\"", "main = \"main\"\ncheck = \"./test.sh\"", 1)
         .replace("slots = 2", "slots = 0")
         .replace(
-            "program = \"claude\"",
-            "program = \"claude\"\nmodel = \"claude-haiku-5-5\"",
+            "highest_level = \"4\"",
+            "highest_level = \"4\"\nmodel = \"claude-haiku-5-5\"",
         );
     let file = dir.path().join("install.toml");
     std::fs::write(&file, format!("stray_top = 1\n{text}")).expect("written");

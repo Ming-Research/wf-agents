@@ -1429,7 +1429,7 @@ describe('the tree', () => {
   });
 
   it("turns every colour of its own in the default accent's hue to an accent picked, its hue turned as the accent is, and keeps its other colours, in light and in dark", () => {
-    const violet = PRESETS[2].colour;
+    const violet = PRESETS[1].colour;
     const turn = lchOf(violet).h - lchOf(DEFAULT_ACCENT).h;
     const t = tones(violet);
     /// The scene's colours of the default accent's hue: what an accent picked is to turn.

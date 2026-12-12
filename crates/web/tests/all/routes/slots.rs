@@ -10,13 +10,13 @@ use axum::Router;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use service::{Changed, Handle, Scripted, Service, TokioClock};
-use store::Store;
+use store::{Storage, Store};
 use web::Flows;
 use web::settings::Install;
 
 use crate::routes::engine::add_let_on;
 use crate::routes::{
-    START, get_json, home_flow, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script,
+    START, deliver_flow, get_json, home_flow, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script,
 };
 
 /// The route of the settings.
@@ -52,10 +52,10 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
     let carriers = Scripted::new(script).carriers(&projects());
     let (service, inbox) = Service::open(
         Box::new(store),
-        vec![flow, home_flow()],
+        vec![flow, home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     let handle = service.handle();
@@ -69,6 +69,23 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err("git is not used here".to_string())),
         programs: Vec::new(),
+        keys: vec![web::settings::KeyFacts {
+            path: ["projects", "_", "slots"].map(String::from).to_vec(),
+            change: web::settings::Change::Count,
+            takes: web::settings::Takes::AtOnce,
+            default: web::settings::Fallback::Required,
+            least: None,
+            at_most: None,
+        }],
+        // A file the engine would not start with, for the tests of a restart: one that says so in a comment.
+        start: Box::new(|text| web::settings::StartReading {
+            faults: if text.contains("# broken") {
+                vec!["the file is broken".to_string()]
+            } else {
+                Vec::new()
+            },
+            held: Vec::new(),
+        }),
     };
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
     let router = web::with_works(
@@ -116,6 +133,18 @@ async fn shown(router: &Router, project: &str) -> (Value, Value) {
     (slots["written"].clone(), slots["running"].clone())
 }
 
+/// How many slots of the project the page says are taken, beside the project; null where it says none.
+async fn taken(router: &Router, project: &str) -> Value {
+    let page = get_json(router, PATH).await;
+    (page["projects"].as_array().expect("the projects"))
+        .iter()
+        .find(|shown| shown["name"] == project)
+        .expect("the project")
+        .get("taken")
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
 /// What the engine says of the project's slots: how many it has, and how many are taken.
 async fn engine(router: &Router, project: &str) -> (Value, Value) {
     let engine = get_json(router, "/api/v1/engine").await;
@@ -145,6 +174,12 @@ async fn the_slots_set_on_the_page_are_written_and_taken_by_the_engine_at_once()
         add_let_on(router, title, work).await;
     }
     assert_eq!(engine(router, "trial").await, (json!(1), json!(1)));
+    assert_eq!(
+        taken(router, "trial").await,
+        json!(1),
+        "the page says how many slots are taken"
+    );
+    assert_eq!(taken(router, "other").await, json!(0));
     assert_eq!(now(router, &[2, 4, 6]).await, ["round", "waits", "waits"]);
     // Three slots of the project: the file holds them, and the two works that waited for one go on at once; the other
     // project's slots stay as they were.
@@ -205,6 +240,20 @@ async fn the_slots_set_of_one_project_on_the_page_are_that_projects_alone() {
     assert_eq!(shown(router, "other").await, (json!("3"), Value::Null));
 }
 
+// A project the file gives that the engine did not start with has no slots to take: the change is written, no refusal
+// comes of the engine, and the page shows no slots taken beside it, with the engine running none of it.
+#[tokio::test(start_paused = true)]
+async fn the_slots_of_a_project_the_engine_did_not_start_with_are_written_and_not_taken() {
+    let (router, _handle, _dir) = serving();
+    let router = &router;
+    assert_eq!(set_slots(router, "fresh", 2).await.0, StatusCode::OK);
+    assert_eq!(shown(router, "fresh").await, (json!("2"), json!("none")));
+    assert_eq!(taken(router, "fresh").await, Value::Null);
+    // The projects the engine runs are as they were.
+    assert_eq!(engine(router, "trial").await, (json!(1), json!(0)));
+    assert_eq!(taken(router, "trial").await, json!(0));
+}
+
 // The slots the owner sets on the page are the slots the System view counts the works against: over a span the most
 // slots there were in it, of every project together, over a span that begins after the last change the number then,
 // and the engine's record of them reaches back to when it started, so that neither says they were kept in part.
@@ -247,4 +296,118 @@ async fn the_slots_set_on_the_page_are_the_slots_the_system_view_counts_the_work
         "a span that begins before the engine kept any says it did not keep them all through it: {earlier}"
     );
     assert_eq!(earlier["waited"]["occupancy"]["slots"], 4, "{earlier}");
+}
+
+// A restart asked on the page stops the engine as an install does, with the choice of the owner for the works going on
+// kept with the stop, and the page's read of the engine says it; asked again with the other choice, the latest is the one
+// that holds. Fails where the stop is not asked for, or the choice is not kept.
+#[tokio::test(start_paused = true)]
+async fn a_restart_asked_on_the_page_stops_the_engine_with_the_owners_choice_for_the_works() {
+    let (router, _handle, _dir) = serving();
+    let router = &router;
+    // A round under way keeps the loop going while the stop waits for it.
+    add_let_on(router, "First", 2).await;
+    assert_eq!(get_json(router, "/api/v1/engine").await["stopping"], Value::Null);
+    let (status, _) = post(router, "/api/v1/settings/restart", &json!({ "works": "GoOn" })).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let stopping = get_json(router, "/api/v1/engine").await["stopping"].clone();
+    assert_eq!(
+        (stopping["atOnce"].clone(), stopping["works"].clone()),
+        (json!(false), json!("GoOn"))
+    );
+    let (status, _) = post(router, "/api/v1/settings/restart", &json!({ "works": "Held" })).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        get_json(router, "/api/v1/engine").await["stopping"]["works"],
+        json!("Held")
+    );
+}
+
+// A stop asked for as an act on the engine, which is what the command line and an install send, holds the works going
+// on, whatever a restart from the page chose before it: the latest request's choice is the one kept. Fails where the
+// act carries any other choice.
+#[tokio::test(start_paused = true)]
+async fn a_stop_asked_for_as_an_act_on_the_engine_holds_the_works_going_on() {
+    let (router, _handle, _dir) = serving();
+    let router = &router;
+    // A round under way keeps the loop going while the stop waits for it.
+    add_let_on(router, "First", 2).await;
+    let (status, _) = post(router, "/api/v1/engine/acts", &json!({ "kind": "stop", "now": false })).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let stopping = get_json(router, "/api/v1/engine").await["stopping"].clone();
+    assert_eq!(
+        (stopping["atOnce"].clone(), stopping["works"].clone()),
+        (json!(false), json!("Held"))
+    );
+    let (status, _) = post(router, "/api/v1/settings/restart", &json!({ "works": "GoOn" })).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        get_json(router, "/api/v1/engine").await["stopping"]["works"],
+        json!("GoOn")
+    );
+    let (status, _) = post(router, "/api/v1/engine/acts", &json!({ "kind": "stop", "now": false })).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        get_json(router, "/api/v1/engine").await["stopping"]["works"],
+        json!("Held")
+    );
+}
+
+// A stop at once, as an act on the engine, ends the engine, so the choice is read from the store it kept it in once the
+// engine has ended: it is `Held`. Fails where the act carries any other choice.
+#[tokio::test(start_paused = true)]
+async fn a_stop_at_once_asked_for_as_an_act_on_the_engine_is_kept_as_holding_the_works() {
+    let (router, _handle, dir) = serving();
+    let (status, _) = post(&router, "/api/v1/engine/acts", &json!({ "kind": "stop", "now": true })).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // The engine's loop ends and lets go of the store.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let kept = Store::open(dir.path().join("store.sqlite")).unwrap().stops().unwrap();
+    assert_eq!(
+        kept.iter().map(|stop| (stop.what, stop.works)).collect::<Vec<_>>(),
+        [(store::StopAct::Now, store::OnRestart::Held)]
+    );
+}
+
+// The engine is not stopped for a file it would not start with: the restart is refused saying why, and no stop is kept;
+// a choice that is no choice of the works is refused too. Fails where the engine stops with such a file or on such a
+// choice.
+#[tokio::test(start_paused = true)]
+async fn a_restart_is_refused_for_a_file_the_engine_would_not_start_with() {
+    let (router, _handle, dir) = serving();
+    let router = &router;
+    std::fs::write(dir.path().join("install.toml"), format!("{FILE}# broken\n")).unwrap();
+    let (status, answer) = post(router, "/api/v1/settings/restart", &json!({ "works": "GoOn" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(answer["error"].to_string().contains("the file is broken"), "{answer}");
+    assert_eq!(get_json(router, "/api/v1/engine").await["stopping"], Value::Null);
+    std::fs::write(dir.path().join("install.toml"), FILE).unwrap();
+    let (status, _) = post(router, "/api/v1/settings/restart", &json!({ "works": "Never" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(get_json(router, "/api/v1/engine").await["stopping"], Value::Null);
+}
+
+// A restart that does not say, in one choice the engine knows, what the works going on do is taken as none: a body with
+// no choice or a null one, a choice in other letters, a field the restart does not have beside the choice, and a body
+// that is no object are each refused as unread, and no stop is kept. The reference is the stop's own words in the
+// store: the choice is `Held` or `GoOn`. Fails where a body that is not a whole choice stops the engine.
+#[tokio::test(start_paused = true)]
+async fn a_restart_with_no_whole_choice_for_the_works_stops_nothing() {
+    let (router, _handle, _dir) = serving();
+    let router = &router;
+    for body in [
+        json!({}),
+        json!({ "works": "goOn" }),
+        json!({ "works": "GoOn", "now": true }),
+        json!({ "works": null }),
+        json!("GoOn"),
+    ] {
+        let (status, answer) = post(router, "/api/v1/settings/restart", &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(
+            get_json(router, "/api/v1/engine").await["stopping"],
+            Value::Null,
+            "{body}"
+        );
+    }
 }

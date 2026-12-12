@@ -73,12 +73,12 @@ async fn a_work_goes_to_its_merge_with_the_command_line() {
     // names it.
     let log = git_in(&real.repo, &["log", "main", "--format=%s"]);
     assert!(log.lines().any(|line| line == "Build the greeting"), "{log}");
-    // The item is #2 and its work W2, the home it stands under being #1.
-    assert_eq!(log.lines().next(), Some("Work W2"), "{log}");
+    // The item is #3 and its work W3, the home it stands under being #2.
+    assert_eq!(log.lines().next(), Some("Work W3"), "{log}");
 
     // Every commit of the work ends with the lines that name its item and its work: the build's, made by its git, from
     // the hook the engine hands each round's, and the merge's, from the engine's words.
-    let ends = "\n\nItem: 2\nWork: W2";
+    let ends = "\n\nItem: 3\nWork: W3";
     let said = |subject: &str| {
         git_in(
             &real.repo,
@@ -86,19 +86,19 @@ async fn a_work_goes_to_its_merge_with_the_command_line() {
         )
     };
     assert_eq!(said("Build the greeting"), format!("Build the greeting{ends}"));
-    assert_eq!(said("Work W2"), format!("Work W2{ends}"));
+    assert_eq!(said("Work W3"), format!("Work W3{ends}"));
     let found = git_in(
         &real.repo,
         &[
             "log",
             "main",
-            "--grep=^Item: 2$",
-            "--grep=^Work: W2$",
+            "--grep=^Item: 3$",
+            "--grep=^Work: W3$",
             "--all-match",
             "--format=%s",
         ],
     );
-    for subject in ["Work W2", "Build the greeting"] {
+    for subject in ["Work W3", "Build the greeting"] {
         assert!(found.lines().any(|line| line == subject), "{found}");
     }
 }
@@ -125,7 +125,7 @@ async fn a_work_is_started_checked_and_merged_at_the_commit_the_check_passed() {
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(real.finished(work), ["start", "build", "check", "merge"]);
     let place = real.place(work);
-    assert!(place.branch.starts_with("work-2-"), "{}", place.branch);
+    assert!(place.branch.starts_with("work-3-"), "{}", place.branch);
     let head = git_in(&real.repo, &["rev-parse", &place.reference()]);
 
     // The check says first the commit it made to be landed and checked, and main is now that very commit: the work's

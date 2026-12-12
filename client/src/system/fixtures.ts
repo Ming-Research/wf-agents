@@ -293,59 +293,113 @@ export function fixtureUnderWay(): Going[] {
   );
 }
 
+/// The settings page as the engine gives it: every key its table of keys lets the page change, each in the table the file
+/// has it in or, where the file leaves it out, in a table left out, with the limits and the default the table gives it.
+/// `claude` keeps a session in its cache 60 minutes; `codex`, which the file gives no table of, keeps none.
 export function fixtureSettings(): SettingsPage {
+  const name = { kind: 'name' } as const;
+  const count = { kind: 'count' } as const;
+  const level = { kind: 'level' } as const;
+  const names = { kind: 'names' } as const;
+  const standard = (text: string) => ({ kind: 'value', value: text }) as const;
   return {
     file: '/data/install.toml',
     base: 'fixture',
     unreadable: null,
     levels: ['1', '2', '3'],
-    programs: [{ name: 'claude', tabled: true, priced: false, compactRange: [100_000, 1_000_000], logins: false }],
+    programs: [
+      {
+        name: 'claude',
+        priced: false,
+        compactRange: [100_000, 1_000_000],
+        logins: false,
+        cacheMinutes: 60,
+      },
+    ],
     git: { committed: true },
     declarationFile: 'wf-agents.toml',
     projects: fixtureProjects(),
     tables: [
-      { name: 'owner', leftOut: false, keys: [key('language', '"Chinese"', null, { kind: 'name' })] },
+      { name: 'owner', leftOut: false, keys: [setting('language', '"Chinese"', name)] },
+      { name: 'engine', leftOut: false, keys: [setting('project', '"wf-agents"', { kind: 'project' })] },
+      {
+        name: 'commits',
+        leftOut: false,
+        keys: [setting('name', '"wf-agents"', name), setting('email', '"engine@example.com"', name)],
+      },
+      {
+        name: 'github_app',
+        leftOut: false,
+        keys: [
+          setting('app_id', '12345', count, { least: 1 }),
+          setting('installation_id', '67890', count, { least: 1 }),
+          setting('private_key', '"/data/app.pem"', name),
+        ],
+      },
       {
         name: 'agents',
         leftOut: false,
         keys: [
-          key('program', '"claude"', null, { kind: 'program' }),
-          { key: 'highest_level', written: null, running: null, change: { kind: 'level' } },
-          key('env', '["HTTPS_PROXY"]'),
-          key('work_budget_usd', '5.0'),
+          { key: 'highest_level', written: null, running: null, change: level, takes: 'atStart', default: { kind: 'unset' } },
+          setting('env', '["HTTPS_PROXY"]', names, { default: standard('[]') }),
+          setting('work_budget_usd', '5.0', { kind: 'dollars' }, { default: { kind: 'unset' } }),
+          left('let_on_allowance_usd', '1.0', { kind: 'dollars' }),
         ],
       },
-      { name: 'agents.levels.1', leftOut: false, keys: [key('desc', '"Easy work"')] },
-      { name: 'agents.levels.2', leftOut: false, keys: [key('desc', '"Work of ordinary difficulty"')] },
-      { name: 'agents.levels.3', leftOut: false, keys: [key('desc', '"Hard work"')] },
+      { name: 'agents.subagents', leftOut: false, keys: [setting('most', '4', count, { default: standard('3') })] },
+      { name: 'agents.levels.1', leftOut: false, keys: [setting('desc', '"Easy work"', name)] },
+      { name: 'agents.levels.2', leftOut: false, keys: [setting('desc', '"Work of ordinary difficulty"', name)] },
+      { name: 'agents.levels.3', leftOut: false, keys: [setting('desc', '"Hard work"', name)] },
       {
         name: 'agents.programs.claude',
         leftOut: false,
-        keys: [key('command', '"claude"', null, { kind: 'name' }), key('warm_minutes', '55')],
+        keys: [
+          setting('command', '"claude"', name),
+          setting('warm_minutes', '55', count, { default: standard('55') }),
+        ],
       },
       {
         name: 'agents.programs.claude.compact_at',
         leftOut: false,
-        keys: ['1', '2', '3'].map((level) => key(level, '500000', null, { kind: 'count' })),
+        keys: ['1', '2', '3'].map((l) => setting(l, '500000', count)),
       },
       {
         name: 'agents.programs.claude.models',
         leftOut: false,
         keys: [
-          key('1', '"claude-haiku-5-5"', null, { kind: 'name' }),
-          key('2', '"claude-sonnet-5-5"', null, { kind: 'name' }),
-          key('3', '"claude-opus-5-5"', null, { kind: 'name' }),
+          setting('1', '"claude-haiku-5-5"', name),
+          setting('2', '"claude-sonnet-5-5"', name),
+          setting('3', '"claude-opus-5-5"', name),
         ],
       },
       {
         name: 'items',
         leftOut: false,
         keys: [
-          key('default_level', '"2"'),
-          key('highest_level', '"3"', null, { kind: 'level' }),
-          key('title_max', '20'),
-          key('children_warn', '10'),
-          key('children_max', '15'),
+          setting('default_level', '"2"', level, { atMost: 'items.highest_level' }),
+          setting('highest_level', '"3"', level, { default: { kind: 'unset' } }),
+          setting('title_max', '20', count),
+          setting('children_warn', '10', count, { atMost: 'items.children_max' }),
+          setting('children_max', '15', count),
+        ],
+      },
+      {
+        name: 'wait',
+        leftOut: false,
+        keys: [
+          setting('turn_minutes', '30', count, { default: standard('30') }),
+          left('queued_minutes', '20', count),
+          left('machine_minutes', '45', count),
+        ],
+      },
+      { name: 'machines', leftOut: true, keys: [left('engine_only', '[]', names)] },
+      {
+        name: 'backup',
+        leftOut: false,
+        keys: [
+          setting('repository', '"/backups/wf-agents.git"', name),
+          left('keep', '20', count, { least: 1 }),
+          left('gh', '"gh"', name),
         ],
       },
     ],
@@ -357,7 +411,8 @@ export function fixtureSettings(): SettingsPage {
 /// `notes`, which the engine holds, its declaration not on its main; and `drafts`, added to the file after the engine
 /// started, which the engine runs with none of and read no declaration of.
 export function fixtureProjects(): ProjectSettings[] {
-  const leftOut = (name: string, running: string) => ({ key: name, written: null, running, change: null });
+  const standard = (text: string) => ({ kind: 'value', value: text }) as const;
+  const allowed = () => left('allowed_config', '[]', { kind: 'names' });
   // A key of this repository's own declaration, with its value as `wf-agents.toml` writes it: the project `wf-agents`
   // is the one whose repository holds that file.
   const own = (table: string, name: string) => key(name, writtenValue(declarationFile, table, name));
@@ -369,19 +424,21 @@ export function fixtureProjects(): ProjectSettings[] {
           name: 'projects.wf-agents',
           leftOut: false,
           keys: [
-            key('repo', '"/path/to/wf-agents"'),
-            key('main', '"main"'),
-            key('slots', '3', '2', { kind: 'count' }),
-            leftOut('allowed_config', '[]'),
+            setting('repo', '"/path/to/wf-agents"', { kind: 'name' }),
+            setting('main', '"main"', { kind: 'name' }),
+            slots('3', '2'),
+            allowed(),
           ],
         },
         {
           name: 'projects.wf-agents.github',
           leftOut: false,
           keys: [
-            key('repository', '"owner/wf-agents"'),
-            key('remote', '"upstream"'),
-            key('runners', '["github", "14900k"]'),
+            setting('repository', '"owner/wf-agents"', { kind: 'name' }),
+            setting('remote', '"upstream"', { kind: 'name' }, { default: standard('"origin"') }),
+            left('start_minutes', '30', { kind: 'count' }),
+            left('gh', '"gh"', { kind: 'name' }),
+            setting('runners', '["github", "14900k"]', { kind: 'names' }, { default: standard('["github"]') }),
           ],
         },
       ],
@@ -422,10 +479,10 @@ export function fixtureProjects(): ProjectSettings[] {
           name: 'projects.site',
           leftOut: false,
           keys: [
-            key('repo', '"/path/to/site"'),
-            key('main', '"trunk"'),
-            key('slots', '1', null, { kind: 'count' }),
-            leftOut('allowed_config', '[]'),
+            setting('repo', '"/path/to/site"', { kind: 'name' }),
+            setting('main', '"trunk"', { kind: 'name' }),
+            slots('1', null),
+            allowed(),
           ],
         },
       ],
@@ -449,10 +506,10 @@ export function fixtureProjects(): ProjectSettings[] {
           name: 'projects.notes',
           leftOut: false,
           keys: [
-            key('repo', '"/path/to/notes"'),
-            key('main', '"main"'),
-            key('slots', '1', null, { kind: 'count' }),
-            leftOut('allowed_config', '[]'),
+            setting('repo', '"/path/to/notes"', { kind: 'name' }),
+            setting('main', '"main"', { kind: 'name' }),
+            slots('1', null),
+            allowed(),
           ],
         },
       ],
@@ -470,9 +527,9 @@ export function fixtureProjects(): ProjectSettings[] {
           name: 'projects.drafts',
           leftOut: false,
           keys: [
-            key('repo', '"/path/to/drafts"', 'none'),
-            key('main', '"main"', 'none'),
-            key('slots', '1', 'none', { kind: 'count' }),
+            { ...setting('repo', '"/path/to/drafts"', { kind: 'name' }), running: 'none' },
+            { ...setting('main', '"main"', { kind: 'name' }), running: 'none' },
+            slots('1', 'none'),
           ],
         },
       ],
@@ -490,6 +547,21 @@ function key(
   return { key: name, written, running, change };
 }
 
+/// A key the page changes that the file writes, which the engine takes as it starts again.
+function setting(name: string, written: string, change: NonNullable<SettingsKey['change']>, more: Partial<SettingsKey> = {}): SettingsKey {
+  return { key: name, written, running: null, change, takes: 'atStart', ...more };
+}
+
+/// A key the page changes that the file leaves out, which the engine runs with its own value `value`, as TOML writes it.
+function left(name: string, value: string, change: NonNullable<SettingsKey['change']>, more: Partial<SettingsKey> = {}): SettingsKey {
+  return { key: name, written: null, running: value, change, takes: 'atStart', default: { kind: 'value', value }, ...more };
+}
+
+/// A project's slots, which the engine takes at once.
+function slots(written: string, running: string | null): SettingsKey {
+  return { ...key('slots', written, running, { kind: 'count' }), takes: 'atOnce' };
+}
+
 /// The accounts: `work`, in use, whose week and five hours the service named three minutes ago; `home`, which the
 /// engine holds at its weekly limit; and `old`, whose token ends within a month and of whose usage nothing is known.
 export function fixtureAccounts(): AccountsPage {
@@ -504,6 +576,7 @@ export function fixtureAccounts(): AccountsPage {
     limit: AccountsPage['accounts'][number]['limit'] = null,
   ) => ({
     name,
+    program: 'claude',
     added: now - addedDaysAgo * day,
     login: false,
     lasts: now - addedDaysAgo * day + 365 * day,
@@ -539,9 +612,14 @@ export function fixtureAccounts(): AccountsPage {
     inUse: 'work',
     movingOn: false,
     moves: [],
-    adding: 'Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.',
-    login: null,
-    usageReported: true,
+    programs: [
+      {
+        name: 'claude',
+        adding: 'Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.',
+        login: null,
+        usageReported: true,
+      },
+    ],
     closed: null,
   };
 }

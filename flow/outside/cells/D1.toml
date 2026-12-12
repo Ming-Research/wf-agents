@@ -1,0 +1,7 @@
+title = "Handed to the owner"
+kind = "engine"
+act = "complete"
+when = { outside_step = "owner" }
+requires = { dependencies = "merged", owner_done = "done" }
+watches = ["dependencies", "outside_step", "owner_done"]
+outputs = ["step_done"]

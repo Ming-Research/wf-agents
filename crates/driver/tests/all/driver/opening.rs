@@ -16,7 +16,7 @@ fn open_with(db: &Db, flows: Vec<flow::Compiled>) -> Opened {
         None,
         driver::ToolWords::default(),
         Time(START),
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
 }
 
@@ -93,8 +93,8 @@ fn a_store_holding_an_item_with_no_work_is_refused() {
     db.execute("INSERT INTO items (title, added) VALUES ('b', ?1)", params![START])
         .expect("an item is added behind the driver's back");
     let opened = open_with(&h.db, support::with_homes(flows()));
-    // The home of a is the first item, a the second.
-    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(3))));
+    // The root of the project is the first item, the home of a the second, a the third.
+    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(4))));
 }
 
 #[test]
@@ -104,12 +104,12 @@ fn a_store_holding_an_item_with_two_works_is_refused() {
     h.add(new_item("b", &[], "judged"));
     let db = Connection::open(&h.db.path).expect("the database opens");
     db.execute(
-        "INSERT INTO works (item, flow, added) VALUES (2, 'plain', ?1)",
+        "INSERT INTO works (item, flow, added) VALUES (3, 'plain', ?1)",
         params![START],
     )
     .expect("a work is added behind the driver's back");
     let opened = open_with(&h.db, support::with_homes(flows()));
-    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(2))));
+    assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(3))));
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             None,
             driver::ToolWords::default(),
             Time(h.clock),
-            driver::Launch::new("test", "claude"),
+            driver::Launch::new("test", &["claude"]),
         );
         assert_eq!(opened.err(), Some(Fault::Store(failure())), "the call {at} failed");
         let (store, _) = Failing::new(h.db.open());
@@ -259,7 +259,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             None,
             driver::ToolWords::default(),
             Time(h.clock),
-            driver::Launch::new("test", "claude"),
+            driver::Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         assert_eq!(todos, pending, "opened after the call {at} failed");

@@ -60,11 +60,13 @@ out what went wrong:
 ### One architect for each project
 
 Each project has one root item, on the flow `architect`: the project's architect is that item's work. The deliver
-items that are the project's roots today go under it, so that the root depends on them. A project has one root for
-now; the engine allows more on the flow `architect`, should one be needed later. The root is added with the project,
-paused, and the owner lets it on as he lets on any work. The root and its work stay for good. Every work held after the
-engine starts again is held the same way, the architect's too. An item that only items of other projects depend on,
-which today stands at a root of its own, stands under its project's root.
+items that are the project's roots today go under it, so that the root depends on them. A project has one root, and
+the engine refuses a second item on a flow whose items stand at a root, as a root or under an item, whatever has
+become of the first one's work (decision `a-project-has-one-root`). The owner adds the root as the project's first
+item, with `add --root --flow architect`, and it is added paused: the owner lets it on as he lets on any work. The
+root and its work stay for good. Every work held after the engine starts again is held the same way, the architect's
+too. An item that only items of other projects depend on, which today stands at a root of its own, stands under its
+project's root.
 
 ### The cells
 
@@ -144,11 +146,16 @@ Its act, `adopt`, writes that draft, as it is, as the new `policy`, saying which
 exactly is what a program does without fault (principle mechanical-engine), and an engine step is a cell the owner
 sees on the chart (Article 7).
 
-**K1 Keep the items** (agent). Run by `happened`, `talks`, `architects` and `policy`. It is given the policy, the notes
-and `main`, and, as every agent cell of the flow is, P1's questions and words; of the four that run it, it is given what
+**K1 Keep the items** (agent). Run by `happened`, `talks`, `architects`, `policy` and `answering`. It is given the policy,
+the notes and `main`, and, as every agent cell of the flow is, P1's questions and words; of the five that run it, it is given what
 it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`, and asks the
 owner no question: what concerns an item it writes in that item's talk, and a change of the policy goes through P1, so
-it never stops to wait for an answer. Its task:
+it never stops to wait for an answer. It gathers `happened` and `architects` (its file's `[gathers]`, decision
+a-cell-may-gather-what-runs-it): while only new versions of those two run it, it waits until twenty of them together are
+new or the earliest has waited ten minutes, and runs once for all that is new to it. `talks`, `policy` and `answering`
+are not gathered: each runs it at once, and the round is told of what was gathered too. A round costs about the same for
+one entry as for twenty, which is why it gathers (decision the-architect-gathers-what-happened-and-what-architects-say).
+Twenty and ten minutes are values set for a start, not measured. Its task:
 
 ```
 Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
@@ -163,7 +170,9 @@ wrote in an item's talk, which comes with the item whole: read the item and the 
 talk, and change the items where the answer needs it."; for `architects`, "Another project's architect or the overseer
 wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
 `policy`, "The
-policy changed: look at the items the change touches, and pause, let on or move them as the policy now says." Two
+policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."; for
+`answering`, "The switch of your answers changed. Where it is on, go through the questions waiting on the owner in the
+project (`look` `owner`) and deal with each as the rules say." Two
 architects that each answered every word of the other would run each other's K1 without end, so an architect answers
 only where it was asked for something.
 
@@ -171,6 +180,7 @@ The owner's words in an item's talk reach K1 with the item whole, given by the e
 the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
 item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
 under way, as no entry of `happened`, `talks` or `architects` does: their files beside the flows say no `interrupts`.
+Unlike what happened and what other architects say, the owner's words are not gathered: they run K1 at once.
 
 ### The data
 
@@ -179,6 +189,7 @@ under way, as no entry of `happened`, `talks` or `architects` does: their files 
 | `start` | the engine | the owner first let the root on | one version |
 | `place` | S1 | the architect's read-only directory | one version |
 | `main` | the engine | the head of main, which the directory is moved to before each run | the latest |
+| `answering` | the engine | whether the owner has switched on that the architects answer the questions put to the owner, in the work of each project's root | the latest |
 | `session` | the engine | a new session of the line begins, and why | the latest |
 | `policy` | P2 | what goes first and what can wait for now, each with its reason | the latest; at most fifty lines |
 | `policy_change` | L1, K1 | what of the policy should change, and why | the latest |
@@ -201,6 +212,8 @@ ends is not given more of them each round.
 
 K1 is given `happened`, `talks` and `architects` as their new entries (`new_entries`), as a queue: each entry later than
 the one K1 last worked from, oldest first, up to a hundred of `happened`, three of `talks` and twenty of `architects`.
+What K1 gathers decides when it runs, not how much it is given: twenty new versions of `happened` and `architects`
+together run it, and a run is then given them with the bounds above.
 Where more are new than that, as after days in which the work was paused and K1 did not run, its run is told of the
 earliest so many alone, and dealing with the datum consumes only those; the round is told how many later ones wait, and
 they come in K1's next runs. A backlog of ten with a bound of eight gives eight, then two, then each new one as it
@@ -210,8 +223,11 @@ talk comes with its item whole, at most 32 KB, so three bound the items a round 
 
 ### What happened in the project
 
-The engine writes an entry of `happened` once, as the thing happens. K1 deals with it and says so in its return, and the
-entry is done; one it did not deal with stays new, and K1 is run again for it. Nothing is said a second time after a
+The engine writes an entry of `happened` once, as the thing happens. It reaches K1 within ten minutes: K1 gathers
+`happened`, so an entry waits for twenty new versions of `happened` and `architects` together or for ten minutes from the
+earliest new one, unless the owner's words, a new policy or the owner's switch run K1 first. So a main gone red, a slot
+freed and a question to answer in words reach K1 up to ten minutes late. K1 deals with it and says so in its return, and
+the entry is done; one it did not deal with stays new, and K1 is run again for it as any gathered entry runs it. Nothing is said a second time after a
 while, as `wf-agents wait` does for a session that might miss it: a cell's return is what says that a thing was dealt
 with. What the architect's own acts made writes no entry, as the records say who made it: an item it ended, a pause it
 made, an item it made depend on another project's cancelled item, a slot free where only items its acts reached could
@@ -225,8 +241,8 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 | A study ended | Reads its conclusion and adds parts under the item that waited for it |
 | Every item an item's pause waited for ended | Reads the pause's reason and the item, and lets it on unless it is built in the session |
 | A work failed, or the engine judged it Stuck or Broken | Finds where it is stuck; changes the item where the item is at fault, otherwise tells the owner in its talk |
-| An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question |
-| A question to the owner was asked or asked anew | Reads the question and the work, and writes a remark |
+| An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question, whether or not the switch of the architects' answers is on |
+| A question to the owner was asked or asked anew | Reads the question and the work; where the switch is on and it agrees with the option the asker recommends, answers it, and otherwise writes a remark |
 | An engineer or the engine added an observation | Takes it into an item, makes one, or leaves it, by the rules' section 7 |
 | Main went red; a nightly workflow failed or did not run | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
@@ -342,7 +358,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs | 16 KB |
 | `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
 
-The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, `follow`, `remark`, `answer_split`,
+The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
 `talk`, `observe`, `observations`, `tell`, `close_pull`.
 
 - `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may say what
@@ -352,8 +368,14 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `remark`
   names the question and its version; `talk` names the item and the latest message read; `tell` names a project, or
   `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is given twenty
-  such entries in a round; `answer_split` answers only
-  the engineer's question named `split`; `close_pull` closes a pull request with a comment, which GitHub can undo.
+  such entries in a round; `answer` answers a version of a question, keeping the batch's reason as the answer's, and the
+  work keeps that the architect made it: any option of the engineer's question named `split`, whether or not the
+  owner's switch of the architects' answers is on; of any other question only the option its asker recommends, and
+  only while the switch is on, the engine refusing the act otherwise and saying why. The architect that would take
+  another option writes a remark and leaves the question to the owner. The engine also refuses the owner's own stop
+  before a merge (`owner_only` in the file of the engine's questions) and any question on the root, where the question
+  whether to follow the policy stands. A question about passwords or keys, or money, is the rules' to refuse, since it
+  is read from what the question says; `close_pull` closes a pull request with a comment, which GitHub can undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
 - The acts of a batch share one reason, `why`, which is kept as the reason of each act that keeps one; a pause also has
@@ -377,17 +399,35 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   would make the main one, as on an item not cancelled that no item of its own project that is not cancelled depends
   on, or on a cancelled item nothing depends on, is refused too.
   It adds no item on the flow `architect`.
-- It cannot merge, install, change the settings, answer a question to the owner other than `split`, let a protected
-  change merge, let on or reopen a work the engine held (after a restart or at a limit), whatever pause it made over
-  the engine's since, unfollow an item or clear what is new. The engine's hold stays among what waits on the owner
-  under such a pause.
+- It cannot merge, install, change the settings, answer a question to the owner other than `split` while the owner's
+  switch of the architects' answers is off, or any question the switch does not reach (the question whether to follow
+  the policy, the hold before a merge, a question the rules keep from it), let on or reopen a work the engine held
+  (after a restart or at a limit, which are no questions), whatever pause it made over the engine's since, unfollow an
+  item or clear what is new. The engine's hold stays among what waits on the owner under such a pause. While the
+  switch is on, an answer to a question about protected files lets the change merge, as the owner's does.
+
+### The switch of the architects' answers
+
+The owner turns one switch for every project, in the bar at the top of the page, which says "The architects are
+answering for you" while it is on; each turn is kept with who turned it and when, and it stands off until it is first
+turned on. The engine tells each project's architect how it stands in the datum `answering`, written into the work of
+the project's root as a new version at each change and for a root added later, and not before the switch is first
+turned on; K1 watches it, so a turn wakes K1, which goes through the questions waiting on the owner. The switch is not in
+the system prompt, which a session cannot change midway. What stays the owner's, whatever the switch says: the question
+whether to follow the policy, the hold before a merge, passwords and keys, money, and the three things the engine stops
+for the owner (a cell at its limit, a spent budget, a work held after a restart), which are no questions. A question
+answered by the architect shows on the page as the architect's, with its reason, and the owner may answer it again with
+another option, which runs the cell that asked as any such answer does. How the owner finds what the architect answered
+after returning is not built.
 
 ### Slots
 
 Each project has its own number of slots (decision slots-in-the-scheduler). Within a project the architect sets the
 order: when one of the project's slots comes free, K1 lets on the next item by the rules' section 9, and the rest stay
 paused. The architect's own cells take no slot (`takes_slot = false`): the slots bound the project's works, and an
-architect that waited for a slot could not let on the next item while every slot is taken.
+architect that waited for a slot could not let on the next item while every slot is taken. K1 gathers what happened, and
+a slot that comes free is one such entry, so a slot may stand empty for up to ten minutes before K1 lets on the next item,
+unless twenty new versions gather first or the owner speaks.
 
 ### What grows for as long as the architect runs
 
@@ -645,6 +685,18 @@ messages and written to the architect as an entry of `architects` ("The overseer
 reach K1's next round. It may tell an architect something unasked the same way. The page shows a request among the run
 that made it, as "Told the overseer", and the answer among what woke the next run.
 
+A step no work of the engine can do, such as a setting of GitHub, is an item on the flow `outside` (`flow/outside`),
+added under the items that wait for it and let on in the same batch like a deliver item; the engine starts no agent on
+it. Its two cells end the work, and its blocks are `outside_step`, written by the overseer with `wf-agents write`
+(`done` with what was done, or `owner` with why it could not and what the owner is to do) and `owner_done`, written by the
+owner on the page. D2 ends the work once the items it depends on have merged and `outside_step` is `done`. D1 applies
+only where `outside_step` is `owner`, and waits for `owner_done`, which the owner's count reads as any block the owner
+writes. `wf-agents wait` gives the overseer a line for a work that waits for `outside_step` alone, once its items have
+merged, and for no work that still waits for an item. The engine takes a person's write of a block whose source is the
+overseer, and the architect's `act` refuses it (`OutOfReach::NotYours`, its words `not_yours` in `act.toml`). A cell that
+ends the work may have a condition where a later cell that ends it has none: the work always has a last such cell that
+runs.
+
 The overseer does the first four kinds itself and passes the fifth to the owner. Before any step that cannot be undone,
 costs money, sends something outward, or touches keys or accounts, it asks the owner first; a pull request on the
 project's own repository is not outward. Its rules say what it watches in `wait` and what it leaves to the architects.
@@ -764,7 +816,7 @@ The architect is built in the owner's session, beside a test installation, and t
 - two small test projects, local git repositories with no GitHub, so that two architects can talk;
 - cases run one by one, the owner watching: an architect let on with no policy asks for one; the owner asks in an
   item's talk and the architect reads the item first; a work merges and the architect narrows its item and lets the
-  next one on when a slot comes free; a question comes and the architect writes a remark; an engineer asks how to split
+  next one on when a slot comes free; a question comes and the architect writes a remark, or answers it with the switch on; an engineer asks how to split
   a work; one architect needs an item of the other project; the owner has the policy changed and the architect moves
   items for it; the context reaches its limit and a new session goes through L1; an architect needs something outside
   the system, asks the overseer, and acts on its answer.

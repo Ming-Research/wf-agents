@@ -230,6 +230,8 @@ pub enum Switch {
     KeepWarm,
     /// Whether the engine may move to another account at the usage limit of the one in use.
     MovingOn,
+    /// Whether the architects answer the questions put to the owner, as their rules say.
+    ArchitectAnswers,
 }
 
 /// The name the table `switches` keeps the retired switch under, whether every work is paused: the rows of it stay as
@@ -238,13 +240,14 @@ const RETIRED_PAUSE: &str = "everything_paused";
 
 impl Switch {
     /// Every switch.
-    pub const ALL: [Switch; 2] = [Switch::KeepWarm, Switch::MovingOn];
+    pub const ALL: [Switch; 3] = [Switch::KeepWarm, Switch::MovingOn, Switch::ArchitectAnswers];
 
     /// The name the table `switches` keeps the switch under.
     pub fn name(self) -> &'static str {
         match self {
             Switch::KeepWarm => "keep_warm",
             Switch::MovingOn => "moving_on",
+            Switch::ArchitectAnswers => "architect_answers",
         }
     }
 
@@ -252,7 +255,7 @@ impl Switch {
     fn default(self) -> bool {
         match self {
             Switch::KeepWarm => true,
-            Switch::MovingOn => false,
+            Switch::MovingOn | Switch::ArchitectAnswers => false,
         }
     }
 }
@@ -326,6 +329,8 @@ pub enum AccountAct {
 pub struct StopRecord {
     pub what: StopAct,
     pub at: Time,
+    /// What the owner chose for the works going on when the engine starts again.
+    pub works: OnRestart,
 }
 
 /// The slots of a project were set to this number at this time: what the store keeps of it, every one in order.
@@ -336,6 +341,16 @@ pub struct SlotsRecord {
     pub project: Option<String>,
     pub slots: usize,
     pub at: Time,
+}
+
+/// What the owner chose for the works going on when the engine starts again after a stop: that they are paused in a
+/// batch of the engine's, for the owner to let on once they have seen how things stand, or that they go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum OnRestart {
+    /// Paused as the engine starts: the choice of every stop that is not asked for with another.
+    Held,
+    /// Left going on.
+    GoOn,
 }
 
 /// What a stop of the engine came to.
@@ -392,7 +407,7 @@ fn read_only(path: &Path) -> Result<Connection, Fault> {
     )?)
 }
 
-/// The name of the copy of a database that [`Store::read_accounts`] migrates in the directory it is given.
+/// The name of the copy of a database that [`Store::read_without_changing`] migrates in the directory it is given.
 const MIGRATED_COPY: &str = "store-to-migrate.sqlite";
 
 /// Keeps whether the batch a work's call asked for was made.
@@ -665,6 +680,13 @@ pub trait Storage {
 
     /// Keeps that the engine may move to another account at a usage limit from this time, or may not.
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault>;
+
+    /// Whether the architects answer the questions put to the owner, as it was last switched; they do not where it was
+    /// never switched, as in a store that never kept it.
+    fn architect_answers(&self) -> Result<bool, Fault>;
+
+    /// Keeps that the architects answer the questions put to the owner from this time, or do not.
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), Fault>;
 
     /// Every account added, removed or taken, in the order they were kept; none in a store that never kept one.
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault>;
@@ -1036,22 +1058,37 @@ impl Store {
     /// store's other readers of the file refuse it, because the table of accounts of another schema may not be this
     /// one's. No file is made beside the store where no process has it open.
     pub fn read_accounts(path: impl AsRef<Path>, scratch: &Path) -> Result<Vec<AccountRecord>, Fault> {
-        let db = read_only(path.as_ref())?;
+        Store::read_without_changing(path.as_ref(), scratch, |store| store.accounts())
+    }
+
+    /// The works the store at this path keeps, in the order of their numbers, each with the flow it runs on, read as
+    /// [`Store::read_accounts`] reads the accounts: without changing the store, and refused as it refuses.
+    pub fn read_works(path: impl AsRef<Path>, scratch: &Path) -> Result<Vec<WorkHead>, Fault> {
+        Store::read_without_changing(path.as_ref(), scratch, |store| items::works(&store.db))
+    }
+
+    /// What `read` gives of the store at this path, which is opened for reading alone, or of the copy of it brought to
+    /// the schema in `scratch` where it lacks migrations the program has.
+    fn read_without_changing<T>(
+        path: &Path,
+        scratch: &Path,
+        read: impl FnOnce(&Store) -> Result<T, Fault>,
+    ) -> Result<T, Fault> {
+        let db = read_only(path)?;
         if migrate::to_do(&db, &known())?.is_none() {
             migrate::check_current(&db)?;
-            return Store {
+            return read(&Store {
                 db,
                 scopes: 0,
                 not_kept: BTreeSet::new(),
-            }
-            .accounts();
+            });
         }
         let copy = scratch.join(MIGRATED_COPY);
-        let read = Store::migrated_copy(&db, &copy).and_then(|migrated| migrated.accounts());
+        let read = Store::migrated_copy(&db, &copy).and_then(|migrated| read(&migrated));
         let removed = std::fs::remove_file(&copy);
-        let accounts = read?;
+        let read = read?;
         removed.map_err(|e| Fault::Database(format!("{}: {e}", copy.display())))?;
-        Ok(accounts)
+        Ok(read)
     }
 
     /// A copy of the database as one snapshot at this path, which must not exist, brought to the schema by the
@@ -1306,6 +1343,17 @@ impl Storage for Store {
         self.keep_switch(Switch::MovingOn, moving, Pauser::Person, at)
     }
 
+    fn architect_answers(&self) -> Result<bool, Fault> {
+        Ok(self
+            .latest(Switch::ArchitectAnswers)?
+            // default: a switch that was never switched stands at its documented default.
+            .map_or(Switch::ArchitectAnswers.default(), |(on, ..)| on))
+    }
+
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), Fault> {
+        self.keep_switch(Switch::ArchitectAnswers, answering, Pauser::Person, at)
+    }
+
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
         let mut query = cached(
             &self.db,
@@ -1366,14 +1414,21 @@ impl Storage for Store {
     }
 
     fn stops(&self) -> Result<Vec<StopRecord>, Fault> {
-        let mut query = cached(&self.db, "SELECT what, time FROM stops ORDER BY n")?;
-        let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?;
+        let mut query = cached(&self.db, "SELECT what, time, works FROM stops ORDER BY n")?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, u64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
         let mut records = Vec::new();
         for row in rows {
-            let (what, time) = row?;
+            let (what, time, works) = row?;
             records.push(StopRecord {
                 what: tables::from_name("stops", what)?,
                 at: Time(time),
+                works: tables::from_name("stops", works)?,
             });
         }
         Ok(records)
@@ -1381,11 +1436,12 @@ impl Storage for Store {
 
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault> {
         let what = tables::name("stops", &record.what)?;
+        let works = tables::name("stops", &record.works)?;
         self.write(|db| {
             execute(
                 db,
-                "INSERT INTO stops (what, time) VALUES (?1, ?2)",
-                rusqlite::params![what, record.at.0],
+                "INSERT INTO stops (what, time, works) VALUES (?1, ?2, ?3)",
+                rusqlite::params![what, record.at.0, works],
             )?;
             Ok(())
         })

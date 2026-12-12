@@ -775,6 +775,21 @@ impl Said<'_> {
             Waited::Turn { holder, .. } => self.text("waited_turn", &[("work", &WorkNumber(*holder).to_string())]),
             Waited::Items { items } => self.text("waited_items", &[("items", &self.items(items))]),
             Waited::New { block, by } => self.text("waited_new", &[("by", &self.makers(by)), ("block", block)]),
+            Waited::Gathering {
+                until,
+                gathered,
+                versions,
+                data,
+            } => self.text(
+                "waited_gathering",
+                &[
+                    // A time to come: said as the time alone, as a moment says how long ago it was.
+                    ("until", &engine_log::utc(*until)),
+                    ("versions", &versions.to_string()),
+                    ("data", &data.join(", ")),
+                    ("gathered", &gathered.to_string()),
+                ],
+            ),
         }
     }
 
@@ -834,5 +849,33 @@ mod tests {
         assert_eq!(shortened("abcdef", 3), "abc…");
         assert_eq!(ago(3_723_000), "1h 02m");
         assert_eq!(ago(90_061_000), "1d 01h");
+    }
+
+    // A cell that gathers is said, in the words of the tool's file, as waiting for the engine, with the time it runs,
+    // which is to come and so said as a time alone, and the count of new versions that runs it at once, with how many
+    // are new now. Fails where the time is said as gone, or a part is left out.
+    #[test]
+    fn a_gathering_cell_is_said_with_when_and_at_how_many_it_runs() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
+        let tool = beside.tools.remove("look").expect("the tool `look` has a file");
+        let bounds = tool.bounds.clone().expect("the file gives bounds");
+        let said = Said {
+            tool: &tool,
+            bounds: &bounds,
+            now: Time(1_800_000_000_000),
+            project: None,
+            host: None,
+        };
+        let gathering = Waited::Gathering {
+            until: 1_800_000_600_000,
+            gathered: 3,
+            versions: 20,
+            data: vec!["happened".to_string(), "architects".to_string()],
+        };
+        assert_eq!(
+            said.waited(&gathering, false),
+            "the engine to run it at 2027-01-15T08:10:00Z, or once 20 versions of happened, architects are new (3 now)"
+        );
     }
 }

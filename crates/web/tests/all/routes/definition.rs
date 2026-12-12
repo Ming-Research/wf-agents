@@ -264,6 +264,29 @@ async fn how_a_cell_takes_a_block_and_what_a_block_is_are_given_as_written() {
     );
 }
 
+// What a cell gathers before it runs is given as its file writes it, the wait as its text and not as the time the engine
+// reads from it (principle definitions-shown-as-written); a cell that gathers nothing is given no `gathers` at all, so
+// that the page's copy of a flow with no such cell stays as it was. Fails where the key is dropped, rewritten or given
+// for a cell that has none.
+#[tokio::test]
+async fn what_a_cell_gathers_is_given_as_its_file_writes_it_and_a_cell_that_gathers_nothing_is_given_none() {
+    let source = edit(
+        tiny(),
+        "cells/review.toml",
+        "must_write = [\"content\"]",
+        "must_write = [\"content\"]\n\n[gathers]\ndata = [\"plan\"]\nwait = \"10m\"\nversions = 20",
+    );
+    let router = serve(&Shared::new(Ok(source)));
+    let answer = get_json(&router, "/api/v1/flows/shown").await;
+    let cells = &answer["flow"]["cells"];
+    assert_eq!(
+        cells[1]["gathers"],
+        json!({ "data": ["plan"], "wait": "10m", "versions": 20 }),
+        "{answer}"
+    );
+    assert_eq!(cells[0].get("gathers"), None, "{answer}");
+}
+
 #[tokio::test]
 async fn what_a_cell_does_for_a_datum_it_does_not_watch_is_a_fault_named_by_watching() {
     let source = edit(

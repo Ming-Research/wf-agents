@@ -15,13 +15,14 @@ wf-agents runs coding agents through a defined flow.
   store runs the ones a database has not done in that order, so no list or number is edited.
 - `crates/`: the engine's Rust crates. `crates/wf-agents` is the `wf-agents` command; `wf-agents flow page <dir>...`
   serves the owner's flow page for the definitions in these directories, and `wf-agents run` runs the engine with the
-  owner's pages, on the flows in the directories `--flow` gives, or, given `--program-flow <name>` for each, on the flows
-  the program carries, built in from the source it was built from. `wf-agents --version` says the commit it was built
-  from, as the build was given it in `WF_BUILD_COMMIT`. The engine keeps each run of itself in its store, with that
+  owner's pages, on every flow the program carries, built in from the source it was built from, in the order of their
+  names, or, given `--flow <directory>` for each, on the flows in those directories. `wf-agents --version` says the
+  commit it was built from, as the build was given it in `WF_BUILD_COMMIT`. The engine keeps each run of itself in its store, with that
   version, the text of the settings it read and the version of each flow, and how the run ended
   ([docs/installing.md](docs/installing.md)); `wf-agents list` says the program the engine runs and since when.
-  Its agents run with the agents' program the installation's settings name, of those the command registers (today
-  only `claude`, Claude Code's command line, in `crates/claude`, behind the interface of `crates/program`), and its
+  Its agents run with the agents' program of the account they run under, of those the command registers (today
+  `claude`, Claude Code's command line, in `crates/claude`, and `codex`, in `crates/codex`, behind the interface of
+  `crates/program`), and its
   acts with git, as the installation's settings say
   (`<data>/install.toml`, of which `crates/carry/install.sample.toml` is a sample: what is of one machine, such as the
   repositories, the tokens and the runners); what is a project's own (its files, tests, workflows, heavy and lock
@@ -30,10 +31,10 @@ wf-agents runs coding agents through a defined flow.
   whose declaration cannot be read as the engine starts is held, and the others go on; the engine reads the declaration
   again as main moves, and goes on with the last one it could use where a newer one cannot be used, saying so in an
   observation. Given `--script`, they follow the script instead.
-  `wf-agents settings check --data <directory> --program-flow <name>...` (or `--flow <directory>...`) checks the
-  installation without starting the engine: it reads the settings, the flows and each project's declaration as `run`
-  does, says every fault at once, including each project the engine would hold, and then reads what the engine reads of
-  the outside with this program: of each project on GitHub that is not held, the latest runs of its workflows (and,
+  `wf-agents settings check --data <directory>` (or, for flows in directories, with `--flow <directory>...`) checks the
+  installation without starting the engine: it reads the settings, the flows, the flow of each work of the store and each
+  project's declaration as `run` does, says every fault at once, including each project the engine would hold, and then
+  reads what the engine reads of the outside with this program: of each project on GitHub that is not held, the latest runs of its workflows (and,
   where they are not every run, the runs made since the oldest of them, page after page, up to ten pages), the newest
   run by its number and its jobs, its nightly runs, its pull requests and its runners, and how many requests the
   GitHub App may still make; and whether the agents' program starts and its service answers under the account in use
@@ -47,7 +48,7 @@ wf-agents runs coding agents through a defined flow.
   does not open the store to write, bind a port or serve a page.
   `wf-agents install --data <directory>` installs the build of main's head in the place of the program that runs it, in
   one command: it takes the run of `build.yml` that built the commit the engine's own project's main is at, only where it succeeded, has the new
-  program run `settings check` for the flows the engine runs, has the engine stop and waits until its process has ended
+  program run `settings check`, which checks every flow that program carries, has the engine stop and waits until its process has ended
   (the lock on the data directory's `engine.lock`), swaps the program, keeping the old one beside it as
   `<program>.before-<commit>`, and waits for the engine, which the system's restart starts again, to answer as the
   new build; [docs/installing.md](docs/installing.md) says what each step does and what stays by hand.
@@ -56,8 +57,9 @@ wf-agents runs coding agents through a defined flow.
   (`--new` makes the directory's store, and is given only where it holds none); set `WF_AGENTS_SESSION=<name>` in the
   shell first, which every command that changes an item or a work needs, as the engine keeps who made each change and
   refuses one that names nobody ([decision](design/decisions/engine/actors.md)); then, as an item is added under the item
-  of its own project that waits for it (`--under`) or as a root of the tree (`--root`, only for a flow whose `flow.toml`
-  says `root = true`, such as `home` there), the root first:
+  of its own project that waits for it (`--under`) or, for the first item of a project, as the one root of the project
+  (`--root`, only for a flow whose `flow.toml` says `root = true`, such as `home` there, and refused once the project
+  has its root), the root first:
   `wf-agents add --title "Home" --flow home --project script --root`, then
   `wf-agents add --title "Greet the user" --flow trial --project script --under 1 --write "request=Greet the user."` and
   `wf-agents resume 2`,
@@ -86,7 +88,8 @@ wf-agents runs coding agents through a defined flow.
   `wf-agents remark <work> <question> <version> --text <words>` (or `--file <file>`); `wf-agents show <work> questions`
   says each question's remark, and `wf-agents wait` names the questions whose latest version has none. A project's
   architect asks the overseer, the session outside the engine that does what no act can, with its act `tell`;
-  `wf-agents wait` names each project whose architect asked what the overseer has not answered,
+  `wf-agents wait` names each project whose architect asked what the overseer has not answered, and each work on the
+  flow `outside` that waits for the overseer's `outside_step` alone (the overseer writes it with `wf-agents write`),
   `wf-agents overseer-messages <project>` reads the messages between the two, each cut at 2,000 characters unless given
   `--whole`, and `wf-agents tell <project> --after <message> --text <words>` says the overseer's words to the
   architect as having read up to that message. They read the

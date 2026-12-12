@@ -2,7 +2,7 @@
 //! migrations the program has is copied whole and then migrated, and one that holds a migration the program does not
 //! have, or tables and no record of any, is refused.
 
-use store::{Fault, ItemNumber, SCHEMA, before_migration};
+use store::{Fault, ItemNumber, OnRestart, SCHEMA, StopAct, StopRecord, before_migration};
 
 use super::*;
 
@@ -528,6 +528,41 @@ fn a_file_made_with_the_first_schema_is_migrated_and_its_pauses_read_as_the_owne
     let before = dump(&old.path);
     old.open();
     assert_eq!(dump(&old.path), before, "opening the migrated file again changed it");
+}
+
+// Reference: before a stop kept what the owner chose for the works going on, every start held them, so a stop kept then
+// reads as holding them: a file made before the choice was kept, opened, gives each stop it holds as `Held`, and is made
+// as a new file is. Fails where the column's default is `GoOn` or the migration leaves a stop without the column.
+// Milliseconds.
+#[test]
+fn a_file_before_the_owners_choice_for_the_works_was_kept_with_a_stop_is_migrated_and_each_stop_it_holds_reads_as_holding_them()
+ {
+    let (old, new) = (Db::new(), Db::new());
+    drop(new.open());
+    {
+        let file = Connection::open(&old.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        migrate_before(&file, "202612111000");
+        file.execute(
+            "INSERT INTO stops (what, time) VALUES ('Asked', 1000), ('Now', 2000), ('Over', 3000)",
+            [],
+        )
+        .expect("the stops are kept as they were before the choice");
+    }
+    let kept = [(StopAct::Asked, 1000), (StopAct::Now, 2000), (StopAct::Over, 3000)].map(|(what, at)| StopRecord {
+        what,
+        at: Time(at),
+        works: OnRestart::Held,
+    });
+    assert_eq!(old.open().stops(), Ok(kept.to_vec()));
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(
+        shape(&old.path),
+        shape(&new.path),
+        "the migrated file has other tables than a new one"
+    );
 }
 
 // Reference: what the owner read before conversations were read message by message stays read: a file made before the
@@ -1881,4 +1916,43 @@ fn a_directory_of_copies_that_cannot_be_listed_is_a_fault_naming_it_and_not_a_di
     }
     let missing = db.path.with_file_name("no-such-directory");
     assert_eq!(before_migration::copies(&missing), Ok(Vec::new()));
+}
+
+// Reference: `db/schema.sql` says `works` of `stops` is `Held` or `GoOn` and defaults to `Held`. In a new file and in a
+// file migrated from before the column, a stop kept with any other word is refused by the database, one kept with no
+// choice reads as `Held`, and `GoOn` is kept. Fails where the migration's column has no `CHECK` (a word the store cannot
+// read back would then stop every start) or has another default. Milliseconds.
+#[test]
+fn the_choice_for_the_works_kept_with_a_stop_is_one_of_two_words_in_a_new_file_and_a_migrated_one() {
+    let (old, new) = (Db::new(), Db::new());
+    drop(new.open());
+    {
+        let file = Connection::open(&old.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        migrate_before(&file, "202612111000");
+    }
+    drop(old.open());
+    for db in [&new, &old] {
+        let file = Connection::open(&db.path).expect("the database opens");
+        assert!(
+            file.execute("INSERT INTO stops (what, time, works) VALUES ('Asked', 1, 'Maybe')", [])
+                .is_err(),
+            "a word that is no choice is kept"
+        );
+        file.execute("INSERT INTO stops (what, time) VALUES ('Asked', 2)", [])
+            .expect("a stop with no choice is kept");
+        file.execute("INSERT INTO stops (what, time, works) VALUES ('Now', 3, 'GoOn')", [])
+            .expect("a stop with the works going on is kept");
+        let kept =
+            [(StopAct::Asked, 2, OnRestart::Held), (StopAct::Now, 3, OnRestart::GoOn)].map(|(what, at, works)| {
+                StopRecord {
+                    what,
+                    at: Time(at),
+                    works,
+                }
+            });
+        assert_eq!(db.open().stops(), Ok(kept.to_vec()));
+    }
 }

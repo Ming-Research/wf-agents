@@ -70,17 +70,14 @@ async fn a_pause_that_waits_for_an_item_says_so_is_no_candidate_until_it_is_canc
         (vec![json!(2)], &json!(1), &json!(1))
     );
     assert_eq!(over(&get_json(router, "/api/v1/attention").await), vec![]);
-    // Once the base is cancelled, the work's pause says what it waited for is over, it is a candidate, and a line. So is
-    // the home of the base, which waited for nothing else.
+    // Once the base is cancelled, the work's pause says what it waited for is over, it is a candidate, and a line. The root
+    // of the project, which was the home of the base, still waits for the home of the work after it.
     let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 2 }] });
     assert_eq!(post(router, "/api/v1/items/changes", &cancel).await.0, StatusCode::OK);
     let now = get_json(router, "/api/v1/works/4").await["summary"]["now"].clone();
     assert_eq!((&now["waitsFor"], now.get("open")), (&json!([2]), None));
     let after = get_json(router, "/api/v1/plan/candidates").await;
-    assert_eq!(
-        (candidates(&after), &after["waiting"]),
-        (vec![json!(4), json!(1)], &json!(0))
-    );
+    assert_eq!((candidates(&after), &after["waiting"]), (vec![json!(4)], &json!(0)));
     let line = get_json(router, "/api/v1/attention").await;
     assert_eq!(over(&line), vec![(4, vec![2])]);
     // The line carries the pause, with the reason it was made for, so that whoever lets the work on reads it first.

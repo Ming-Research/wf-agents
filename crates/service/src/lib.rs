@@ -72,18 +72,18 @@ use decide::{BlockId, CellId, HaltId, Outsider, Pauser, RunId, Seq};
 use driver::{Asked, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
-use store::{AccountAct, AccountKind, EndHow, Item, ItemNumber, Storage, WorkNumber};
+use store::{AccountKind, EndHow, Item, ItemNumber, Storage, WorkNumber};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 pub use work::Actor;
 use work::{Ask, Halt, RanOn, Time};
 
 pub use act_tool::Acting;
 pub use carriers::{
-    Account, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork,
-    ForkBegins, ForkFailed, ForkLeft, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark,
-    Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid,
-    PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling,
-    Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
+    FileChanged, Fork, ForkBegins, ForkFailed, ForkLeft, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens,
+    LOOK, Login, Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid,
+    PullMerged, PullMergedSaid, PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds,
+    Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -195,6 +195,15 @@ fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
 /// A read of the works as the driver holds them, at the time the loop's clock gives.
 pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
 
+/// What the owner does to an account: adds it, with what its credential is and the agents' program it is added for,
+/// removes it, or takes it as the one the agents run under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccountChange {
+    Add { kind: AccountKind, program: String },
+    Remove,
+    Take,
+}
+
 /// What the loop takes, one at a time, in the order it came.
 pub enum Message {
     /// Something happened to a work: what came of a round or a call, said by what carried it out.
@@ -253,9 +262,11 @@ pub enum Message {
     /// The launch the loop runs for ends, and with it the loop, at once: the signal the program was sent, the fault that
     /// stopped it or the server that ended; `why` says which, in words.
     Ending { how: EndHow, why: String },
-    /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once.
+    /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once; with what the owner
+    /// chose for the works going on when it starts again.
     Stop {
         at_once: bool,
+        works: store::OnRestart,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
     /// The owner has the sessions of works that wait kept warm, or has them kept no longer.
@@ -268,6 +279,11 @@ pub enum Message {
         moving: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
+    /// The owner lets the architects answer the questions put to the owner, or does not.
+    SetArchitectAnswers {
+        answering: bool,
+        reply: oneshot::Sender<Result<(), Refusal>>,
+    },
     /// The owner sets how many rounds of agents of the project's works may go on at once.
     Slots {
         project: String,
@@ -278,9 +294,7 @@ pub enum Message {
     /// removed has its token let go of once this is kept.
     Account {
         name: String,
-        what: AccountAct,
-        /// What the credential of the account is, of one added; none of an account removed or taken.
-        kind: Option<AccountKind>,
+        change: AccountChange,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
     /// An item is added, with its work; answered with their numbers, and each item it left with more open children
@@ -1277,9 +1291,9 @@ impl Service {
                 (self.driver.end_launch(now, how, why)).map_err(|e| Fault::Driver(driver::Fault::Store(e)))?;
                 return Ok(());
             }
-            Message::Stop { at_once, reply } => {
+            Message::Stop { at_once, works, reply } => {
                 let now = self.now()?;
-                match self.driver.ask_to_stop(now, at_once) {
+                match self.driver.ask_to_stop(now, at_once, works) {
                     Ok(()) => {
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
@@ -1374,6 +1388,39 @@ impl Service {
                     }
                 }
             }
+            Message::SetArchitectAnswers { answering, reply } => {
+                let now = self.now()?;
+                match self.driver.set_architect_answers(now, answering) {
+                    Ok(todos) => {
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Ok(()));
+                        self.hand(now, todos)?;
+                        // The block each project's architect is told by grew in its work, and the page reads the
+                        // engine again for the switch.
+                        let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
+                        // default: nobody may be listening to the notice.
+                        let _ = self.changed.send(Changed {
+                            works,
+                            items: false,
+                            copies: false,
+                            accounts: false,
+                            observations: false,
+                            going: false,
+                            nightly: false,
+                            main: false,
+                        });
+                    }
+                    Err(failed) => {
+                        let refusal = Refusal::Failed(failed);
+                        let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Err(refusal));
+                        if let Some(fault) = stopped {
+                            return Err(fault);
+                        }
+                    }
+                }
+            }
             Message::Slots { project, slots, reply } => {
                 let now = self.now()?;
                 match self.driver.set_slots(now, &project, slots) {
@@ -1394,21 +1441,19 @@ impl Service {
                     }
                 }
             }
-            Message::Account {
-                name,
-                what,
-                kind,
-                reply,
-            } => {
+            Message::Account { name, change, reply } => {
                 let now = self.now()?;
-                let done = match what {
-                    AccountAct::Added => match kind {
-                        Some(AccountKind::Login) => self.driver.add_login_account(now, &name),
-                        _ => self.driver.add_account(now, &name),
-                    }
-                    .map(|()| Vec::new()),
-                    AccountAct::Removed => self.driver.remove_account(now, &name).map(|()| Vec::new()),
-                    AccountAct::Taken => self.driver.take_account(now, &name),
+                let done = match change {
+                    AccountChange::Add {
+                        kind: AccountKind::Login,
+                        program,
+                    } => (self.driver.add_login_account(now, &name, &program)).map(|()| Vec::new()),
+                    AccountChange::Add {
+                        kind: AccountKind::Token,
+                        program,
+                    } => (self.driver.add_account(now, &name, &program)).map(|()| Vec::new()),
+                    AccountChange::Remove => self.driver.remove_account(now, &name).map(|()| Vec::new()),
+                    AccountChange::Take => self.driver.take_account(now, &name),
                 };
                 match done {
                     Ok(todos) => {
@@ -1616,7 +1661,7 @@ impl Service {
         Some(Account {
             name: name.to_string(),
             kind,
-            program: self.driver.accounts().other_program_of(name).map(str::to_string),
+            program: self.driver.accounts().program_of(name)?,
         })
     }
 
@@ -1720,6 +1765,8 @@ impl Service {
                 question,
                 version,
                 option,
+                // The owner's answer is the option and nothing else (principle a-question-is-a-choice).
+                why: None,
             },
             Act::Remark {
                 question,
@@ -2739,11 +2786,12 @@ impl Handle {
     }
 
     /// Asks the engine to stop: once what is under way has ended, or, where `at_once`, at once. From then no round of
-    /// any work begins; the loop ends as the stop lets it ([`Service::run`]).
-    pub async fn stop(&self, at_once: bool) -> Result<(), Refusal> {
+    /// any work begins; the loop ends as the stop lets it ([`Service::run`]). `works` is what the owner chose for the
+    /// works going on when the engine starts again.
+    pub async fn stop(&self, at_once: bool, works: store::OnRestart) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
-            .send(Message::Stop { at_once, reply })
+            .send(Message::Stop { at_once, works, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -2768,6 +2816,16 @@ impl Handle {
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
+    /// Lets the architects answer the questions put to the owner, or does not: the engine's own state, which holds when
+    /// it starts again.
+    pub async fn set_architect_answers(&self, answering: bool) -> Result<(), Refusal> {
+        let (reply, answer) = oneshot::channel();
+        (self.to)
+            .send(Message::SetArchitectAnswers { answering, reply })
+            .map_err(|_| Refusal::Gone)?;
+        answer.await.map_err(|_| Refusal::Gone)?
+    }
+
     /// Sets how many rounds of agents of the project's works may go on at once, which the engine takes at once: the
     /// slots added go to the project's works that wait for one, and with fewer no round under way is stopped. The slots
     /// of every other project stay as they are. The engine keeps them only while it runs: whoever sets them keeps them
@@ -2781,20 +2839,45 @@ impl Handle {
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
-    /// What keeps the tokens of the accounts, and what the agents' program says of a token.
+    /// What keeps the credentials of the accounts.
     pub fn tokens(&self) -> &dyn Tokens {
         &*self.carriers.tokens
     }
 
-    /// Adds an account under this name with this token, and says whether the token was at its usage limit as it was
-    /// checked, and when that resets. The name is refused where it is no account's name or is one's added and not
-    /// removed (whichever agents' program it was added for), the token where it is no token's shape, and the account
-    /// where what keeps the tokens says none can be kept. Then the token is checked, by the check of the outside under
-    /// it, off the loop, which may take as long as its short request: one the service refuses is not kept, saying the
-    /// service's words; one at its usage limit is kept, saying its reset; and one that could not be checked, the
-    /// network or the service not reached, is not kept, saying why. The token is kept before the account is added, and
-    /// nothing of it is said in any words; what the service said of its usage is the account's once it is added.
-    pub async fn add_account(&self, name: String, token: Token) -> Result<AccountAdded, Refusal> {
+    /// What each agents' program an account may be added for says of its accounts.
+    pub fn account_programs(&self) -> &[AccountProgram] {
+        &self.carriers.account_programs
+    }
+
+    /// Whether an account may be added for this agents' program: one the settings give a table of, which the check of
+    /// the outside has a command and a model for, whichever the engine runs; or why not.
+    fn offered(&self, program: &str) -> Result<(), Refusal> {
+        if self
+            .carriers
+            .account_programs
+            .iter()
+            .any(|offered| offered.name == program)
+        {
+            return Ok(());
+        }
+        let names: Vec<&str> = self.carriers.account_programs.iter().map(|p| p.name.as_str()).collect();
+        Err(Refusal::NotKept(format!(
+            "no account is added for the agents' program {program:?}: the settings give a table of {}",
+            names.join(", ")
+        )))
+    }
+
+    /// Adds an account under this name for the agents' program of this name with this token, and says whether the token
+    /// was at its usage limit as it was checked, and when that resets. The program is refused where it is not one the
+    /// carriers offer, the name where it is no account's name or is one's added and not removed (whichever agents'
+    /// program it was added for), the token where it is no token's shape, and the account where what keeps the tokens
+    /// says none can be kept. Then the token is checked, by the check of that program's outside under it, off the loop,
+    /// which may take as long as its short request: one the service refuses is not kept, saying the service's words;
+    /// one at its usage limit is kept, saying its reset; and one that could not be checked, the network or the service
+    /// not reached, is not kept, saying why. The token is kept before the account is added, and nothing of it is said in
+    /// any words; what the service said of its usage is the account's once it is added.
+    pub async fn add_account(&self, program: String, name: String, token: Token) -> Result<AccountAdded, Refusal> {
+        self.offered(&program)?;
         if let Some(why) = driver::accounts::name_fault(&name) {
             return Err(Refusal::Failed(Failed::AccountName(why)));
         }
@@ -2813,7 +2896,7 @@ impl Handle {
             return Err(Refusal::Closed(why));
         }
         // What the check says holds no token: the check takes it out, should the program have said it back.
-        let heard = self.carriers.outside.check_token(token.clone()).await;
+        let heard = self.carriers.outside.check_token(&program, token.clone()).await;
         let added = match heard.found {
             Found::Well => AccountAdded {
                 at_limit: false,
@@ -2845,8 +2928,14 @@ impl Handle {
             Ok(Err(why)) => return Err(Refusal::NotKept(why)),
             Err(e) => return Err(Refusal::NotKept(format!("the token could not be kept: {e}"))),
         }
-        self.account(name.clone(), AccountAct::Added, Some(AccountKind::Token))
-            .await?;
+        self.account(
+            name.clone(),
+            AccountChange::Add {
+                kind: AccountKind::Token,
+                program,
+            },
+        )
+        .await?;
         if let Some(said) = heard.usage {
             // default: the usage said by the check is sent to the loop, which fails only where the loop has ended; the
             // account is already kept.
@@ -2855,13 +2944,15 @@ impl Handle {
         Ok(added)
     }
 
-    /// Adds an account under this name whose credential is a login directory the owner has signed the program in in,
-    /// and says whether the account was at its usage limit as it was checked, and when that resets. The name is
-    /// refused as for a token's. The login is checked by the check of the outside under its directory, off the loop,
-    /// which may take as long as its short request: a login the program or the service refuses, or that is not there,
-    /// is not added, saying the words found; one at its usage limit is added, saying its reset; and one that could not
-    /// be checked, the network or the service not reached, is not added, saying why.
-    pub async fn add_login_account(&self, name: String) -> Result<AccountAdded, Refusal> {
+    /// Adds an account under this name for the agents' program of this name whose credential is a login directory the
+    /// owner has signed the program in in, and says whether the account was at its usage limit as it was checked, and
+    /// when that resets. The program and the name are refused as for a token's. The login is checked by the check of the
+    /// outside of that program under its directory, off the loop, which may take as long as its short request: a login
+    /// the program or the service refuses, or that is not there, is not added, saying the words found; one at its usage
+    /// limit is added, saying its reset; and one that could not be checked, the network or the service not reached, is
+    /// not added, saying why.
+    pub async fn add_login_account(&self, program: String, name: String) -> Result<AccountAdded, Refusal> {
+        self.offered(&program)?;
         if let Some(why) = driver::accounts::name_fault(&name) {
             return Err(Refusal::Failed(Failed::AccountName(why)));
         }
@@ -2876,7 +2967,7 @@ impl Handle {
         if let Some(why) = self.carriers.tokens.closed() {
             return Err(Refusal::Closed(why));
         }
-        let heard = self.carriers.outside.check_login(name.clone()).await;
+        let heard = self.carriers.outside.check_login(&program, name.clone()).await;
         let added = match heard.found {
             Found::Well => AccountAdded {
                 at_limit: false,
@@ -2900,8 +2991,14 @@ impl Handle {
                 )));
             }
         };
-        self.account(name.clone(), AccountAct::Added, Some(AccountKind::Login))
-            .await?;
+        self.account(
+            name.clone(),
+            AccountChange::Add {
+                kind: AccountKind::Login,
+                program,
+            },
+        )
+        .await?;
         if let Some(said) = heard.usage {
             // default: the usage said by the check is sent to the loop, which fails only where the loop has ended; the
             // account is already added.
@@ -2925,14 +3022,14 @@ impl Handle {
         if let Some(why) = self.carriers.tokens.closed() {
             return Err(Refusal::Closed(why));
         }
-        self.account(name, AccountAct::Taken, None).await
+        self.account(name, AccountChange::Take).await
     }
 
     /// Removes the account of this name, which is not the one in use, and then lets go of the token of every account
     /// removed, until it is: gives the tokens that could not be let go of, with why, the account being removed all the
     /// same and its token let go of again at the next removal and as the engine opens.
     pub async fn remove_account(&self, name: String) -> Result<Option<String>, Refusal> {
-        self.account(name, AccountAct::Removed, None).await?;
+        self.account(name, AccountChange::Remove).await?;
         let removed = self.read(|driver| driver.accounts().removed()).await?;
         let tokens = self.carriers.tokens.clone();
         let let_go = tokio::task::spawn_blocking(move || let_go_of(&*tokens, &removed)).await;
@@ -2942,15 +3039,10 @@ impl Handle {
     }
 
     /// The owner adds, removes or takes the account of this name, as the driver keeps it.
-    async fn account(&self, name: String, what: AccountAct, kind: Option<AccountKind>) -> Result<(), Refusal> {
+    async fn account(&self, name: String, change: AccountChange) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
-            .send(Message::Account {
-                name,
-                what,
-                kind,
-                reply,
-            })
+            .send(Message::Account { name, change, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -3301,9 +3393,14 @@ fn end_launch_as_fault(driver: &mut Driver, now: Time, why: String) {
 
 /// Lets go of the token of each account of these names, which are removed, a token not found being let go of: gives
 /// each that could not be, by its name, with why; none where every one was.
-fn let_go_of(tokens: &dyn Tokens, accounts: &[(String, AccountKind)]) -> Option<String> {
+fn let_go_of(tokens: &dyn Tokens, accounts: &[driver::accounts::Removed]) -> Option<String> {
     let failed: Vec<String> = (accounts.iter())
-        .filter_map(|(name, kind)| tokens.let_go(name, *kind).err().map(|why| format!("{name}: {why}")))
+        .filter_map(|(name, kind, program)| {
+            tokens
+                .let_go(name, *kind, program)
+                .err()
+                .map(|why| format!("{name}: {why}"))
+        })
         .collect();
     (!failed.is_empty()).then(|| failed.join("; "))
 }
@@ -3872,7 +3969,7 @@ mod tests {
                 vec![trial, deliver],
                 carriers,
                 clock,
-                Launch::new("test", "claude"),
+                Launch::new("test", &["claude"]),
             )
             .expect("it opens");
             let home = NewItem {

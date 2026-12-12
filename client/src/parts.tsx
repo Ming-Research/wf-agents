@@ -177,15 +177,17 @@ export function FoldLine({ open, says, onTurn }: { open: boolean; says: string; 
 }
 
 /// A segmented switch between a few choices, each a button pressed while chosen, named in words or with a mark beside
-/// them.
-export function Switch<T extends string>({ label, choices, value, onChange }: {
+/// them. A choice may be `disabled`, its `title` saying why; `unsaved` marks the choice taken as one the owner has not
+/// saved yet, as a box that holds such a value is marked.
+export function Switch<T extends string>({ label, choices, value, onChange, unsaved }: {
   label: string;
-  choices: { value: T; name: ReactNode; title?: string }[];
+  choices: { value: T; name: ReactNode; title?: string; disabled?: boolean }[];
   value: T;
   onChange: (value: T) => void;
+  unsaved?: boolean;
 }) {
   return (
-    <span className="switch" role="group" aria-label={label}>
+    <span className={unsaved === true ? 'switch switch-unsaved' : 'switch'} role="group" aria-label={label}>
       <SwitchTaken value={value} />
       {choices.map((c) => (
         <button
@@ -193,6 +195,7 @@ export function Switch<T extends string>({ label, choices, value, onChange }: {
           type="button"
           className="switch-choice"
           aria-pressed={c.value === value}
+          disabled={c.disabled}
           title={c.title}
           onClick={() => onChange(c.value)}
         >
@@ -850,3 +853,8 @@ export function FoldMark({ open }: { open?: boolean }) {
 /// block is no, as paths on a box 24 wide: drawn so wherever the page marks a branch so.
 export const TICK = 'M5.5 12.5 L10 17 L18.5 7';
 export const CROSS = 'M7 7 L17 17 M17 7 L7 17';
+
+/// The stepper's minus and plus, as paths on the same box 24 wide: drawn, not typed, so that they look alike in every
+/// font (principle marks-are-drawn-not-typed).
+export const MINUS = 'M7 12 L17 12';
+export const PLUS = 'M7 12 L17 12 M12 7 L12 17';

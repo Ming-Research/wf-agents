@@ -23,6 +23,7 @@ import {
   charactersWords,
   conditionWords,
   faultWords,
+  gathersWords,
   inputKindWords,
   lineKeys,
   listed,
@@ -377,6 +378,7 @@ export function CellPanel(props: {
           )}
           {cell.takesMain && <StatusLine word={<Attr name="takes_main" value="true" />} />}
           {cell.takesTurn && <StatusLine word={<Attr name="takes_turn" value="true" />} />}
+          {cell.gathers && <StatusLine word={<Attr name="gathers" value={gathersWords(cell.gathers)} />} />}
           <OwnLimits cell={cell} flow={flow} />
         </>
       }

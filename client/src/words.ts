@@ -1,7 +1,7 @@
 // How the page writes what the interface gives as data: conditions, named tests and limits by their keys and values as
 // the flow's files write them (principle definitions-shown-as-written), and faults in a sentence each.
 
-import type { Block, Cell, Condition, Fault, Flow, InputKind, Limits, Line, Test } from './api';
+import type { Block, Cell, Condition, Fault, Flow, Gathers, InputKind, Limits, Line, Test } from './api';
 import { type EveryRow, kindOf, namesItself } from './matrix';
 
 /// The title of each group of rows of the chart, in the order the matrix draws them: the flow's lines, the conditions
@@ -252,6 +252,16 @@ export function faultWords(fault: Fault): string {
       return `A section of the card names ${w.name}, a part the page shows of every work, and draws only data.`;
     case 'notWatched':
       return `There is a do for ${w.block}, but ${w.block} is not watched.`;
+    case 'gatheredNotWatched':
+      return `The cell gathers ${w.block}, but ${w.block} is not watched.`;
+    case 'gatheredFromTheOwner':
+      return `The cell gathers ${w.block}, by which the owner turns to it, which runs it at once.`;
+    case 'nothingGathered':
+      return 'The cell gathers nothing: gathers.data names no datum.';
+    case 'gatheringTakesTheTurn':
+      return "The cell takes the project's turn, and a work holding the turn lets it go while it waits to gather.";
+    case 'noTime':
+      return `"${w.text}" is no time such as 10m, longer than none.`;
     case 'neverNew':
       return `The cell watches ${w.watched}, but it runs only where ${w.needs}, and each writer of ${w.block} runs only where it cannot: ${w.writers
         .map(([cell, when]) => `${cell} (${when})`)
@@ -283,7 +293,7 @@ export function faultWords(fault: Fault): string {
     case 'conditionNotWrittenBefore':
       return `The condition reads ${w.block}, which neither a cell before this one, people nor the outside write.`;
     case 'endHasCondition':
-      return 'The cell ends the work and has a condition: a work ends only as such a cell finishes, so it always runs.';
+      return 'The cell is the last that ends the work and has a condition: the walk, coming to the end of the flow, must come to a cell that always runs. A cell that ends the work before it may have one.';
     case 'undeclaredTest':
       return `The test ${w.test} has no file tests/${w.test}.toml.`;
     case 'readsEmpty':
@@ -342,7 +352,7 @@ export function faultWords(fault: Fault): string {
         empty: 'The flow has no cell.',
         twice: 'Two cells have the same name.',
         conditionOnOwnOutput: "A cell's condition reads a block the cell itself writes, and another writes it too.",
-        endHasCondition: 'A cell that ends the work has a condition.',
+        endHasCondition: 'The last cell that ends the work has a condition.',
         noLimit: "A cell's limit is zero.",
         noSuchTest: 'A cell names a test the flow does not have.',
         unwritten: 'A test a cell uses reads a block that nothing writes.',
@@ -350,6 +360,12 @@ export function faultWords(fault: Fault): string {
       return `${why}${at}`;
     }
   }
+}
+
+/// What a cell gathers, as its file writes it: `{ data = ["happened"], wait = "10m", versions = 20 }`.
+export function gathersWords(gathers: Gathers): string {
+  const data = gathers.data.map((d) => `"${d}"`).join(', ');
+  return `{ data = [${data}], wait = "${gathers.wait}", versions = ${gathers.versions} }`;
 }
 
 /// A kind a cell gives a block in, as its file writes it, one that counts with its count (`latest_entries = 20`);

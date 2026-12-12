@@ -66,6 +66,7 @@ describe("the bar's engine part with works stopped together and one let on", () 
     going: 1,
     pausedTogether: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 },
     keepWarm: true,
+    architectAnswers: false,
   };
 
   it('stands in one row that fits a window of a thousand pixels, with Pause all and Start all side by side and looking alike', async () => {

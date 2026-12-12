@@ -28,6 +28,7 @@ function engineWith(part: Partial<EngineState> = {}): EngineState {
     going: 5,
     pausedTogether: { byOwner: 0, byEngine: 0, since: null },
     keepWarm: true,
+    architectAnswers: false,
     ...part,
   };
 }
@@ -96,8 +97,8 @@ describe("the bar's engine part", () => {
     expect(slots?.getAttribute('title')).toContain('firn 1/1, wf 0/3');
   });
 
-  // The stop is asked for on the command line alone: the bar only says that it stands, where the engine's state is
-  // said, drawn as a pause the rounds finish under, and offers nothing to stop with.
+  // The stop is asked for on the command line or by a restart on the Settings view: the bar only says that it stands,
+  // where the engine's state is said, drawn as a pause the rounds finish under, and offers nothing to stop with.
   it('says the engine is stopping while a stop stands, with the rounds it waits for, and offers no stop', async () => {
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
     expect(running).toBeGreaterThan(0);
@@ -178,6 +179,26 @@ describe("the bar's engine part", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(acts).toEqual([{ kind: 'pause' }, { kind: 'resume' }]);
+  });
+
+  // The architects' answers are a switch of the bar's own, off until the owner turns it on, and the bar says while it is on
+  // that the architects are answering for the owner. Each press sends the state the switch is to stand at. Fails where
+  // the switch is not offered, says nothing while on, or sends the wrong state.
+  it("has the switch of the architects' answers, which says so while it is on and sends the state it is to stand at", async () => {
+    const acts: EngineAct[] = [];
+    const off = await drawn(engineWith(), acts);
+    const group = () => off.querySelector("[aria-label='Architects answer']") as HTMLElement;
+    expect(group().querySelector("[aria-pressed='true']")?.textContent).toBe('Off');
+    expect(off.textContent).not.toContain('answering for you');
+    act(() => [...group().querySelectorAll('button')].find((b) => b.textContent === 'On')?.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(acts).toEqual([{ kind: 'architectAnswers', on: true }]);
+    const on = await drawn(engineWith({ architectAnswers: true }));
+    expect(on.textContent).toContain('The architects are answering for you');
+    const onGroup = on.querySelector("[aria-label='Architects answer']") as HTMLElement;
+    expect(onGroup.querySelector("[aria-pressed='true']")?.textContent).toBe('On');
   });
 
   // What the calls of the rounds under way have come to changes with every call and holds nothing the engine's state

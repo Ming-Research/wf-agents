@@ -421,6 +421,20 @@ pub fn deliver() -> Compiled {
     compile(&source, &has).expect("the deliver flow compiles")
 }
 
+/// The outside flow as the repository defines it, compiled against what the engine has for it: the driver's source of
+/// the dependencies, the overseer's, and the act `complete`.
+pub fn outside() -> Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/outside");
+    let source = flow::read(&dir).expect("the outside flow is read");
+    let has = Has {
+        sources: [DEPENDENCIES.to_string(), "overseer".to_string()].into(),
+        texts: driver::texts(),
+        acts: ["complete".to_string()].into(),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the outside flow compiles")
+}
+
 /// The name of the flow the homes of the tests' items are on ([`home_flow`]).
 pub const HOME: &str = "home";
 
@@ -777,6 +791,14 @@ impl Storage for Failing {
         self.store.set_moving_on(moving, at)
     }
 
+    fn architect_answers(&self) -> Result<bool, store::Fault> {
+        self.store.architect_answers()
+    }
+
+    fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), store::Fault> {
+        self.store.set_architect_answers(answering, at)
+    }
+
     fn accounts(&self) -> Result<Vec<store::AccountRecord>, store::Fault> {
         self.store.accounts()
     }
@@ -1040,6 +1062,9 @@ pub fn open_with_policy(
     tools: driver::ToolWords,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
+    if let Some(program) = policy.as_ref().and_then(|policy| policy.program.clone()) {
+        take_an_account_of(&mut db.open(), &program);
+    }
     let (store, calls) = Failing::new(db.open());
     calls.lock().expect("the calls are noted").plan = plan;
     // The flow of the homes the items of a store stand under, where the test brings none.
@@ -1052,11 +1077,38 @@ pub fn open_with_policy(
             policy,
             tools,
             now,
-            driver::Launch::new("test", "claude"),
+            driver::Launch::new("test", &["claude", "codex"]),
         ),
         calls,
     )
 }
+
+/// What the driver is opened on where the rounds of an item pinned to none are to run with this program: the owner has
+/// added an account for it and taken it, so that it is the account in use, the one source of the program of a round.
+/// Nothing is kept where the store holds an account already.
+pub fn take_an_account_of(store: &mut Store, program: &str) {
+    if !store.accounts().expect("the accounts").is_empty() {
+        return;
+    }
+    let record = |what, kind, program: Option<&str>| store::AccountRecord {
+        name: IN_USE.to_string(),
+        what,
+        kind,
+        program: program.map(str::to_string),
+        at: Time(0),
+        taker: store::AccountTaker::Owner,
+        left_resets: None,
+    };
+    for kept in [
+        record(store::AccountAct::Added, Some(store::AccountKind::Token), Some(program)),
+        record(store::AccountAct::Taken, None, None),
+    ] {
+        store.keep_account(&kept).expect("the account is kept");
+    }
+}
+
+/// The name of the account [`take_an_account_of`] adds and takes.
+pub const IN_USE: &str = "in-use";
 
 /// The slots of the driver in the tests that do not count them: more than any of them has works.
 pub const SLOTS: usize = 1000;
@@ -1179,10 +1231,10 @@ pub struct H {
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
     /// What held every work at once as the last check found it, which what the driver says changed since is held to.
     pub held_before: std::cell::RefCell<Option<driver::HeldAll>>,
-    /// The home of each item a test adds with no place, by the item: a root of its own that only it stands under, paused
-    /// for good with a reason so that its work, which waits for the item, never ends. Its own, so that no item stands
-    /// under a home that another item of the test reaches it through, and no home is given more children than the
-    /// driver allows.
+    /// The home of each item a test adds with no place, by the item ([`H::home_new`]): the root of its project for the
+    /// first such item of a project, and a home of its own under that root for each later one, paused for good with a
+    /// reason so that its work, which waits for the item, never ends. Its own, so that no item stands under a home that
+    /// another item of the test reaches it through.
     pub homes: BTreeMap<ItemNumber, ItemNumber>,
     /// The works of those homes, which wait for the item each stands over like any work that waits for items.
     pub home_works: BTreeSet<WorkNumber>,
@@ -1368,14 +1420,27 @@ impl H {
         (item, work)
     }
 
-    /// A root of its own for an item of this project that a test adds with no place to stand under: a root of the tree,
-    /// of the item's project, which is where its parents are, paused for good with a reason.
-    pub fn home_new(project: &str) -> NewItem {
+    /// The root of a project, for the homes of the items of it that a test adds with no place to stand under: the one
+    /// root of the project (decision `a-project-has-one-root`), paused for good with a reason.
+    pub fn root_new(project: &str) -> NewItem {
         NewItem {
             root: true,
             why: Some(HOME_WHY.to_string()),
             project: project.to_string(),
             ..new_item("home", &[], HOME)
+        }
+    }
+
+    /// The home of an item of this project that a test adds with no place to stand under: an item of its own under the
+    /// root, on the deliver flow, paused for good with a reason so that its work, which waits for the item, never ends.
+    /// No item stands under a home that another item of the test reaches it through, and no item stands directly under
+    /// the root, which would then reach every item that depends on it through the homes of the others.
+    pub fn home_new(project: &str, root: ItemNumber) -> NewItem {
+        NewItem {
+            under: vec![root],
+            why: Some(HOME_WHY.to_string()),
+            project: project.to_string(),
+            ..new_item("home", &[], "deliver")
         }
     }
 
@@ -1387,12 +1452,24 @@ impl H {
             .expect("an item was added")
     }
 
-    /// Adds a home for an item that a test adds with no place to stand under.
+    /// Adds a home for an item that a test adds with no place to stand under, and the root of its project first where the
+    /// project has none.
     fn home(&mut self, now: Time, project: &str) -> ItemNumber {
-        let new = Self::home_new(project);
+        let root = match self.d().root_of(project) {
+            Some(root) => root,
+            None => {
+                let (root, work, todos, _) = self
+                    .dm()
+                    .add(now, Self::root_new(project), &work::Actor::Owner)
+                    .expect("the root of the project is added");
+                self.home_works.insert(work);
+                self.given(&todos);
+                root
+            }
+        };
         let (home, work, todos, _) = self
             .dm()
-            .add(now, new, &work::Actor::Owner)
+            .add(now, Self::home_new(project, root), &work::Actor::Owner)
             .expect("the home of the item is added");
         self.home_works.insert(work);
         self.given(&todos);
@@ -1425,7 +1502,7 @@ impl H {
         let (new, home) = self.placed(now, new);
         let before = self.reader.items().expect("the items are read").len();
         // A home is added only to be stood under by the item added next, whose check holds the home to the same.
-        let is_home = new.root && new.why.as_deref() == Some(HOME_WHY);
+        let is_home = new.why.as_deref() == Some(HOME_WHY);
         match self.dm().add(now, new, &work::Actor::Owner) {
             Ok((item, work, todos, _)) => {
                 if let Some(home) = home {
@@ -1720,6 +1797,31 @@ impl H {
         if self.checking {
             self.check();
         }
+        todos
+    }
+
+    /// Opens the driver again on the store after a stop whose choice was that the works going on go on: the works are
+    /// not paused as it opens, so what it gives is what its works go on with, and the checks of [`H::reopen`], which
+    /// hold that each work was paused, do not apply.
+    pub fn reopen_with_the_works_going_on(&mut self) -> Vec<Todo> {
+        self.driver = None;
+        let policy = self.policy.map(|make| make());
+        let (opened, calls) = open_with_policy(
+            &self.db,
+            Plan::Never,
+            self.flows.clone(),
+            self.slots.clone(),
+            policy,
+            driver::ToolWords {
+                tests: self.tests_tool.clone(),
+                fork: self.fork_tool.clone(),
+            },
+            Time(self.clock),
+        );
+        let (driver, todos) = opened.expect("the driver opens again");
+        self.driver = Some(driver);
+        self.calls = calls;
+        self.begun = self.beginning(&todos);
         todos
     }
 
@@ -2699,6 +2801,18 @@ impl H {
         todos
     }
 
+    /// The owner lets the architects answer the questions put to the owner, or does not, which the driver must take;
+    /// gives what is to be done.
+    pub fn set_architect_answers(&mut self, answering: bool) -> Vec<Todo> {
+        let now = self.now();
+        let todos = (self.dm().set_architect_answers(now, answering)).expect("the switch is set");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
     /// The driver is told the time it asked for, a look at the acts' host having found it reached or not.
     pub fn tick_host(&mut self, at: Time, reached: bool) -> Vec<Todo> {
         self.ticked(at, None, Some(reached))
@@ -2787,10 +2901,15 @@ impl H {
         }
     }
 
-    /// The owner adds an account of this name, which the driver must take.
+    /// The owner adds an account of this name for the program the harness runs, which the driver must take.
     pub fn add_account(&mut self, name: &str) {
+        self.add_account_for(name, "claude");
+    }
+
+    /// The owner adds an account of this name for this program, which the driver must take.
+    pub fn add_account_for(&mut self, name: &str, program: &str) {
         let now = self.now();
-        (self.dm().add_account(now, name)).expect("the account is added");
+        (self.dm().add_account(now, name, program)).expect("the account is added");
         if self.checking {
             self.check();
         }
@@ -3010,13 +3129,19 @@ pub struct Stops {
 /// fails the test, with the act, the time, the plan the store failed by and why each stop was, rather than being told
 /// again without end.
 pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec<Todo>> {
-    // An item added with no place stands under a home of its own, added first as an act of its own: a stop of the store
-    // may come in either of them.
+    // An item added with no place stands under a home, added first as an act of its own, after the root of its project
+    // where it has none: a stop of the store may come in any of them.
     if let Act::Add(new) = act
         && !new.root
         && new.under.is_empty()
     {
-        perform(h, now, &Act::Add(H::home_new(&new.project)), stops);
+        if h.d().root_of(&new.project).is_none() {
+            perform(h, now, &Act::Add(H::root_new(&new.project)), stops);
+            let (_, root_work) = h.latest();
+            h.home_works.insert(root_work);
+        }
+        let root = h.d().root_of(&new.project).expect("the project has its root");
+        perform(h, now, &Act::Add(H::home_new(&new.project, root)), stops);
         let (home, home_work) = h.latest();
         h.home_works.insert(home_work);
         let todos = perform(

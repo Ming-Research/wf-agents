@@ -178,7 +178,7 @@ describe("a card's strip", () => {
 
   it('draws the marks again in an accent picked, with no reload, as the works page draws them, in light and in dark', async () => {
     const cells = cellsOf(STATES);
-    const violet = PRESETS[2].colour;
+    const violet = PRESETS[1].colour;
     scene.show([working(1, cells)]);
     const before = scene.drawnStrip(1) as DrawnStrip;
     expect(pickAccent(violet)).toBeNull();

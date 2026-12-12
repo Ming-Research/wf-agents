@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod keys;
+
+pub use keys::{Default as KeyDefault, Key, Kind, Takes, keys};
+
 use driver::{Budget, Policy, Warm};
 use flow::CellSpec;
 use flow::strict::Unknown;
@@ -51,6 +55,52 @@ pub struct Settings {
     /// that lists it.
     #[serde(default)]
     pub machines: Machines,
+}
+
+/// What `wf-agents install` reads of the settings to find the build: where the engine's own project is on GitHub, and
+/// the App the engine acts as there. Every other key is the new program's to check (`settings check`, step 3 of the
+/// install), so that a change of the settings' format by the new program does not keep the installed program from
+/// installing it (decision a-new-build-is-installed-by-one-command).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InstallNeeds {
+    /// The project whose build is installed.
+    #[serde(default)]
+    pub engine: Engine,
+    /// The projects, of which only the engine's own is read.
+    #[serde(default)]
+    pub projects: BTreeMap<String, InstallProject>,
+    /// The GitHub App the engine reads GitHub as.
+    pub github_app: Option<GitHubApp>,
+}
+
+/// A project as the install reads it: its main branch and where it is on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InstallProject {
+    pub main: String,
+    pub github: Option<InstallGitHub>,
+}
+
+/// The project's repository on GitHub, as the install reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct InstallGitHub {
+    pub repository: String,
+    #[serde(default = "gh")]
+    pub gh: String,
+}
+
+impl InstallNeeds {
+    /// What the install needs, from the settings' file, however the rest of the file reads: why not, with the file's
+    /// path, where the file cannot be read, is no TOML or lacks one of the keys the install needs.
+    pub fn load(path: &Path) -> Result<InstallNeeds, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let read = flow::strict::text::<InstallNeeds>(&text);
+        // The keys of the file that are not the install's are no fault of it.
+        read.value.ok_or_else(|| {
+            // default: a reading that gives no value always has the error that says why, and an empty one says nothing
+            // of it.
+            format!("{}: {}", path.display(), read.error.unwrap_or_default())
+        })
+    }
 }
 
 /// `[machines]` of the settings: what the owner says of the machines that the projects' `github.runners` list.
@@ -352,10 +402,9 @@ fn gh() -> String {
 /// How the agents are run.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Agents {
-    /// The agents' program the rounds are run with, by the name the engine's binary registers it under.
-    pub program: String,
-    /// What is the installation's of each agents' program it may run its rounds with, by the program's name: the one
-    /// in use among them.
+    /// What is the installation's of each agents' program it may run its rounds with, by the program's name: a round
+    /// runs with the program of the account it runs under (decision `the-program-follows-the-account-in-use`), and an
+    /// account can be added for a program that has a table here.
     pub programs: BTreeMap<String, Program>,
     /// The levels of work, by name: an item's level chooses the model its agents' rounds are run with, which each
     /// program names for itself ([`Program::models`]).
@@ -409,25 +458,12 @@ fn most_subagents() -> u32 {
 
 impl Agents {
     /// What is wrong with these settings of the agents, each in words with its key, as the programs registered say:
-    /// a program in use that is none of them, or that the settings give no table; a table of a program that is none
-    /// of them; and, of each program the settings name, what is wrong with its own table ([`Program::wrong`]) and a
-    /// variable of the program's environment that is the carrier's own or a credential the program takes above an
-    /// account's token.
+    /// a table of a program that is none of them; and, of each program the settings name, what is wrong with its own
+    /// table ([`Program::wrong`]) and a variable of the program's environment that is the carrier's own or a credential
+    /// the program takes above an account's token.
     fn wrong(&self, programs: &Registry) -> Vec<String> {
         let mut wrong = Vec::new();
         let names = programs.names().collect::<Vec<_>>().join(", ");
-        if programs.get(&self.program).is_none() {
-            wrong.push(format!(
-                "agents.program: there is no agents' program named {:?}; the engine runs its rounds with one of {names}",
-                self.program
-            ));
-        } else if !self.programs.contains_key(&self.program) {
-            wrong.push(format!(
-                "agents.programs.{0}: the program in use has no table [agents.programs.{0}], which names its command \
-                 and its models",
-                self.program
-            ));
-        }
         for (name, settings) in &self.programs {
             let Some(program) = programs.get(name) else {
                 wrong.push(format!(
@@ -703,7 +739,13 @@ const ONE_MODEL: &str = "agents.model: rounds no longer run on one model: each i
 /// holds now: `agents.command` and the model of a level, `{key}` and `{place}` the key they hold and where it goes.
 const PROGRAMS_OWN: &str = "{key}: this is the agents' program's own, and each program the installation may run its \
      rounds with has a table of its own now: write it as {place} in [agents.programs.<program>], <program> the name of \
-     the program, and name the program in use as program in [agents]. install.sample.toml shows them.";
+     the program. install.sample.toml shows them.";
+
+/// What the settings are told where they name `agents.program`, the one program every round once ran with.
+const PROGRAM_FOLLOWS_ACCOUNT: &str = "agents.program: a round runs with the program of the account it runs under, so \
+     no setting names a program for every round: take agents.program out of [agents], and to run the rounds with \
+     another program, take an account added for it as the one in use (Use, in the Settings view), which needs a table \
+     [agents.programs.<program>] here. install.sample.toml shows the tables.";
 
 /// The model a try of the program of this name ran on, by the name the program gives the model whatever it writes
 /// beside it ([`program::Program::model_of`]); by the name the try recorded where no program of the name is
@@ -716,23 +758,21 @@ pub fn model_id(programs: &Registry, program: &str, model: &str) -> String {
 }
 
 /// The agents' programs the rounds are run with: every one the engine's binary registers, by which each try is read
-/// with the program it ran with, and the one the installation names, which every round, fork and ping runs with, found
-/// among them once ([`Settings::in_use`]).
+/// with the program it ran with. A round, fork and ping runs with the program of the account it runs under.
 #[derive(Clone)]
 pub struct Programs {
     registered: Registry,
-    in_use: Arc<dyn program::Program>,
 }
 
 impl Programs {
+    /// The programs the engine's binary registers.
+    pub fn new(registered: Registry) -> Programs {
+        Programs { registered }
+    }
+
     /// Every program the engine's binary registers.
     pub fn registered(&self) -> &Registry {
         &self.registered
-    }
-
-    /// The program the installation names.
-    pub fn in_use(&self) -> &Arc<dyn program::Program> {
-        &self.in_use
     }
 }
 
@@ -871,6 +911,9 @@ fn retired(table: Option<&toml::Table>, programs: &Registry) -> (Vec<String>, Ve
     }
     if has(agents, "slots") {
         told.of("agents.slots", ONE_SLOTS);
+    }
+    if has(agents, "program") {
+        told.of("agents.program", PROGRAM_FOLLOWS_ACCOUNT);
     }
     if has(agents, "config_dir") {
         // The directory was the program's that ran every round then, as no other program was.
@@ -1168,29 +1211,10 @@ impl Settings {
         Settings::read(&text, programs).map_err(|why| format!("{}: {why}", path.display()))
     }
 
-    /// What is the installation's of the agents' program in use: its table, which settings that were read always
-    /// have.
-    pub fn program(&self) -> &Program {
-        &self.agents.programs[&self.agents.program]
-    }
-
     /// The table of the agents' program of this name, which an account added for it runs a round under; none where the
     /// settings give the program no table.
     pub fn program_named(&self, name: &str) -> Option<&Program> {
         self.agents.programs.get(name)
-    }
-
-    /// The agents' programs the engine's binary registers, with the one these settings name in use found among them;
-    /// why not, where the binary registers no program of that name, which settings read with these programs never
-    /// name.
-    pub fn in_use(&self, registered: Registry) -> Result<Programs, String> {
-        let in_use = (registered.get(&self.agents.program).cloned()).ok_or_else(|| {
-            format!(
-                "agents.program: there is no agents' program named {:?}",
-                self.agents.program
-            )
-        })?;
-        Ok(Programs { registered, in_use })
     }
 
     /// Each agents' program these settings name a table of that the engine's binary registers, in the order of their
@@ -1291,16 +1315,15 @@ impl Settings {
     /// its rounds run on now, or where the session of a line that is not compacted reached the number of the level its
     /// rounds run at; the model a try ran on, as its program among those registered names it; and how its sessions are
     /// kept warm while it waits, for each program that keeps a session in its prompt cache, in the shape its service
-    /// prices tokens in. The program and the number are those of the program the item's rounds run with: the one of the
-    /// account it is pinned to, else the installation's. The session of any other line past the installation's context
+    /// prices tokens in. The program and the number are those of the program the item's rounds run with, which the
+    /// driver says as it asks for them: the one of the account the item is pinned to, else of the account in use. The
+    /// policy names no program of its own ([`Policy::program`] is the driver's to set). The session of any other line
+    /// past the installation's context
     /// is compacted by the agents' program, not replaced. Whether a new session would begin with another system prompt
     /// or form is what the agents that keep the sessions say (`carry::Agents`): none here.
     pub fn policy(&self, programs: &Programs) -> Policy {
         let settings = self.clone();
         let numbers = self.clone();
-        let default_program = self.agents.program.clone();
-        let default_of_numbers = self.agents.program.clone();
-        let in_use = programs.in_use();
         // Each registered program that keeps a prompt cache and has a table in the settings is kept warm by its own
         // life, time and prices: an item pinned to an account of another program is pinged as that program says.
         let warm = (programs.registered().programs())
@@ -1321,11 +1344,9 @@ impl Settings {
         let registered = programs.registered().clone();
         Policy {
             samples: driver::HISTORY_SAMPLES,
-            program: in_use.name().to_string(),
+            program: None,
             model_of: Box::new(move |program, model| model_id(&registered, program, model)),
-            model: Box::new(move |item, cell| {
-                // default: an item pinned to none runs with the program the installation names.
-                let program = (item.account.as_ref()).map_or(default_program.as_str(), |pin| pin.program.as_str());
+            model: Box::new(move |program, item, cell| {
                 settings
                     .model_of(program, item.level.as_deref(), cell)
                     // default: the model of a cell that cannot run is none, as the field's doc says, and the driver
@@ -1333,9 +1354,7 @@ impl Settings {
                     .ok()
                     .map(|(_, model)| model)
             }),
-            compact_at: Box::new(move |item, cell| {
-                // default: an item pinned to none runs with the program the installation names.
-                let program = (item.account.as_ref()).map_or(default_of_numbers.as_str(), |pin| pin.program.as_str());
+            compact_at: Box::new(move |program, item, cell| {
                 numbers
                     .compact_at_of(program, item.level.as_deref(), cell)
                     // default: the number of a cell that cannot run is none, as the field's doc says, and its round
@@ -1396,8 +1415,13 @@ mod tests {
 
     const SAMPLE: &str = include_str!("../../carry/install.sample.toml");
 
-    /// The line of the sample's `[agents]` that names the program in use: a key of `[agents]` is written after it.
-    const PROGRAM: &str = "program = \"claude\"";
+    /// A line of the sample's `[agents]`: a key of `[agents]` is written after it.
+    const AGENTS_KEY: &str = "highest_level = \"4\"";
+
+    /// The table of Claude's command line in these settings.
+    fn claude(settings: &Settings) -> &Program {
+        settings.program_named("claude").expect("claude's table")
+    }
 
     /// The programs the engine's binary registers: Claude's command line.
     fn programs() -> Registry {
@@ -1524,22 +1548,21 @@ mod tests {
         let settings = Settings::read(SAMPLE, &programs()).expect("the sample reads");
         assert_eq!(settings.projects.keys().collect::<Vec<_>>(), ["example"]);
         assert_eq!(settings.projects["example"].main, "main");
-        assert_eq!(settings.agents.program, "claude");
-        assert_eq!(settings.program().command, "claude");
+        assert_eq!(claude(&settings).command, "claude");
         assert_eq!(settings.slots(), BTreeMap::from([("example".to_string(), 2)]));
         let budget = settings.budget().expect("a budget");
         assert_eq!((budget.work, budget.let_on), (5_000_000, 2_000_000));
         assert!(settings.agents.env.is_empty());
         assert_eq!(
-            settings.program().warm_minutes,
+            claude(&settings).warm_minutes,
             warm_minutes(),
             "the sample sets it at its default"
         );
         let levels = ["1", "2", "3", "4"].map(|level| (level.to_string(), 500_000));
-        assert_eq!(settings.program().compact_at, BTreeMap::from(levels));
-        assert!(settings.program().prices.is_empty(), "claude reports its cost");
+        assert_eq!(claude(&settings).compact_at, BTreeMap::from(levels));
+        assert!(claude(&settings).prices.is_empty(), "claude reports its cost");
         assert_eq!(
-            settings.policy(&settings.in_use(programs()).unwrap()).samples,
+            settings.policy(&Programs::new(programs())).samples,
             19,
             "the history needs 19 values, whatever the file says"
         );
@@ -1555,7 +1578,7 @@ mod tests {
         let without = SAMPLE.replace("warm_minutes = 55\n", "");
         assert_ne!(without, SAMPLE, "the sample sets it");
         let settings = Settings::read(&without, &programs()).expect("it reads without");
-        let warm = (settings.policy(&settings.in_use(programs()).unwrap()).warm)
+        let warm = (settings.policy(&Programs::new(programs())).warm)
             .remove("claude")
             .expect("kept warm");
         let budget = Budget {
@@ -1637,16 +1660,10 @@ mod tests {
             match Settings::read(&of(at), &programs()) {
                 Ok(settings) if read => {
                     assert_eq!(
-                        settings
-                            .compact_at(&settings.agents.program, "2")
-                            .map(|n| n.to_string()),
+                        settings.compact_at("claude", "2").map(|n| n.to_string()),
                         Ok(at.to_string())
                     );
-                    assert_eq!(
-                        settings.compact_at(&settings.agents.program, "1"),
-                        Ok(500_000),
-                        "each level its own"
-                    );
+                    assert_eq!(settings.compact_at("claude", "1"), Ok(500_000), "each level its own");
                 }
                 Ok(_) => panic!("{at} is no context the program compacts at"),
                 Err(why) if read => panic!("{at}: {why}"),
@@ -1679,7 +1696,7 @@ mod tests {
     #[test]
     fn a_program_that_reports_no_cost_has_each_models_prices_and_one_that_reports_has_none() {
         let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
-        let in_use = SAMPLE.replace("program = \"claude\"", "program = \"uncached\"");
+        let in_use = SAMPLE.to_string();
         let models = "models = { 1 = \"claude-sonnet-5-5\", 2 = \"claude-haiku-5-5\", 3 = \"claude-sonnet-5-5\", \
                       4 = \"claude-opus-5-5\" }\ncompact_at = { 1 = 5, 2 = 5, 3 = 5, 4 = 5 }";
         let priced =
@@ -1690,7 +1707,7 @@ mod tests {
         let opus = "[agents.programs.uncached.prices.\"claude-opus-5-5\"]\ninput = 5.0\ncached = 0.5\noutput = 25.0\n";
         let read = Settings::read(&priced(&format!("{haiku}{sonnet}{opus}")), &both).expect("every model priced");
         assert_eq!(
-            read.program().prices["claude-sonnet-5-5"].prices(),
+            read.program_named("uncached").expect("its table").prices["claude-sonnet-5-5"].prices(),
             driver::prices::Prices {
                 input: 3.0,
                 read: 0.3,
@@ -1846,7 +1863,7 @@ mod tests {
             levels.of_item(Some("4")).is_err(),
             "4 is above the highest an item may be at"
         );
-        assert_eq!(settings.program().models["1"], "claude-haiku-5-5");
+        assert_eq!(claude(&settings).models["1"], "claude-haiku-5-5");
     }
 
     /// A cell of the sample flow's kind, on a line that runs this many levels above its item's, at this effort.
@@ -1877,6 +1894,7 @@ mod tests {
             takes_turn: false,
             split_question: None,
             watches: Vec::new(),
+            gathers_for: None,
         }
     }
 
@@ -1884,11 +1902,7 @@ mod tests {
     fn a_round_runs_on_the_model_of_its_item_s_level_raised_as_its_line_says_and_at_its_cell_s_effort() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
         let profile = Path::new("/data/profile");
-        let ran = |item: Option<&str>, cell: &CellSpec| {
-            settings
-                .ran_on(&settings.agents.program, item, cell, profile, None)
-                .unwrap()
-        };
+        let ran = |item: Option<&str>, cell: &CellSpec| settings.ran_on("claude", item, cell, profile, None).unwrap();
         let at = ran(Some("1"), &cell(0, None));
         assert_eq!(
             (at.level.as_str(), at.model.as_str(), at.effort),
@@ -1903,14 +1917,14 @@ mod tests {
         assert_eq!(ran(Some("3"), &cell(1, None)).model, "claude-fable-5-1");
         assert_eq!(ran(None, &cell(0, None)).level, "2");
         let gone = settings
-            .ran_on(&settings.agents.program, Some("7"), &cell(0, None), profile, None)
+            .ran_on("claude", Some("7"), &cell(0, None), profile, None)
             .expect_err("there is no level 7");
         assert!(gone.contains("7 is no level"), "{gone}");
     }
 
-    // A round runs on the model of the item's level in the table of the program it runs with, which the account an item is
-    // pinned to chooses, and a session is compacted at that table's number; the program in use is only the default. Fails
-    // where a pinned round is given the model or the number of the program in use.
+    // A round runs on the model of the item's level in the table of the program it runs with, which the account it runs
+    // under chooses, and a session is compacted at that table's number. Fails where a round is given the model or the
+    // number of another program's table.
     #[test]
     fn a_round_runs_on_the_model_and_the_compaction_of_the_program_it_runs_with_and_not_the_one_in_use() {
         let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
@@ -1951,7 +1965,7 @@ mod tests {
         let ran = |text: &str, item: &str| {
             let settings = Settings::read(text, &programs()).unwrap();
             settings
-                .ran_on(&settings.agents.program, Some(item), &cell(1, None), profile, None)
+                .ran_on("claude", Some(item), &cell(1, None), profile, None)
                 .unwrap()
                 .level
         };
@@ -1987,14 +2001,8 @@ mod tests {
     #[test]
     fn a_round_records_the_engines_directory_it_ran_with_and_the_account_it_was_handed_out_with_apart() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
-        let under = (settings.ran_on(
-            &settings.agents.program,
-            None,
-            &cell(0, None),
-            Path::new("/data/profile"),
-            Some("work"),
-        ))
-        .unwrap();
+        let under =
+            (settings.ran_on("claude", None, &cell(0, None), Path::new("/data/profile"), Some("work"))).unwrap();
         assert_eq!(
             (under.directory.as_deref(), under.account.as_deref()),
             (Some("/data/profile"), Some("work"))
@@ -2132,7 +2140,7 @@ mod tests {
         let refused = Settings::read(&above, &programs()).expect_err("refused");
         assert!(refused.contains("is above \"3\""), "{refused}");
         // The one model of every round, as settings had it before levels, is refused with what replaces it.
-        let before = SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nmodel = \"claude-haiku-5-5\""));
+        let before = SAMPLE.replace(AGENTS_KEY, &format!("{AGENTS_KEY}\nmodel = \"claude-haiku-5-5\""));
         let refused = Settings::read(&before, &programs()).expect_err("refused");
         assert!(refused.starts_with("agents.model: "), "{refused}");
         for key in ["[agents.levels.<name>]", "[items]", "default_level"] {
@@ -2161,7 +2169,7 @@ mod tests {
     fn every_unknown_key_of_the_file_is_said_at_once_with_the_faults_of_its_values() {
         let text = format!(
             "stray = 1\n{}",
-            (SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nbogus = 3"))).replace("slots = 2", "slots = 0")
+            (SAMPLE.replace(AGENTS_KEY, &format!("{AGENTS_KEY}\nbogus = 3"))).replace("slots = 2", "slots = 0")
         );
         let reading = Settings::reading(&text, &programs());
         assert_eq!(
@@ -2186,8 +2194,8 @@ mod tests {
         let old = format!(
             "{}\n[sessions]\ncache_minutes = 60\nkeep_warm = true\nwarm_while_paused = true\n",
             SAMPLE.replace(
-                PROGRAM,
-                &format!("{PROGRAM}\nmodel = \"claude-haiku-5-5\"\nowner_language = \"Chinese\"")
+                AGENTS_KEY,
+                &format!("{AGENTS_KEY}\nmodel = \"claude-haiku-5-5\"\nowner_language = \"Chinese\"")
             )
         );
         let reading = Settings::reading(&old, &programs());
@@ -2209,7 +2217,7 @@ mod tests {
     // unsaid. Fails where either is dropped.
     #[test]
     fn a_retired_key_and_a_missing_table_are_both_said() {
-        let text = (SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nmodel = \"claude-haiku-5-5\"")))
+        let text = (SAMPLE.replace(AGENTS_KEY, &format!("{AGENTS_KEY}\nmodel = \"claude-haiku-5-5\"")))
             .replace("[items]", "[itemz]");
         let reading = Settings::reading(&text, &programs());
         assert!(reading.settings.is_none());
@@ -2275,7 +2283,7 @@ mod tests {
 
     #[test]
     fn an_unknown_key_is_refused() {
-        let text = SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nslot = 3"));
+        let text = SAMPLE.replace(AGENTS_KEY, &format!("{AGENTS_KEY}\nslot = 3"));
         let refused = Settings::read(&text, &programs()).expect_err("an unknown key is refused");
         assert!(refused.contains("slot"), "{refused}");
     }
@@ -2317,9 +2325,9 @@ mod tests {
     fn what_wf_agents_gives_is_not_a_setting() {
         let at = |from: &str, line: &str| SAMPLE.replacen(from, &format!("{from}\n{line}"), 1);
         for (key, text) in [
-            ("args", at(PROGRAM, "args = [\"--strict-mcp-config\"]")),
-            ("setting_sources", at(PROGRAM, "setting_sources = \"user\"")),
-            ("permissions", at(PROGRAM, "permissions = { locks = [\"uv lock\"] }")),
+            ("args", at(AGENTS_KEY, "args = [\"--strict-mcp-config\"]")),
+            ("setting_sources", at(AGENTS_KEY, "setting_sources = \"user\"")),
+            ("permissions", at(AGENTS_KEY, "permissions = { locks = [\"uv lock\"] }")),
             ("history", format!("{SAMPLE}\n[history]\nsamples = 19\n")),
             ("query", format!("{SAMPLE}\n[query]\nopen = true\n")),
         ] {
@@ -2522,7 +2530,7 @@ mod tests {
     // taken, or refused only as a key the settings do not know. Microseconds.
     #[test]
     fn the_slots_every_project_once_shared_are_refused_with_words_that_say_to_set_each_projects() {
-        let old = SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nslots = 4"));
+        let old = SAMPLE.replace(AGENTS_KEY, &format!("{AGENTS_KEY}\nslots = 4"));
         let refused = Settings::read(&old, &programs()).expect_err("refused");
         assert_eq!(refused.lines().count(), 1, "{refused}");
         assert!(
@@ -2793,7 +2801,7 @@ mod tests {
         let at = |from: &str, line: &str| SAMPLE.replacen(from, &format!("{from}\n{line}"), 1);
         let easy = "desc = \"Easy work: small and clear, with little to work out\"";
         for (key, text, place) in [
-            ("agents.command", at(PROGRAM, "command = \"claude\""), "command in"),
+            ("agents.command", at(AGENTS_KEY, "command = \"claude\""), "command in"),
             (
                 "agents.levels.1.model",
                 at(easy, "model = \"claude-haiku-5-5\""),
@@ -2823,17 +2831,11 @@ mod tests {
         assert!(refused.contains("the program's to say"), "{refused}");
     }
 
-    // The program in use is one the engine's binary registers, each table is of such a program, and each names a model
-    // for each level and for no other. Fails where a name the binary does not know is taken, as a round would then have
-    // no program to run, or a level is left with no model. Microseconds each.
+    // Each table is of a program the engine's binary registers, and each names a model for each level and for no other.
+    // Fails where a name the binary does not know is taken, as a round would then have no program to run, or a level is
+    // left with no model. Microseconds each.
     #[test]
     fn a_program_the_engine_does_not_know_or_a_level_with_no_model_is_refused() {
-        let other = SAMPLE.replace("program = \"claude\"", "program = \"other\"");
-        let refused = Settings::read(&other, &programs()).expect_err("refused");
-        assert_eq!(
-            refused,
-            "agents.program: there is no agents' program named \"other\"; the engine runs its rounds with one of claude"
-        );
         let table =
             format!("{SAMPLE}\n[agents.programs.other]\ncommand = \"other\"\nmodels = {{}}\ncompact_at = {{}}\n");
         let refused = Settings::read(&table, &programs()).expect_err("refused");
@@ -2853,19 +2855,31 @@ mod tests {
         assert_eq!(refused, "agents.programs.claude.models.5: there is no level \"5\"");
     }
 
+    // A settings file that still names `agents.program` is refused by the words that say the program follows the account
+    // in use and what to do, and its key is not said again as one the settings do not have. Fails where the key is
+    // taken, or said only as an unknown key. Microseconds.
+    #[test]
+    fn agents_program_is_refused_with_the_words_that_say_the_program_follows_the_account_in_use() {
+        let old = SAMPLE.replace(AGENTS_KEY, &format!("{AGENTS_KEY}\nprogram = \"claude\""));
+        assert_ne!(old, SAMPLE);
+        let refused = Settings::read(&old, &programs()).expect_err("refused");
+        assert!(
+            refused.starts_with("agents.program: a round runs with the program of the account it runs under"),
+            "{refused}"
+        );
+        assert!(refused.contains("take agents.program out of [agents]"), "{refused}");
+        assert!(!refused.contains("unknown field"), "said once, as told: {refused}");
+        assert_eq!(refused.lines().count(), 1, "{refused}");
+    }
+
     // Each program's numbers are held to what that program takes, and to no other's: the context Claude's command line
-    // compacts at is refused for a program that compacts within 1 and 10 tokens, beside Claude's table that holds it,
-    // and the program in use needs a table of its own. Fails where one range or one cache holds for every program, so
-    // that taking another program into use is refused for numbers that are right for it. Microseconds each.
+    // compacts at is refused for a program that compacts within 1 and 10 tokens, beside Claude's table that holds it.
+    // Fails where one range or one cache holds for every program, so that taking another program into use is refused
+    // for numbers that are right for it. Microseconds each.
     #[test]
     fn each_programs_numbers_are_held_to_what_that_program_takes() {
         let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
-        let in_use = SAMPLE.replace("program = \"claude\"", "program = \"uncached\"");
-        assert_eq!(
-            Settings::read(&in_use, &both).expect_err("refused"),
-            "agents.programs.uncached: the program in use has no table [agents.programs.uncached], which names its \
-             command and its models"
-        );
+        let in_use = SAMPLE.to_string();
         let models = "models = { 1 = \"claude-haiku-5-5\", 2 = \"claude-sonnet-5-5\", 3 = \"claude-opus-5-5\", \
                       4 = \"claude-fable-5-1\" }";
         let prices = [
@@ -2887,8 +2901,8 @@ mod tests {
             "agents.programs.uncached.compact_at.1: uncached compacts a session within 1 and 10 tokens"
         );
         let read = Settings::read(&table(5), &both).expect("a program that keeps no cache pings at no time");
-        assert_eq!(read.compact_at(&read.agents.program, "1"), Ok(5));
-        let warm = read.policy(&read.in_use(both).unwrap()).warm;
+        assert_eq!(read.compact_at("uncached", "1"), Ok(5));
+        let warm = read.policy(&Programs::new(both)).warm;
         assert!(warm.contains_key("claude"), "Claude's own cache");
         assert!(!warm.contains_key("uncached"), "a program that keeps no cache");
         assert_eq!(

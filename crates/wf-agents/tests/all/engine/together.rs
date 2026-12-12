@@ -28,7 +28,7 @@ fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_c
         "--write",
         "request=Greet the user, please.",
     ]);
-    assert_eq!(engine.says(&["resume", "2"]), "Work W2 goes on.\n");
+    assert_eq!(engine.says(&["resume", "3"]), "Work W3 goes on.\n");
     let paused = "1 paused together by you; each is let on by `wf-agents resume --all` or by itself; ";
     let said = engine.says(&["pause", "--all"]);
     assert!(
@@ -39,7 +39,7 @@ fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_c
     let said = engine.says(&["resume", "--all"]);
     assert!(said.starts_with("Started 1 work.\nWorks go on; "), "{said}");
     engine.until(&["list"], |line| {
-        line.starts_with("#2 (project script) \"Greet the user\" at level 1, W2 on trial: waits at plan")
+        line.starts_with("#3 (project script) \"Greet the user\" at level 1, W3 on trial: waits at plan")
     });
 }
 

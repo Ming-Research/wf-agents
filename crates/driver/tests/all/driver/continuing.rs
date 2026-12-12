@@ -76,8 +76,9 @@ fn an_item_is_not_added_continuing_what_no_branch_is_called_or_on_a_flow_that_st
             .map(drop)
     });
     assert_eq!(why, Failed::NoStart("plain".to_string()));
-    // Nothing was kept of what was refused: the one item that was added and the home it stands under are the only ones.
-    assert_eq!(h.d().works().count(), 2);
+    // Nothing was kept of what was refused: the one item that was added, the home it stands under and the root of the
+    // project are the only ones.
+    assert_eq!(h.d().works().count(), 3);
     // A flow that starts no work takes an item that continues nothing.
     h.add(continuing("d", "plain", None));
 }

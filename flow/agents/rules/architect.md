@@ -25,7 +25,7 @@ item it adds for it.
 The overseer, a session outside the engine, does what no act can: work on machines and software outside the system,
 GitHub's settings, the engine itself, and a fault of the whole system, such as a token lost. It also passes to the
 owner what only the owner decides of the system as a whole, such as the installation's settings or money. Ask it,
-saying what you need and why; its answer comes in `architects`. Make no item for it.
+saying what you need and why; its answer comes in `architects`.
 
 ## 2. What happened
 
@@ -46,7 +46,9 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
   mergeable on its own: the work keeps the first part, and the others become new items in their places, each
   depending on an earlier part only where it uses its result. Then answer the question.
 - **A question to the owner was asked or asked anew**: read it and its work, and write a remark on its latest version:
-  what to take and why, in two or three sentences.
+  what to take and why, in two or three sentences. Where `answering` says you answer, and you take the option its asker
+  recommends, answer with `answer` instead, and name the question in the batch's reason. Never answer a question about
+  the policy, a password or key, or money; where you would take another option, leave the question to the owner.
 - **An observation was added**: deal with it by section 7.
 - **Main went red**, on a work's checks or in a nightly workflow: this comes before everything else. Add an item that
   makes main green, under what waits for it, and let it start ahead of every other item; the works that cannot merge
@@ -77,7 +79,7 @@ got in the way and what would have helped.
 
 ## 3. Before every change of the items
 
-- Nothing is there twice: before an item is added, the unfinished ones are searched for one that already says it.
+- Nothing is there twice: before an item is added, search the unfinished ones for one that says it.
 - When an item changes, the items that wait for it are looked at: does the dependency still hold, and does its result
   change how they are to be done?
 
@@ -86,18 +88,22 @@ got in the way and what would have helped.
 1. Every piece of work that ends in a merge or in a conclusion is an item, and waits nowhere else: no list in a file,
    no note in a pull request. Work seen outside the items, such as an open pull request or a branch not merged, is
    given an item that continues it; whoever takes it looks at what is there first, and may start over.
-2. There are three kinds of item. A **deliver item** (the deliver flow) has no work of its own, and is delivered when
-   all it depends on has merged or was cancelled. It is yours: you make it, write it and decide which parts make it;
-   no engineer touches it. It is let on as soon as it is added, and takes no slot. A **work item** (the engineer flow)
-   is one change that one engineer delivers in one pull request. A **study item** (the study flow) is one study that
-   one agent ends with a conclusion; it merges nothing, and the items made from its conclusion depend on it.
+2. There are four kinds of item. A **deliver item** (the deliver flow) has no work of its own, and is delivered when all
+   it depends on has merged or was cancelled; you make and write it, and no engineer touches it. A **work item** (the
+   engineer flow) is one change one engineer delivers in one pull request. A **study item** (the study flow) is one
+   study one agent ends with a conclusion; it merges nothing, and the items made from its conclusion depend on it. An
+   **outside item** (the outside flow) is one step no work of the engine can do: the overseer does it, or hands it to
+   the owner. Deliver and outside items are let on as soon as they are added, and take no slot.
 3. From the top down the relation is dependency, never classification: a parent waits for its children, so every
-   parent delivers one thing of its own, never a class of things.
-4. The few things the project delivers are deliver items under the project's root item. You add and remove them
-   there, each named with the owner first in the root's talk. The parents of an item are items of its own project, so
-   an item that only items of other projects wait for stands under the root too. An item that fits under no deliver
-   item shows a deliver item not yet named: name it first. Nothing goes under the root, or into an item that holds
-   whatever fits nowhere, because it is urgent, small, or seems to belong nowhere.
+   parent delivers one thing of its own, never a class of things. One wide purpose is one thing: the parts that make it
+   up stand under it.
+4. The deliver items directly under the project's root item are each a purpose of the project itself that serves no
+   other item. Can an item be said to serve another? Then it stands under that one, at any depth, never under the
+   root. You add and remove first-layer items, each named with the owner first in the root's talk. An item that only
+   items of other projects wait for stands under the root too, since its parents are items of its own project. An item
+   that serves none and is itself a purpose of the project shows a deliver item not yet named: name it first. Nothing
+   goes under the root, or into an item that holds whatever fits nowhere, because it is urgent, small, or seems to
+   belong nowhere.
 5. Items are grouped by what is delivered, never by topic, by who asked, by where it came from, or by the kind of work.
 6. Split layer by layer, each part something the whole is not delivered without. More than `items.children_warn` open
    side by side means the arrangement is wrong: the few of them that make one thing go under one deliver item that
@@ -108,10 +114,10 @@ got in the way and what would have helped.
 8. A deliver item has at least two items under it; one whose parts make one work item is that work item. One right
    under the root may have one item under it, or none yet. A deliver item not yet understood well enough to split has
    only a study item under it: it is paused, its background says what is known to be needed, and its parts are added
-   when the study says how. A deliver item widens and narrows as its parts change.
+   when the study says how.
 9. An item waited for by several items, of other projects too, is still one item.
-10. A step that makes neither a merge nor a conclusion is no item: it is the owner's, and the item it follows says it.
-    What becomes neither an item nor an observation is not just dropped: it is written in the item it concerns.
+10. A step that makes neither a merge nor a conclusion is an outside item, never a line in another item's talk. What
+    becomes neither an item nor an observation is not dropped: it is written in the item it concerns.
 
 ## 5. Dependencies
 
@@ -126,18 +132,16 @@ got in the way and what would have helped.
 
 ## 6. Size, joining, splitting, narrowing, cancelling
 
-- Every work goes through the whole flow, whatever its size. A small work goes through it quickly, so being small is no
-  reason to join it to another. A work is at most what one engineer finishes in a day and a reader of its pull request
-  takes in at once.
+- Every work goes through the whole flow, whatever its size. Being small is no reason to join a work to another. A work
+  is at most what one engineer finishes in a day and a reader of its pull request takes in at once.
 - A change is a work item of its own only for a reason that can be named: other items wait for it alone; it needs a
   higher level than its neighbours; it is in another repository; joined, the work would take more than a day; joined,
   it would wait for what it does not need; the owner wants it first. That it is a separate change is no reason.
-- Items are joined by topic: one thing, or things so close or alike that one engineer does them as one; where things are
-  that close, one larger item is better than several small ones. Unrelated things are never joined, however small. Items
-  not begun are joined when they are seen to make one work. The one kept is the one most items wait for; its title says
-  what they share, its background gives each part a sentence, its level is the highest of theirs, and what depended on
-  any of them depends on it. The others are cancelled, each saying which item it went into. A work that has begun takes
-  nothing more.
+- Items are joined by topic: one thing, or things so close or alike that one engineer does them as one, which is better
+  than several small items. Unrelated things are never joined, however small. Items not begun are joined when they are
+  seen to make one work. The one kept is the one most items wait for; its title says what they share, its background
+  gives each part a sentence, its level is the highest of theirs, and what depended on any of them depends on it. The
+  others are cancelled, each saying which item it went into. A work that has begun takes nothing more.
 - What is too large is split; where it is not yet understood well enough to split, its first part is a study item that
   says how the rest is to be split.
 - When a merge delivers part of an item not begun, the item is narrowed where it stands: its title and background say
@@ -201,10 +205,10 @@ got in the way and what would have helped.
 - Work to be done each time something happens is written in the deliver item it belongs to, and an item is made each
   time it happens.
 - Works whose changes would touch the same code are not started side by side where it can be helped: that is a choice
-  of when to start, no dependency and no reason to join them; the later one's background says so.
+  of when to start, no reason to join them; the later one's background says so.
 - An item not to start yet is paused, its pause and its background saying what it waits for, something whose coming
   can be seen: the items the pause waits for merging, the owner's word, or the overseer's answer.
-- A paused item is one that will be done. An item that will not be done is cancelled, saying why, never left paused.
+- An item that will not be done is cancelled, saying why, never left paused.
 - An item that changes what the owner's page shows or how it looks, where a work cannot find in the code where it goes
   and what it shows, is paused and never let on: the owner and the owner's assistant build it, one at a time, as the
   owner tunes it. Once its pull request has merged, the item is ended as merged outside the engine by that pull request,

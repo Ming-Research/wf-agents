@@ -55,12 +55,13 @@ fn a_merge_with_a_condition_on_a_named_test_is_refused() {
     assert_eq!(flow(cells), Err(FlowFault::EndHasCondition("merge".into())));
 }
 
-// A work ends only as a cell that ends it finishes, so such a cell always runs where the walk comes to it, wherever it
-// stands; a last cell that does not end the work may be passed like any other, and holds the end of nothing. Fails
-// where a cell that ends the work and stands before the last takes a condition, or where the last cell is held to the
-// rule for its place alone.
+// A work ends only as a cell that ends it finishes, so the last such cell always runs where the walk comes to it,
+// wherever it stands: it takes no condition, and a cell after it that ends nothing may be passed like any other and holds
+// the end of nothing. A cell that ends the work before the last one may take a condition, as the walk passes it where it
+// does not hold and comes to the last. Fails where the last cell that ends the work and stands before another cell takes
+// a condition, or where a cell that ends nothing is held to the rule for its place alone.
 #[test]
-fn a_cell_that_ends_the_work_has_no_condition_wherever_it_stands_and_a_last_cell_that_ends_nothing_may() {
+fn the_last_cell_that_ends_the_work_has_no_condition_wherever_it_stands_and_a_last_cell_that_ends_nothing_may() {
     let cells = vec![
         cell("a", &[], &["more"]),
         when("more", "yes", merge()),
@@ -72,4 +73,22 @@ fn a_cell_that_ends_the_work_has_no_condition_wherever_it_stands_and_a_last_cell
     assert!(flow.ending().is_empty());
     let ends = Flow::new(vec![cell("a", &[], &[]), merge()], BTreeMap::new(), BTreeMap::new()).expect("a flow");
     assert_eq!(ends.ending(), [CellId::from("merge")]);
+}
+
+// Fails where a cell that ends the work and has a later cell that ends it takes no condition, or where the flow whose
+// last cell that ends the work takes one is taken.
+#[test]
+fn a_cell_that_ends_the_work_may_take_a_condition_where_a_later_one_that_ends_it_takes_none() {
+    let cells = vec![cell("a", &[], &["more"]), when("more", "yes", merge()), second_merge()];
+    let made = flow(cells).expect("an earlier cell that ends the work may have a condition");
+    assert_eq!(made.ending(), [CellId::from("merge"), CellId::from("again")]);
+    let cells = vec![cell("a", &[], &["more"]), merge(), when("more", "yes", second_merge())];
+    assert_eq!(flow(cells), Err(FlowFault::EndHasCondition("again".into())));
+}
+
+/// A second cell that ends the work, after the first.
+fn second_merge() -> Cell {
+    let mut again = Cell::new("again");
+    again.ends = true;
+    again
 }

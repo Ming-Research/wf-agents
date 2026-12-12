@@ -6,9 +6,9 @@ use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::sync::Arc;
 
 use decide::{
-    Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId,
-    Halted, Heard, Held, Hurried, LetGo, List, Map, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn, Questioned,
-    Reach, ReadMark, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, Gathered,
+    HaltId, Halted, Heard, Held, Hurried, LetGo, List, Map, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn,
+    Questioned, Reach, ReadMark, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -1143,6 +1143,20 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             })
         },
     )?);
+    out.records.extend_gathered(rows(
+        db,
+        &part.of(
+            "SELECT at, cell FROM gathered WHERE work = ?1 ORDER BY at",
+            End::at("gathered"),
+        ),
+        &values,
+        |row| {
+            Ok(Gathered {
+                at: Seq(row.get(0)?),
+                cell: CellId(row.get(1)?),
+            })
+        },
+    )?);
     out.pulls = rows(
         db,
         &part.of(
@@ -1591,6 +1605,7 @@ pub(crate) fn save(
     let merges = after("merges", &held.merges, &given.merges, |m| m.at)?;
     let merge_sent = after("merge_sent", &h.merge_sent, &g.merge_sent, |m| m.at)?;
     let merge_settled = after("merge_settled", &h.merge_settled, &g.merge_settled, |m| m.at)?;
+    let gathered = after("gathered", &h.gathered, &g.gathered, |e| e.at)?;
     let timed = after("timed", &held.timed, &given.timed, |t| t.at)?;
     let short_of_time = after("short_of_time", &held.short_of_time, &given.short_of_time, |s| s.at)?;
     let on_flow = after("on_flow", &held.flows, &given.flows, |f| f.at)?;
@@ -2077,6 +2092,13 @@ pub(crate) fn save(
             db,
             "INSERT INTO merge_settled (work, at, sent, landed) VALUES (?1, ?2, ?3, ?4)",
             params![w, m.at.0, m.sent.0, m.landed],
+        )?;
+    }
+    for e in gathered {
+        execute(
+            db,
+            "INSERT INTO gathered (work, at, cell) VALUES (?1, ?2, ?3)",
+            params![w, e.at.0, e.cell.0],
         )?;
     }
     for t in timed {

@@ -187,7 +187,7 @@ pub use outage::{Candidate, Check, Checked, Found, Limit, Move, Outage, OutsideS
 pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
-    ItemNumber, Mains, NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
+    ItemNumber, Mains, NewObservation, OnRestart, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
 };
 use turn::{Turned, Turns};
 use versions::Installed;
@@ -231,9 +231,17 @@ pub const START: &str = "start";
 /// project's items that has not ended is told the head, and the check before its merge runs again on it.
 pub const MAIN: &str = "main";
 
+/// The source of the block the driver writes as the owner switches whether the architects answer the questions put to
+/// the owner: each work whose flow has such a block, the work of a project's root, is told how the switch stands, in
+/// the block's text `on` or `off`.
+pub const ANSWERING: &str = "answering";
+
+/// The texts the engine fills for a block of [`ANSWERING`]: what it says while the switch is on, and while it is off.
+pub const ANSWERING_WORDS: [&str; 2] = ["on", "off"];
+
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
-/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the words of [`SESSION`], the two values and
+/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the `on` and `off` of [`ANSWERING`], the words of [`SESSION`], the two values and
 /// `between` of [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`
 /// and of `fork`, and those of the datum of the changed files of the project's expected values; the `text` of an entry
 /// of the owner's words in the talks of a project's items and of what other projects' architects said
@@ -243,10 +251,11 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 13] = [
+    let sources: [(&str, Vec<String>); 14] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
+        (ANSWERING, keys(&ANSWERING_WORDS)),
         (SESSION, keys(&SESSION_WORDS)),
         (ASKED, keys(&[ANSWERED, UNANSWERED, BETWEEN])),
         (HANDED_IN, keys(&[TEXT])),
@@ -535,19 +544,19 @@ pub struct Launch {
     pub program: String,
     /// The settings' text; none for an engine that runs on a script, which reads none.
     pub settings: Option<String>,
-    /// The agents' program the engine runs, by the name the settings give it: the accounts added for it are the ones
-    /// used.
-    pub agents_program: String,
+    /// The agents' programs the engine can run, by the names the settings give them: those the settings give a table of
+    /// that its binary registers. The engine moves among the accounts added for them.
+    pub agents_programs: Vec<String>,
 }
 
 impl Launch {
-    /// A launch of this program, running this agents' program, that read no settings. The driver names no agents'
-    /// program: the caller says which one the engine runs.
-    pub fn new(program: &str, agents_program: &str) -> Launch {
+    /// A launch of this program, which can run these agents' programs, that read no settings. The driver names no
+    /// agents' program: the caller says which ones the engine can run.
+    pub fn new(program: &str, agents_programs: &[&str]) -> Launch {
         Launch {
             program: program.to_string(),
             settings: None,
-            agents_program: agents_program.to_string(),
+            agents_programs: agents_programs.iter().map(|name| name.to_string()).collect(),
         }
     }
 
@@ -609,6 +618,10 @@ pub struct Driver {
     /// engine's own state, which the owner switches, and no setting, so that a switch takes effect at once
     /// ([`outage::move_on`]).
     moving_on: bool,
+    /// Whether the architects answer the questions put to the owner, as the store keeps it: the engine's own state,
+    /// which the owner switches, and no setting, so that a switch takes effect at once. The works of the projects'
+    /// roots are told it in their block of [`ANSWERING`].
+    architect_answers: bool,
     /// The accounts the agents' program may run under, as the store keeps them: the engine's own state, which the owner
     /// changes ([`accounts`]).
     accounts: Accounts,
@@ -840,12 +853,13 @@ fn spans_of(pauses: &[store::RetiredPause]) -> Vec<Span> {
     spans
 }
 
-/// A stop of the engine that stands ([`Driver::ask_to_stop`]): since when, and whether it was asked to stop at once,
-/// cutting off what is under way.
+/// A stop of the engine that stands ([`Driver::ask_to_stop`]): since when, whether it was asked to stop at once,
+/// cutting off what is under way, and what the owner chose for the works going on when the engine starts again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stopping {
     pub since: Time,
     pub at_once: bool,
+    pub works: OnRestart,
 }
 
 /// A stretch a stop of the engine stood: from when it was asked for to when the engine started again; none while it
@@ -1083,6 +1097,10 @@ struct Held {
     /// Whether no cell of the work will write what it waits for, as the walk decides ([`Decision::Stalled`]): worked
     /// out with how it stands, and read by what the architect of its project watches ([`watched`]).
     stalled: bool,
+    /// When the work's cell that gathers will have gathered long enough, as the walk decides the work
+    /// ([`engine::gathered_until`]): worked out with how it stands, from its records, and read by the wake; none where
+    /// the work waits for no such cell.
+    gathered: Option<Time>,
     /// What the work's rounds come to, each worked out once as it comes back: its rounds that are history, which later
     /// rounds of every work on its flow are judged by; its rounds that came back, which the line a round of an engine
     /// act is stopped at is drawn from ([`history::act_line`]); its rows of runs that each asked for calls and dealt
@@ -1317,8 +1335,8 @@ pub struct NewItem {
     /// The items it stands under: each comes to depend on it as it is added, in the same step. An item is added under
     /// at least one of its own project, or as a root.
     pub under: Vec<ItemNumber>,
-    /// Whether it is added as a root of the tree, which only an item whose flow says its items stand at a root
-    /// (`root = true` in its `flow.toml`) may be.
+    /// Whether it is added as the root of the tree of its project, which only an item whose flow says its items stand
+    /// at a root (`root = true` in its `flow.toml`) may be, and only where the project has none.
     pub root: bool,
 }
 
@@ -1332,6 +1350,10 @@ pub enum Placing {
     /// It was to be a root, and the flow of this name does not say that its items stand at a root (`root = true` in its
     /// `flow.toml`).
     NotARoot(String),
+    /// Its flow says that its items stand at a root (`root = true` in its `flow.toml`), and its project has its root
+    /// already: the lowest-numbered item of the project on such a flow, whatever has become of its work. A project has
+    /// one.
+    HasRoot { project: String, root: ItemNumber },
 }
 
 /// A block people write as an item is added.
@@ -1357,6 +1379,9 @@ pub enum Fault {
     DependenciesTwice { flow: String },
     /// A work of the store runs on a flow the driver was not given.
     NoSuchFlow { work: WorkNumber, flow: String },
+    /// The account in use was added for an agents' program the engine cannot run, as the settings give it no table: no
+    /// round would run under it.
+    AccountInUseCannotRun { account: String, program: String },
     /// The store holds an item that has not exactly one work, or a work whose item it does not hold.
     NotOneWork(ItemNumber),
     /// The store holds the outline of this version of a flow as what does not read as one, for this reason.
@@ -1438,7 +1463,7 @@ pub enum Failed {
     /// An account was to be added under a name that is no account's name, in these words. Nothing was changed.
     AccountName(String),
     /// An account was to be added under the name of one that is added and not removed, which was added for this agents'
-    /// program. Nothing was changed.
+    /// program (whichever program the new one is added for). Nothing was changed.
     NameInUse { name: String, program: String },
     /// There is no account of this name added and not removed. Nothing was changed.
     NoSuchAccount(String),
@@ -1453,6 +1478,9 @@ pub enum Failed {
     /// An account was to be removed that these items, whose works have not ended, are pinned to: their works would
     /// run under none. Nothing was changed.
     Pinned { name: String, items: Vec<ItemNumber> },
+    /// An account was to be taken as the one the agents run under that was added for an agents' program the engine
+    /// cannot run, as the settings give it no table: no round would run under it. Nothing was changed.
+    ProgramCannotRun { name: String, program: String },
 }
 
 impl Failed {
@@ -1534,7 +1562,16 @@ impl Driver {
         }
         let keep_warm = store.keeping_warm().map_err(Fault::Store)?;
         let moving_on = store.moving_on().map_err(Fault::Store)?;
-        let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?, &launch.agents_program);
+        let architect_answers = store.architect_answers().map_err(Fault::Store)?;
+        let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?, &launch.agents_programs);
+        if let (Some(account), Some(program)) = (accounts.in_use(), accounts.in_use_program())
+            && !accounts.runs(program)
+        {
+            return Err(Fault::AccountInUseCannotRun {
+                account: account.to_string(),
+                program: program.to_string(),
+            });
+        }
         let retired = store.retired_pauses().map_err(Fault::Store)?;
         let spans = spans_of(&retired);
         let batches = (store.pause_batches().map_err(Fault::Store)?)
@@ -1544,10 +1581,15 @@ impl Driver {
         // A stop that stood as the engine ended no longer stands once it starts again: that is kept before anything is
         // looked at, so that the stretch it stood ends here.
         let mut stops = store.stops().map_err(Fault::Store)?;
+        // What the owner chose for the works going on, by the stop that stood as the engine ended: read before the end
+        // of that stop is kept, since a start after the start that read it holds them again.
+        let works_go_on =
+            (stops.last()).is_some_and(|last| last.what != StopAct::Over && last.works == OnRestart::GoOn);
         if (stops.last()).is_some_and(|last| last.what != StopAct::Over) {
             let over = StopRecord {
                 what: StopAct::Over,
                 at: now,
+                works: OnRestart::Held,
             };
             store.keep_stop(&over).map_err(Fault::Store)?;
             stops.push(over);
@@ -1587,6 +1629,13 @@ impl Driver {
             at: now,
             program: launch.program,
         };
+        // The rounds of an item pinned to none run with the program of the account in use (decision
+        // the-program-follows-the-account-in-use), whatever program the policy given names: the accounts are the one
+        // source of it, which the driver goes on to follow as accounts are taken and removed.
+        let mut policy = policy;
+        if let Some(policy) = policy.as_mut() {
+            policy.program = accounts.in_use_program().map(str::to_string);
+        }
         let mut driver = Driver {
             launched,
             store,
@@ -1602,6 +1651,7 @@ impl Driver {
             batches,
             keep_warm,
             moving_on,
+            architect_answers,
             accounts,
             spans,
             stop_spans: stop_spans(&stops),
@@ -1775,12 +1825,12 @@ impl Driver {
             // What each project's architect watches is worked out of the works as the store kept them, before the
             // opening's own steps, so that what those cause is told once they are done.
             driver.watch_as_opened(now, &anew);
-            // A work going on would begin its rounds again unseen: each is paused, in one batch, and kept so, before
-            // anything is looked at, so that a stop before the looks leaves them paused all the same, or, in the
-            // opening's scope, leaves them to the next opening, which pauses them again before anything is given. A
-            // pause of everything that stood as the installation kept one before the batches is turned into a batch in
-            // the same way, by whoever set it and at the time it was set, and turned off; once it has been on the
-            // installation this goes.
+            // A work going on would begin its rounds again unseen, unless the stop the engine ended on chose that they
+            // go on: each is paused, in one batch, and kept so, before anything is looked at, so that a stop before the
+            // looks leaves them paused all the same, or, in the opening's scope, leaves them to the next opening, which
+            // pauses them again before anything is given. A pause of everything that stood as the installation kept one
+            // before the batches is turned into a batch in the same way, by whoever set it and at the time it was set,
+            // and turned off; once it has been on the installation this goes.
             let mut paused = Vec::new();
             if let Some(standing) = retired.last().filter(|pause| pause.paused) {
                 driver.pause_going(now, standing.at, standing.by, None, &mut paused)?;
@@ -1789,7 +1839,7 @@ impl Driver {
                     open.until = Some(now);
                     driver.every.get_mut().changed.every_at(Some(now));
                 }
-            } else {
+            } else if !works_go_on {
                 driver.pause_going(now, now, Pauser::Engine, None, &mut paused)?;
             }
             // What was to be done is worked out before the works are looked at: looking adds to it.
@@ -1945,6 +1995,17 @@ impl Driver {
             (false, true) => return Err(Failed::NoPlace(Placing::Nowhere)),
             (true, true) if !flow.root => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
             _ => {}
+        }
+        // A project has one item on a flow whose items stand at a root, its architect's: every other item of it
+        // stands under that one, whether this item is added as a root or under an item (decision
+        // `a-project-has-one-root`).
+        if flow.root
+            && let Some(root) = self.root_of(&new.project)
+        {
+            return Err(Failed::NoPlace(Placing::HasRoot {
+                project: new.project,
+                root,
+            }));
         }
         let mut depends_on = new.depends_on;
         depends_on.sort();
@@ -2110,7 +2171,8 @@ impl Driver {
         if under.is_empty() {
             // What the architect of the item's project watches is worked out with the item in it, which gives away no
             // slot unless it tells the architect something.
-            if let Err(fault) = self.notice(now, &mut todos) {
+            // A root on a flow that has the block of [`ANSWERING`] is told how the switch stands at once.
+            if let Err(fault) = (self.notice(now, &mut todos)).and_then(|()| self.tell_answering(now, &mut todos)) {
                 return Err(self.stop(fault, true));
             }
             return Ok((item, number, todos, crowded));
@@ -2202,9 +2264,19 @@ impl Driver {
     /// ([`flow::Outline::root`]): each stands there rightly, and needs no item over it.
     fn rooted(&self) -> BTreeSet<ItemNumber> {
         (self.works.values())
-            .filter(|held| held.on.outline().is_some_and(|outline| outline.root))
+            .filter(|held| held.on.stands_at_root())
             .map(|held| held.item.number)
             .collect()
+    }
+
+    /// The root of the project: its lowest-numbered item on a flow whose items stand at a root ([`Driver::rooted`]),
+    /// whatever has become of the item's work; none where the project has none.
+    pub fn root_of(&self, project: &str) -> Option<ItemNumber> {
+        (self.works.values())
+            .filter(|held| held.item.project.as_deref() == Some(project))
+            .filter(|held| held.on.stands_at_root())
+            .map(|held| held.item.number)
+            .min()
     }
 
     /// What an act does to the items, held to what it may leave: `act` makes, on copies of every item and of how each
@@ -2752,8 +2824,13 @@ impl Driver {
             let Some(held) = self.works.get(&number) else {
                 continue;
             };
+            // The work's time is read to a time not before its latest moment, as every step of it is taken.
+            let taken = held.work.not_before_last(Taken {
+                at: now,
+                launch: held.launch,
+            });
             let turns = self.turns_of_project(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, now);
+            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, taken.at);
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
@@ -2765,13 +2842,7 @@ impl Driver {
                 turn: Some(turn),
                 separated: true,
             });
-            held.work.moments.push(Moment::of(
-                at,
-                Taken {
-                    at: now,
-                    launch: held.launch,
-                },
-            ));
+            held.work.moments.push(Moment::of(at, taken));
             held.revision = next_revision();
             self.store.save(number, &held.work).map_err(Fault::Store)?;
         }
@@ -3136,16 +3207,21 @@ impl Driver {
     /// The engine is asked to stop, at the time the caller's clock gives: once what is under way has ended, or, where
     /// `at_once`, at once, cutting it off. From then no round of any work begins, not even one of a run that answers a
     /// note; calls are still given their results and keep-warm pings still sent, and what is under way goes on, its end
-    /// kept as any is. It is kept in the store, and stands until the driver is opened again. Asked again while a stop
-    /// stands changes nothing, but that one asked at once while one waits for what is under way stands from then.
-    pub fn ask_to_stop(&mut self, now: Time, at_once: bool) -> Result<(), Failed> {
+    /// kept as any is. It is kept in the store, and stands until the driver is opened again. `works` is what the owner
+    /// chose for the works going on when the engine starts again: the latest request's choice is the one that holds.
+    /// Asked again while a stop stands changes nothing, but a stop at once while one waits for what is under way stands
+    /// from then, and a request never makes a stop that stands weaker: what the stop does is the stronger of the two.
+    pub fn ask_to_stop(&mut self, now: Time, at_once: bool, works: OnRestart) -> Result<(), Failed> {
         self.going()?;
-        if self.stopping().is_some_and(|stop| stop.at_once || !at_once) {
+        let standing = self.stopping();
+        let at_once = at_once || standing.is_some_and(|stop| stop.at_once);
+        if standing.is_some_and(|stop| stop.at_once == at_once && stop.works == works) {
             return Ok(());
         }
         let record = StopRecord {
             what: if at_once { StopAct::Now } else { StopAct::Asked },
             at: now,
+            works,
         };
         if let Err(fault) = self.store.keep_stop(&record) {
             return Err(self.stop(Fault::Store(fault), false));
@@ -3165,6 +3241,7 @@ impl Driver {
         Some(Stopping {
             since,
             at_once: latest.what == StopAct::Now,
+            works: latest.works,
         })
     }
 
@@ -3245,6 +3322,80 @@ impl Driver {
             },
             Err(fault) => Err(self.stop(fault, false)),
         }
+    }
+
+    /// Whether the architects answer the questions put to the owner, as the owner last switched it; they do not until
+    /// he switches it on.
+    pub fn architect_answers(&self) -> bool {
+        self.architect_answers
+    }
+
+    /// Lets the architects answer the questions put to the owner from the time the caller's clock gives, or does not,
+    /// and gives what is to be done. It is kept in the store and holds when the driver is opened again, and switching
+    /// it as it stands changes nothing. Each project's architect is told by the block of [`ANSWERING`] of its work,
+    /// which runs the cell that watches it ([`Driver::tell_answering`]).
+    pub fn set_architect_answers(&mut self, now: Time, answering: bool) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(None)?;
+        let done = self.set_architect_answers_in_scope(now, answering);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::set_architect_answers`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn set_architect_answers_in_scope(&mut self, now: Time, answering: bool) -> Result<Vec<Todo>, Failed> {
+        self.going()?;
+        if answering == self.architect_answers {
+            return Ok(Vec::new());
+        }
+        if let Err(fault) = self.store.set_architect_answers(answering, now) {
+            return Err(self.stop(Fault::Store(fault), false));
+        }
+        self.architect_answers = answering;
+        self.filled_after(now, Vec::new())
+    }
+
+    /// Writes how the switch of the architects' answers stands into the block of [`ANSWERING`] of each going work that
+    /// has one and says otherwise, in each project, as a change of its meaning: the work of a project's root, whose
+    /// first cell to watch it is woken. A work that has no version of it yet is written only where the switch is on,
+    /// the switch standing off until it is switched on, so that no round is run to be told that. A work added, or a flow
+    /// installed, after the switch was turned is written at the next call that keeps something. Adds what is to be done
+    /// to `todos`.
+    fn tell_answering(&mut self, now: Time, todos: &mut Vec<Todo>) -> Result<(), Fault> {
+        let wanted = if self.architect_answers {
+            ANSWERING_WORDS[0]
+        } else {
+            ANSWERING_WORDS[1]
+        };
+        let mut projects = BTreeSet::new();
+        for held in self.works.values() {
+            let Some(project) = held
+                .item
+                .project
+                .as_deref()
+                .filter(|_| held.standing == Standing::Going)
+            else {
+                continue;
+            };
+            let Some((block, declared)) =
+                (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(ANSWERING))
+            else {
+                continue;
+            };
+            let current = decide::latest_version(&held.work.records, block, None)
+                .and_then(|at| held.work.contents.get(&(block.clone(), at)));
+            let due = match current {
+                Some(text) => &**text != declared.writes.must(wanted),
+                None => self.architect_answers,
+            };
+            if due {
+                projects.insert(project.to_string());
+            }
+        }
+        let said = |declared: &flow::Block| declared.writes.must(wanted).to_string();
+        for project in projects {
+            self.write_outside(now, (project.as_str(), ANSWERING), Writing::Now, &said, todos)
+                .map_err(|(fault, _)| Fault::Store(fault))?;
+        }
+        Ok(())
     }
 
     /// Sets how many rounds of cells that take a slot the works of the project may have under way at once, at the time
@@ -3349,32 +3500,34 @@ impl Driver {
         &self.accounts
     }
 
-    /// Adds an account under this name, at the time the caller's clock gives, whose token the caller has kept: it is
-    /// refused where the name is no account's name or is one's that is added and not removed. An account added is not
-    /// taken: the agents run under it once the owner takes it.
-    pub fn add_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
-        self.add_account_of(now, name, AccountKind::Token)
+    /// Adds an account under this name for this agents' program, at the time the caller's clock gives, whose token the
+    /// caller has kept: it is refused where the name is no account's name or is one's that is added and not removed,
+    /// whichever program that one was added for. The program is the one the owner names; the caller has checked the token
+    /// with it. An account added is not taken: the agents run under it, with its program, once the owner takes it, where
+    /// the engine can run that program.
+    pub fn add_account(&mut self, now: Time, name: &str, program: &str) -> Result<(), Failed> {
+        self.add_account_of(now, name, program, AccountKind::Token)
     }
 
-    /// Adds an account under this name whose credential is a login directory of the program, as [`Driver::add_account`]
-    /// adds one whose credential is a token.
-    pub fn add_login_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
-        self.add_account_of(now, name, AccountKind::Login)
+    /// Adds an account under this name for this agents' program whose credential is a login directory of the program, as
+    /// [`Driver::add_account`] adds one whose credential is a token.
+    pub fn add_login_account(&mut self, now: Time, name: &str, program: &str) -> Result<(), Failed> {
+        self.add_account_of(now, name, program, AccountKind::Login)
     }
 
-    /// Adds an account of this kind of credential under this name.
-    fn add_account_of(&mut self, now: Time, name: &str, kind: AccountKind) -> Result<(), Failed> {
+    /// Adds an account of this kind of credential under this name for this program.
+    fn add_account_of(&mut self, now: Time, name: &str, program: &str, kind: AccountKind) -> Result<(), Failed> {
         self.going()?;
         if let Some(why) = accounts::name_fault(name) {
             return Err(Failed::AccountName(why));
         }
-        if let Some(program) = self.accounts.holder(name) {
+        if let Some(held) = self.accounts.holder(name) {
             return Err(Failed::NameInUse {
                 name: name.to_string(),
-                program: program.to_string(),
+                program: held.to_string(),
             });
         }
-        self.keep_account(now, name, AccountAct::Added, Some(kind))
+        self.keep_account(now, name, AccountAct::Added, Some(kind), Some(program))
     }
 
     /// The items whose works have not ended and that are pinned to the account of this name, in the order of their
@@ -3391,11 +3544,11 @@ impl Driver {
         items
     }
 
-    /// Removes the account of this name, at the time the caller's clock gives, which is then the caller's to let go of
-    /// the token of: refused where there is no such account, or it is the one in use.
+    /// Removes the account of this name, of whichever program, at the time the caller's clock gives, which is then the
+    /// caller's to let go of the token of: refused where there is no such account, or it is the one in use.
     pub fn remove_account(&mut self, now: Time, name: &str) -> Result<(), Failed> {
         self.going()?;
-        if !self.accounts.is_live(name) {
+        if !self.accounts.is_held(name) {
             return Err(Failed::NoSuchAccount(name.to_string()));
         }
         if self.accounts.in_use() == Some(name) {
@@ -3408,7 +3561,7 @@ impl Driver {
                 items: pinned,
             });
         }
-        self.keep_account(now, name, AccountAct::Removed, None)?;
+        self.keep_account(now, name, AccountAct::Removed, None, None)?;
         self.usage.keep_only(&self.accounts);
         Ok(())
     }
@@ -3429,13 +3582,19 @@ impl Driver {
     /// [`Driver::take_account`], within the scope of the store its call opened ([`Driver::open_watch`]).
     fn take_account_in_scope(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
         self.going()?;
-        if !self.accounts.is_live(name) {
+        let Some(program) = self.accounts.holder(name) else {
             return Err(Failed::NoSuchAccount(name.to_string()));
+        };
+        if !self.accounts.runs(program) {
+            return Err(Failed::ProgramCannotRun {
+                name: name.to_string(),
+                program: program.to_string(),
+            });
         }
         if self.accounts.in_use() == Some(name) {
             return Ok(Vec::new());
         }
-        self.keep_account(now, name, AccountAct::Taken, None)?;
+        self.keep_account(now, name, AccountAct::Taken, None, None)?;
         // What a check found under this account before it was taken, as a candidate to move to or as the account in
         // use, is of the outside before: it is no check of the account taken, which is checked now.
         self.checked.remove(&Some(name.to_string()));
@@ -3456,12 +3615,13 @@ impl Driver {
         name: &str,
         what: AccountAct,
         kind: Option<AccountKind>,
+        program: Option<&str>,
     ) -> Result<(), Failed> {
         let record = AccountRecord {
             name: name.to_string(),
             what,
             kind,
-            program: (what == AccountAct::Added).then(|| self.accounts.program().to_string()),
+            program: program.map(str::to_string),
             at: now,
             taker: AccountTaker::Owner,
             left_resets: None,
@@ -3473,7 +3633,28 @@ impl Driver {
     fn record_account(&mut self, record: AccountRecord) -> Result<(), Fault> {
         self.store.keep_account(&record).map_err(Fault::Store)?;
         self.accounts.push(record);
+        self.follow_program();
         Ok(())
+    }
+
+    /// Makes the program the rounds of items pinned to none run with the program of the account in use, as the accounts
+    /// stand now. Where it changed, the sessions each work keeps warm are worked out again for it, and a line whose
+    /// session another program made begins a new one at its next round ([`sessions::due`]).
+    fn follow_program(&mut self) {
+        let program = self.accounts.in_use_program().map(str::to_string);
+        let Some(policy) = self.policy.as_mut() else {
+            return;
+        };
+        if policy.program == program {
+            return;
+        }
+        policy.program = program;
+        let numbers: Vec<WorkNumber> = self.works.keys().copied().collect();
+        for number in numbers {
+            if let Some(held) = self.works.get_mut(&number) {
+                held.warm_again(self.policy.as_ref());
+            }
+        }
     }
 
     /// Takes the account that moving on says to take, where the owner has let the engine move, some work goes on and a
@@ -3696,8 +3877,8 @@ impl Driver {
         };
         // A cell whose level has no model has no round to judge: the round's start is refused for it
         // (`paused.no_model`), so that none of its rounds is under way and no line is given.
-        let Some(model) =
-            ((policy.model)(&held.item, cell)).map(|model| (policy.model_of)(policy.program_of(&held.item), &model))
+        let Some(model) = (policy.model_for(&held.item, cell).zip(policy.program_of(&held.item)))
+            .map(|(model, program)| (policy.model_of)(program, &model))
         else {
             return history::Lines::default();
         };
@@ -4027,9 +4208,10 @@ impl Driver {
     }
 
     /// When the driver is to be told the time again, where the outside of the agents' rounds is to be checked, the
-    /// acts' host looked at, or a session kept warm; none where nothing waits for a time. A wake whose time has come is
-    /// given until the driver is told that time, and none at or before the time it was last told: the works were
-    /// looked at then, and what still waits waits for a round to end.
+    /// acts' host looked at, a session kept warm, or a work's cell has gathered long enough ([`Held::gathered`]); none
+    /// where nothing waits for a time. A wake whose time has come is given until the driver is told that time, and none
+    /// at or before the time it was last told: the works were looked at then, a cell that had gathered long enough by
+    /// then was found so and run, and what still waits waits for a round to end.
     pub fn wake(&self) -> Option<Wake> {
         let ticked = self.ticked;
         let (agents, host) = (self.agents_wait(), self.host_outage());
@@ -4080,18 +4262,24 @@ impl Driver {
         }
     }
 
-    /// When the driver is to be told the time next, as the waits every work shares say, whether or not it has come:
-    /// the earliest of each wait's and of the next keep-warm ping's, with each check and look that is due then.
+    /// When the driver is to be told the time next, whether or not it has come: the earliest of the waits every work
+    /// shares, of the next keep-warm ping and of the soonest time a work's cell has gathered long enough, with each
+    /// check and look that is due then.
     fn next_wake(&self, agents: Option<&Outage>, host: Option<&Outage>) -> Option<Wake> {
         let standing = agents.is_some();
         let agents = agents.and_then(|outage| wake_of(outage, None));
         let host = host.and_then(|outage| wake_of(outage, self.looked_at_host));
         // A keep-warm ping waits as the agents' rounds do: while their wait stands, its own wakes serve.
         let ping = if standing { None } else { self.next_ping() };
-        let at = [agents.map(|(at, _)| at), host.map(|(at, _)| at), ping]
-            .into_iter()
-            .flatten()
-            .min()?;
+        let at = [
+            agents.map(|(at, _)| at),
+            host.map(|(at, _)| at),
+            ping,
+            self.next_gathered(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()?;
         Some(Wake {
             at,
             check: agents.is_some_and(|(a, _)| a == at),
@@ -4285,6 +4473,18 @@ impl Driver {
             }
         }
         todos
+    }
+
+    /// When the soonest gathering of a work going on will be long enough ([`Held::gathered`]), after the time the driver
+    /// was last told: the driver is woken then, looks at every work, and the engine records the finding of that work and
+    /// runs its cell. One at or before that time was looked at then, and is taken at the work's next step; it is passed
+    /// over here, so that it neither holds back the other wakes nor wakes the driver again and again.
+    fn next_gathered(&self) -> Option<Time> {
+        (self.works.values())
+            .filter(|held| held.standing == Standing::Going)
+            .filter_map(|held| held.gathered)
+            .filter(|at| self.ticked.is_none_or(|ticked| *at > ticked))
+            .min()
     }
 
     /// When the next keep-warm ping not under way is due, of every work that has not ended, as of the time the driver
@@ -4526,8 +4726,8 @@ impl Driver {
     /// branch, at the time the caller's clock gives: it is written into the block of that source of each work of an
     /// item of that project that has not ended, where the block does not say it already, as a change of its meaning;
     /// and gives what is to be done. A work of another project's item, or of an item of none, is written nothing, nor
-    /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`] and [`SESSION`], the driver's own
-    /// sources, are written by the driver alone. Fails only where the driver is stopped, or stops on it.
+    /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`], [`SESSION`] and [`ANSWERING`], the
+    /// driver's own sources, are written by the driver alone. Fails only where the driver is stopped, or stops on it.
     pub fn outside(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
         let scoped = self.open_watch(None)?;
         let done = self.outside_in_scope(now, project, source, content);
@@ -4539,7 +4739,7 @@ impl Driver {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        if source == DEPENDENCIES || source == START || source == SESSION {
+        if source == DEPENDENCIES || source == START || source == SESSION || source == ANSWERING {
             return Ok(Vec::new());
         }
         // A head said is a head read: what it could not be is over.
@@ -5996,10 +6196,11 @@ impl Driver {
     /// adding what is to be done to these todos; where that fails, the driver stops, what was asked having been kept,
     /// and the fault is given.
     fn filled(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
-        let given = self.give_away(now).and_then(|given| {
+        let given = (self.give_away(now).and_then(|given| {
             todos.extend(given);
             self.notice(now, &mut todos)
-        });
+        }))
+        .and_then(|()| self.tell_answering(now, &mut todos));
         match given {
             Ok(()) => Ok(todos),
             Err(fault) => {
@@ -6262,6 +6463,7 @@ impl Held {
             work,
             standing: Standing::Going,
             stalled: false,
+            gathered: None,
             tally: history::Tally::default(),
             words: news::Words::default(),
             card: news::Card::default(),
@@ -6294,6 +6496,7 @@ impl Held {
         self.tally_up(policy);
         self.standing = Standing::AtFault;
         self.stalled = false;
+        self.gathered = None;
         self.turned.clear();
         let rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work, Some(&self.item));
         // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
@@ -6452,8 +6655,8 @@ impl Held {
     /// and catches up the tally of its rounds and its rounds as the waits every work shares read them, as it grew, and
     /// gives it a new revision: how it stands by its end alone where no flow decides it now.
     fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
-        (self.standing, self.stalled) = match self.on.end() {
-            Some(end) => (Standing::Ended(end), false),
+        (self.standing, self.stalled, self.gathered) = match self.on.end() {
+            Some(end) => (Standing::Ended(end), false, None),
             None => standing_of(&self.flow, &self.work),
         };
         self.tally_up(policy);
@@ -6877,7 +7080,7 @@ fn runs_on(held: &Held, policy: Option<&Policy>, model: &str) -> bool {
         && !decide::paused(&held.work.records)
         && (held.flow.cells.iter())
             .filter(|cell| cell.kind != flow::Kind::Engine)
-            .any(|cell| (policy.model)(&held.item, cell).is_some_and(|on| on == model))
+            .any(|cell| policy.model_for(&held.item, cell).is_some_and(|on| on == model))
 }
 
 /// The write of the work's block of [`START`], where its flow has one and the owner has just started the work: the work
@@ -7042,13 +7245,17 @@ fn cell_now(flow: &Compiled, on: &On, cell: &CellId) -> Option<CellId> {
     }
 }
 
-/// How the work stands, and whether no cell of it will write what it waits for ([`Decision::Stalled`]).
-fn standing_of(flow: &Compiled, work: &Work) -> (Standing, bool) {
-    match decide(&flow.flow, &work.records) {
-        Decision::Ended(end) => (Standing::Ended(end), false),
-        Decision::Fault(_) => (Standing::AtFault, false),
-        Decision::Stalled { .. } => (Standing::Going, true),
-        _ => (Standing::Going, false),
+/// How the work stands, whether no cell of it will write what it waits for ([`Decision::Stalled`]), and when its cell
+/// that gathers will have gathered long enough, where it waits for one ([`engine::gathered_until`]): all of one
+/// decision of the walk.
+fn standing_of(flow: &Compiled, work: &Work) -> (Standing, bool, Option<Time>) {
+    let decision = decide(&flow.flow, &work.records);
+    let gathered = engine::gathered_until_of(flow, work, &decision);
+    match decision {
+        Decision::Ended(end) => (Standing::Ended(end), false, None),
+        Decision::Fault(_) => (Standing::AtFault, false, None),
+        Decision::Stalled { .. } => (Standing::Going, true, None),
+        _ => (Standing::Going, false, gathered),
     }
 }
 
@@ -7079,16 +7286,48 @@ mod tests {
         compile(&source, &has).expect("the deliver flow compiles")
     }
 
-    /// A root of the tree, paused for good with a reason: the item the works of a test stand under.
+    /// The flow of the homes under the root, the flow of a deliverable item as the repository defines it: its items
+    /// stand under an item, as a project has one root.
+    fn delivering() -> Compiled {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+        let source = flow::read(&dir).expect("the deliver flow is read");
+        let has = Has {
+            sources: [DEPENDENCIES.to_string()].into(),
+            texts: texts(),
+            acts: ["deliver".to_string()].into(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the deliver flow compiles")
+    }
+
+    /// A home, paused for good with a reason, for the works of a test to stand under: an item of its own under the root of
+    /// the project, which is added first where the project has none, since a project has one root and the works of a
+    /// test depend on one another, which no one home stands over.
     fn home(driver: &mut Driver, now: &mut Time) -> ItemNumber {
+        let root = match driver.root_of("small") {
+            Some(root) => root,
+            None => {
+                now.0 += 1_000;
+                let new = NewItem {
+                    title: "Root".to_string(),
+                    level: "1".to_string(),
+                    project: "small".to_string(),
+                    flow: "home".to_string(),
+                    why: Some("The works of a test stand under it.".to_string()),
+                    root: true,
+                    ..NewItem::default()
+                };
+                driver.add(*now, new, &work::Actor::Owner).expect("the root is added").0
+            }
+        };
         now.0 += 1_000;
         let new = NewItem {
             title: "Home".to_string(),
             level: "1".to_string(),
             project: "small".to_string(),
-            flow: "home".to_string(),
+            flow: "deliver".to_string(),
             why: Some("The works of a test stand under it.".to_string()),
-            root: true,
+            under: vec![root],
             ..NewItem::default()
         };
         driver.add(*now, new, &work::Actor::Owner).expect("the home is added").0
@@ -7146,16 +7385,18 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 1)].into(),
             None,
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         for account in ["in-use", "pinned-to"] {
-            driver.add_account(now, account).expect("the account is added");
+            driver
+                .add_account(now, account, "claude")
+                .expect("the account is added");
         }
         driver.take_account(now, "in-use").expect("the account is taken");
         let home = home(&mut driver, &mut now);
@@ -7334,21 +7575,21 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
-            vec![flow(), deliver()],
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..3).map(|_| written(&mut driver, &mut now)).collect();
@@ -7406,12 +7647,12 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             None,
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let first = written(&mut driver, &mut now);
@@ -7486,12 +7727,12 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![waiting(), deliver()],
+            vec![waiting(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             None,
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         // Each work stands under a home of its own: the works depend on one another, which no one home stands over.
@@ -7554,9 +7795,9 @@ mod tests {
             assert_eq!(lines, driver.attention_afresh().expect("the driver answers"));
             (lines, cost)
         };
-        // The works of the ladder, the foot, and the home each stands under.
+        // The works of the ladder, the foot, the home each stands under, and the root of the project over the homes.
         let works = driver.works().count();
-        assert_eq!(works, 2 * (2 * RUNGS + 1));
+        assert_eq!(works, 2 * (2 * RUNGS + 1) + 1);
         let moments: usize = driver.works().map(|kept| kept.work.moments.len()).sum();
         let (first, (decisions, read_since)) = read(&driver);
         assert_eq!(
@@ -7597,21 +7838,21 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
-            vec![flow(), deliver()],
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let work = added(&mut driver, &mut now);
@@ -7646,21 +7887,21 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
-            vec![flow(), deliver()],
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let works: Vec<WorkNumber> = (0..4).map(|_| written(&mut driver, &mut now)).collect();
@@ -7752,10 +7993,10 @@ mod tests {
         let store = Store::in_memory().expect("the store opens");
         let policy = Policy {
             samples: 1,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| Some(1_000_000)),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| Some(1_000_000)),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: [(
                 "claude".to_string(),
@@ -7774,13 +8015,13 @@ mod tests {
             .into(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
             vec![endless()],
-            [("small".to_string(), 1)].into(),
+            [("small".to_string(), 1), ("other".to_string(), 1)].into(),
             Some(policy),
             ToolWords::default(),
             *now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         now.0 += 1_000;
@@ -8165,9 +8406,9 @@ mod tests {
         let new = NewItem {
             title: "Endless too".to_string(),
             level: "1".to_string(),
-            project: "small".to_string(),
+            project: "other".to_string(),
             flow: "endless".to_string(),
-            why: Some("A second root of the project.".to_string()),
+            why: Some("The root of another project.".to_string()),
             root: true,
             ..NewItem::default()
         };
@@ -8223,12 +8464,12 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver()],
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 1)].into(),
             None,
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let one = added(&mut driver, &mut now);
@@ -8579,21 +8820,21 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 2,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some("opus".to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
             changed: None,
             warm: Default::default(),
         };
         let (mut driver, _) = Driver::open(
-            Box::new(store),
-            vec![flow(), deliver()],
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
+            vec![flow(), deliver(), delivering()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
-            Launch::new("test", "claude"),
+            Launch::new("test", &["claude"]),
         )
         .expect("the driver opens");
         let work = added(&mut driver, &mut now);

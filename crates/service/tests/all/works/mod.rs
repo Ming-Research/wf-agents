@@ -44,8 +44,8 @@ use driver::{FirstWrite, NewItem, Todo};
 use engine::{Effect, Event};
 use flow::Compiled;
 use service::{
-    Act, Acted, CallReply, Carriers, Inbox, Message, Ping, PingReply, Refusal, Release, ReleaseReply, Round,
-    RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
+    AccountChange, Act, Acted, CallReply, Carriers, Inbox, Message, Ping, PingReply, Refusal, Release, ReleaseReply,
+    Round, RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
 };
 use store::{ItemNumber, Storage, Store, WorkNumber};
 use tokio::sync::oneshot;
@@ -92,12 +92,12 @@ pub fn act_on(
 }
 
 /// Adds the item through the loop, which must take it. An item with no place, under an item or as a root, stands under
-/// a root of its own ([`home`]).
+/// a home ([`add_home`]).
 pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
     let item = if item.root || !item.under.is_empty() {
         item
     } else {
-        let (home, _) = add_placed(service, home());
+        let home = add_home(service, "trial");
         NewItem {
             under: vec![home],
             ..item
@@ -123,7 +123,37 @@ fn add_placed(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) 
     (item, work)
 }
 
-/// A root of the tree, paused for good with a reason: the item an item a test adds with no place stands under.
+/// A home for an item a test adds with no place, under this root of its project, paused for good with a reason: an item
+/// of its own on the deliver flow, since a project has one root and the items of a test depend on one another, which no
+/// one home stands over.
+pub fn home_under(project: &str, root: ItemNumber) -> NewItem {
+    NewItem {
+        project: project.to_string(),
+        flow: "deliver".to_string(),
+        under: vec![root],
+        root: false,
+        ..home()
+    }
+}
+
+/// Adds a home for an item a test adds with no place, in this project, through the loop, and the root of the project
+/// first where it has none: the number of the home.
+pub fn add_home(service: &mut Service, project: &str) -> ItemNumber {
+    let root = match service.driver().root_of(project) {
+        Some(root) => root,
+        None => {
+            let root = NewItem {
+                project: project.to_string(),
+                ..home()
+            };
+            add_placed(service, root).0
+        }
+    };
+    add_placed(service, home_under(project, root)).0
+}
+
+/// The root of the tree of the project `trial`, paused for good with a reason: the item the homes of the items a test adds
+/// with no place stand under.
 pub fn home() -> NewItem {
     NewItem {
         title: "Home".to_string(),
@@ -145,6 +175,20 @@ pub fn home_flow() -> Compiled {
     source.flow = source
         .flow
         .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        texts: driver::texts(),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the deliver flow compiles")
+}
+
+/// The flow of the homes under the root of a project: the flow of a deliverable item as the repository defines it
+/// (`flow/deliver`). Its items stand under an item, as a project has one root.
+pub fn deliver_flow() -> Compiled {
+    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+        .expect("the deliver flow is read");
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
         texts: driver::texts(),
@@ -256,8 +300,6 @@ pub struct Trial {
     outside: Option<Arc<dyn service::Outside>>,
     /// The result a halt the engine ends itself has, in the carriers' words.
     halts: flow::agents::Halts,
-    /// The agents' program the engine runs, by the name the settings give it.
-    program: String,
 }
 
 /// The keep-warm pings handed out and not yet answered, each with its reply.
@@ -367,13 +409,25 @@ impl Trial {
         }
     }
 
-    /// The owner adds, removes or takes the account of this name.
+    /// The owner adds, removes or takes the account of this name; an account is added for Claude.
     pub fn account(&mut self, name: &str, what: store::AccountAct) {
+        self.account_for(name, what, "claude");
+    }
+
+    /// The owner adds, removes or takes the account of this name; an account is added for this program.
+    pub fn account_for(&mut self, name: &str, what: store::AccountAct, program: &str) {
         let (reply, mut answer) = oneshot::channel();
+        let change = match what {
+            store::AccountAct::Added => AccountChange::Add {
+                kind: store::AccountKind::Token,
+                program: program.to_string(),
+            },
+            store::AccountAct::Removed => AccountChange::Remove,
+            store::AccountAct::Taken => AccountChange::Take,
+        };
         self.take(Message::Account {
             name: name.to_string(),
-            what,
-            kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
+            change,
             reply,
         });
         (answer.try_recv())
@@ -417,7 +471,7 @@ impl Trial {
         let clock = Arc::new(TokioClock::new(START));
         let handed = Arc::new(Mutex::new(BTreeSet::new()));
         let carried = (pings.as_ref(), outside.as_ref(), &forks);
-        let (service, inbox) = open(&path, &script, &clock, &handed, carried, &halts, "claude");
+        let (service, inbox) = open(&path, &script, &clock, &handed, carried, &halts);
         let trial = Trial {
             _dir: dir,
             path,
@@ -432,7 +486,6 @@ impl Trial {
             forks,
             outside,
             halts,
-            program: "claude".to_string(),
         };
         trial.check();
         trial
@@ -482,18 +535,10 @@ impl Trial {
             &self.handed,
             carried,
             &self.halts,
-            &self.program,
         );
         self.service = service;
         self.inbox = inbox;
         self.check();
-    }
-
-    /// Stops the process and starts it again on the same store, the settings now naming this agents' program: the
-    /// accounts added for another program are kept, and none of them is used.
-    pub fn restart_as(&mut self, program: &str) {
-        self.program = program.to_string();
-        self.restart();
     }
 
     /// Stops the process and starts it again, and the owner, having looked, presses Start all at once where the engine
@@ -609,7 +654,11 @@ impl Trial {
 
     /// Adds an item with a request, depending on these items.
     pub fn add(&mut self, title: &str, depends_on: &[u64]) -> (ItemNumber, WorkNumber) {
-        let (home, _) = self.add_placed(home());
+        let root = match self.service.driver().root_of("trial") {
+            Some(root) => root,
+            None => self.add_placed(home()).0,
+        };
+        let (home, _) = self.add_placed(home_under("trial", root));
         self.add_placed(NewItem {
             under: vec![home],
             ..new_item(title, depends_on)
@@ -828,7 +877,6 @@ fn open(
     handed: &Arc<Mutex<BTreeSet<Unit>>>,
     (pings, outside, forks): (Option<&Pings>, Option<&Arc<dyn service::Outside>>, &Forks),
     halts: &flow::agents::Halts,
-    program: &str,
 ) -> (Service, Inbox) {
     let store = (Store::open(path).expect("the store opens")).not_keeping_results_of(forks.not_kept.clone());
     let recording = Arc::new(Recording {
@@ -862,6 +910,7 @@ fn open(
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
+        account_programs: Vec::new(),
         halts: halts.clone(),
         tests_tool: None,
         fork_tool: forks.tool.clone(),
@@ -870,7 +919,7 @@ fn open(
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     // A project's root that keeps the items, where the loop has the tool it keeps them by.
-    let mut flows = vec![trial_flow(), home_flow()];
+    let mut flows = vec![trial_flow(), home_flow(), deliver_flow()];
     if forks.acting.is_some() {
         flows.push(keeper_flow());
     }
@@ -879,7 +928,7 @@ fn open(
         flows,
         carriers,
         clock,
-        driver::Launch::new("test", program),
+        driver::Launch::new("test", &["claude", "codex"]),
     )
     .expect("the loop opens")
 }
@@ -891,10 +940,10 @@ const MODEL: &str = "the model";
 const ACCOUNT: &str = "work";
 
 /// What a round runs on where the agents' sessions are kept warm, under the account it was handed out with: the program
-/// the account was added for, where that is not the program in use, which is `claude`.
+/// the account was added for, `claude` where it has none.
 fn ran_on(account: Option<&service::Account>) -> RanOn {
     RanOn {
-        program: (account.and_then(|account| account.program.clone())).unwrap_or_else(|| "claude".to_string()),
+        program: (account.map(|account| account.program.clone())).unwrap_or_else(|| "claude".to_string()),
         level: "1".to_string(),
         model: MODEL.to_string(),
         effort: None,
@@ -928,10 +977,10 @@ impl Rounds for Warm {
     fn policy(&self) -> Option<driver::Policy> {
         Some(driver::Policy {
             samples: 19,
-            program: "claude".to_string(),
+            program: Some("claude".to_string()),
             model_of: Box::new(|_, model| model.to_string()),
-            compact_at: Box::new(|_, _| None),
-            model: Box::new(|_, _| Some(MODEL.to_string())),
+            compact_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some(MODEL.to_string())),
             changed: None,
             // Both programs the tests name keep a session an hour in their cache.
             warm: ["claude", "codex"]

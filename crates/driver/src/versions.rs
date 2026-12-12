@@ -69,6 +69,12 @@ impl On {
         }
     }
 
+    /// Whether the version the work is on is of a flow whose items stand at a root ([`Outline::root`]): each stands
+    /// there rightly, and needs no item over it. False where it is on none kept.
+    pub fn stands_at_root(&self) -> bool {
+        self.outline().is_some_and(|outline| outline.root)
+    }
+
     /// The version the work is on; none where it is on none kept.
     pub fn version(&self) -> Option<&str> {
         match self {

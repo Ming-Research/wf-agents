@@ -63,3 +63,8 @@ A work whose merge request is known to have landed on main has ended as merged o
 ### decision a-work-at-its-last-cell-waits-for-the-people-who-write-what-runs-it
 A work at its last cell, which nothing new runs, waits for a new version of a block that runs it where a person or an outside source writes that block; it is stalled only where cells alone write them.
 - replaced: Calling such a work stalled whoever writes the block was on main; the owner changed it, because a precondition that people make hold is a wait for them, and the page should say the same of this, naming the block that would run the cell.
+
+### decision a-cell-may-gather-what-runs-it
+A cell may gather new versions of blocks it watches: it runs once its count of them is new, once the engine records that the earliest waited as its file says, or for anything else new.
+- rejected: an agent proposed giving the walk the time, so that it finds by itself that the earliest version gathered waited long enough; the owner rejected it, because the walk reads no clock (principle decide-purely).
+- rejected: an agent proposed that the walk say the cell runs and the engine hold the run back until the time; the owner rejected it, because what the walk says would differ from what is done, and the page and every other reader would each need a copy of the rule.

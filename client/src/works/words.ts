@@ -511,6 +511,8 @@ export function waitedWords(waited: Waited): string {
       return itemsWords(waited.items);
     case 'new':
       return `a new version of ${waited.block}, which ${waited.by.map(makerWords).join(' or ')} can write`;
+    case 'gathering':
+      return `the engine to run it at ${clock(waited.until)}, or once ${waited.versions} versions of ${waited.data.join(', ')} are new (${waited.gathered} now)`;
   }
 }
 
@@ -632,6 +634,21 @@ export const SHOW_QUESTION = 'Show the question this points to';
 /// The mark on the option the owner took in a question answered, said on pointing at it.
 export const TAKEN = 'The option you took';
 
+/// The mark on the option the architect took in a question it answered for the owner, said on pointing at it; and what is
+/// said of the architect's reason, which is drawn under the options as its remark is.
+export const TAKEN_BY_ARCHITECT = 'The option the architect took for you';
+export const ARCHITECT_ANSWER_WORDS = { answered: 'answered for you' } as const;
+
+/// What the bar's switch of the architects' answers says: its name, what each state does on pointing at it, and what the
+/// bar says while it is on.
+export const ARCHITECT_ANSWERS_WORDS = {
+  name: 'Architects answer',
+  on: 'The architects are answering for you',
+  onTitle:
+    'Each project\'s architect answers the questions put to you whose answer it agrees with: the option the one who asked recommends, and never one about the policy, a password or key, or money. What it answered is marked as its own, and you can answer again with another option.',
+  offTitle: 'The architects answer no question put to you, and write a remark on it as they always did.',
+} as const;
+
 /// What the switch that pauses a work is: the owner's own pause of it, which the engine's pause is not.
 export const OWN_PAUSE = {
   label: 'Your own pause of the work',
@@ -747,13 +764,24 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['reopen', 'Reopened'],
   ['follow', 'Followed'],
   ['remark', 'Remarked on'],
-  ['answer_split', 'Answered how to split'],
+  ['answer', 'Answered'],
   ['talk', 'Said in'],
   ['tell', 'Told'],
   ['observe', 'Reported'],
   ['observations', 'Dealt with the observations'],
   ['close_pull', 'Closed pull request'],
 ]);
+
+/// What each act the engine no longer takes was called, which the rounds of the past that made it still show it by
+/// (principle the-past-as-it-ran): the act that answered how a work is split, before an answer was one act for every
+/// question.
+export const RETIRED_ACT_WORDS: ReadonlyMap<string, string> = new Map([['answer_split', 'Answered how to split']]);
+
+/// The verb a past act is told by: the engine's act's, or a retired act's; none of a name the page does not know.
+export const actVerb = (name: string): string | undefined => {
+  if (ACT_WORDS.has(name)) return ACT_WORDS.get(name);
+  return RETIRED_ACT_WORDS.get(name);
+};
 
 /// The name an act `tell` names the overseer by in place of a project's (`work::OVERSEER` in the engine), which
 /// `console/overseer.json` holds for the tests.
@@ -947,12 +975,12 @@ export const RECORD_WORDS = {
 /// What the architect's remark on a question says, where the question was asked anew since it was written.
 export const REMARK_WORDS = { before: 'on what was asked before' } as const;
 
-/// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
-/// work shares, the sources outside the work, or else the cells, for a precondition only they make hold, any one of
-/// them as it writes a block the precondition reads, so that they are said with "or", as the wait's own words say them;
-/// the source a work waits on, and the work that holds the project's turn. None for what waits on the owner, which the
-/// engine's list says, and for a new version of what runs the last cell, which a work waits for only where it is idle
-/// and waits for no one.
+/// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot, the wait every
+/// work shares and a cell that gathers, the sources outside the work, or else the cells, for a precondition only they
+/// make hold, any one of them as it writes a block the precondition reads, so that they are said with "or", as the
+/// wait's own words say them; the source a work waits on, and the work that holds the project's turn. None for what
+/// waits on the owner, which the engine's list says, and for a new version of what runs the last cell, which a work
+/// waits for only where it is idle and waits for no one.
 function whoGives(w: Waited): string | null {
   switch (w.kind) {
     case 'halt':
@@ -966,6 +994,7 @@ function whoGives(w: Waited): string | null {
     case 'slot':
     case 'agents':
     case 'stopping':
+    case 'gathering':
       return 'the engine';
     case 'items':
       return 'the items it depends on';
@@ -1876,20 +1905,25 @@ export const SHARED_PARTS_WORDS = {
   noProjectTitle: 'Items added before items had projects belong to none',
 };
 
-/// The words of the Settings view's choice of the agents' program, which the engine takes as it starts.
+/// The words of the Settings view's boxes for the table of each agents' program.
 export const SETTINGS_PROGRAM_WORDS = {
-  /// What the column of what the engine runs with says of a key of a program's table that the file gives none of, and
-  /// that is written with the choice of the program. As wide as the column's widest word, so that it widens none.
-  writtenWithChoice: 'written with the choice',
   /// What a box of the context at which a session is compacted says of what its program takes, on pointing at it.
   contextRange: (program: string, least: number, most: number): string =>
     `${program} compacts a session within ${least} and ${most} tokens`,
-  /// What follows from choosing `chosen`, the program the engine runs being `running`: when it takes effect, the works
-  /// held as the engine starts, and the accounts, which belong to the program they were added for. Names are between
-  /// backticks, for the page to set them in monospace.
-  takesEffect: (chosen: string, running: string, logins: boolean): string =>
-    `\`${chosen}\` runs the agents from the engine's next start; until then the engine runs \`${running}\`. Every work is held as the engine starts, until you let it go on. ` +
-    `No account is in use for \`${chosen}\` until one is added for it under the accounts below, which can be done once the engine runs it, and taken: ` +
-    `\`${chosen}\` takes an account of a token${logins ? ' or of a login' : ''}. ` +
-    `The accounts added for \`${running}\` are kept, and are used again where the engine runs it.`,
+};
+
+/// The words of the accounts on the Settings view that say which agents' program an account is for.
+export const SETTINGS_ACCOUNT_WORDS = {
+  /// The label of the choice of the program an account is added for.
+  programLabel: 'Program',
+  /// What the choice says on pointing at it.
+  programTitle: "The agents' program the account is added for: its calls run with that program",
+  /// What a row says on pointing at the program it names.
+  rowProgram: (program: string): string => `Added for ${program}.`,
+  /// What the program mark of an account says on pointing at it where the settings give its program no table: the
+  /// engine cannot run the account until they do.
+  noTable: (program: string): string =>
+    `Added for ${program}, which the settings give no table of: the engine runs no round under it until they do`,
+  /// What stands where the settings give no program a table, so that no account can be added.
+  noProgram: "The settings give no agents' program a table, so no account can be added.",
 };

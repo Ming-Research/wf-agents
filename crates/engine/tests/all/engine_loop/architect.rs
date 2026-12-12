@@ -4,15 +4,18 @@
 //! What the engine does for any flow is held by the other tests of its loop; these hold the flow to its design (design
 //! document `the-architect-in-the-flow`, "The cells"): what runs each cell, that the engine asks whether to follow each
 //! draft, that the policy takes effect only on the owner's answer "Follow" about the latest draft while the items are
-//! kept by the policy in force until then, that the architect's rounds take no slot of the project, and that the work
-//! waits at its last cell for what happens next and never ends by a run.
+//! kept by the policy in force until then, that the architect's rounds take no slot of the project, that K1 gathers what
+//! happened and what other architects say and runs at once on the owner's words, the policy and the switch, and that the
+//! work waits at its last cell for what happens next and never ends by a run.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 use std::path::Path;
 
-use decide::{Cell, Condition, Decision, TestName};
-use engine::Question;
+use decide::{Cell, Condition, Decision, Gathers, TestName, Waited};
 use engine::spoken::To;
+use engine::{Question, gathered_until};
+use flow::GatherWait;
 
 use super::questions::asked;
 use super::*;
@@ -25,6 +28,7 @@ fn architect() -> Compiled {
     let has = Has {
         sources: names(&[
             "answer",
+            "answering",
             "architects",
             "happened",
             "main",
@@ -182,7 +186,7 @@ fn each_cell_runs_only_on_what_the_design_says_wakes_it() {
     assert_eq!(runs_on(&flow, "P2"), named(&["policy_draft"]));
     assert_eq!(
         runs_on(&flow, "K1"),
-        named(&["happened", "talks", "architects", "policy"])
+        named(&["happened", "talks", "architects", "policy", "answering"])
     );
     let followed = TestName::from("followed");
     assert_eq!(cell(&flow, "P2").applies, [Condition::Test(followed.clone())]);
@@ -337,7 +341,8 @@ fn do_not_follow_without_words_has_p1_ask_what_to_change_and_the_owner_s_words_b
 }
 
 // A work let on runs S1, then L1, which asks for a policy; P1 drafts one, the engine asks the owner whether to follow
-// it, and the work does not wait: what happens before the answer runs K1, which keeps the items by the policy in force.
+// it, and the work does not wait: what the owner says before the answer runs K1, which keeps the items by the policy in
+// force.
 // The owner's answer "Follow", given while K1's round is under way, runs no cell at once and tells that round nothing;
 // once the round ends, P2 adopts the draft, then K1 runs for the new policy. The work then waits at K1 for what happens
 // next and has not ended. Fails where the question holds K1 back, where the answer "Follow" runs P1 or cuts into K1's
@@ -346,7 +351,7 @@ fn do_not_follow_without_words_has_p1_ask_what_to_change_and_the_owner_s_words_b
 fn a_work_let_on_learns_the_project_adopts_the_draft_the_owner_follows_and_keeps_the_items_without_end() {
     let mut w = drafted();
     assert!(waits_at(&w, "K1"), "{:?}", w.decision());
-    let effects = w.on(outside("happened"));
+    let effects = w.on(outside("talks"));
     let (keep, cell, ..) = round(&effects);
     assert_eq!(cell, "K1", "K1 runs while P1's question is not answered");
     assert_eq!(answers(&mut w, 1), [], "the answer \"follow\" waits for K1's round");
@@ -389,45 +394,43 @@ fn the_draft_becomes_the_policy_only_once_the_owner_answers_follow_to_the_questi
     assert_eq!(finished_cells(&w), ["S1", "L1", "P1", "P1"]);
 }
 
-// While the owner has not said to follow the latest draft, P2 holds back nothing: K1 runs for what happens before the
-// answer, and once P1, run for the answer "do not follow", hands in nothing, P2 is passed and K1 runs for what happened
-// while P1 ran. Fails where P2 adopts the draft or holds K1 back.
+// While the owner has not said to follow the latest draft, P2 holds back nothing: K1 runs for what the owner says before
+// the answer, and once P1, run for the answer "do not follow", hands in nothing, P2 is passed and K1 runs for what the
+// owner said while P1 ran. Fails where P2 adopts the draft or holds K1 back.
 #[test]
 fn after_do_not_follow_p2_is_passed_and_the_items_are_kept_by_the_policy_in_force() {
     let mut w = drafted();
-    let effects = w.on(outside("happened"));
+    let effects = w.on(outside("talks"));
     let (keep, cell, ..) = round(&effects);
     assert_eq!(cell, "K1", "P1's question holds nothing");
     assert_eq!(w.returns(keep, hands_in(&[("notes", None)])), []);
     let effects = answers(&mut w, 2);
     let (draft, cell, ..) = round(&effects);
     assert_eq!(cell, "P1");
-    assert_eq!(w.on(outside("happened")), [], "a round is under way");
+    assert_eq!(w.on(outside("talks")), [], "a round is under way");
     let effects = w.returns(draft, changes_nothing());
     let (_, cell, ..) = round(&effects);
     assert_eq!(cell, "K1", "P2 is passed");
 }
 
-// In a work that keeps the items: main's head and the design tree run no cell; what happened, the owner's words in a
-// talk and another architect's words each run K1; a new session runs L1, and K1 goes on after it with what came while
-// L1 ran; and where a new session and something for K1 come together, L1 runs first. Fails where any of them runs
-// another cell, or K1 runs before L1 in a new session.
+// In a work that keeps the items: main's head and the design tree run no cell; the owner's words in a talk run K1 at
+// once; a new session runs L1, and K1 goes on after it with what came while L1 ran; and where a new session and
+// something for K1 come together, L1 runs first. What happened and another architect's words are gathered, which the
+// tests below hold. Fails where any of them runs another cell, or K1 runs before L1 in a new session.
 #[test]
 fn each_new_thing_runs_the_cell_the_design_says_and_a_new_session_learns_the_project_first() {
     let mut w = keeping();
     for block in ["main", "tree"] {
         assert_eq!(w.on(outside(block)), [], "{block} runs no cell");
     }
-    for block in ["happened", "talks", "architects"] {
-        let effects = w.on(outside(block));
-        let (keep, cell, ..) = round(&effects);
-        assert_eq!(cell, "K1", "{block}");
-        assert_eq!(w.returns(keep, hands_in(&[("notes", None)])), [], "{block}");
-    }
+    let effects = w.on(outside("talks"));
+    let (keep, cell, ..) = round(&effects);
+    assert_eq!(cell, "K1");
+    assert_eq!(w.returns(keep, hands_in(&[("notes", None)])), []);
     let effects = w.on(outside("session"));
     let (learn, cell, ..) = round(&effects);
     assert_eq!(cell, "L1");
-    assert_eq!(w.on(outside("happened")), [], "a round is under way");
+    assert_eq!(w.on(outside("talks")), [], "a round is under way");
     let effects = w.returns(learn, Came::works(vec!["session".into()], Vec::new()));
     let (keep, cell, ..) = round(&effects);
     assert_eq!(cell, "K1", "K1 goes on after L1");
@@ -439,4 +442,142 @@ fn each_new_thing_runs_the_cell_the_design_says_and_a_new_session_learns_the_pro
         cell, "L1",
         "the new session learns the project before K1 takes what came"
     );
+}
+
+/// How long K1 gathers at most: ten minutes.
+const GATHERS_FOR: u64 = 600_000;
+
+/// The blocks that started the run, by their names.
+fn because_of(w: &W, run: RunId) -> BTreeSet<String> {
+    let (because, _) = start_of(w, run);
+    (because.iter())
+        .filter_map(|cause| match cause {
+            Cause::Changed { block, .. } => Some(block.as_str().to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+// K1 gathers what happened and what other architects say, up to twenty new versions of the two together or ten
+// minutes, as the design says; no other datum that runs it is gathered, so the owner's words, a new policy and the
+// owner's switch run it at once. Fails where K1's file gathers another datum, more or fewer new versions or another time.
+#[test]
+fn k1_gathers_what_happened_and_what_the_architects_say_and_nothing_else() {
+    let flow = architect();
+    let place = flow.flow.place(&"K1".into()).expect("the flow has K1");
+    let walk = Gathers {
+        blocks: vec![BlockId::from("happened"), BlockId::from("architects")],
+        versions: NonZeroU32::new(20).expect("twenty"),
+    };
+    let wait = GatherWait {
+        written: "10m".to_string(),
+        ms: GATHERS_FOR,
+    };
+    assert_eq!(flow.flow.cells()[place].gathers, Some(walk));
+    assert_eq!(flow.cells[place].gathers_for, Some(wait));
+    for id in ["S1", "L1", "P1", "P2"] {
+        assert_eq!(cell(&flow, id).gathers, None, "{id}");
+    }
+}
+
+// One thing that happened runs no round of K1: the engine says when the earliest will have waited ten minutes, a look
+// before then runs and records nothing, and the look at that time records the finding once and begins K1's round. Fails
+// where K1 runs at the entry, never runs for it, or runs early.
+#[test]
+fn one_thing_that_happened_runs_k1_only_once_it_has_waited_ten_minutes() {
+    let mut w = keeping();
+    let came = w.clock;
+    let (effects, first) = w.on_and_place(outside("happened"));
+    assert_eq!(effects, [], "the entry began a round");
+    let waits = Decision::Wait {
+        at: "K1".into(),
+        on: vec![Waited::Gathering {
+            since: first,
+            gathered: 1,
+        }],
+    };
+    assert_eq!(w.decision(), waits);
+    assert_eq!(gathered_until(&w.flow, &w.work), Some(Time(came + GATHERS_FOR)));
+
+    w.clock = came + GATHERS_FOR - 1;
+    assert_eq!(w.on(Event::Look), [], "a look before the time began a round");
+    assert!(w.work.records.gathered.is_empty());
+
+    w.clock = came + GATHERS_FOR;
+    let effects = w.on(Event::Look);
+    let (run, cell, ..) = round(&effects);
+    assert_eq!(cell, "K1");
+    assert_eq!(because_of(&w, run), named(&["happened"]));
+    assert_eq!(w.work.records.gathered.len(), 1);
+}
+
+// Twenty new versions of what happened and what other architects say, counted together, run K1 in the step that takes
+// the twentieth, and nothing is recorded as gathered; nineteen run nothing. Fails where the two are counted apart, the
+// count is another, or the run waits for the time.
+#[test]
+fn twenty_new_versions_of_what_happened_and_what_architects_say_run_k1_at_once() {
+    let mut w = keeping();
+    for n in 0..19 {
+        let block = if n % 2 == 0 { "happened" } else { "architects" };
+        assert_eq!(w.on(outside(block)), [], "version {} began a round", n + 1);
+    }
+    let effects = w.on(outside("architects"));
+    let (run, cell, ..) = round(&effects);
+    assert_eq!(cell, "K1");
+    assert_eq!(because_of(&w, run), named(&["happened", "architects"]));
+    assert!(w.work.records.gathered.is_empty());
+}
+
+// What the owner says in a talk and the owner's switch run K1 at once, though something that happened is gathered, and
+// the round is told of what was gathered too. Fails where either waits for the time, or leaves out what was gathered.
+#[test]
+fn the_owner_s_words_and_the_switch_run_k1_at_once_with_what_was_gathered() {
+    for block in ["talks", "answering"] {
+        let mut w = keeping();
+        assert_eq!(w.on(outside("happened")), [], "the entry began a round");
+        let effects = w.on(outside(block));
+        let (run, cell, ..) = round(&effects);
+        assert_eq!(cell, "K1", "{block}");
+        assert_eq!(because_of(&w, run), named(&["happened", block]), "{block}");
+        assert!(w.work.records.gathered.is_empty(), "{block}");
+    }
+}
+
+// A new policy runs K1 at once, though something that happened is gathered: the owner's answer "Follow" runs P2, which
+// hands in the policy, and K1 runs for it and for what was gathered. Fails where K1 waits for the time after P2.
+#[test]
+fn a_new_policy_runs_k1_at_once_with_what_was_gathered() {
+    let mut w = drafted();
+    assert_eq!(w.on(outside("happened")), [], "the entry began a round");
+    let effects = answers(&mut w, 1);
+    let (adopt, cell, ..) = round(&effects);
+    assert_eq!(cell, "P2");
+    let effects = w.returns(adopt, hands_in(&[("policy", None)]));
+    let (run, cell, ..) = round(&effects);
+    assert_eq!(cell, "K1");
+    assert_eq!(because_of(&w, run), named(&["happened", "policy"]));
+    assert!(w.work.records.gathered.is_empty());
+}
+
+// A pause holds back what was gathered: a look after the ten minutes, while the work is paused, records nothing and
+// begins nothing, and once the owner lets the work on, K1 runs for it with no look needed. Fails where the finding is
+// recorded while paused, or letting on does not run K1.
+#[test]
+fn what_was_gathered_waits_out_a_pause_and_runs_k1_once_the_work_is_let_on() {
+    let mut w = keeping();
+    let came = w.clock;
+    assert_eq!(w.on(outside("happened")), [], "the entry began a round");
+    let paused = Event::Paused {
+        by: Pauser::Person,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    assert_eq!(w.on(paused), []);
+    w.clock = came + GATHERS_FOR + 1_000;
+    assert_eq!(w.on(Event::Look), [], "a look while paused began a round");
+    assert!(w.work.records.gathered.is_empty());
+    let effects = w.on(Event::Resumed);
+    let (_, cell, ..) = round(&effects);
+    assert_eq!(cell, "K1");
 }

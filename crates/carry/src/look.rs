@@ -203,9 +203,10 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
     looked
 }
 
-/// What the agents' program in use says of the outside under the account: that it starts, that the network reaches its
+/// What the agents' program says of the outside under the account: that it starts, that the network reaches its
 /// service and that the service answers a short request, or which of them does not, and what the service says of the
-/// account's usage.
+/// account's usage. The program is the one the account was added for; where no account is in use, none is known and
+/// nothing is run.
 async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
     let Against {
         settings,
@@ -219,11 +220,29 @@ async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
         now,
     } = *against;
     let mut looked = Looked::default();
+    let which = match &account {
+        Account::Named(named) => named.program.as_str(),
+        Account::NoneInUse => {
+            looked
+                .faults
+                .push(format!("agents: under no account: {}", beside.cost.check.no_account));
+            return looked;
+        }
+        // The accounts were not read, which was said where it was tried, with how to name one: no request is made.
+        Account::Unreadable => return looked,
+    };
     let (Some(program), true) = (
-        programs.get(&settings.agents.program).cloned(),
-        settings.agents.programs.contains_key(&settings.agents.program),
+        programs.get(which).cloned(),
+        settings.agents.programs.contains_key(which),
     ) else {
-        // The settings' own check says that the program in use is none, or has no table.
+        // That of an account is said here, as nothing else says it.
+        if let Account::Named(named) = &account {
+            looked.faults.push(format!(
+                "agents: the account {} was added for the program {which}, which the settings give no table of or \
+                 this program does not register, so nothing is asked of its service",
+                named.name
+            ));
+        }
         return looked;
     };
     // The program is run in a data directory of the check's own, in the temporary directory: its directory of settings
@@ -288,13 +307,7 @@ async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
                 ));
                 return looked;
             };
-            crate::login_keychain(
-                &installation,
-                &shown,
-                &program,
-                &settings.program().command,
-                crate::named_programs(settings, programs),
-            )
+            crate::login_keychain(&installation, &shown, &crate::named_programs(settings, programs))
         }
     };
     if let Err(e) = std::fs::create_dir_all(crate::account::home(&shown)) {
@@ -318,9 +331,7 @@ async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
             let under = format!("the account {}", account.name);
             (Some(account), under)
         }
-        Account::NoneInUse => (None, "no account".to_string()),
-        // The accounts were not read, which was said where it was tried, with how to name one: no request is made.
-        Account::Unreadable => return looked,
+        Account::NoneInUse | Account::Unreadable => return looked,
     };
     let heard = check.check(account).await;
     looked.join(heard_said(heard, &under, now));
@@ -481,10 +492,9 @@ mod tests {
         );
     }
 
-    // With no account in use the agents' check says so, and no request is made: the program's directory of settings is
-    // copied for it and the program is run in the copy, so that the data directory is left as it was. Fails where
-    // something is made or changed in the data directory, where the copy is not made, or where a look with no account is
-    // said as found.
+    // With no account in use the agents' check says so, and nothing is run: no program is known, so none is started and
+    // the data directory is left as it was. Fails where something is made or changed in the data directory, where a
+    // program is started or its directory copied, or where a look with no account is said as found.
     #[tokio::test]
     async fn with_no_account_in_use_the_agents_check_says_so_and_the_data_directory_is_left_as_it_was() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -522,13 +532,50 @@ mod tests {
             "{:?}",
             looked.faults
         );
-        assert_eq!(
-            looked.found,
-            ["agents: the program ran with its directory of settings as it is in the data directory, 1 files of it"]
+        assert!(looked.found.is_empty(), "{:?}", looked.found);
+        assert!(
+            !temp.path().join("data").exists(),
+            "no copy of the program's directory is made where no program is run"
         );
-        assert_eq!(
-            std::fs::read_to_string(temp.path().join("data/profile/settings.json")).unwrap(),
-            "{}"
+    }
+
+    // An account in a data directory that holds no installation id has nothing asked of its service, and the check says
+    // why: no token is kept for an installation that has no id, so the account's could not be given. Nothing is made in
+    // the data directory. Fails where the check goes on, says nothing, or makes something in the data directory.
+    #[tokio::test]
+    async fn an_account_in_a_data_directory_with_no_installation_id_has_nothing_asked_of_its_service() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(crate::account::profile(&data)).unwrap();
+        let programs = Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
+        let beside = flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
+            .expect("what is beside the flows");
+        let listing = |dir: &Path| -> Vec<(String, u64)> {
+            let mut files = walk(dir);
+            files.sort();
+            files
+        };
+        let before = listing(&data);
+        let temp = tempfile::tempdir().expect("a directory");
+        let under = Under {
+            account: Account::Named(token_account("work")),
+            temp: temp.path(),
+            tokens: None,
+            network: None,
+        };
+        let looked = look(&settings, &programs, &data, &beside, &[], under).await;
+        assert_eq!(listing(&data), before, "the look changed the data directory");
+        assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
+        assert!(
+            looked.faults[0].starts_with("agents: the data directory holds no installation id"),
+            "{:?}",
+            looked.faults
+        );
+        assert!(
+            looked.found.iter().all(|line| !line.contains("answered")),
+            "{:?}",
+            looked.found
         );
     }
 
@@ -537,7 +584,7 @@ mod tests {
         service::Account {
             name: name.to_string(),
             kind: store::AccountKind::Token,
-            program: None,
+            program: "claude".to_string(),
         }
     }
 
@@ -707,7 +754,7 @@ mod tests {
         let login = service::Account {
             name: "../outside".to_string(),
             kind: store::AccountKind::Login,
-            program: None,
+            program: "claude".to_string(),
         };
         let looked = looked_under(installed, Account::Named(login), temp.path()).await;
         assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
@@ -721,6 +768,34 @@ mod tests {
         assert_eq!(walk(&data), before);
     }
 
+    // A few milliseconds: nothing is run. An account added for a program that the settings give no table of, or that
+    // this program does not register, is one fault, said with the account and the program, and nothing is asked of the
+    // program the settings run under an account that is not its own. Fails where that program is run under the account
+    // or the look says nothing.
+    #[tokio::test]
+    async fn an_account_of_a_program_with_no_table_is_a_fault_and_the_program_the_settings_run_is_not_run() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let command = program(dir.path(), ANSWERED);
+        let installed = installed(dir.path(), &command);
+        let temp = tempfile::tempdir().expect("a directory");
+        let account = service::Account {
+            name: "work".to_string(),
+            kind: store::AccountKind::Token,
+            program: "codex".to_string(),
+        };
+        let looked = looked_under(installed, Account::Named(account), temp.path()).await;
+        assert_eq!(looked.faults.len(), 1, "{:?}", looked.faults);
+        assert!(
+            looked.faults[0].starts_with("agents: the account work was added for the program codex"),
+            "{:?}",
+            looked.faults
+        );
+        assert!(
+            !dir.path().join("seen").exists(),
+            "the program the settings run was run"
+        );
+    }
+
     /// What Codex's stream says where the service answered the short request with a message.
     const CODEX_ANSWERED: &str = r#"{"type":"thread.started","thread_id":"t"}
 {"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
@@ -728,9 +803,10 @@ mod tests {
     // A few tens of milliseconds: a shell script run once. An account whose credential is a login directory is run in a
     // copy of its files made in the check's own data directory, with the program's variable naming the copy: what the
     // program writes in it, and the link of its sessions the engine makes in a login directory it enters, are made there,
-    // and the data directory, whose login directory is read, is as it was. Fails where the program is run in the data
-    // directory's login directory, where the data directory is changed, or where the account is not looked under as a
-    // login.
+    // and the data directory, whose login directory is read, is as it was. The program run is Codex's, the one the
+    // account was added for, though the settings run Claude. Fails where the program is run in the data directory's
+    // login directory, where the data directory is changed, where the account is not looked under as a login, or where
+    // it is looked under the program the settings run.
     #[tokio::test]
     async fn a_login_is_run_in_a_copy_of_its_directory_and_the_data_directory_is_left_as_it_was() {
         use std::os::unix::fs::PermissionsExt;
@@ -754,13 +830,11 @@ mod tests {
                     .replace("<dollars>", "1.25")
             })
             .collect();
-        let text = format!("{}{}{}", &sample[..start], table.join("\n"), &sample[end..])
-            .replacen("\nprogram = \"claude\"\n", "\nprogram = \"codex\"\n", 1)
-            .replacen(
-                " command = \"codex\"",
-                &format!("command = {:?}", command.display().to_string()),
-                1,
-            );
+        let text = format!("{}{}{}", &sample[..start], table.join("\n"), &sample[end..]).replacen(
+            " command = \"codex\"",
+            &format!("command = {:?}", command.display().to_string()),
+            1,
+        );
         let programs = Registry::new(vec![Arc::new(claude::Claude), Arc::new(codex::Codex)], "claude").expect("two");
         let settings = Settings::read(&text, &programs).unwrap_or_else(|why| panic!("{why}"));
         let data = dir.path().join("data");
@@ -781,7 +855,7 @@ mod tests {
             account: Account::Named(service::Account {
                 name: "plan".to_string(),
                 kind: store::AccountKind::Login,
-                program: None,
+                program: "codex".to_string(),
             }),
             temp: temp.path(),
             // The real keychain, which keeps no token of a login and is not asked for one.

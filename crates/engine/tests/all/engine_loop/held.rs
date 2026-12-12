@@ -154,3 +154,15 @@ fn a_call_held_of_a_work_that_was_cancelled_is_withdrawn_not_asked_for_again() {
     let effects = w.done(wait);
     assert!(effects.iter().all(|e| !matches!(e, Effect::Halt { .. })), "{effects:?}");
 }
+
+// The wait the engine makes for a call held is counted from the time the thing is taken at, which is not before the
+// latest time the work holds: with the clock set back an hour, it is counted from that latest time. Fails where the wait
+// is counted from the time given, which ends before the work's latest time.
+#[test]
+fn the_wait_for_a_call_held_is_counted_from_a_time_not_before_the_latest_the_work_holds() {
+    let (mut w, _, call) = asked();
+    let latest = w.work.moments.last().expect("a moment").at;
+    w.clock = latest.0 - 3_600_000;
+    let (_, until, _) = wait_of(&w.on(held(call, Obstacle::Fault, None)));
+    assert_eq!(until, Time(latest.0 + FIRST_WAIT));
+}

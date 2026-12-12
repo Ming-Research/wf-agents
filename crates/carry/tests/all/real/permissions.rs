@@ -43,7 +43,13 @@ async fn a_line_that_writes_and_one_that_only_reads_are_each_given_what_they_may
     let temp = std::env::temp_dir();
     let temp = temp.to_string_lossy();
     let temp = temp.trim_end_matches('/');
-    let program = format!("Bash({} *)", real.settings.program().command);
+    let program = format!(
+        "Bash({} *)",
+        real.settings
+            .program_named(claude::NAME)
+            .expect("claude's table")
+            .command
+    );
     for call in &calls {
         // The worktree is the directory the round ran in, named absolutely so that the agents' `cd` does not move it.
         let directories = after(call, "--add-dir");

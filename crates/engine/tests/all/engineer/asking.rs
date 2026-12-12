@@ -39,6 +39,7 @@ pub(super) fn answers(w: &mut W, name: &str, option: u64) -> Vec<Effect> {
         question: name.to_string(),
         version,
         option,
+        why: None,
     })
 }
 

@@ -513,7 +513,7 @@ fn opened(dir: &tempfile::TempDir, now: Time) -> Driver {
         None,
         crate::ToolWords::default(),
         now,
-        crate::Launch::new("test", "claude"),
+        crate::Launch::new("test", &["claude"]),
     )
     .expect("the driver opens");
     driver
@@ -939,21 +939,21 @@ fn the_rounds_past_their_lines_are_judged_of_the_works_of_the_flow_watched_alone
     let store = store::Store::open(dir.path().join("store.db")).expect("the store opens");
     let policy = crate::Policy {
         samples: 2,
-        program: "claude".to_string(),
+        program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _| None),
-        model: Box::new(|_, _| Some("opus".to_string())),
+        compact_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some("opus".to_string())),
         changed: None,
         warm: Default::default(),
     };
     let (mut driver, _) = Driver::open(
-        Box::new(store),
+        Box::new(crate::accounts::with_account_in_use(store, "claude")),
         vec![keeper(), plain()],
         [("one".to_string(), 3)].into(),
         Some(policy),
         crate::ToolWords::default(),
         now,
-        crate::Launch::new("test", "claude"),
+        crate::Launch::new("test", &["claude"]),
     )
     .expect("the driver opens");
     let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));

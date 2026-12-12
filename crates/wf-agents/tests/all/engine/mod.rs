@@ -66,15 +66,37 @@ pub fn home_flow() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/home")
 }
 
+/// The flow of the homes under the root of a project, which the engine runs beside the others: the repository's flow of
+/// a deliverable item, whose items stand under an item, as a project has one root.
+pub fn deliver_flow() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver")
+}
+
 /// Why the home of an item is paused, as the home says it.
 const HOME_WHY: &str = "The home of an item a test adds.";
+
+/// What `list` says of the root of the project when `homes` homes stand under it, each the home of an item a test added
+/// ([`Engine::home`]): the homes are #2, #4 and so on. The homes are paused for good, so the root waits for them as long
+/// as it stands. No line break ends it.
+pub fn root_waits(homes: u64) -> String {
+    let numbers: Vec<String> = (1..=homes).map(|n| format!("#{}", 2 * n)).collect();
+    let after = numbers.join(", ");
+    let waits = match numbers.as_slice() {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => after.clone(),
+    };
+    format!(
+        "#1 (project script) \"Home\" at level 1, W1 on home, after {after}: waits at V1 for the items it depends on to \
+         merge: {waits}"
+    )
+}
 
 /// What `list` says of the home of this item, which is the item before it, while the item has not merged: the home waits
 /// for it. No line break ends it.
 pub fn home_waits(item: u64) -> String {
     let home = item - 1;
     format!(
-        "#{home} (project script) \"Home\" at level 1, W{home} on home, after #{item}: waits at V1 for the items it \
+        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: waits at V1 for the items it \
          depends on to merge: #{item}"
     )
 }
@@ -84,7 +106,7 @@ pub fn home_waits(item: u64) -> String {
 pub fn home_left(item: u64) -> String {
     let home = item - 1;
     format!(
-        "#{home} (project script) \"Home\" at level 1, W{home} on home, after #{item}: not started, paused at V1: \
+        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: not started, paused at V1: \
          {HOME_WHY}"
     )
 }
@@ -150,7 +172,7 @@ pub fn run(data: &Path, script: &Path) -> Command {
     run_on(data, &trial(), script, 0)
 }
 
-/// `wf-agents run` on this flow, the flow of the homes and this port, with no word of whether the data directory's
+/// `wf-agents run` on this flow, the flows of the homes and this port, with no word of whether the data directory's
 /// store is made.
 pub fn run_plain_on(data: &Path, flow: &Path, script: &Path, port: u16) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wf-agents"));
@@ -162,6 +184,8 @@ pub fn run_plain_on(data: &Path, flow: &Path, script: &Path, port: u16) -> Comma
         .arg(flow)
         .arg("--flow")
         .arg(home_flow())
+        .arg("--flow")
+        .arg(deliver_flow())
         .arg("--script")
         .arg(script);
     command.args(["--port", &port.to_string()]);
@@ -222,6 +246,8 @@ pub struct Engine {
     pub said_as_it_started: String,
     /// The rest of the engine's log, kept open so that a line it writes later reaches a reader.
     _output: BufReader<ChildStderr>,
+    /// The number of the root of the project `script`, once a test has added it or found it ([`Engine::home`]).
+    root: std::cell::RefCell<Option<String>>,
 }
 
 impl Engine {
@@ -262,6 +288,7 @@ impl Engine {
             port,
             said_as_it_started: said,
             _output: log,
+            root: std::cell::RefCell::new(None),
         }
     }
 
@@ -293,30 +320,73 @@ impl Engine {
         }
     }
 
-    /// Adds the home an item is to stand under, a root of the tree of its own that waits for the item, and gives its
-    /// number: the item is added next, `--under` this, so that its number is the home's and one, and so is its work's.
-    pub fn home(&self) -> String {
-        let said = self.says(&[
-            "add",
-            "--title",
-            "Home",
-            "--flow",
-            "home",
-            "--project",
-            "script",
-            "--root",
-            "--why",
-            HOME_WHY,
-        ]);
+    /// The number of the root of the project `script`: the one this engine added, or the item of the project on the flow
+    /// `home` that a list of the engine's works gives, where an earlier run of the engine on the same data added it;
+    /// none where the project has none.
+    fn root(&self) -> Option<String> {
+        if let Some(root) = self.root.borrow().clone() {
+            return Some(root);
+        }
+        let listed = self.says(&["list"]);
+        let root = (listed.lines())
+            .find(|line| line.contains("(project script)") && line.contains(" on home"))
+            .and_then(|line| line.strip_prefix('#'))
+            .and_then(|line| line.split_once(' '))
+            .map(|(number, _)| number.to_string());
+        *self.root.borrow_mut() = root.clone();
+        root
+    }
+
+    /// Adds an item of the project `script` that no item is to wait for, as the command says, and gives its number: the
+    /// owner follows what the command line adds, which a home is no item of to follow.
+    fn add_home(&self, args: &[&str]) -> String {
+        let said = self.says(args);
         let number = said
             .strip_prefix("Added item #")
             .and_then(|rest| rest.split_once(' '))
             .map(|(number, _)| number.to_string());
         let number = number.unwrap_or_else(|| panic!("the home is added: {said}"));
-        // The owner follows what the command line adds: a home is no item to follow, which a list of what is followed
-        // would give.
         self.says(&["unfollow", &number, "--why", "A home is no item to follow."]);
         number
+    }
+
+    /// Adds the home an item is to stand under, which waits for the item, and gives its number: the item is added next,
+    /// `--under` this, so that its number is the home's and one, and so is its work's. The home is an item of its own
+    /// under the root of the project, which is added first, with `--root`, where the project has none, as a project has
+    /// one root.
+    pub fn home(&self) -> String {
+        let root = match self.root() {
+            Some(root) => root,
+            None => {
+                let root = self.add_home(&[
+                    "add",
+                    "--title",
+                    "Home",
+                    "--flow",
+                    "home",
+                    "--project",
+                    "script",
+                    "--root",
+                    "--why",
+                    HOME_WHY,
+                ]);
+                *self.root.borrow_mut() = Some(root.clone());
+                root
+            }
+        };
+        self.add_home(&[
+            "add",
+            "--title",
+            "Home",
+            "--flow",
+            "deliver",
+            "--project",
+            "script",
+            "--under",
+            &root,
+            "--why",
+            HOME_WHY,
+        ])
     }
 
     /// Adds an item under a home of its own, as the command says, and what the command says of the item.

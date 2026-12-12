@@ -279,7 +279,9 @@ fn start_all_under_a_stop_of_the_engine_lets_the_works_on_and_begins_no_round() 
         "a work let on with no stop standing begins its round"
     );
     let now = h.now();
-    h.dm().ask_to_stop(now, false).expect("the stop is kept");
+    h.dm()
+        .ask_to_stop(now, false, store::OnRestart::Held)
+        .expect("the stop is kept");
     assert_eq!(rounds(&h.start_all()), [], "no round begins under the stop");
     assert_eq!(pause_of(&h, a), None);
     assert_eq!(pause_of(&h, b), None);

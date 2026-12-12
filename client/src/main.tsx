@@ -14,6 +14,7 @@ import './styles/works.css';
 import './styles/flows.css';
 import './styles/observations.css';
 import './styles/system.css';
+import './styles/settings.css';
 
 // The accent kept in this browser, set before the page is drawn, so that it is drawn in it from the first.
 startAccent();

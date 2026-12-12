@@ -9,6 +9,7 @@ mod dialogues;
 mod earlier_ids;
 mod ending;
 mod files;
+mod gathers;
 mod groups;
 mod laid_out;
 mod levels;

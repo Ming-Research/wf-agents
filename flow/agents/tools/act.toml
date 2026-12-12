@@ -21,8 +21,10 @@ words = '''
     `merged_outside` (the pull request that merged it).
   - `{"pause": "#n", "until": "...", "waits_for": [...]}`, `{"resume": "#n"}`, `{"cancel": "#n"}`, `{"reopen": "#n"}`,
     `{"follow": "#n"}`.
-  - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer_split": "#n", "question": "...",
-    "version": n, "option": n}` answers only the question in which a cell asks how its work is split.
+  - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer": "#n", "question": "...",
+    "version": n, "option": n}` answers the question for the owner, giving the batch's reason: any option of the
+    question in which a cell asks how its work is split, and of any other only the option its asker recommends, while
+    the owner has switched on that you answer.
   - `{"talk": "#n", "after": n, "text": "..."}`: your message in the item's talk, `after` the latest message you read.
   - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB. With
     `"tell": "overseer"`, your words to the overseer.
@@ -53,8 +55,10 @@ words = '''
 # names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
 # levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
-# `main_of_other`, `held_by_engine`, `not_merged` (`{pull}` the pull request), `not_split` (`{question}`),
-# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `long_tell`
+# `main_of_other`, `held_by_engine`, `not_merged` (`{pull}` the pull request),
+# `answering_off`, `owners_only` and `not_recommended` (`{question}`, and `{recommended}` the option its asker recommends, or
+# `no_recommended` where it recommends none),
+# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write), `long_tell`
 # (`{bytes}` the bytes of its words, `{most}` the most one takes),
 # `pull_of_work` (`{pull}` is the pull request of `{item}`), `other_observation` and `taken_in` (`{observation}` its
 # number, `{item}` the item that took it in), `cancelled`; of what an earlier act names: `pull_twice` (`{pull}`),
@@ -100,7 +104,10 @@ main_of_other = "{item} is of another project, and is drawn under none of your i
 held_by_engine = "the engine paused {item}, which the owner alone lets on: tell the owner in its talk"
 drawn_under = "{item} is of another project, and no item of its own project that is not cancelled depends on it, so it would stand under {under}: ask its project's architect to put it under an item of its own first"
 not_merged = "the engine has not seen PR{pull} merged into your project's main: end an item as merged outside only by the pull request that merged it, once the engine has read main after the merge"
-not_split = "`{question}` is not a question in which a cell asks how its work is split, the only kind you answer"
+answering_off = "`{question}` is the owner's to answer: the owner has not switched on that you answer, and without it you answer only the question of how a work is split"
+owners_only = "`{question}` is the owner's alone: you do not answer it"
+not_recommended = "`{question}` recommends option {recommended}: you answer with the option its asker recommends, and where you disagree you write a remark and leave the question to the owner"
+no_recommended = "none"
 no_such_add = "it names {item}, of an add after it"
 add_refused = "it names {item}, whose add was refused"
 too_many = "{item} would have {children} open children, more than {limit} (`items.children_max`): group some of them under a deliver item first"
@@ -118,6 +125,7 @@ pull_of_work = "PR{pull} is the pull request of {item}, which has not ended: the
 other_observation = "O{observation} is no observation of your project, or it is deleted"
 taken_in = "O{observation} is taken in by {item} already"
 cancelled = "{item} is cancelled, and an observation it took in would be lost with it"
+not_yours = "`{block}` is not written by you: only the overseer and the owner write it"
 pull_twice = "an earlier act closes PR{pull} already"
 observation_twice = "an earlier act changes O{observation} already"
 comment = "The project's architect closed this pull request: {comment}"
@@ -155,7 +163,7 @@ cancel = { type = "string" }
 reopen = { type = "string" }
 follow = { type = "string" }
 remark = { type = "string" }
-answer_split = { type = "string" }
+answer = { type = "string" }
 talk = { type = "string" }
 tell = { type = "string" }
 observe = { type = "string" }

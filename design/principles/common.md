@@ -52,7 +52,7 @@ Why: Starting over wastes what was done, and a round in progress has already spe
 
 ### principle no-unseen-spending-loop
 Nothing spends again and again unseen: a run that repeats or runs away is stopped, and a work that cannot go on by itself waits, saying why, for the one who decides.
-Why: A cell could be sent back, rerun and paid for without end; retrying during an outage wrote the whole input into one session until it was full; a long round judged only at its end has already spent the money; after a restart the owner must see the state before works go on. (Article 3)
+Why: A cell could be sent back, rerun and paid for without end; retrying during an outage wrote the whole input into one session until it was full; a long round judged only at its end has already spent the money; after a restart works wait for the owner unless the owner chose that they go on. (Article 3)
 
 ### principle what-grows-is-read-in-bounded-parts
 Whatever grows for as long as a work runs is read in bounded parts: the page fetches and draws it a page at a time, an agent's round is given a bounded share and the rest later, and no step the engine takes reads its whole history.
@@ -75,8 +75,8 @@ Nothing is designed for the machine going to sleep or its lid being closed.
 Why: The machine that runs the engine is always on, so handling for sleep or a closed lid (catching up after a wake, mending a gap in the clock) would be code and states for a case that never happens, and nothing would exercise them.
 
 ### principle protected-files-are-the-owners
-The paths a project protects, such as the agents' guide, constitution, flow and how checks run, are the owner's. The engine holds an agent's change to one at the merge: the agent takes it back or says why, and the engine asks the owner, again for each new change; after a yes it governs that work.
-Why: What an agent writes must not change what governs it unless the owner says yes. A rule in the project's guide, left to the engineer and the review to keep, was missed by both and the change merged (Article 7). The project's declaration names the paths, not the flow (Article 1).
+The paths a project protects (the guide, constitution, flow, how checks run) are the owner's. The engine holds an agent's change to one at the merge: the agent takes it back or says why, and the engine asks for each change. The owner's yes, or the architect's while his switch is on, governs it.
+Why: What an agent writes must not change what governs it unless the owner says yes, or lets the architect. A rule of the project's guide, left to the engineer and the review, was missed by both and the change merged (Article 7). The project's declaration names the paths, not the flow (Article 1).
 
 ### principle test-problems-are-fixed-in-the-tests
 Code that is not a test may help a test read what it does, but never does anything differently so that a test or CI passes. A test that fails because CI is slow or unlike the owner's machine is fixed in the test or in CI, never in the code it tests.

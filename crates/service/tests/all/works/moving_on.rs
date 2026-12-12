@@ -51,7 +51,7 @@ impl Seen {
 }
 
 impl Outside for Seen {
-    fn check_token(&self, _: service::Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check_token(&self, _: &str, _: service::Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async { Found::Well.into() })
     }
 

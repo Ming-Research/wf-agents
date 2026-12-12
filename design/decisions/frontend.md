@@ -23,3 +23,7 @@ A work at its last cell with nothing new to run is shown as Idle.
 ### decision a-page-left-open-across-an-install-reloads-itself
 The page reloads itself once where the page the engine serves loads another code file than the one running, which it checks each time its stream of changes opens.
 - rejected: an agent proposed that the engine keep the old fields of every changed answer for one release; the owner rejected it, because each change of a form would need temporary code, kept and later deleted.
+
+### decision the-accent-is-one-of-four-colours
+The Settings view offers four accent colours, Blue, Violet, Magenta and Cyan, and none of the owner's own; a colour kept in the browser that is none of them is dropped as the page starts.
+- replaced: Offering Blue, Indigo, Violet and Purple with a colour of the owner's own was on main; the owner changed it, because only four colours are kept, those whose hues stand 45 degrees or more from red, orange, yellow and green, as the page's rule for the accent asks.

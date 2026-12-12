@@ -1,0 +1,5 @@
+# What the engine's act `complete` writes into the block its cell writes, once the step outside the engine is done.
+text = "The step outside the engine is done."
+
+# A cell this act carries out ends its work as its run finishes: the step is done once it has.
+ends_work = true

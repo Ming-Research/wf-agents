@@ -23,12 +23,12 @@ fn kept(path: &Path) {
     let store = Store::open(path).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::home_flow()],
+        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
         crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         at(0),
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     for title in ["First", "Second"] {

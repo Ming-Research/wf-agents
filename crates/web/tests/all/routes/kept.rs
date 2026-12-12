@@ -20,7 +20,7 @@ use tower::ServiceExt;
 use web::items_cache::{BOUND_MS, ItemsCache};
 
 use crate::routes::{
-    Running, add_item, edit, get_json, greeted, levels, next, pass, post, projects, running_kept, trial_flow,
+    Running, add_item, edit, get_json, greeted, levels, next, pass, post, projects, rooted, running_kept, trial_flow,
     trial_script,
 };
 
@@ -199,7 +199,10 @@ async fn an_item_nothing_happened_to_is_not_worked_out_again_and_not_given_again
         (json!(true), vec![1, 2, 3, 4])
     );
     let built = cache.built();
-    assert_eq!(built, 4, "each item was worked out once");
+    assert_eq!(
+        built, 5,
+        "each item was worked out once, the root a second time, as the second home came under it"
+    );
 
     pass(2000).await;
     let quiet = read(router, Some(&cursor(&first))).await;
@@ -258,8 +261,10 @@ async fn a_cursor_of_another_process_or_unreadable_gives_every_item_and_says_so(
 async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
     let (running, cache, _, _) = kept(trial_script(), BOUND_MS);
     let router = &running.router;
-    // The second depends on the first, which stands under its home as well.
-    for (title, on) in [("First", json!([])), ("Second", json!([2])), ("Third", json!([]))] {
+    // The second depends on the first, which stands under its home as well, the root of the project being #1: the first is
+    // #3, the second #5 and the third #7.
+    rooted(router, "trial").await;
+    for (title, on) in [("First", json!([])), ("Second", json!([3])), ("Third", json!([]))] {
         assert_eq!(add_item(router, &item(title, on, "trial")).await.0, StatusCode::OK);
     }
     let first = read(router, None).await;
@@ -267,8 +272,8 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
     let asked = json!({
         "why": "The third waits for the first",
         "changes": [
-            { "kind": "title", "item": 6, "title": "Third, narrowed" },
-            { "kind": "dependsOn", "item": 6, "on": 2 },
+            { "kind": "title", "item": 7, "title": "Third, narrowed" },
+            { "kind": "dependsOn", "item": 7, "on": 3 },
         ],
     });
     assert_eq!(
@@ -276,23 +281,23 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
         (StatusCode::OK, json!({ "changed": [true, true] }))
     );
     let moved = read(router, Some(&cursor(&first))).await;
-    assert_eq!(numbers(&moved), vec![6]);
+    assert_eq!(numbers(&moved), vec![7]);
     assert_eq!(moved["items"][0]["title"], "Third, narrowed");
-    assert_eq!(moved["items"][0]["dependsOn"], json!([2]));
+    assert_eq!(moved["items"][0]["dependsOn"], json!([3]));
     assert_eq!(cache.built(), built + 1);
     // The third's dependency made the main one, the first stands under the third and not its home: the first is given;
     // the third is as the page has it, the change kept in its record, which the list of items does not carry.
     let main = json!({
         "why": "The first stands under the third",
-        "changes": [{ "kind": "main", "item": 6, "on": 2 }],
+        "changes": [{ "kind": "main", "item": 7, "on": 3 }],
     });
     assert_eq!(
         post(router, "/api/v1/items/changes", &main).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     let mained = read(router, Some(&cursor(&moved))).await;
-    assert_eq!(numbers(&mained), vec![2]);
-    assert_eq!(mained["items"][0]["mainDependent"], json!(6));
+    assert_eq!(numbers(&mained), vec![3]);
+    assert_eq!(mained["items"][0]["mainDependent"], json!(7));
     assert_eq!(cache.built(), built + 3);
 }
 
@@ -368,9 +373,10 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
         items: BTreeMap::new(),
         cursor: None,
     };
+    rooted(router, "trial").await;
     for (title, on, project) in [
         ("First", json!([]), "trial"),
-        ("Second", json!([2]), "trial"),
+        ("Second", json!([3]), "trial"),
         ("Third", json!([]), "other"),
     ] {
         assert_eq!(add_item(router, &item(title, on, project)).await.0, StatusCode::OK);
@@ -380,17 +386,17 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
     // A work let on begins a round.
     let resume = json!({ "kind": "resume" });
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &resume).await.0,
+        post(router, "/api/v1/works/3/acts", &resume).await.0,
         StatusCode::NO_CONTENT
     );
     pass(500).await;
     page.is_whole(router, &handle, "a round under way").await;
-    assert_eq!(page.items[&2]["work"]["now"]["kind"], "round");
+    assert_eq!(page.items[&3]["work"]["now"]["kind"], "round");
 
     // Its run goes round to its limit, and the work waits for the owner.
     pass(6000).await;
     page.is_whole(router, &handle, "a work waiting for the owner").await;
-    assert_eq!(page.items[&2]["work"]["now"]["kind"], "waits");
+    assert_eq!(page.items[&3]["work"]["now"]["kind"], "waits");
 
     // Pause all pauses every work going on, and Start all lets them on.
     let pause = json!({ "kind": "pause" });
@@ -410,28 +416,28 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
     // An item is retitled.
     let asked = json!({
         "why": "Say what it is",
-        "changes": [{ "kind": "title", "item": 6, "title": "Third, narrowed" }],
+        "changes": [{ "kind": "title", "item": 7, "title": "Third, narrowed" }],
     });
     assert_eq!(post(router, "/api/v1/items/changes", &asked).await.0, StatusCode::OK);
     page.is_whole(router, &handle, "an item retitled").await;
-    assert_eq!(page.items[&6]["title"], "Third, narrowed");
+    assert_eq!(page.items[&7]["title"], "Third, narrowed");
 
     // The owner lets the first work go on to its merge, and the second, which waited for it, is let on by its end.
     let go_on: Value = serde_json::from_str(GO_ON).unwrap();
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &go_on).await.0,
+        post(router, "/api/v1/works/3/acts", &go_on).await.0,
         StatusCode::NO_CONTENT
     );
     for step in 0..240 {
         pass(250).await;
         page.is_whole(router, &handle, &format!("step {step} to the merge"))
             .await;
-        if page.items[&2]["work"]["now"]["kind"] == "merged" {
+        if page.items[&3]["work"]["now"]["kind"] == "merged" {
             break;
         }
     }
-    assert_eq!(page.items[&2]["work"]["now"]["kind"], "merged");
-    assert_eq!(page.items[&4]["work"]["now"]["kind"], "paused");
+    assert_eq!(page.items[&3]["work"]["now"]["kind"], "merged");
+    assert_eq!(page.items[&5]["work"]["now"]["kind"], "paused");
     page.is_whole(router, &handle, "the merge").await;
 }
 
@@ -557,7 +563,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
         .await;
     assert_eq!(page.items[&4]["work"]["now"]["on"][0]["kind"], "slot");
 
-    handle.stop(false).await.unwrap();
+    handle.stop(false, store::OnRestart::Held).await.unwrap();
     page.is_whole(router, &handle, "the engine asked to stop").await;
     assert_eq!(page.items[&4]["work"]["now"]["on"][0]["kind"], "stopping");
 }
@@ -1137,14 +1143,15 @@ async fn the_items_of_works_waiting_or_held_are_what_a_working_out_gives_hours_a
         items: BTreeMap::new(),
         cursor: None,
     };
+    rooted(router, "trial").await;
     greeted(router).await;
     assert_eq!(
-        add_item(router, &item("Held", json!([2]), "trial")).await.0,
+        add_item(router, &item("Held", json!([3]), "trial")).await.0,
         StatusCode::OK
     );
     page.is_whole(router, &handle, "a work waiting for the owner and one held")
         .await;
-    assert_eq!(page.items[&2]["work"]["now"]["kind"], "waits");
+    assert_eq!(page.items[&3]["work"]["now"]["kind"], "waits");
     let built = cache.built();
     for hour in 1..=3 {
         pass(3_600_000).await;

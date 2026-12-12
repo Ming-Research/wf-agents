@@ -223,7 +223,10 @@ export type Waited =
   /// as they merge. A cancelled item it depends on is waited for no more.
   | { kind: 'items'; items: number[] }
   /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one.
-  | { kind: 'new'; block: string; by: Maker[] };
+  | { kind: 'new'; block: string; by: Maker[] }
+  /// The cell gathers what runs it: the engine runs it at `until`, once the earliest version it gathered has waited as
+  /// long as its file says, or at once when `versions` of the data it gathers are new; `gathered` are new now.
+  | { kind: 'gathering'; until: number; gathered: number; versions: number; data: string[] };
 
 /// What a work does now.
 export type Now =
@@ -1369,7 +1372,9 @@ export interface Question {
   recommends: number | null;
   /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said; and the
   /// place of the version of the cell's questions the engine wrote with it, none where the cell has none of its own.
-  answer: { option: number; at: number; why: string | null; wrote: number | null } | null;
+  /// Who answered is `actor`: the architect where it answered for the owner, none where it was not kept or where a
+  /// person did; absent from an engine that does not give it.
+  answer: { option: number; at: number; why: string | null; wrote: number | null; actor?: Actor | null } | null;
   /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was
   /// asked anew since. None while it has none; absent from an engine that does not give it.
   remark?: Remark | null;
@@ -1655,6 +1660,9 @@ export interface Engine {
   pausedTogether: PausedTogether;
   /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches.
   keepWarm: boolean;
+  /// Whether the architects answer the questions put to the owner, as their rules say: the engine's own state, which the
+  /// owner switches.
+  architectAnswers: boolean;
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
   /// ends once what is under way has, or at once.
   stopping?: Stopping | null;
@@ -1668,10 +1676,16 @@ export interface ProjectSlots {
   taken: number;
 }
 
-/// A stop of the engine that stands: since when it was asked for, and whether at once.
+/// What the owner chose for the works going on when the engine starts again after a stop: `Held` pauses them in a batch
+/// of the engine's, for the owner to let on, and `GoOn` leaves them going on.
+export type OnRestart = 'Held' | 'GoOn';
+
+/// A stop of the engine that stands: since when it was asked for, whether at once, and what the owner chose for the works
+/// going on when the engine starts again.
 export interface Stopping {
   since: number;
   atOnce: boolean;
+  works?: OnRestart;
 }
 
 /// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
@@ -1687,9 +1701,13 @@ export interface PausedTogether {
 }
 
 /// What the owner does to the engine as a whole: pauses every work that is going on, lets on the works paused together,
-/// or sets whether waiting sessions are kept warm. The keep-warm act says where the switch now stands, not which way it
-/// was moved.
-export type EngineAct = { kind: 'pause' } | { kind: 'resume' } | { kind: 'keepWarm'; on: boolean };
+/// or sets whether waiting sessions are kept warm or whether the architects answer. A switch's act says where the switch
+/// now stands, not which way it was moved.
+export type EngineAct =
+  | { kind: 'pause' }
+  | { kind: 'resume' }
+  | { kind: 'keepWarm'; on: boolean }
+  | { kind: 'architectAnswers'; on: boolean };
 
 /// The item and the work that were added, and what the add says of each item it left with more open children than the
 /// warning, left out where there is none.

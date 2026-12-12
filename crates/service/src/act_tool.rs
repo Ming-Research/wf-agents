@@ -60,7 +60,7 @@ pub const ACTS: [(&str, &[&str]); 14] = [
     ("reopen", &[]),
     ("follow", &[]),
     ("remark", &["question", "version", "text"]),
-    ("answer_split", &["question", "version", "option"]),
+    ("answer", &["question", "version", "option"]),
     ("talk", &["after", "text"]),
     ("tell", &["text"]),
     ("observe", &["text", "tags", "engine"]),
@@ -405,13 +405,13 @@ impl Reader<'_> {
                     });
                 }
             }
-            "answer_split" => {
+            "answer" => {
                 let item = self.item(name, faults);
                 let question = self.required_text(name, "question", faults);
                 let version = self.number(name, "version", true, faults);
                 let option = self.number(name, "option", true, faults);
                 if let (Some(item), Some(question), Some(version), Some(option)) = (item, question, version, option) {
-                    acts.push(BatchAct::AnswerSplit {
+                    acts.push(BatchAct::Answer {
                         item,
                         question,
                         version,
@@ -806,7 +806,18 @@ impl Words<'_> {
                 self.said("drawn_under", &[("item", &item), ("under", &under)])
             }
             OutOfReach::Unmerged(pull) => self.said("not_merged", &[("pull", &pull.to_string())]),
-            OutOfReach::NotSplit(question) => self.said("not_split", &[("question", question)]),
+            OutOfReach::AnsweringOff(question) => self.said("answering_off", &[("question", question)]),
+            OutOfReach::OwnersOnly(question) => self.said("owners_only", &[("question", question)]),
+            OutOfReach::NotRecommended { question, recommended } => {
+                let recommended = match recommended {
+                    Some(n) => n.to_string(),
+                    None => self.said("no_recommended", &[]),
+                };
+                self.said(
+                    "not_recommended",
+                    &[("question", question), ("recommended", &recommended)],
+                )
+            }
             OutOfReach::OwnProject => self.said("own_project", &[]),
             OutOfReach::NoArchitect(project) => self.said("no_architect", &[("project", project)]),
             OutOfReach::PullOfWork { pull, item } => {
@@ -821,6 +832,7 @@ impl Words<'_> {
                 self.said("taken_in", &[("observation", &observation), ("item", &item)])
             }
             OutOfReach::Cancelled(item) => at_item("cancelled", item),
+            OutOfReach::NotYours(block) => self.said("not_yours", &[("block", block.as_str())]),
             OutOfReach::NoSuchAdd(k) | OutOfReach::AddRefused(k) => {
                 let text = match out {
                     OutOfReach::NoSuchAdd(_) => "no_such_add",

@@ -7,7 +7,7 @@ use service::{Carriers, Fault, KeptTokens, Scripted, Service, Token, Tokens, Tok
 use store::{AccountAct, AccountRecord, Storage, Store};
 use work::Time;
 
-use crate::works::{START, home_flow, trial_flow};
+use crate::works::{START, deliver_flow, home_flow, trial_flow};
 
 /// A store in a directory of its own, holding these records of accounts, a millisecond apart, each account added for
 /// `claude`, the program the engine runs.
@@ -48,10 +48,10 @@ fn opened(store: Store, carriers: Carriers) -> Result<(), Fault> {
     let clock = Arc::new(TokioClock::new(START));
     Service::open(
         Box::new(store),
-        vec![trial_flow(), home_flow()],
+        vec![trial_flow(), home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .map(drop)
 }

@@ -15,7 +15,6 @@ const FILE: &str = r#"# The settings.
 language = "Chinese" # as the owner asked
 
 [agents]
-program = "claude"
 env = [
   "HTTPS_PROXY",
 ]
@@ -83,14 +82,21 @@ fn running_slots(trial: usize) -> BTreeMap<String, usize> {
 }
 
 /// The keys the stand-in reading knows of a project's table.
-const PROJECT_KEYS: [&str; 3] = ["repo", "main", "slots"];
+const PROJECT_KEYS: [&str; 4] = ["repo", "main", "slots", "github"];
 
 /// The keys the stand-in reading knows, by table.
 const KNOWN: [(&str, &[&str]); 3] = [
     ("owner", &["language"]),
     (
         "agents",
-        &["program", "programs", "env", "subagents", "levels", "highest_level"],
+        &[
+            "programs",
+            "env",
+            "subagents",
+            "levels",
+            "highest_level",
+            "let_on_allowance_usd",
+        ],
     ),
     (
         "items",
@@ -150,14 +156,13 @@ fn read(text: &str) -> Result<JsonValue, String> {
             .entry("compact_at")
             .or_insert(serde_json::json!({ "1": 500000, "2": 500000 }));
     }
-    let in_use = json["agents"]["program"].as_str().unwrap_or_default();
-    if !json["agents"]["programs"]
-        .as_object()
-        .is_some_and(|p| p.contains_key(in_use))
-    {
-        return Err(format!("agents.program: {in_use:?} has no table"));
-    }
     json["agents"]["work_budget_usd"] = serde_json::json!(5.0);
+    // A key the file leaves out is read as what the engine takes for it.
+    json["agents"]
+        .as_object_mut()
+        .unwrap()
+        .entry("let_on_allowance_usd")
+        .or_insert(serde_json::json!(20.0));
     // The engine's settings hold the highest levels left out as none, which its serialization writes as null.
     for table in ["agents", "items"] {
         if let Some(keys) = json.get_mut(table).and_then(JsonValue::as_object_mut) {
@@ -182,12 +187,40 @@ fn install(dir: &Path, text: &str) -> Install {
             registered("other", true, (50_000, 1_000_000), false),
             registered("third", true, (50_000, 500_000), true),
         ],
+        keys: keys(),
+        start: Box::new(|_| StartReading::default()),
     }
 }
 
-/// A program as the page is given it: its name, whether the file gives its table, whether it reports no cost, the range
-/// of the context it compacts at, and whether it has logins.
-type Facts<'a> = (&'a str, bool, bool, (u64, u64), bool);
+/// What the engine knows of the keys the page changed before the page changed every key: each key of the table of the
+/// engine's own is tried in the engine's crates, and these tests are of what the page makes of any such table.
+fn keys() -> Vec<KeyFacts> {
+    let facts = |path: &str, change: Change, takes: Takes, default: Fallback| KeyFacts {
+        path: path.split('.').map(String::from).collect(),
+        change,
+        takes,
+        default,
+        least: None,
+        at_most: None,
+    };
+    let later = |path: &str, change: Change, default: Fallback| facts(path, change, Takes::AtStart, default);
+    vec![
+        later("owner.language", Change::Name, Fallback::Required),
+        later("agents.highest_level", Change::Level, Fallback::Unset),
+        later("items.highest_level", Change::Level, Fallback::Unset),
+        later("agents.programs._.command", Change::Name, Fallback::Required),
+        later("agents.programs._.models._", Change::Name, Fallback::Required),
+        later("agents.programs._.compact_at._", Change::Count, Fallback::Required),
+        later("agents.programs._.prices._.input", Change::Price, Fallback::Required),
+        later("agents.programs._.prices._.cached", Change::Price, Fallback::Required),
+        later("agents.programs._.prices._.output", Change::Price, Fallback::Required),
+        facts("projects._.slots", Change::Count, Takes::AtOnce, Fallback::Required),
+    ]
+}
+
+/// A program as the page is given it: its name, whether it reports no cost, the range of the context it compacts at, and
+/// whether it has logins.
+type Facts<'a> = (&'a str, bool, (u64, u64), bool);
 
 /// What the stand-in binary says of a program it registers.
 fn registered(name: &str, priced: bool, compact_range: (u64, u64), logins: bool) -> Registered {
@@ -196,6 +229,7 @@ fn registered(name: &str, priced: bool, compact_range: (u64, u64), logins: bool)
         priced,
         compact_range,
         logins,
+        cache_minutes: (name == "claude").then_some(60),
     }
 }
 
@@ -334,15 +368,20 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
         "a value as the file writes it, over lines"
     );
     assert_eq!(
-        key(&page, "agents", "subagents").written.as_deref(),
-        Some("{ most = 3 }")
+        key(&page, "agents", "subagents.most").written.as_deref(),
+        Some("3"),
+        "a table written inline gives each of its keys a row"
     );
     assert_eq!(
         key(&page, "agents.programs.claude", "command").change,
         Some(Change::Name),
         "the command that starts a program is changed on the page"
     );
-    assert_eq!(key(&page, "agents", "program").change, Some(Change::Program));
+    assert!(
+        (page.tables.iter().find(|t| t.name == "agents"))
+            .is_some_and(|agents| agents.keys.iter().all(|k| k.key != "program")),
+        "no key of the file names the program the rounds run with"
+    );
     assert_eq!(
         key(&page, "agents.programs.claude.models", "2").change,
         Some(Change::Name)
@@ -368,24 +407,21 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
     );
     assert_eq!(page.levels, ["1", "2"]);
     let programs: Vec<Facts> = (page.programs.iter())
-        .map(|p| {
-            (
-                p.program.name.as_str(),
-                p.tabled,
-                p.program.priced,
-                p.program.compact_range,
-                p.program.logins,
-            )
-        })
+        .map(|p| (p.name.as_str(), p.priced, p.compact_range, p.logins))
         .collect();
     assert_eq!(
         programs,
         [
-            ("claude", true, false, (100_000, 1_000_000), false),
-            ("other", true, true, (50_000, 1_000_000), false),
-            ("third", false, true, (50_000, 500_000), true),
+            ("claude", false, (100_000, 1_000_000), false),
+            ("other", true, (50_000, 1_000_000), false),
+            ("third", true, (50_000, 500_000), true),
         ],
-        "every program the engine knows, whether the file gives its table, what it takes"
+        "every program the engine knows, what it takes"
+    );
+    assert_eq!(
+        page.programs.iter().map(|p| p.cache_minutes).collect::<Vec<_>>(),
+        [Some(60), None, None],
+        "how long a program keeps a session in its cache, none for one that keeps none"
     );
     assert_eq!(page.unreadable, None);
     assert_eq!(page.git, None, "the directory is no work tree of git");
@@ -489,21 +525,20 @@ fn a_level_is_changed_to_a_model_with_no_prices_together_with_its_prices() {
     );
 }
 
-// A program the engine knows and the file gives no table of is taken into use in one change: its command, the model and
-// the context of each level and the prices of each model are written as the tables the engine reads, with the program
-// in use set to it, and the file is read as settings with each value as asked; a model whose name holds a dot, as the
-// names of Codex's models do, is a quoted key of the prices' table. Fails where the change is refused for a program the
-// file has no table of, where a key is written outside its table, where a name with a dot is split into tables, or
-// where what is written is not what was asked.
+// A program the engine knows and the file gives no table of is given its tables in one change: its command, the model and
+// the context of each level and the prices of each model are written as the tables the engine reads, and the file is
+// read as settings with each value as asked; a model whose name holds a dot, as the names of Codex's models do, is a
+// quoted key of the prices' table. Fails where the change is refused for a program the file has no table of, where a key
+// is written outside its table, where a name with a dot is split into tables, or where what is written is not what was
+// asked.
 #[test]
-fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_into_use_in_one_change() {
+fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_in_one_change() {
     let dir = tempfile::tempdir().unwrap();
     let install = install(dir.path(), FILE);
     let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
     let change = set(
         &page.base,
         &[
-            ("agents.program", serde_json::json!("third")),
             ("agents.programs.third.command", serde_json::json!("third")),
             ("agents.programs.third.models.1", serde_json::json!("big-1.5")),
             ("agents.programs.third.models.2", serde_json::json!("big-2")),
@@ -518,19 +553,11 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_int
         ],
     );
     let (saved, _) = changed(&install, &change).map_err(|r| r.1).unwrap();
-    assert!(
-        saved
-            .said
-            .starts_with("agents.program = \"third\" instead of \"claude\"; "),
-        "{}",
-        saved.said
-    );
     let text = std::fs::read_to_string(&install.file).unwrap();
     assert!(
         text.starts_with("# The settings.\n\n[owner]\n# The language the owner reads.\n"),
         "{text}"
     );
-    assert!(text.contains("program = \"third\"\n"), "{text}");
     for table in [
         "[agents.programs.third]\ncommand = \"third\"\n",
         "[agents.programs.third.models]\n1 = \"big-1.5\"\n2 = \"big-2\"\n",
@@ -554,13 +581,6 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_and_taken_int
             .as_deref(),
         Some("1.5"),
         "the table of a model with a dot in its name is named with the name quoted"
-    );
-    let third = page.programs.iter().find(|p| p.program.name == "third").unwrap();
-    assert!(third.tabled, "the file gives its table now");
-    assert_eq!(
-        key(&page, "agents", "program").running.as_deref(),
-        Some("\"claude\""),
-        "the engine runs with the program until it starts again"
     );
 }
 
@@ -696,7 +716,7 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
         ),
         (
             vec![("agents.program", serde_json::json!("codex"))],
-            "agents.program is one of the agents' programs the engine knows: claude, other, third",
+            "agents.program is changed only in the file",
         ),
         // What the engine refuses, its own reading refuses, in its words.
         (
@@ -732,51 +752,6 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
         assert_eq!((status, said.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, why));
     }
     assert_eq!(std::fs::read_to_string(&install.file).unwrap(), FILE);
-}
-
-// The program the rounds run with is chosen on the page among those the engine knows, as a level is among the levels:
-// written into the file, and taken as the engine starts again. A program the engine does not know is no choice, though
-// the file gives a table of it, which keeps the file from reading.
-#[test]
-fn the_program_in_use_is_chosen_among_those_the_engine_knows_and_one_it_does_not_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let install = install(dir.path(), FILE);
-    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
-    let (saved, slots) = changed(&install, &set(&base, &[("agents.program", serde_json::json!("other"))]))
-        .map_err(|r| r.1)
-        .unwrap();
-    assert_eq!(
-        (saved.said.as_str(), slots),
-        ("agents.program = \"other\" instead of \"claude\"", no_slots())
-    );
-    let text = std::fs::read_to_string(&install.file).unwrap();
-    assert!(text.contains("[agents]\nprogram = \"other\"\n"), "{text}");
-    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
-    let row = key(&page, "agents", "program");
-    assert_eq!(
-        (row.written.as_deref(), row.running.as_deref()),
-        (Some("\"other\""), Some("\"claude\"")),
-        "until the engine starts again it runs with the program it started with"
-    );
-    let unknown = format!("{FILE}\n[agents.programs.gone]\ncommand = \"gone\"\n");
-    std::fs::write(&install.file, &unknown).unwrap();
-    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
-    assert_eq!(
-        page.unreadable.as_deref(),
-        Some("agents.programs.gone: there is no agents' program named so")
-    );
-    let (status, said) = refusal(changed(
-        &install,
-        &set(&page.base, &[("agents.program", serde_json::json!("gone"))]),
-    ));
-    assert_eq!(
-        (status, said.as_str()),
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "agents.program is one of the agents' programs the engine knows: claude, other, third"
-        )
-    );
-    assert_eq!(std::fs::read_to_string(&install.file).unwrap(), unknown);
 }
 
 #[test]
@@ -933,7 +908,6 @@ fn a_model_named_with_characters_toml_quotes_is_saved_with_its_prices_under_that
     let change = set(
         &page.base,
         &[
-            ("agents.program", serde_json::json!("third")),
             ("agents.programs.third.command", serde_json::json!("third")),
             ("agents.programs.third.models.1", serde_json::json!(model)),
             ("agents.programs.third.models.2", serde_json::json!(model)),
@@ -970,7 +944,6 @@ fn a_model_named_with_a_quote_or_a_backslash_is_saved_under_that_name_or_refused
         let change = set(
             &page.base,
             &[
-                ("agents.program", serde_json::json!("third")),
                 ("agents.programs.third.command", serde_json::json!("third")),
                 ("agents.programs.third.models.1", serde_json::json!(model)),
                 ("agents.programs.third.models.2", serde_json::json!(model)),
@@ -991,4 +964,394 @@ fn a_model_named_with_a_quote_or_a_backslash_is_saved_under_that_name_or_refused
             }
         }
     }
+}
+
+/// More keys of the engine's table than the tests above are told of, so that those keep the tables they list: a key a
+/// file leaves out, a key of a table the file leaves out as a whole, a list, and the keys of a new project.
+fn more_keys() -> Vec<KeyFacts> {
+    let facts = |path: &str, change: Change, default: Fallback| KeyFacts {
+        path: path.split('.').map(String::from).collect(),
+        change,
+        takes: Takes::AtStart,
+        default,
+        least: None,
+        at_most: None,
+    };
+    let value = |text: &str| Fallback::Value {
+        value: text.to_string(),
+    };
+    vec![
+        KeyFacts {
+            at_most: Some("items.children_max".to_string()),
+            ..facts("items.children_warn", Change::Count, Fallback::Required)
+        },
+        facts("agents.let_on_allowance_usd", Change::Dollars, value("20.0")),
+        facts("agents.env", Change::Names, value("[]")),
+        facts("backup.repository", Change::Name, Fallback::Required),
+        KeyFacts {
+            least: Some(1),
+            ..facts("backup.keep", Change::Count, value("7"))
+        },
+        facts("projects._.repo", Change::Name, Fallback::Required),
+        facts("projects._.main", Change::Name, Fallback::Required),
+        facts("projects._.github.repository", Change::Name, Fallback::Required),
+    ]
+}
+
+/// The settings in a directory of their own, told of the keys of `more_keys` as well.
+fn install_with_more(dir: &Path, text: &str) -> Install {
+    let mut install = install(dir, text);
+    install.keys.extend(more_keys());
+    install
+}
+
+// Every key of the engine's table is listed, each with what the engine takes for it where the file leaves it out: a key
+// the file leaves out under a table it writes, and a key of a table the file leaves out whole, which the page lists so
+// that the owner may give it. A key the engine refuses the file without has no default. Fails where a key is listed
+// without its default or only where the file writes its table.
+#[test]
+fn each_key_of_the_engines_table_is_listed_with_its_default_even_where_the_file_has_no_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install_with_more(dir.path(), FILE);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    let allowance = key(&page, "agents", "let_on_allowance_usd");
+    assert_eq!(
+        (allowance.written.as_deref(), allowance.running.as_deref()),
+        (None, Some("20.0")),
+        "the engine runs with what it takes for a key left out"
+    );
+    assert_eq!(
+        (&allowance.default, &allowance.change, &allowance.takes),
+        (
+            &Some(Fallback::Value {
+                value: "20.0".to_string()
+            }),
+            &Some(Change::Dollars),
+            &Some(Takes::AtStart)
+        )
+    );
+    assert_eq!(key(&page, "agents", "work_budget_usd").default, None, "not told of it");
+    let repository = key(&page, "backup", "repository");
+    assert_eq!(
+        (&repository.written, &repository.default, &repository.change),
+        (&None, &None, &Some(Change::Name)),
+        "the engine refuses a file that leaves it out"
+    );
+    assert!(table(&page, "backup").left_out, "the file has no table of it");
+    assert_eq!(
+        key(&page, "backup", "keep").default,
+        Some(Fallback::Value { value: "7".to_string() })
+    );
+    assert_eq!(
+        (
+            key(&page, "backup", "keep").least,
+            &key(&page, "backup", "keep").at_most
+        ),
+        (Some(1), &None),
+        "the least the engine takes of a count is on its row"
+    );
+    assert_eq!(
+        (
+            key(&page, "items", "children_warn").least,
+            &key(&page, "items", "children_warn").at_most
+        ),
+        (None, &Some("items.children_max".to_string())),
+        "the key a count may not pass is on its row"
+    );
+    let trial = page.projects.iter().find(|p| p.name == "trial").unwrap();
+    let github = trial.tables.iter().find(|t| t.name == "projects.trial.github").unwrap();
+    assert_eq!(
+        github.keys.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(),
+        ["repository"],
+        "the project's table of the repository on GitHub, which the file leaves out"
+    );
+    assert!(github.left_out);
+}
+
+// A key the page lists may be left out of the file again by a null: it is taken out, with the table that held only it,
+// and the engine takes what it takes for a key left out; a key the engine refuses the file without is refused. Fails
+// where null is written as a value, a table with no key is left in the file, or a key the engine needs is taken out.
+#[test]
+fn a_null_takes_a_key_out_of_the_file_and_a_key_the_engine_needs_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install_with_more(dir.path(), FILE);
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    changed(
+        &install,
+        &set(&base, &[("agents.let_on_allowance_usd", serde_json::json!(3.5))]),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let (saved, _) = changed(
+        &install,
+        &set(&base, &[("agents.let_on_allowance_usd", JsonValue::Null)]),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert_eq!(saved.said, "agents.let_on_allowance_usd left out instead of 3.5");
+    assert_eq!(std::fs::read_to_string(&install.file).unwrap(), FILE);
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let (status, why) = refusal(changed(&install, &set(&base, &[("owner.language", JsonValue::Null)])));
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(why.contains("owner.language cannot be left out"), "{why}");
+    assert_eq!(
+        std::fs::read_to_string(&install.file).unwrap(),
+        FILE,
+        "nothing was written"
+    );
+}
+
+// A table of the file that holds one key is left with none where that key is taken out, and so is written no more:
+// the tables outward from the key go with it as far as they hold nothing. Fails where an empty header stays.
+#[test]
+fn the_tables_that_hold_nothing_once_a_key_is_taken_out_go_with_it() {
+    let mut doc: DocumentMut = "[a]\nx = 1\n\n[a.b]\ny = 2\n\n[c.d]\nz = 3\n".parse().unwrap();
+    unset(&mut doc, &["c".to_string(), "d".to_string(), "z".to_string()]);
+    assert_eq!(doc.to_string(), "[a]\nx = 1\n\n[a.b]\ny = 2\n");
+    unset(&mut doc, &["a".to_string(), "b".to_string(), "y".to_string()]);
+    assert_eq!(doc.to_string(), "[a]\nx = 1\n");
+    unset(&mut doc, &["a".to_string(), "x".to_string()]);
+    assert_eq!(doc.to_string(), "", "the table that held nothing is gone");
+}
+
+// A project is added by a change of the keys of its tables, its project's table and its table of the repository on
+// GitHub together; the engine did not start with it, so it takes no slots at once and shows the keys as written and not
+// run until it starts again. Fails where the new project is refused, its slots are given the engine to take at once,
+// or its keys read as run.
+#[test]
+fn a_project_added_in_one_change_is_written_with_its_github_table_and_runs_from_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install_with_more(dir.path(), FILE);
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let (saved, slots) = changed(
+        &install,
+        &set(
+            &base,
+            &[
+                ("projects.fresh.repo", serde_json::json!("/path/to/fresh")),
+                ("projects.fresh.main", serde_json::json!("main")),
+                ("projects.fresh.slots", serde_json::json!(3)),
+                ("projects.fresh.github.repository", serde_json::json!("owner/fresh")),
+            ],
+        ),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert!(
+        saved
+            .said
+            .contains("projects.fresh.github.repository = \"owner/fresh\""),
+        "{}",
+        saved.said
+    );
+    assert_eq!(
+        slots,
+        [("fresh".to_string(), 3)],
+        "the slots the file gives it, for the engine to take if it knows it"
+    );
+    let text = std::fs::read_to_string(&install.file).unwrap();
+    assert!(
+        text.contains("[projects.fresh.github]\nrepository = \"owner/fresh\"\n"),
+        "{text}"
+    );
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    let fresh = page
+        .projects
+        .iter()
+        .find(|p| p.name == "fresh")
+        .expect("the new project is listed");
+    let slots = fresh
+        .tables
+        .iter()
+        .find(|t| t.name == "projects.fresh")
+        .and_then(|t| t.keys.iter().find(|k| k.key == "slots"))
+        .unwrap();
+    assert_eq!(
+        (slots.written.as_deref(), slots.running.as_deref()),
+        (Some("3"), Some("none")),
+        "not run by the engine until it starts again"
+    );
+    assert_eq!(fresh.taken, None, "the engine holds no slots of it");
+}
+
+// A list of names is written as a TOML array of strings, and a value that is no list of names on one line each is
+// refused with nothing written. Fails where an item that is no text, or holds a line end, is written.
+#[test]
+fn a_list_of_names_is_written_and_what_is_no_list_of_names_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install_with_more(dir.path(), FILE);
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let (saved, _) = changed(
+        &install,
+        &set(
+            &base,
+            &[("agents.env", serde_json::json!(["HTTPS_PROXY", "RUSTUP_HOME"]))],
+        ),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert!(
+        saved
+            .said
+            .starts_with("agents.env = [\"HTTPS_PROXY\", \"RUSTUP_HOME\"]"),
+        "{}",
+        saved.said
+    );
+    let written = std::fs::read_to_string(&install.file).unwrap();
+    for bad in [
+        serde_json::json!([1]),
+        serde_json::json!(["a\nb"]),
+        serde_json::json!("a"),
+        serde_json::json!([""]),
+    ] {
+        let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+        let (status, why) = refusal(changed(&install, &set(&base, &[("agents.env", bad.clone())])));
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert!(why.contains("agents.env is a list of names"), "{why}");
+        assert_eq!(std::fs::read_to_string(&install.file).unwrap(), written, "{bad}");
+    }
+}
+
+// What the engine would find wrong as it starts on the file as it would be refuses the change, naming every fault, and
+// writes nothing; a project it would only hold is written and said. Fails where a file the engine does not start with is
+// written, or a held project is not said.
+#[test]
+fn a_change_the_engine_would_not_start_with_is_refused_and_a_held_project_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut install = install(dir.path(), FILE);
+    install.start = Box::new(|text| StartReading {
+        faults: if text.contains("English") {
+            vec![
+                "github_app.private_key: cannot be read".to_string(),
+                "second fault".to_string(),
+            ]
+        } else {
+            Vec::new()
+        },
+        held: if text.contains("Deutsch") {
+            vec!["projects.trial: held, no declaration".to_string()]
+        } else {
+            Vec::new()
+        },
+    });
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let (status, why) = refusal(changed(
+        &install,
+        &set(&base, &[("owner.language", serde_json::json!("English"))]),
+    ));
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        why.contains("private_key: cannot be read; second fault"),
+        "every fault at once: {why}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&install.file).unwrap(),
+        FILE,
+        "nothing was written"
+    );
+    let (saved, _) = changed(
+        &install,
+        &set(&base, &[("owner.language", serde_json::json!("Deutsch"))]),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert_eq!(saved.held, ["projects.trial: held, no declaration"]);
+}
+
+// A key of a table the file writes inline (`subagents = { most = 3 }`) or as a dotted key (`subagents.most = 3`) is set
+// where it is, and taken out with the table that held only it, as one under a header is: the file is the same one as
+// the TOML parser (the reference) reads, with the other keys as they were. Fails where a key of such a table is set as a
+// table of its own beside it, is left behind when taken out, or leaves the empty inline table or the dotted prefix in
+// the file.
+#[test]
+fn a_key_of_an_inline_table_or_a_dotted_key_is_set_and_taken_out_where_it_is() {
+    let path = |parts: &[&str]| parts.iter().map(|part| part.to_string()).collect::<Vec<_>>();
+    let most = path(&["agents", "subagents", "most"]);
+    for written in ["subagents = { most = 3 }\n", "subagents.most = 3\n"] {
+        let text = format!("[agents]\nprogram = \"claude\"\n{written}");
+        let mut doc: DocumentMut = text.parse().unwrap();
+        super::set(&mut doc, &most, Value::from(5)).expect("it is set");
+        let table: toml::Table = toml::from_str(&doc.to_string()).expect("the file is TOML");
+        assert_eq!(
+            table["agents"]["subagents"]["most"].as_integer(),
+            Some(5),
+            "{written:?}: {doc}"
+        );
+        assert_eq!(table["agents"].as_table().unwrap().len(), 2, "{written:?}: {doc}");
+        super::unset(&mut doc, &most);
+        let table: toml::Table = toml::from_str(&doc.to_string()).expect("the file is TOML");
+        assert_eq!(
+            table["agents"].as_table().unwrap().keys().collect::<Vec<_>>(),
+            ["program"],
+            "{written:?}: {doc}"
+        );
+        assert_eq!(doc.to_string(), "[agents]\nprogram = \"claude\"\n", "{written:?}");
+    }
+}
+
+// A key left out that a null asks to leave out is no change: nothing is written, nothing is committed, and it is said
+// so. Fails where a null for a key the file does not write is said as a change or written.
+#[test]
+fn a_null_for_a_key_the_file_does_not_write_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install_with_more(dir.path(), FILE);
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let (saved, slots) = changed(
+        &install,
+        &set(
+            &base,
+            &[
+                ("agents.let_on_allowance_usd", JsonValue::Null),
+                ("backup.keep", JsonValue::Null),
+            ],
+        ),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert_eq!((saved.said.as_str(), saved.committed), ("nothing changed", false));
+    assert!(slots.is_empty());
+    assert_eq!(std::fs::read_to_string(&install.file).unwrap(), FILE);
+}
+
+// A project whose name TOML must quote (a dot and a space) is added in one change under that name: its tables are
+// written with the name as one part, which the TOML parser reads back as the name, and the slots the change sets are
+// given for the name whole. Fails where the name is split at its dot or the slots are named otherwise.
+#[test]
+fn a_project_whose_name_toml_quotes_is_added_under_that_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install_with_more(dir.path(), FILE);
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let name = "my.proj x";
+    let key = |own: &str| format!("projects.\"{name}\".{own}");
+    let (_, slots) = changed(
+        &install,
+        &set(
+            &base,
+            &[
+                (&key("repo"), serde_json::json!("/path/to/mine")),
+                (&key("main"), serde_json::json!("main")),
+                (&key("slots"), serde_json::json!(3)),
+                (&key("github.repository"), serde_json::json!("owner/mine")),
+            ],
+        ),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert_eq!(slots, [(name.to_string(), 3)]);
+    let written: toml::Table = toml::from_str(&std::fs::read_to_string(&install.file).unwrap()).unwrap();
+    let mine = &written["projects"][name];
+    assert_eq!(
+        (
+            mine["repo"].as_str(),
+            mine["slots"].as_integer(),
+            mine["github"]["repository"].as_str()
+        ),
+        (Some("/path/to/mine"), Some(3), Some("owner/mine"))
+    );
+    assert_eq!(
+        written["projects"].as_table().unwrap().len(),
+        3,
+        "no other project was made"
+    );
 }

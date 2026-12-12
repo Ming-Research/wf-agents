@@ -67,34 +67,34 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
         engine.add(&args)
     };
     add("Study it", "study", None);
-    add("Build on it", "engineer", Some("2"));
-    engine.says(&["resume", "4"]);
+    add("Build on it", "engineer", Some("3"));
+    engine.says(&["resume", "5"]);
     // The item that depends on the study waits for it to have ended, not for the owner.
     let list = plain(&engine.says(&["list"]));
     assert!(
         list.contains(
-            "\n#4 (project script) \"Build on it\" at level 1, W4 on engineer, after #2: waits at S1 for the items it \
-             depends on to merge: #2\n"
+            "\n#5 (project script) \"Build on it\" at level 1, W5 on engineer, after #3: waits at S1 for the items it \
+             depends on to merge: #3\n"
         ),
         "{list}"
     );
 
-    // Once the study ends, #4 is let on: it no longer waits for #2. Its own run to its merge goes as that of the
+    // Once the study ends, #5 is let on: it no longer waits for #3. Its own run to its merge goes as that of the
     // engineer's item of the test of a deliverable (`delivering`).
-    engine.says(&["resume", "2"]);
+    engine.says(&["resume", "3"]);
     engine.until(&["list", "--all"], |line| {
-        plain_line(line).starts_with("#4 (project script) \"Build on it\" at level 1, W4 on engineer, after #2: ")
+        plain_line(line).starts_with("#5 (project script) \"Build on it\" at level 1, W5 on engineer, after #3: ")
             && !line.contains("for the items it depends on to merge")
     });
     let list = plain(&engine.says(&["list", "--all"]));
     assert!(
-        list.contains("#2 (project script) \"Study it\" at level 1, W2 on study: merged\n"),
+        list.contains("#3 (project script) \"Study it\" at level 1, W3 on study: merged\n"),
         "{list}"
     );
     // What the study handed in stays in its item, for whoever splits the work after it.
-    let shown = engine.says(&["show", "2"]);
+    let shown = engine.says(&["show", "3"]);
     assert!(shown.contains("\n  conclusion: 1 version, the latest "), "{shown}");
-    let text = engine.says(&["text", "2", "conclusion"]);
+    let text = engine.says(&["text", "3", "conclusion"]);
     assert!(text.contains("Make two items: the reader, then the writer."), "{text}");
 }
 
@@ -115,35 +115,35 @@ fn a_clear_with_no_place_clears_all_that_is_new_and_one_up_to_a_place_leaves_wha
         "--write",
         "background=What is to be studied.",
     ]);
-    let new = "\nFollowed: yes, with 0 unread messages and 1 new section of the card (clear the sections with `wf-agents clear 2`):\n  section background\n";
-    let shown = engine.says(&["show", "2"]);
+    let new = "\nFollowed: yes, with 0 unread messages and 1 new section of the card (clear the sections with `wf-agents clear 3`):\n  section background\n";
+    let shown = engine.says(&["show", "3"]);
     assert!(shown.contains(new), "{shown}");
-    let cleared = engine.says(&["clear", "2"]);
-    let said = "Cleared what was new in the card of work W2 up to place ";
+    let cleared = engine.says(&["clear", "3"]);
+    let said = "Cleared what was new in the card of work W3 up to place ";
     assert!(
         cleared.starts_with(said) && cleared.ends_with(": 1 section was new.\n"),
         "{cleared}"
     );
     let upto = cleared[said.len()..].split(':').next().expect("the place");
     let nothing = "\nFollowed: yes, and nothing is new.\n";
-    assert!(engine.says(&["show", "2"]).contains(nothing));
+    assert!(engine.says(&["show", "3"]).contains(nothing));
     // What is written after the clear is new again, a clear up to the place the first one cleared leaves it so, and a
     // clear with no place clears it.
     engine.says(&[
         "write",
-        "2",
+        "3",
         "background",
         "--text",
         "What is to be studied, said more exactly.",
         "--why",
         "The first words left out a case.",
     ]);
-    let shown = engine.says(&["show", "2"]);
+    let shown = engine.says(&["show", "3"]);
     assert!(shown.contains(new), "{shown}");
-    engine.says(&["clear", "2", "--upto", upto]);
-    let shown = engine.says(&["show", "2"]);
+    engine.says(&["clear", "3", "--upto", upto]);
+    let shown = engine.says(&["show", "3"]);
     assert!(shown.contains(new), "{shown}");
-    let cleared = engine.says(&["clear", "2"]);
+    let cleared = engine.says(&["clear", "3"]);
     assert!(cleared.ends_with(": 1 section was new.\n"), "{cleared}");
-    assert!(engine.says(&["show", "2"]).contains(nothing));
+    assert!(engine.says(&["show", "3"]).contains(nothing));
 }

@@ -55,7 +55,8 @@ use driver::{FirstWrite, NewItem};
 use engine::Event;
 use flow::{Compiled, Has};
 use service::{
-    Act, CallReply, Clock, Inbox, Message, Round, RoundReply, Rounds, Service, SystemClock, ToolCall, Tools,
+    AccountChange, Act, CallReply, Clock, Inbox, Message, Round, RoundReply, Rounds, Service, SystemClock, ToolCall,
+    Tools,
 };
 use store::{ItemNumber, Store, WorkNumber};
 use tokio::sync::oneshot;
@@ -461,6 +462,8 @@ pub struct Real {
     pub keeper: Option<Arc<dyn service::Tokens>>,
     /// The agents' programs the carriers are made with, as the engine's binary registers its own.
     pub programs: carry::Registry,
+    /// The program the account [`ACCOUNT`] is added for.
+    pub program: String,
     /// The clock the loop reads, which [`Real::pass_the_wait`] moves.
     clock: Arc<Moved>,
 }
@@ -1186,8 +1189,15 @@ fn open(
     kept: Arc<dyn service::Tokens>,
     clock: &Arc<Moved>,
 ) -> (Service, Inbox) {
-    // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests'.
-    let flows = vec![flow.clone(), home_flow()];
+    // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests',
+    // unless the tests' own flow is that one.
+    let mut flows = vec![flow.clone(), home_flow()];
+    if flow.name != "deliver" {
+        flows.push(deliver_flow());
+    }
+    let runnable: Vec<String> = (settings.programs(programs).iter())
+        .map(|program| program.name().to_string())
+        .collect();
     let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
         .expect("the carriers are made");
     if deaf {
@@ -1201,7 +1211,7 @@ fn open(
         flows,
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &runnable.iter().map(String::as_str).collect::<Vec<_>>()),
     )
     .expect("the loop opens")
 }
@@ -1223,6 +1233,19 @@ fn home_flow() -> Compiled {
     flow::compile(&source, &has).expect("the flow of the homes compiles")
 }
 
+/// The flow of the homes under the root of a project: the repository's deliver flow, whose items stand under an item, as
+/// a project has one root.
+fn deliver_flow() -> Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+    let source = flow::read(&dir).expect("the deliver flow is read");
+    let has = Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the flow of the homes compiles")
+}
+
 /// The project the tests' items belong to where a test names none.
 pub const PROJECT: &str = "test";
 
@@ -1235,7 +1258,8 @@ pub const TOKEN: &str = "sk-ant-oat01-the-tests";
 fn program(command: &Path) -> carry::settings::Program {
     let mut sample = (Settings::read(include_str!("../../../install.sample.toml"), &programs()))
         .expect("the sample reads")
-        .program()
+        .program_named(claude::NAME)
+        .expect("the sample gives claude's table")
         .clone();
     sample.command = command.display().to_string();
     sample.models = [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
@@ -1283,6 +1307,8 @@ pub struct Before<'a> {
     /// Whether the loop's agents drop every stop they are given, as those of a process of the engine that ends before
     /// it stops a round.
     pub deaf: bool,
+    /// The program the account the loop takes ([`ACCOUNT`]) is added for: Claude's, unless a test names another.
+    pub program: String,
     check: &'a str,
 }
 
@@ -1308,20 +1334,29 @@ impl Real {
     /// The loop as [`Real::open`] opens it, on the installation as `before` sets it.
     pub fn open_as(on: On, answers: Fake, budget: Option<f64>, check: &str, before: impl FnOnce(&mut Before)) -> Real {
         let mut real = Real::with_no_account_as(on, answers, budget, check, before);
+        real.take_account_of(ACCOUNT, &real.program.clone());
+        real
+    }
+
+    /// The owner adds an account of this name for this program, its token [`TOKEN`] kept, and takes it as the one the
+    /// agents run under; the program is the one the loop runs, or no round runs under it.
+    pub fn take_account_of(&mut self, name: &str, program: &str) {
         let token = service::Token::new(TOKEN.to_string());
-        service::Tokens::keep(&*real.tokens, ACCOUNT, &token).expect("the token is kept");
-        for what in [store::AccountAct::Added, store::AccountAct::Taken] {
+        service::Tokens::keep(&*self.tokens, name, &token).expect("the token is kept");
+        let added = AccountChange::Add {
+            kind: store::AccountKind::Token,
+            program: program.to_string(),
+        };
+        for change in [added, AccountChange::Take] {
             let (reply, mut answer) = oneshot::channel();
             let account = Message::Account {
-                name: ACCOUNT.to_string(),
-                what,
-                kind: (what == store::AccountAct::Added).then_some(store::AccountKind::Token),
+                name: name.to_string(),
+                change,
                 reply,
             };
-            real.service.take(account).expect("the loop takes it");
+            self.service.take(account).expect("the loop takes it");
             (answer.try_recv()).expect("answered").expect("the account is changed");
         }
-        real
     }
 
     /// The loop as [`Real::open`] opens it, with no account added.
@@ -1355,7 +1390,6 @@ impl Real {
             commits: tester(),
             projects: [(PROJECT.to_string(), project(&repo))].into(),
             agents: Agents {
-                program: claude::NAME.to_string(),
                 programs: [(claude::NAME.to_string(), program(&command))].into(),
                 levels: ["1", "2"]
                     .map(|name| {
@@ -1393,10 +1427,11 @@ impl Real {
             settings: &mut settings,
             programs: &mut programs,
             deaf: false,
+            program: claude::NAME.to_string(),
             check,
         };
         before(&mut set);
-        let deaf = set.deaf;
+        let (deaf, program) = (set.deaf, set.program);
         let clock = Arc::new(Moved::default());
         let (service, inbox) = open(&settings, &programs, &data, &flow, deaf, tokens.clone(), &clock);
         Real {
@@ -1416,6 +1451,7 @@ impl Real {
             tokens,
             keeper: None,
             programs,
+            program,
             clock,
         }
     }
@@ -1531,16 +1567,16 @@ impl Real {
         self.service.driver().work(work).expect("the work").head.item
     }
 
-    /// Adds the home an item is to stand under, a root of the tree of its own that waits for the item, and gives its
-    /// number: an item added is the home's number and one, and so is its work's.
-    fn add_home(&mut self) -> ItemNumber {
+    /// Adds an item of this flow with this place to the loop, which must take it: its number.
+    fn add_placed(&mut self, flow: &str, root: bool, under: Vec<ItemNumber>) -> ItemNumber {
         let home = NewItem {
             title: "Home".to_string(),
             level: self.level.clone(),
             project: self.project.clone(),
-            flow: "home".to_string(),
+            flow: flow.to_string(),
             why: Some("The home of an item a test adds.".to_string()),
-            root: true,
+            root,
+            under,
             ..NewItem::default()
         };
         let (reply, mut answer) = oneshot::channel();
@@ -1555,11 +1591,22 @@ impl Real {
         item
     }
 
+    /// Adds the home an item is to stand under, which waits for the item, and gives its number: an item added is the
+    /// home's number and one, and so is its work's. The home is an item of its own under the root of the project, which
+    /// is added first where the project has none, as a project has one root.
+    fn add_home(&mut self) -> ItemNumber {
+        let root = match self.service.driver().root_of(&self.project) {
+            Some(root) => root,
+            None => self.add_placed("home", true, Vec::new()),
+        };
+        self.add_placed("deliver", false, vec![root])
+    }
+
     /// Adds an item that depends on these items, under a home of its own, with a request where its flow has one, paused
     /// so that its work begins once the test lets it on, and makes its work's place where the flow has agents to run in
     /// it and no cell that makes it, of the act `start` or `place`. There it stands in for the start's act, which the
     /// trial flows have no cell of, so that the tests of what the carriers do for its agents need none. The first item
-    /// added is #2, its home being #1, the second #4.
+    /// added is #3, its home being #2 and the root of the project #1, the second #5.
     pub async fn add_made_of(&mut self, depends_on: &[ItemNumber]) -> WorkNumber {
         let home = self.add_home();
         let request = (self.flow.blocks.contains_key(&"request".into())).then(|| FirstWrite {

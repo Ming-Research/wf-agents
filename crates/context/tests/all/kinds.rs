@@ -216,6 +216,7 @@ fn answers(sim: &mut Sim, question: &str, version: u64) {
         question: question.to_string(),
         version,
         option: 2,
+        why: None,
     });
 }
 

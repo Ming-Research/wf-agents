@@ -9,10 +9,10 @@
 // - `GET  /api/v1/settings`: the installation's settings as their file writes them, and each project's declaration as
 //   the engine holds it (`SettingsPage`).
 // - `POST /api/v1/settings`: the owner's change of a few keys (`SettingsChange`), answered with what changed (`Saved`).
-// - `GET  /api/v1/settings/accounts`: the accounts the agents' program may run under, as the engine holds them
-//   (`AccountsPage`).
-// - `POST /api/v1/settings/accounts`: the owner adds (with a token, or with a login directory signed in), takes or
-//   removes one (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
+// - `GET  /api/v1/settings/accounts`: the accounts of every agents' program, as the engine holds them, and what each
+//   program an account may be added for says of its accounts (`AccountsPage`).
+// - `POST /api/v1/settings/accounts`: the owner adds, for the program they name (with a token, or with a login directory
+//   signed in), takes or removes one (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
 //   added, and no answer holds one.
 // - `POST /api/v1/settings/accounts/look`: the owner opens the accounts, and the engine looks under each whose usage it
 //   last heard of long enough ago, answering at once with their names (`Looking`); the stream of changes says the
@@ -608,9 +608,21 @@ export interface Going {
   cost: Figure | null;
 }
 
-/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, one of the
-/// agents' programs the engine knows, or a number of dollars a million tokens, none below nothing.
-export type Change = { kind: 'name' } | { kind: 'count' } | { kind: 'level' } | { kind: 'program' } | { kind: 'price' };
+/// What kind of value the page may change a key to: a name on one line, a whole number, one of the levels, a number of
+/// dollars a million tokens, a number of dollars (each none below nothing), one of the projects, or a list of names on one
+/// line each.
+export type Change =
+  | { kind: 'name' }
+  | { kind: 'count' }
+  | { kind: 'level' }
+  | { kind: 'price' }
+  | { kind: 'dollars' }
+  | { kind: 'project' }
+  | { kind: 'names' };
+
+/// What the engine takes for a key the file leaves out: a value as TOML writes it; none, where leaving it out is a state of
+/// its own, such as no budget or the top level; or, where the engine refuses a file that leaves it out, nothing is given.
+export type Fallback = { kind: 'value'; value: string } | { kind: 'unset' };
 
 export interface SettingsKey {
   /// The key within its table.
@@ -620,6 +632,15 @@ export interface SettingsKey {
   /// The value the engine runs with, where it is not the one written; none where it is.
   running: string | null;
   change: Change | null;
+  /// When a change of it takes effect: at once, or as the engine starts again. Absent where the page may not change it.
+  takes?: 'atOnce' | 'atStart';
+  /// What the engine takes where the file leaves it out. Absent where the engine refuses a file without it, or the page
+  /// does not change it.
+  default?: Fallback;
+  /// The least a count may be, as the engine's reading of the file takes it. Absent where the engine names none.
+  least?: number;
+  /// The key whose value this key's may not pass, by its path. Absent where the engine names none.
+  atMost?: string;
 }
 
 export interface SettingsTable {
@@ -638,7 +659,7 @@ export interface SettingsPage {
   /// The file's tables, but the projects', which are each project's own.
   tables: SettingsTable[];
   levels: string[];
-  /// The agents' programs the engine knows, for the program the rounds run with.
+  /// The agents' programs the engine knows, with what the page says of the keys of each one's table.
   programs: ProgramFacts[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
@@ -649,13 +670,9 @@ export interface SettingsPage {
   projects: ProjectSettings[];
 }
 
-/// An agents' program the engine knows, with what the page needs to take it into use.
+/// An agents' program the engine knows, with what the page needs of the keys of its table.
 export interface ProgramFacts {
   name: string;
-  /// Whether the file gives its table `[agents.programs.<name>]`. Where it does not, the page asks for the table's
-  /// keys when the program is chosen: its command, the model and the context of each level, and, where the program
-  /// reports no cost, the prices of each model.
-  tabled: boolean;
   /// Whether the program reports no cost of its rounds, so that the file gives the prices of each of its levels'
   /// models: a level of one is changed to a model together with its prices, where the file gives none of it.
   priced: boolean;
@@ -663,6 +680,9 @@ export interface ProgramFacts {
   compactRange: [number, number];
   /// Whether the program has accounts that are a login, besides those that are a token.
   logins: boolean;
+  /// How many minutes the program's service keeps a session in its prompt cache: a session is kept warm for fewer. None
+  /// for a program that keeps none.
+  cacheMinutes: number | null;
 }
 
 /// A project's settings: its tables of the installation's file, `[projects.<name>]` and those under it, and what the
@@ -671,6 +691,9 @@ export interface ProjectSettings {
   name: string;
   tables: SettingsTable[];
   declaration: DeclarationRead;
+  /// How many of its slots are taken by rounds of its works now. Absent for a project the engine does not run, as one added
+  /// to the file since it started.
+  taken?: number;
 }
 
 /// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
@@ -682,18 +705,26 @@ export type DeclarationRead =
   | { kind: 'held'; why: string }
   | { kind: 'notRead' };
 
+/// What the owner chooses for the works going on as the engine restarts: they go on, or wait for the owner to let them on.
+export type OnRestart = 'GoOn' | 'Held';
+
 export interface SettingsChange {
   base: string;
-  set: { key: string; value: string | number }[];
+  /// A key's new value, or null to leave it out of the file again, where the engine takes what it takes for a key left out.
+  set: { key: string; value: string | number | string[] | null }[];
 }
 
 export interface Saved {
   said: string;
   committed: boolean;
+  /// The projects the engine would hold as it starts on what was written, each with why. Absent where it would hold none.
+  held?: string[];
 }
 
 export interface Account {
   name: string;
+  /// The agents' program the owner added it for, by its name.
+  program: string;
   /// When it was added.
   added: number;
   /// Whether its credential is a login directory, which the program renews the sign-in of itself, and not a token.
@@ -741,7 +772,7 @@ export interface AccountMove {
 export interface AccountsPage {
   /// The time now, by the engine's clock.
   now: number;
-  /// The accounts added and not removed, in the order they were added.
+  /// The accounts added and not removed, of every program, in the order they were added.
   accounts: Account[];
   /// The account the agents run under; none where none is in use, and no agent's round runs.
   inUse: string | null;
@@ -749,15 +780,22 @@ export interface AccountsPage {
   movingOn: boolean;
   /// The latest moves the engine made at a usage limit, newest first.
   moves: AccountMove[];
-  /// How the owner gets a token to add, as the agents' program in use says it, each command in it between backticks.
-  adding: string;
-  /// The command that signs the agents' program in in the login directory of an account, with `{name}` where the
-  /// account's name goes; none where the program has no accounts of that kind.
-  login: string | null;
-  /// Whether the agents' program says the usage of an account; the page does not say "not seen" where it never does.
-  usageReported: boolean;
+  /// The agents' programs an account may be added for, in the order of their names.
+  programs: AccountProgram[];
   /// Why no account can be added now, as where what keeps the tokens is missing; none where one can.
   closed: string | null;
+}
+
+/// What an agents' program says of the accounts added for it.
+export interface AccountProgram {
+  name: string;
+  /// How the owner gets a token to add, as the program says it, each command in it between backticks.
+  adding: string;
+  /// The command that signs the program in in the login directory of an account, with `{name}` where the account's
+  /// name goes; none where the program has no accounts of that kind.
+  login: string | null;
+  /// Whether the program says the usage of an account; the page does not say "not seen" where it never does.
+  usageReported: boolean;
 }
 
 /// The accounts the engine looks under as the owner opens them.
@@ -767,8 +805,8 @@ export interface Looking {
 
 /// What the owner does to an account, or lets the engine do at a usage limit.
 export type AccountAsked =
-  | { kind: 'add'; name: string; token: string }
-  | { kind: 'addLogin'; name: string }
+  | { kind: 'add'; program: string; name: string; token: string }
+  | { kind: 'addLogin'; program: string; name: string }
   | { kind: 'take'; name: string }
   | { kind: 'remove'; name: string }
   | { kind: 'setMovingOn'; on: boolean };
@@ -781,7 +819,7 @@ export interface AccountDone {
   notLetGo: string | null;
 }
 
-async function send<T>(path: string, body: unknown): Promise<T> {
+async function post(path: string, body: unknown): Promise<Response> {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -793,7 +831,16 @@ async function send<T>(path: string, body: unknown): Promise<T> {
     // default: the engine's reason where it gave one, else the path and the status; the error is thrown either way.
     throw new Error(refusal?.error ?? `${path} answered ${response.status}`);
   }
-  return (await response.json()) as T;
+  return response;
+}
+
+async function send<T>(path: string, body: unknown): Promise<T> {
+  return (await (await post(path, body)).json()) as T;
+}
+
+/// A request the engine answers with no body (204), as it does a restart.
+async function sendOnly(path: string, body: unknown): Promise<void> {
+  await post(path, body);
 }
 
 /// What the system's and the settings' views read and send.
@@ -804,6 +851,9 @@ export interface SystemSource {
   loadUnderWay(): Promise<Going[]>;
   loadSettings(): Promise<SettingsPage>;
   saveSettings(change: SettingsChange): Promise<Saved>;
+  /// The engine stops once the rounds under way have ended, for the system to start it again, with the owner's choice for
+  /// the works going on kept with the stop.
+  restart(works: OnRestart): Promise<void>;
   loadAccounts(): Promise<AccountsPage>;
   account(asked: AccountAsked): Promise<AccountDone>;
   /// The owner opens the accounts: the engine looks under those not heard of lately.
@@ -816,6 +866,7 @@ export const INTERFACE: SystemSource = {
   loadUnderWay: () => read<Going[]>('/api/v1/system/under-way'),
   loadSettings: () => read<SettingsPage>('/api/v1/settings'),
   saveSettings: (change) => send<Saved>('/api/v1/settings', change),
+  restart: (works) => sendOnly('/api/v1/settings/restart', { works }),
   loadAccounts: () => read<AccountsPage>('/api/v1/settings/accounts'),
   account: (asked) => send<AccountDone>('/api/v1/settings/accounts', asked),
   look: () => send<Looking>('/api/v1/settings/accounts/look', {}),
@@ -831,6 +882,9 @@ export const FIXTURES: SystemSource = {
   saveSettings: async (change) => {
     console.info('settings', change);
     return { said: change.set.map((s) => `${s.key} = ${JSON.stringify(s.value)}`).join('; '), committed: false };
+  },
+  restart: async (works) => {
+    console.info('settings/restart', works);
   },
   loadAccounts: async () => (await import('./fixtures')).fixtureAccounts(),
   account: async (asked) => {

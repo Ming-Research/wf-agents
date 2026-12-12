@@ -24,12 +24,19 @@ fn heeds(answer: &Answer) -> Vec<Heed> {
     answer.lines.iter().map(|line| line.heed.clone()).collect()
 }
 
+/// The lines the driver gives, but those of the root and the homes that a test adds with no place: each stands over
+/// an item that nobody lets on, which is not what the test reads.
+fn standing(h: &H) -> Vec<Line> {
+    let lines = h.d().attention().expect("the driver answers");
+    (lines.into_iter())
+        .filter(|line| !matches!(&line.heed, Heed::ItemsNotGoingOn { work, .. } if h.home_works.contains(work)))
+        .collect()
+}
+
 /// What needs the planner since the read at the mark, of the lines the driver must give.
 fn since(h: &H, mark: Option<&Time>) -> Answer {
-    let lines = h.d().attention().expect("the driver answers");
+    let lines = standing(h);
     let lines = (lines.into_iter())
-        // The home of an item that a test adds with no place stands over an item that nobody lets on: not what the test reads.
-        .filter(|line| !matches!(&line.heed, Heed::ItemsNotGoingOn { work, .. } if h.home_works.contains(work)))
         .filter(|line| match mark {
             None => !matches!(line.heed, Heed::Ended { .. }),
             Some(mark) => line.since >= *mark,
@@ -1498,10 +1505,10 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
 fn a_model() -> driver::Policy {
     driver::Policy {
         samples: 2,
-        program: "claude".to_string(),
+        program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _| None),
-        model: Box::new(|_, _| Some("opus".to_string())),
+        compact_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some("opus".to_string())),
         changed: None,
         warm: Default::default(),
     }
@@ -1862,11 +1869,7 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
     // It stands, given again, until it is handled.
     let after = since(&h, Some(&Time(now.0 + 1)));
     assert_eq!(heeds(&after), vec![], "what came to stand before the read is not new");
-    assert_eq!(
-        h.d().attention().expect("the driver answers").len(),
-        2,
-        "its work's end, and it"
-    );
+    assert_eq!(standing(&h).len(), 2, "its work's end, and it");
     // An observation an architect added, of the same project, tagged any way, is no line.
     let observations = Observations::open(&h.db.path).expect("the observations open");
     let added = NewObservation {

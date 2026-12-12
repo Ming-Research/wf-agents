@@ -83,10 +83,11 @@ enum Command {
     Settings(SettingsCommand),
     /// Installs the build of main's head in the place of this program, and starts the engine on it, in one command: it
     /// finds the build of main's head on GitHub and takes it only where it succeeded; checks the installation's
-    /// settings, the flows and the declarations with the new program, and goes on only where nothing is wrong; has the
-    /// engine stop once the rounds under way have ended and waits until its process has ended, which is when the data
-    /// directory's lock is let go; puts the new program in place and keeps this one beside it as `<program>.before-<its
-    /// commit>`; and waits for the engine, which the system's own restart starts again, to answer as the new program.
+    /// settings, the flows the new program carries and the declarations with the new program, and goes on only where
+    /// nothing is wrong; has the engine stop once the rounds under way have ended and waits until its process has
+    /// ended, which is when the data directory's lock is let go; puts the new program in place and keeps this one
+    /// beside it as `<program>.before-<its commit>`; and waits for the engine, which the system's own restart starts
+    /// again, to answer as the new program.
     /// It never rolls back: where the engine does not start, it says what it sees and where the kept program is.
     Install {
         /// The data directory the engine runs on.
@@ -95,10 +96,6 @@ enum Command {
         /// The installation's settings; `install.toml` in the data directory where none is given.
         #[arg(long)]
         settings: Option<PathBuf>,
-        /// The name of a flow the engine runs, which the new program's check is given; given once for each flow. Read
-        /// from the engine's own answer where one answers, so that it is needed only where none does.
-        #[arg(long = "program-flow", value_name = "NAME")]
-        program_flows: Vec<String>,
         #[command(flatten)]
         at: At,
     },
@@ -111,18 +108,10 @@ enum Command {
         #[arg(long)]
         data: PathBuf,
         /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
-        /// Where the program's own flows are run, `--program-flow` is given instead.
-        #[arg(
-            long = "flow",
-            required_unless_present = "program_flows",
-            conflicts_with = "program_flows"
-        )]
+        /// Where none is given, the engine runs every flow the program carries, those of the source the program was
+        /// built from, which it takes out into the data directory's `flows/` as it starts, in the order of their names.
+        #[arg(long = "flow")]
         flows: Vec<PathBuf>,
-        /// The name of a flow the program carries, which it takes out into the data directory's `flows/` as it starts
-        /// and runs; given once for each flow, in the order the flow page lists them. The flows are those of the
-        /// source the program was built from.
-        #[arg(long = "program-flow", value_name = "NAME")]
-        program_flows: Vec<String>,
         /// A script the agents, the engine's acts and the tools follow, in place of the real ones.
         #[arg(long, conflicts_with = "settings")]
         script: Option<PathBuf>,
@@ -141,7 +130,7 @@ enum Command {
     /// Adds an item with its work, which is added paused: it begins nothing until it is let on with `wf-agents
     /// resume`. Given --why and --waits-for, the pause says why it is kept, and the items it waits for to merge or be
     /// cancelled, as `wf-agents pause` does. It says where it stands: --under the item of its own project that waits
-    /// for it, or --root.
+    /// for it, or --root where its project has no root yet.
     Add {
         #[arg(long)]
         title: String,
@@ -162,8 +151,9 @@ enum Command {
         /// projects depend on stands at a root of its own project, and is refused.
         #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
         under: Vec<u64>,
-        /// Adds it as a new root of the tree: only an item whose flow says its items stand at a root (`root = true` in
-        /// its `flow.toml`) may be one, and none else may stand with no item of its own project that depends on it.
+        /// Adds it as the root of its project's tree: only an item whose flow says its items stand at a root (`root =
+        /// true` in its `flow.toml`) may be one, only where the project has none, and no other may stand with no item
+        /// of its own project that depends on it.
         #[arg(long)]
         root: bool,
         /// A tag it carries, which classifies it; given once for each.
@@ -862,30 +852,22 @@ struct At {
 enum SettingsCommand {
     /// Checks, without starting the engine, what the engine would find wrong as it starts, and what it would read of
     /// the outside with this program: the settings file, the flows, each project's declaration (`wf-agents.toml` on its
-    /// main) and the files outside the flows that the carriers need, every fault said at once; then, of each project
-    /// on GitHub that is not held, the reads the engine makes of GitHub, how many requests the GitHub App may still
-    /// make, and whether the agents' program starts and its service answers under an account, with the account's
-    /// usage. It fails where it found a fault or a project would be held. It only reads: nothing is written to the
-    /// data directory, GitHub or a project's repository, and the program's own flows are taken out into a temporary
-    /// directory. The agents' service answers one short request, which a little of the account's usage pays for.
+    /// main), the files outside the flows that the carriers need, and that the store holds no work of a flow the
+    /// engine would not run, every fault said at once; then, of each project on GitHub that is not held, the reads the
+    /// engine makes of GitHub, how many requests the GitHub App may still make, and whether the agents' program starts
+    /// and its service answers under an account, with the account's usage. It fails where it found a fault or a
+    /// project would be held. It only reads: nothing is written to the data directory, GitHub or a project's
+    /// repository, and the program's own flows are taken out into a temporary directory. The agents' service answers
+    /// one short request, which a little of the account's usage pays for.
     Check {
         /// The data directory the engine runs on, whose installation id, store and the agents' program's directory are
         /// read.
         #[arg(long)]
         data: PathBuf,
         /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
-        /// Where the program's own flows are checked, `--program-flow` is given instead.
-        #[arg(
-            long = "flow",
-            required_unless_present = "program_flows",
-            conflicts_with = "program_flows"
-        )]
+        /// Where none is given, every flow the program carries is checked, as `wf-agents run` would run them.
+        #[arg(long = "flow")]
         flows: Vec<PathBuf>,
-        /// The name of a flow the program carries, checked as `wf-agents run --program-flow` would run it; given once
-        /// for each flow, in the order the flow page lists them. The flows are those of the source the program was built
-        /// from.
-        #[arg(long = "program-flow", value_name = "NAME")]
-        program_flows: Vec<String>,
         /// The installation's settings; `install.toml` in the data directory where none is given.
         #[arg(long)]
         settings: Option<PathBuf>,
@@ -992,33 +974,26 @@ fn main() -> ExitCode {
         Command::Settings(SettingsCommand::Check {
             data,
             flows,
-            program_flows,
             settings,
             account,
         }) => {
-            let flows = if program_flows.is_empty() {
-                running::Flows::Directories(flows)
+            let flows = if flows.is_empty() {
+                running::Flows::Carried
             } else {
-                running::Flows::Program(program_flows)
+                running::Flows::Directories(flows)
             };
             // default: an omitted `--settings` is the `install.toml` of the data directory, as the option documents.
             let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
             running::check(&data, &flows, &settings, account.as_deref())
         }
-        Command::Install {
-            data,
-            settings,
-            program_flows,
-            at,
-        } => {
+        Command::Install { data, settings, at } => {
             // default: an omitted `--settings` is the `install.toml` of the data directory, as the option documents.
             let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
-            installing::run(&data, &settings, &program_flows, at.port)
+            installing::run(&data, &settings, at.port)
         }
         Command::Run {
             data,
             flows,
-            program_flows,
             script,
             settings,
             port,
@@ -1030,10 +1005,10 @@ fn main() -> ExitCode {
                 // documents.
                 None => running::With::Settings(settings.unwrap_or_else(|| data.join(carry::settings::FILE))),
             };
-            let flows = if program_flows.is_empty() {
-                running::Flows::Directories(flows)
+            let flows = if flows.is_empty() {
+                running::Flows::Carried
             } else {
-                running::Flows::Program(program_flows)
+                running::Flows::Directories(flows)
             };
             running::run(&data, &flows, carriers, port, new)
         }
@@ -1423,9 +1398,12 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `words`, written by the engine's loop as the owner speaks to a cell, the
 /// cell's own words. The records of entries the engine's driver keeps for a project's architect: `happened`, what in
 /// the project needs the architect; `talks`, written as the owner says a message in the talk of one of the project's
-/// items; and `architects`, what the architects of other projects said to it.
-const SOURCES: [&str; 17] = [
+/// items; `architects`, what the architects of other projects said to it; and `answering`, whether the architects
+/// answer the owner's questions, written as the owner turns the switch of it. `overseer` is written by the overseer, the
+/// session outside the engine, with `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
+const SOURCES: [&str; 19] = [
     "answer",
+    "answering",
     "architects",
     "asked",
     "dependencies",
@@ -1434,6 +1412,7 @@ const SOURCES: [&str; 17] = [
     "happened",
     "head",
     "main",
+    "overseer",
     "session",
     "start",
     "fork_runs",
@@ -1448,9 +1427,10 @@ const SOURCES: [&str; 17] = [
 /// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
 /// work merges, `landable` looks at whether the commit the check passed lands as it is, `merge` merges it, `deliver`
 /// says that a deliverable item, made of the items it depends on, is delivered, `conclude` says that a study is
-/// concluded, `adopt` writes a version the owner answered that the work is to follow as the cell's output, and `place`
-/// makes the directory of a work that follows main, at main's head on no branch.
-const ACTS: [&str; 9] = [
+/// concluded, `complete` says that a step outside the engine is done, `adopt` writes a version the owner answered that
+/// the work is to follow as the cell's output, and `place` makes the directory of a work that follows main, at main's
+/// head on no branch.
+const ACTS: [&str; 10] = [
     "start",
     "check",
     "mergeable",
@@ -1458,6 +1438,7 @@ const ACTS: [&str; 9] = [
     "merge",
     "deliver",
     "conclude",
+    "complete",
     "adopt",
     "place",
 ];
@@ -1725,6 +1706,15 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::RunByNothing => "nothing runs this agent's cell, so it would never be entered".to_string(),
         F::NoKind { block } => format!("the cell is given {block}, but does not say its kind"),
         F::NotWatched { block } => format!("there is a do for {block}, but {block} is not watched"),
+        F::GatheredNotWatched { block } => format!("the cell gathers {block}, but {block} is not watched"),
+        F::GatheredFromTheOwner { block } => {
+            format!("the cell gathers {block}, by which the owner turns to it, which runs it at once")
+        }
+        F::NothingGathered => "the cell gathers nothing: gathers.data names no datum".to_string(),
+        F::GatheringTakesTheTurn => {
+            "the cell takes the turn of its project, and a work holding the turn lets it go while it waits to gather".to_string()
+        }
+        F::NoTime { text } => format!("{text:?} is no time such as 10m, longer than none"),
         F::NotGiven { block } => format!("the cell says how it is given {block}, but it is not given {block}"),
         F::NoWriter { block } => format!("nothing writes {block}: no cell of the order, no person and nothing outside"),
         F::NoReader { block } => {
@@ -1773,7 +1763,8 @@ fn words(what: &FaultKind, field: &str) -> String {
             format!("the condition reads {block}, which neither a cell before this one, people nor the outside write")
         }
         F::EndHasCondition => {
-            "the cell ends the work and has a condition: a work ends only as such a cell finishes, so it always runs"
+            "the cell is the last that ends the work and has a condition: the walk, coming to the end of the flow, must \
+             come to a cell that always runs; a cell that ends the work before it may have one"
                 .to_string()
         }
         F::UndeclaredTest { test } => format!("the test {test} has no file tests/{test}.toml"),

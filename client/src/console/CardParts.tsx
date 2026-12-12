@@ -37,13 +37,13 @@ import type { Reader } from '../works/source';
 import {
   ACT_BIG,
   ACT_PROSE,
-  ACT_WORDS,
   ACTOR_WORDS,
   DID_WORDS,
   OVERSEER,
   PART_WORDS,
   VERSION_WORDS,
   WINDOW_SECTIONS,
+  actVerb,
   pageWords,
   writerWords,
   workName,
@@ -241,7 +241,7 @@ function Batch({ batch, titles }: { batch: DidBatch; titles: ReadonlyMap<number,
 /// waits for after `until`, any other after a colon.
 function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles: ReadonlyMap<number, string> }) {
   const name = act.act.text;
-  const verb = ACT_WORDS.get(name);
+  const verb = actVerb(name);
   const add = name === 'add';
   const titled = act.sets.some((set) => set.key === 'title');
   // The item's title as the page holds it today, else the title an add gave it; none where the act set the title,

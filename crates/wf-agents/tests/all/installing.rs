@@ -65,3 +65,47 @@ fn a_key_of_the_settings_that_only_the_new_program_knows_does_not_stop_the_insta
         "the program that installs judged a key the new program is to judge: {said}"
     );
 }
+
+// The install reads only what it needs to find the build: a settings file lacking a key the program requires (here the
+// owner's language, which stands for any key a new program drops), with a key none knows, is read as far as the engine's
+// own project, which the sample does not put on GitHub, and the command says that and nothing of the keys it did not
+// read. Reference: the sample, with the owner's language cut out and a key put in. Fails where the install reads the
+// whole settings and so refuses the file for a key it does not need.
+#[test]
+fn an_install_reads_only_the_keys_it_needs_and_not_the_rest_of_the_settings() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let settings = dir.path().join("narrow.toml");
+    let text = sample().replace("language = \"Chinese\"\n", "");
+    assert_ne!(text, sample(), "the sample names the owner's language");
+    std::fs::write(&settings, format!("a_key_nothing_reads = 1\n{text}")).expect("settings written");
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("the data directory");
+    let out = install(&data, Some(&settings));
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("projects.example: the engine's own project is not on GitHub"),
+        "the install did not read the engine's own project: {said}"
+    );
+    assert!(
+        !said.contains("language") && !said.contains("a_key_nothing_reads"),
+        "the install judged keys it does not need: {said}"
+    );
+}
+
+// A key the install does need, missing, is said with the settings' file and the key. Fails where the install goes on
+// without the engine's own project's branch.
+#[test]
+fn an_install_says_which_key_it_needs_is_missing() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let settings = dir.path().join("short.toml");
+    let text = sample().replace("main = \"main\"\n", "");
+    assert_ne!(text, sample(), "the sample names the main branch");
+    std::fs::write(&settings, text).expect("settings written");
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("the data directory");
+    let out = install(&data, Some(&settings));
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("short.toml") && said.contains("main"), "{said}");
+}

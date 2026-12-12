@@ -15,6 +15,7 @@ mod events;
 mod failing;
 mod failing_kinds;
 mod following;
+mod gathering;
 mod given;
 mod held;
 mod held_two;

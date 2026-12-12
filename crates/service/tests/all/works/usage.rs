@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use decide::run::Failure;
 use driver::{Found, LOOK_AFTER_MS, Said, Window};
-use service::{Account, Act, Changed, Heard, Message, Outside, Token};
+use service::{Account, AccountChange, Act, Changed, Heard, Message, Outside, Token};
 use store::AccountAct;
 use tokio::sync::{Semaphore, broadcast, oneshot};
 use work::Time;
@@ -61,7 +61,7 @@ impl Outside for Looks {
         })
     }
 
-    fn check_token(&self, _: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
+    fn check_token(&self, _: &str, _: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async { Found::Well.into() })
     }
 }
@@ -69,10 +69,17 @@ impl Outside for Looks {
 /// The owner adds, or takes, the account of this name.
 fn account(trial: &mut Trial, name: &str, what: AccountAct) {
     let (reply, mut answer) = oneshot::channel();
+    let change = match what {
+        AccountAct::Added => AccountChange::Add {
+            kind: store::AccountKind::Token,
+            program: "claude".to_string(),
+        },
+        AccountAct::Removed => AccountChange::Remove,
+        AccountAct::Taken => AccountChange::Take,
+    };
     trial.take(Message::Account {
         name: name.to_string(),
-        what,
-        kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
+        change,
         reply,
     });
     (answer.try_recv())

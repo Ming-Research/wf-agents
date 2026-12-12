@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type Block, type Definition, type Given, type SentPart, type SentPiece, load } from './api';
+import { type Block, type Cell, type Definition, type Given, type SentPart, type SentPiece, load } from './api';
 import { FlowPage, Shell } from './App';
 import { cell, everyAgent, flowOf, small, test, tested } from './testing';
 
@@ -456,6 +456,21 @@ describe("a cell that takes the project's turn", () => {
     };
     expect(texts(panelOf(true), '.status-line')).toEqual(['takes_turn true']);
     expect(texts(panelOf(false), '.status-line')).toEqual([]);
+  });
+});
+
+describe('a cell that gathers what runs it', () => {
+  it('says in its panel what it gathers as its file writes it, and a cell that gathers nothing says nothing of it', () => {
+    const panelOf = (gathers: Cell['gathers']) => {
+      const page = draw({ state: 'compiled', flow: flowOf([cell('keep', { watches: ['happened'], gathers })], {}) });
+      click(page.querySelector('thead .cell-head .head-button'));
+      return page.querySelector('section[aria-label="Cell keep"]') as HTMLElement;
+    };
+    const gathers = { data: ['happened', 'architects'], wait: '10m', versions: 20 };
+    expect(texts(panelOf(gathers), '.status-line')).toEqual([
+      'gathers { data = ["happened", "architects"], wait = "10m", versions = 20 }',
+    ]);
+    expect(texts(panelOf(undefined), '.status-line')).toEqual([]);
   });
 });
 

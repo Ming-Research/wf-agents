@@ -51,16 +51,28 @@ export function Tiles({ children }: { children: ReactNode }) {
 }
 
 /// A table of a view: its heads in labels, a column of numbers at the right of its cells; every cell on one line, cut
-/// at its edge and whole on the pointer's tip, which each cell that may be cut gives.
-export function ViewTable({ heads, numbers = [], children, label }: {
+/// at its edge and whole on the pointer's tip, which each cell that may be cut gives. Given `shares`, the table is laid out
+/// as wide as its room and each column takes its share of it, so that no value, however long, widens the table.
+export function ViewTable({ heads, numbers = [], shares, children, label }: {
   heads: string[];
   /// The columns, by their place, that hold numbers.
   numbers?: number[];
+  /// How many parts of the table's width each column takes.
+  shares?: number[];
   label?: string;
   children: ReactNode;
 }) {
+  // default: a table with no shares is laid out by its content, and needs no sum.
+  const whole = shares?.reduce((a, b) => a + b, 0) ?? 0;
   return (
-    <table className="table view-table" aria-label={label}>
+    <table className={shares === undefined ? 'table view-table' : 'table view-table view-table-shared'} aria-label={label}>
+      {shares !== undefined && (
+        <colgroup>
+          {shares.map((share, i) => (
+            <col key={heads[i]} style={{ width: `${(100 * share) / whole}%` }} />
+          ))}
+        </colgroup>
+      )}
       <thead>
         <tr>
           {heads.map((h, i) => (

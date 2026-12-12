@@ -168,7 +168,7 @@ fn a_pause_resume_cancel_reopen_and_follow_each_read_into_their_own_act() {
 }
 
 // The acts of questions, talks, other projects, observations and pull requests each read into their own act: a remark
-// and the answer of a split, each of a version of a question; a talk after the message read; words to another project's
+// and an answer, each of a version of a question; a talk after the message read; words to another project's
 // architect, and a request of the overseer, named by its own name; an observation of the project's, and one of the
 // engine's project where it says so; observations taken into an item, one act each, and deleted; and a pull request
 // closed with the act's `comment` said on it, or the batch's reason where it gives none. Fails where one is read as
@@ -177,7 +177,7 @@ fn a_pause_resume_cancel_reopen_and_follow_each_read_into_their_own_act() {
 fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_their_own_act() {
     let input = request(concat!(
         r##"{"remark": "#2", "question": "scope", "version": 3, "text": "Take the first."}, "##,
-        r##"{"answer_split": "#2", "question": "split", "version": 1, "option": 2}, "##,
+        r##"{"answer": "#2", "question": "split", "version": 1, "option": 2}, "##,
         r##"{"talk": "#2", "after": 4, "text": "Done."}, "##,
         r##"{"tell": "two", "text": "Your item waits."}, "##,
         r##"{"tell": "overseer", "text": "Install the linker."}, "##,
@@ -196,7 +196,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
                 version: 3,
                 text: "Take the first.".to_string(),
             },
-            BatchAct::AnswerSplit {
+            BatchAct::Answer {
                 item: item(2),
                 question: "split".to_string(),
                 version: 1,
@@ -347,6 +347,27 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
     assert_eq!(refused(&input), refusals(tool, &lines));
 }
 
+// An answer takes no reason of its own: the batch's reason is the reason of each act that keeps one, so a `text` on it is
+// refused, naming the key; and the name the act had before, `answer_split`, names no act. Fails where either is read.
+#[test]
+fn an_answer_takes_no_reason_of_its_own_and_its_old_name_names_no_act() {
+    let acting = acting();
+    let tool = &acting.tool;
+    let input = request(concat!(
+        r##"{"answer": "#2", "question": "q", "version": 1, "option": 1, "text": "Agreed."}, "##,
+        r##"{"answer_split": "#2", "question": "q", "version": 1, "option": 1}"##,
+    ));
+    let why = |name: &str, places: &[(&str, &str)]| said(tool, name, places);
+    let lines = [
+        ("answer", why("not_taken", &[("act", "answer"), ("keys", "`text`")])),
+        ("?", why("no_act", &[])),
+    ];
+    let lines: Vec<String> = (lines.iter().enumerate())
+        .map(|(at, (act, why))| said(tool, "at", &[("n", &(at + 1).to_string()), ("act", act), ("why", why)]))
+        .collect();
+    assert_eq!(refused(&input), refusals(tool, &lines));
+}
+
 // The words of one `tell` are read up to the bound the tool's file gives, and a longer one refuses the batch, saying
 // how long it was and the bound, so that what one architect says to another stays within what the other's round is
 // given of it. Fails where words past the bound are read, or where words at it are refused.
@@ -397,4 +418,26 @@ fn the_page_keeps_the_list_of_the_acts_the_engine_takes() {
     let kept: Vec<String> = serde_json::from_str(file).expect("the page's list of acts reads");
     let taken: Vec<&str> = ACTS.iter().map(|(name, _)| *name).collect();
     assert_eq!(kept, taken);
+}
+
+// An architect told that a block is not its to write is told in the words of the tool's file, with the block's name, and
+// those words are the file's alone: the engine holds no sentence of its own. Fails where the sentence is not read from
+// `act.toml`, or leaves the block out.
+#[test]
+fn a_write_refused_as_not_the_architects_is_said_in_the_words_of_the_tools_file() {
+    let acting = acting();
+    let tool = &acting.tool;
+    let input = request(r##"{"change": "#2", "write": {"outside_step": "Done."}}"##);
+    let read = read(&acting, &input, ENGINE).expect("the request is read");
+    let batched = Batched {
+        refused: vec![driver::batch::Refusal {
+            at: Some(0),
+            why: BatchRefused::OutOfReach(OutOfReach::NotYours(BlockId::from("outside_step"))),
+        }],
+        ..Batched::default()
+    };
+    let why = said(tool, "not_yours", &[("block", "outside_step")]);
+    assert!(why.contains("`outside_step`"), "the file's words name the block: {why}");
+    let line = said(tool, "at", &[("n", "1"), ("act", "change"), ("why", &why)]);
+    assert_eq!(result(&acting, &read, &batched), refusals(tool, &[line]));
 }

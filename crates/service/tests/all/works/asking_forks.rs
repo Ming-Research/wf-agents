@@ -13,7 +13,7 @@ use crate::works::forking::{answered, took};
 use crate::works::{ACCOUNT, Forks, Pings, Trial, trial_script_text};
 
 /// The request the build of each work asks the fork by: of the first work's first run.
-const REQUEST: &str = r#"{"work": 2, "run": 1, "into": "found", "question": "Which words can be read two ways?"}"#;
+const REQUEST: &str = r#"{"work": 3, "run": 1, "into": "found", "question": "Which words can be read two ways?"}"#;
 
 /// The trial's script, the build asking a fork by this request where it asks the CI.
 fn script_asking(request: &str) -> Script {
@@ -79,7 +79,7 @@ fn wrote(text: &str) -> Forked {
 async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_in_the_block_it_named() {
     let mut trial = Trial::asking_forks(REQUEST);
     let (_, first) = trial.add("Greet the user", &[]);
-    assert_eq!(first, WorkNumber(2), "the request names the first work");
+    assert_eq!(first, WorkNumber(3), "the request names the first work");
     trial.act(first, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(first).await;
     assert_eq!(run.0, 1, "the request names the first run");
@@ -95,7 +95,7 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
 
     trial.will_answer(Ok(wrote("Two readings of `later`.")));
     let (_, second) = trial.add("Greet the user again", &[]);
-    assert_eq!(second, WorkNumber(4));
+    assert_eq!(second, WorkNumber(5));
     trial.act(second, Act::Resume { why: None }).unwrap();
     trial.drive(second).await;
 
@@ -140,7 +140,7 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
 async fn a_cell_that_asks_a_fork_of_a_work_that_has_not_ended_is_refused_with_no_fork_asked() {
     let mut trial = Trial::asking_forks(REQUEST);
     let (_, work) = trial.add("Greet the user", &[]);
-    assert_eq!(work, WorkNumber(2), "the request names the work that asks");
+    assert_eq!(work, WorkNumber(3), "the request names the work that asks");
     trial.act(work, Act::Resume { why: None }).unwrap();
     trial.drive(work).await;
     let kept = trial.work(work);
@@ -167,13 +167,13 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
             "No fork was asked: the request is not",
         ),
         (
-            r#"{"work": 2, "run": 1, "question": "Which?"}"#,
+            r#"{"work": 3, "run": 1, "question": "Which?"}"#,
             "No fork was asked: the request is not",
         ),
         // A key the tool takes none of is no reason to ask another fork than the one named: `rond` for `round` would ask
         // the run's last round.
         (
-            r#"{"work": 2, "run": 1, "rond": 1, "into": "found", "question": "Which?"}"#,
+            r#"{"work": 3, "run": 1, "rond": 1, "into": "found", "question": "Which?"}"#,
             "No fork was asked: the request is not",
         ),
         (
@@ -181,7 +181,7 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
             "No fork was asked: there is no work",
         ),
         (
-            r#"{"work": 2, "run": 9, "into": "found", "question": "Which?"}"#,
+            r#"{"work": 3, "run": 9, "into": "found", "question": "Which?"}"#,
             "No answer was given: ",
         ),
     ];
@@ -260,11 +260,11 @@ async fn asked_once(
 // same run (the test checks that the run has one).
 #[tokio::test(start_paused = true)]
 async fn a_request_that_names_a_round_asks_the_fork_of_that_round_and_not_the_runs_last() {
-    let request = r#"{"work": 2, "run": 1, "round": 1, "into": "found", "question": "Which?"}"#;
+    let request = r#"{"work": 3, "run": 1, "round": 1, "into": "found", "question": "Which?"}"#;
     let mut trial = Trial::asking_forks(request);
     let (_, result, asked) = asked_once(&mut trial, vec![Ok(wrote("Two."))]).await;
     assert!(result.starts_with("found:\nTwo."), "{result}");
-    let last = (trial.work(WorkNumber(2)).ran.iter())
+    let last = (trial.work(WorkNumber(3)).ran.iter())
         .filter(|r| r.run.0 == 1)
         .map(|r| r.round)
         .max()
@@ -274,7 +274,7 @@ async fn a_request_that_names_a_round_asks_the_fork_of_that_round_and_not_the_ru
         "the premise: the run has a round after the first, it has {last}"
     );
     assert_eq!(asked.len(), 1);
-    assert_eq!((asked[0].work, asked[0].run.0, asked[0].round), (WorkNumber(2), 1, 1));
+    assert_eq!((asked[0].work, asked[0].run.0, asked[0].round), (WorkNumber(3), 1, 1));
 }
 
 // Reads: a fork that cannot be asked, whether refused before its program ran (nothing taken) or failed after it ran
@@ -298,7 +298,7 @@ async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_
         assert!(result.starts_with("No answer was given: "), "{result}");
         assert!(result.contains(&why), "{result}");
         assert_eq!(asked.len(), 1, "the fork was asked once");
-        assert_eq!(trial.work(WorkNumber(2)).forked.len(), kept, "{why}");
+        assert_eq!(trial.work(WorkNumber(3)).forked.len(), kept, "{why}");
     }
 }
 
@@ -353,7 +353,7 @@ async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_
 // way in, and a question of only blanks is no more a question there. Fails where the tool asks the fork.
 #[tokio::test(start_paused = true)]
 async fn a_request_whose_question_says_nothing_asks_no_fork() {
-    let request = r#"{"work": 2, "run": 1, "into": "found", "question": "  \n "}"#;
+    let request = r#"{"work": 3, "run": 1, "into": "found", "question": "  \n "}"#;
     let mut trial = Trial::asking_forks(request);
     let (_, result, asked) = asked_once(&mut trial, vec![Ok(wrote("Nothing was asked."))]).await;
     assert!(

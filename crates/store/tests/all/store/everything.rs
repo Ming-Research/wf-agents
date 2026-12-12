@@ -5,8 +5,8 @@
 //! if it had never been set.
 
 use store::{
-    AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, PauseBatch, RetiredPause, SlotsRecord, StopAct,
-    StopRecord, Switch, migration_names,
+    AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, ItemNumber, OnRestart, PauseBatch, RetiredPause,
+    SlotsRecord, StopAct, StopRecord, Switch, WorkHead, migration_names,
 };
 
 use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before, shape};
@@ -47,9 +47,15 @@ fn every_stop_and_the_start_after_it_is_given_back_in_order_across_an_opening() 
     let db = Db::new();
     let mut store = db.open();
     assert_eq!(store.stops(), Ok(Vec::new()), "none in a new store");
-    let kept = [StopAct::Asked, StopAct::Now, StopAct::Over].map(|what| StopRecord {
+    let kept = [
+        (StopAct::Asked, OnRestart::Held),
+        (StopAct::Now, OnRestart::GoOn),
+        (StopAct::Over, OnRestart::Held),
+    ]
+    .map(|(what, works)| StopRecord {
         what,
         at: Time(START + what as u64),
+        works,
     });
     for record in &kept {
         store.keep_stop(record).expect("it is kept");
@@ -276,6 +282,25 @@ fn whether_the_engine_may_move_to_another_account_at_a_limit_is_off_until_switch
     store.set_moving_on(true, Time(START + 2000)).expect("it is kept");
     drop(store);
     assert_eq!(db.open().moving_on(), Ok(true), "the latest switch holds");
+}
+
+#[test]
+fn whether_the_architects_answer_for_the_owner_is_off_until_switched_and_holds_across_an_opening() {
+    let db = Db::new();
+    let mut store = db.open();
+    assert_eq!(store.architect_answers(), Ok(false), "off until it is switched on");
+    store.set_architect_answers(true, Time(START)).expect("it is kept");
+    assert_eq!(store.architect_answers(), Ok(true));
+    store
+        .set_architect_answers(false, Time(START + 1000))
+        .expect("it is kept");
+    assert_eq!(store.architect_answers(), Ok(false));
+    store
+        .set_architect_answers(true, Time(START + 2000))
+        .expect("it is kept");
+    assert_eq!(store.moving_on(), Ok(false), "another switch is not turned with it");
+    drop(store);
+    assert_eq!(db.open().architect_answers(), Ok(true), "the latest switch holds");
 }
 
 #[test]
@@ -846,6 +871,75 @@ fn the_accounts_of_a_file_that_lacks_migrations_are_read_with_those_in_its_log_w
     assert_eq!(held(&db.path), file_before, "the read changed the file");
     assert_eq!(held(&log), log_before, "the read changed the log");
     drop(file);
+}
+
+// The works of a file that lacks migrations the program has are read as the program's opening would leave them, here of a
+// file made by the first schema with two works and before every migration after the one written at 202611302100. The
+// file and its directory are as they were after the read, and the directory the copy is made in is empty. Fails where the
+// file is refused for the migrations it lacks, where the works read are not those an opening gives, where the file or its
+// directory is changed, or where the copy is left behind.
+#[test]
+fn the_works_of_a_file_that_lacks_migrations_the_program_has_are_read_as_the_opening_would_leave_them() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        migrate_before(&file, "202611302100");
+        for (number, flow) in [(1, "judged"), (2, "other")] {
+            file.execute(
+                "INSERT INTO items (number, title, added) VALUES (?1, 'an item', ?2)",
+                rusqlite::params![number, START + number],
+            )
+            .expect("an item is kept");
+            file.execute(
+                "INSERT INTO works (number, item, flow, added) VALUES (?1, ?1, ?2, ?3)",
+                rusqlite::params![number, flow, START + number],
+            )
+            .expect("a work is kept");
+        }
+    }
+    assert!(
+        done(&db.path).len() < migration_names().len() - 3,
+        "the file lacks more than a few migrations"
+    );
+    let kept = vec![
+        WorkHead {
+            number: WorkNumber(1),
+            item: ItemNumber(1),
+            flow: "judged".to_string(),
+            added: Time(START + 1),
+        },
+        WorkHead {
+            number: WorkNumber(2),
+            item: ItemNumber(2),
+            flow: "other".to_string(),
+            added: Time(START + 2),
+        },
+    ];
+    let rows = dump(&db.path);
+    let before = files_beside(&db.path);
+    assert_eq!(read_works(&db.path), Ok(kept.clone()));
+    assert_eq!(
+        files_beside(&db.path),
+        before,
+        "the read made or changed a file beside the database"
+    );
+    assert_eq!(dump(&db.path), rows, "the read changed the database");
+    assert_eq!(db.open().works(), Ok(kept), "an opening gives other works");
+}
+
+/// The works of the store at this path as `Store::read_works` reads them, with a directory of its own for the copy it
+/// may make, which holds nothing once the read has ended.
+fn read_works(path: &Path) -> Result<Vec<WorkHead>, Fault> {
+    let scratch = tempfile::tempdir().expect("a directory for the copy");
+    let read = Store::read_works(path, scratch.path());
+    let left: Vec<_> = (std::fs::read_dir(scratch.path()).expect("the directory reads"))
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert!(left.is_empty(), "the read left {left:?} in the directory of its copy");
+    read
 }
 
 /// The accounts of the store at this path as `Store::read_accounts` reads them, with a directory of its own for the copy

@@ -151,7 +151,6 @@ fn the_flows_of_the_program_are_taken_out_where_the_check_leaves_nothing() {
     let settings = dir.path().join("install.toml");
     std::fs::write(&settings, "some_key = 1\n").expect("the settings are written");
     let mut command = check(&data, &settings);
-    command.args(["--program-flow", "engineer"]);
     let out = command.env("TMPDIR", &temp).output().expect("the command runs");
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);

@@ -372,6 +372,17 @@ CREATE TABLE let_go (
     PRIMARY KEY (work, at)
 );
 
+-- The engine found a cell's gathering long enough at this place: the cell gathers new versions of some data it
+-- watches before it runs, as its file says, and the earliest of them had waited as long as the file says. What the cell
+-- gathered before this place then runs it. A version that brings the cell's count up, or anything else new to the
+-- cell, runs it with no row here.
+CREATE TABLE gathered (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    cell TEXT NOT NULL,
+    PRIMARY KEY (work, at)
+);
+
 -- The work's item came to be followed (1) or ceased to be (0), as of this place in the work's order; the latest row
 -- says which it is, and none that it is not followed. `cause` is why it came to be followed: `added` (it was added
 -- with the follow option, which the command line sets), `asked` (someone asked for it, with `why` where they gave a
@@ -486,14 +497,15 @@ CREATE TABLE merged_outside (
 -- A switch of the installation was turned on (1) or off (0) at `time`, by `by` (`Owner`, or `Engine` as it started with
 -- works going on), `n` counting from one over every switch: the latest row of a switch says how it stands, and none
 -- says its default. `keep_warm`: the sessions of works that wait are kept warm; on by default. `moving_on`: the engine
--- may move to another account at the usage limit of the one in use; off by default. Only the owner turns them on or
+-- may move to another account at the usage limit of the one in use; off by default. `architect_answers`: the
+-- architects answer the questions put to the owner, as their rules say; off by default. Only the owner turns them on or
 -- off. `everything_paused` is retired: every work was paused, and no work began a round but those of a run that
 -- answers a note, as a work's own pause holds them back. Its rows are kept as what was, and the one row written now is
 -- an off row, as the engine turns the pause that stood into a batch of pauses of the works. The switches are the
 -- installation's, not a work's, and the engine's own state and no setting, so that a change takes effect at once.
 CREATE TABLE switches (
     n INTEGER PRIMARY KEY,
-    switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'everything_paused')),
+    switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'architect_answers', 'everything_paused')),
     is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
     by TEXT NOT NULL CHECK (by IN ('Owner', 'Engine')),
     time INTEGER NOT NULL
@@ -502,11 +514,15 @@ CREATE TABLE switches (
 -- The engine was asked to stop at `time` (`what`: `Asked`, once what is under way has ended, or `Now`, at once), or
 -- started again after a stop (`Over`), `n` counting from one: the latest row says whether a stop stands, which it does
 -- while that row is `Asked` or `Now`, and none that none does. While a stop stands no round of any work begins. It is
--- the installation's, not a work's.
+-- the installation's, not a work's. `works` is what the owner chose for the works going on when the engine starts again:
+-- `Held`, which the start does for every start that follows no such choice, pauses them in a batch of the engine's for
+-- the owner to let on, and `GoOn` leaves them going on; the latest row's choice is the one the next start reads, a row
+-- kept before the choice existed reads as `Held`.
 CREATE TABLE stops (
     n INTEGER PRIMARY KEY,
     what TEXT NOT NULL CHECK (what IN ('Asked', 'Now', 'Over')),
-    time INTEGER NOT NULL
+    time INTEGER NOT NULL,
+    works TEXT NOT NULL DEFAULT 'Held' CHECK (works IN ('Held', 'GoOn'))
 );
 
 -- An account the agents' program may run under was added, removed, or taken by the owner as the one the agents run

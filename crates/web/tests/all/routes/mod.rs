@@ -274,16 +274,30 @@ pub(crate) fn trial_has_with_words(source: &Source) -> flow::Has {
     has
 }
 
-/// The flow the home an item stands under runs on: an item added with no place stands under a root of its own, as the
-/// engine refuses an item left at a root. It is the flow of a deliverable item as the repository defines it
-/// (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`): a home only delivers what stands
-/// under it, where the repository's flow whose items stand at a root, the architect's, runs agents and never ends.
+/// The flow the root of a project runs on, which is the first home of an item a test adds: the flow of a deliverable item
+/// as the repository defines it (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`): a home
+/// only delivers what stands under it, where the repository's flow whose items stand at a root, the architect's, runs
+/// agents and never ends.
 pub fn home_flow() -> flow::Compiled {
     let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
         .expect("the deliver flow is read");
     source.flow = source
         .flow
         .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        texts: driver::texts(),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the deliver flow compiles")
+}
+
+/// The flow of the homes after the first under the root of a project: the flow of a deliverable item as the repository
+/// defines it (`flow/deliver`), whose items stand under an item, as a project has one root.
+pub fn deliver_flow() -> flow::Compiled {
+    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+        .expect("the deliver flow is read");
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
         texts: driver::texts(),
@@ -449,10 +463,10 @@ pub fn running_compiled(
     let clock = Arc::new(TokioClock::new(work::Time(START)));
     let (service, inbox) = Service::open(
         store,
-        vec![flow, home_flow()],
+        vec![flow, home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     let handle = service.handle();
@@ -522,6 +536,29 @@ pub fn projects() -> service::Projects {
     service::Projects::new(["trial".to_string(), "other".to_string()])
 }
 
+/// The store with an account added for this program and taken, as the owner does: a driver of the tests that is opened
+/// with a policy is opened on this where its rounds are to run with a program, the account in use being the one source
+/// of the program of a round.
+pub fn with_account_in_use(mut store: Store, program: &str) -> Store {
+    use store::{AccountAct, AccountKind, AccountRecord, AccountTaker, Storage};
+    let record = |what, kind, program: Option<&str>| AccountRecord {
+        name: "in-use".to_string(),
+        what,
+        kind,
+        program: program.map(str::to_string),
+        at: work::Time(0),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    for kept in [
+        record(AccountAct::Added, Some(AccountKind::Token), Some(program)),
+        record(AccountAct::Taken, None, None),
+    ] {
+        store.keep_account(&kept).expect("the account is kept");
+    }
+    store
+}
+
 /// This many slots of each of the projects an item is added to ([`projects`]), as a driver of the tests is opened with.
 pub fn project_slots(slots: usize) -> std::collections::BTreeMap<String, usize> {
     (projects().names().iter())
@@ -540,15 +577,58 @@ pub async fn post_as(router: &Router, path: &str, body: &Value, actor: Option<&s
     post_text_as(router, path, &body.to_string(), actor).await
 }
 
-/// A home for items to stand under, a root of the tree added as the page adds it, of this project: its number.
-pub async fn home(router: &Router, project: &str) -> u64 {
-    let home = json!({
+/// The root of this project, as the owner's page lists the items: the item of the project nothing of the project depends
+/// on, which is the item of the flow whose items stand at a root; none where the project has none.
+async fn root_of(router: &Router, project: &str) -> Option<u64> {
+    let items = get_json(router, "/api/v1/items").await;
+    (items["items"].as_array().expect("the items are given").iter())
+        .find(|item| item["project"] == project && item["mainDependent"].is_null())
+        .map(|item| item["number"].as_u64().expect("the root has a number"))
+}
+
+/// Adds the root of this project, an item of the flow whose items stand at a root, and gives its number.
+async fn add_root(router: &Router, project: &str) -> u64 {
+    let root = json!({
         "title": "Home",
         "dependsOn": [],
         "project": project,
         "flow": "home",
         "writes": [],
         "root": true,
+        "why": "The root of the items a test adds.",
+    });
+    let (status, answer) = post(router, "/api/v1/items", &root).await;
+    assert_eq!(status, StatusCode::OK, "the root of the project is added: {answer}");
+    answer["item"].as_u64().expect("the root has a number")
+}
+
+/// The root of this project, added where the project has none: a test whose items depend on one another calls it first,
+/// so that the first item added stands under a home of its own, as each after it does (see [`home`]), and no item stands
+/// over the first one beside its own home: the root of a project that depended on the first item itself would come to
+/// reach it through the items that depend on it, which the engine refuses.
+pub async fn rooted(router: &Router, project: &str) -> u64 {
+    match root_of(router, project).await {
+        Some(root) => root,
+        None => add_root(router, project).await,
+    }
+}
+
+/// A home for items to stand under, added as the page adds it, of this project: its number. A project has one root, an
+/// item of the flow whose items stand at a root, and the first home of a project is that root unless the test has
+/// added it ([`rooted`]): it stands over the first item added, which is #2. Each later home is an item of its own, on
+/// the flow that only delivers, under the root, so that the items of a test, which depend on one another, are no children
+/// of one home.
+pub async fn home(router: &Router, project: &str) -> u64 {
+    let Some(root) = root_of(router, project).await else {
+        return add_root(router, project).await;
+    };
+    let home = json!({
+        "title": "Home",
+        "dependsOn": [],
+        "project": project,
+        "flow": "deliver",
+        "writes": [],
+        "under": [root],
         "why": "The home of an item a test adds.",
     });
     let (status, answer) = post(router, "/api/v1/items", &home).await;
@@ -556,9 +636,10 @@ pub async fn home(router: &Router, project: &str) -> u64 {
     answer["item"].as_u64().expect("the home has a number")
 }
 
-/// The answer to the add of this item, as the page asks it. The item stands under a home of its own, a root of the tree
-/// added first, so that an item has the number of its home and one, and so has its work: the first item added is #2, the
-/// second #4. A home is added whatever the answer to the item is, so that a refused item leaves its home.
+/// The answer to the add of this item, as the page asks it. The item stands under a home ([`home`]) added first, so that
+/// an item has the number of its home and one, and so has its work: the first item added is #2, its home being the root
+/// of the project, #1, the second #4. A home is added whatever the answer to the item is, so that a refused item leaves
+/// its home.
 pub async fn add_item(router: &Router, item: &Value) -> (StatusCode, Value) {
     let project = match item.get("project").and_then(Value::as_str) {
         Some("other") => "other",
@@ -570,9 +651,9 @@ pub async fn add_item(router: &Router, item: &Value) -> (StatusCode, Value) {
     post(router, "/api/v1/items", &placed).await
 }
 
-/// Adds this item through a driver as the owner's page does, under a home of its own added first, a root of the tree
-/// that runs the flow whose items stand at a root ([`home_flow`], which the driver must hold): the item has the number
-/// of its home and one, and so has its work. The home is as the one [`add_item`] adds.
+/// Adds this item through a driver as the owner's page does, under a home added first as [`home`] adds it, the flow whose
+/// items stand at a root ([`home_flow`]) being one the driver must hold: the item has the number of its home and one, and
+/// so has its work.
 pub fn add_under_home(
     driver: &mut driver::Driver,
     at: work::Time,
@@ -586,16 +667,32 @@ pub fn add_under_home(
     ),
     driver::Failed,
 > {
-    let home = driver::NewItem {
-        title: "Home".to_string(),
-        level: new.level.clone(),
-        project: new.project.clone(),
-        flow: "home".to_string(),
-        why: Some("The home of an item a test adds.".to_string()),
-        root: true,
-        ..driver::NewItem::default()
+    let home = match driver.root_of(&new.project) {
+        Some(root) => {
+            let home = driver::NewItem {
+                title: "Home".to_string(),
+                level: new.level.clone(),
+                project: new.project.clone(),
+                flow: "deliver".to_string(),
+                why: Some("The home of an item a test adds.".to_string()),
+                under: vec![root],
+                ..driver::NewItem::default()
+            };
+            driver.add(at, home, &work::Actor::Owner)?.0
+        }
+        None => {
+            let root = driver::NewItem {
+                title: "Home".to_string(),
+                level: new.level.clone(),
+                project: new.project.clone(),
+                flow: "home".to_string(),
+                why: Some("The root of the items a test adds.".to_string()),
+                root: true,
+                ..driver::NewItem::default()
+            };
+            driver.add(at, root, &work::Actor::Owner)?.0
+        }
     };
-    let (home, _, _, _) = driver.add(at, home, &work::Actor::Owner)?;
     driver.add(
         at,
         driver::NewItem {
@@ -663,9 +760,10 @@ pub async fn next(body: &mut Body) -> String {
     }
 }
 
-/// The trial item, #2 standing under its home, #1, added held at the start and let on a second later: by 5.5 seconds its
-/// plan's run has had three returns sent back, each a second and a half, and reached its limit of returns, and the work
-/// waits for the owner to let it go on (call 2).
+/// The trial item, standing under its home, added held at the start and let on a second later: by 5.5 seconds its plan's
+/// run has had three returns sent back, each a second and a half, and reached its limit of returns, and the work waits
+/// for the owner to let it go on (call 2). It is #2 under the root of the project, #1, as the first item of a test is, and
+/// #3 where the test added the root first ([`rooted`]).
 pub async fn greeted(router: &Router) {
     let item = json!({
         "title": "Greet the user",
@@ -674,13 +772,18 @@ pub async fn greeted(router: &Router) {
         "flow": "trial",
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
-    assert_eq!(
-        add_item(router, &item).await,
-        (StatusCode::OK, json!({ "item": 2, "work": 2 }))
-    );
+    let (status, answer) = add_item(router, &item).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let work = answer["work"].as_u64().expect("the item has a work");
+    assert_eq!(answer["item"], answer["work"]);
     pass(1000).await;
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
+        post(
+            router,
+            &format!("/api/v1/works/{work}/acts"),
+            &json!({ "kind": "resume" })
+        )
+        .await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     pass(5000).await;

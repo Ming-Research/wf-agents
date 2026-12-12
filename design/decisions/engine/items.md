@@ -16,6 +16,10 @@ An act that newly leaves an item with no parent of its own project, or an unende
 - rejected: the owner proposed leaving the items on the flow that only delivers out of the check of a change; the owner rejected it, because a new root is named only with the owner, and a nested deliver item left at a root by a change would be one no one named.
 - replaced: An item of any project counted as a parent, in the line of `wait` that names the items at a root, was on main; the owner changed it, because a project's own page draws an item that only items of other projects depend on at a root, and nothing stopped such roots or named them.
 
+### decision a-project-has-one-root
+A project has at most one item on a flow that says `root = true`, its root, and adding another, as a root or under an item, is refused whatever has become of the first one's work.
+- replaced: A project with several items on flows that say `root = true` was on main; the owner changed it, because every item must hang, directly or indirectly, under the project's architect.
+
 ### decision a-cancel-meeting-a-merge-under-way-is-refused
 A cancel is refused while a round of a cell that ends the work is under way or a merge request the engine sent has no answer; once all are answered as not landed it is judged as any other.
 - rejected: an agent proposed taking the cancel and keeping the last cell's round until it ends; the owner rejected it, because the walk would need an exception for the last cell, a failed round would pause the work, and whoever cancelled learns the result only when the round ends.

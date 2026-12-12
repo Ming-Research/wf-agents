@@ -16,8 +16,8 @@
 //!
 //! One act at a time works in the project's repository: two at once would race over its worktrees and its main branch.
 //! The host's verdict is waited for beside what other acts do. `deliver` does nothing outside the engine: the items it
-//! is made of were each merged by their own works, and what it writes is said from its item; `conclude` and `adopt` do
-//! nothing outside the engine either. `place` makes no branch: a work that follows main has none, and lets go of
+//! is made of were each merged by their own works, and what it writes is said from its item; `conclude`, `complete` and
+//! `adopt` do nothing outside the engine either. `place` makes no branch: a work that follows main has none, and lets go of
 //! nothing it holds on the host.
 //!
 //! Once a work has ended and nothing of it is under way, the acts let go of what they made for it: its worktree is
@@ -701,6 +701,10 @@ impl<H: Host> Inner<H> {
                 let content = words.conclude.text.clone();
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
             }
+            "complete" => {
+                let content = words.complete.text.clone();
+                Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
+            }
             "adopt" => {
                 let handed = adopt::adopted(&round.flow, &round.kept, round.run, &words.adopt)?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(handed))))
@@ -1224,8 +1228,8 @@ pub fn main_faults(flow: &Compiled) -> Vec<String> {
 
 /// What is wrong with the flow for the acts, each in words with the cell: the cell of `check` has one choice among its
 /// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver`,
-/// `conclude` and `adopt` have no choice among their outputs, since they have no outcome to choose; and the cell of
-/// `adopt` watches one block, writes one, and has as its condition one test of an answer that reads the block it
+/// `conclude`, `complete` and `adopt` have no choice among their outputs, since they have no outcome to choose; and
+/// the cell of `adopt` watches one block, writes one, and has as its condition one test of an answer that reads the block it
 /// watches (module `adopt`); and a flow whose work follows main has what the directory that follows main needs, and
 /// nothing that needs a branch (`crate::follows::faults`). A flow with any of these is not run with the real
 /// carriers.

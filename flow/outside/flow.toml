@@ -1,0 +1,25 @@
+# The flow of an outside item: one step that no work of the engine can do, such as making a runner group in a GitHub
+# organisation. No agent of the engine does it. The overseer does it and writes what it did; where it cannot, it hands the
+# step to the owner, who writes that it is done. The item is done once its dependencies have merged and the step is
+# done.
+name = "outside"
+
+# The order of the walk. The cell that waits for the owner stands first: the walk stops at the first cell whose
+# precondition does not hold, and that cell applies only once the overseer has handed the step to the owner. Both
+# cells end the work.
+order = ["D1", "D2"]
+
+# The engine's own data this flow uses, each defined once in `../data/`. `background` is what the step is, as it is
+# added: the owner reads it and no cell does. `dependencies` says whether the items the step waits for have merged or
+# been cancelled. The flow's own data, `outside_step` and `owner_done`, are in `blocks/`.
+data = ["background", "dependencies"]
+
+# What the item's card shows the owner of the work, in this order: the page shows what this names, and names no datum
+# of its own.
+card = ["background", "outside_step"]
+
+# The cells are acts of the engine's, which make no call, are no way round and hand in what the flow requires.
+[limits]
+runs = 1
+returns = 1
+calls = 1

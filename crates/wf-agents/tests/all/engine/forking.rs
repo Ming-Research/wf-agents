@@ -20,13 +20,13 @@ fn a_fork_of_a_round_that_did_not_run_or_of_no_work_is_refused_with_why() {
         "--write",
         "request=Greet the user, please.",
     ]);
-    assert!(added.starts_with("Added item #2 with its work W2"), "{added}");
+    assert!(added.starts_with("Added item #3 with its work W3"), "{added}");
     // A scripted round runs on no agents' program, so no round of the work ran on one.
-    let said = engine.refuses(&["fork", "2", "1", "--question", &question, "--into", "found"]);
-    assert_eq!(said.trim_end(), "W2 has no round of run 1 that ran.");
+    let said = engine.refuses(&["fork", "3", "1", "--question", &question, "--into", "found"]);
+    assert_eq!(said.trim_end(), "W3 has no round of run 1 that ran.");
     let said = engine.refuses(&[
         "fork",
-        "2",
+        "3",
         "1",
         "--round",
         "2",
@@ -35,14 +35,14 @@ fn a_fork_of_a_round_that_did_not_run_or_of_no_work_is_refused_with_why() {
         "--into",
         "found",
     ]);
-    assert_eq!(said.trim_end(), "W2 has no round 2 of run 1 that ran.");
+    assert_eq!(said.trim_end(), "W3 has no round 2 of run 1 that ran.");
     let said = engine.refuses(&["fork", "9", "1", "--question", &question, "--into", "found"]);
     assert_eq!(said.trim_end(), "There is no work W9.");
     let empty = place.data().join("empty.md");
     std::fs::write(&empty, " \n").expect("written");
     let said = engine.refuses(&[
         "fork",
-        "2",
+        "3",
         "1",
         "--question",
         &empty.to_string_lossy(),
@@ -50,9 +50,9 @@ fn a_fork_of_a_round_that_did_not_run_or_of_no_work_is_refused_with_why() {
         "found",
     ]);
     assert_eq!(said.trim_end(), "The question says nothing.");
-    let blank = engine.refuses(&["fork", "2", "1", "--question", &question, "--into", " "]);
+    let blank = engine.refuses(&["fork", "3", "1", "--question", &question, "--into", " "]);
     assert_eq!(blank.trim_end(), "The block the answer is written in is not named.");
     // Where the answer is written is part of the request: a fork asked with none is refused by the command line.
-    let said = engine.refuses(&["fork", "2", "1", "--question", &question]);
+    let said = engine.refuses(&["fork", "3", "1", "--question", &question]);
     assert!(said.contains("--into"), "{said}");
 }

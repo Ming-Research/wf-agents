@@ -6,10 +6,12 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 
 use decide::run::ReturnRules;
-use decide::{Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
+use decide::{
+    Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Gathers, Outsiders, Test, TestKind, TestName, Verdict,
+};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -54,11 +56,14 @@ pub struct Compiled {
     /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
     pub card: Vec<CardEntry>,
     /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
-    /// with `--root`, and needs no item of its project over it.
+    /// with `--root`, where its project has no root (a project has one), and needs no item of its project over it.
     pub root: bool,
     /// The cell in whose questions the engine asks what it asks of a work (design document `data-and-context`, 34);
     /// none where the flow names none.
     pub engine_asks_in: Option<CellId>,
+    /// The names of the questions the engine asks that the owner alone answers, and a project's architect does not
+    /// (`owner_only` in `agents/asks.toml`).
+    pub owner_only_questions: Vec<String>,
     /// The words of the question each test of an answer names, by the test's name, as its file gives them: the engine
     /// asks it in them, in the questions of the cell the test names, as a run finishes having written a block the test
     /// reads (design document `data-and-context`, 34). Every test of an answer has its words.
@@ -381,6 +386,25 @@ pub struct CellSpec {
     pub split_question: Option<String>,
     /// What runs the cell, by its data: what it watches, each in the order named.
     pub watches: Vec<Watched>,
+    /// How long the earliest new version of what the cell gathers waits at most before the cell runs, where it gathers
+    /// ([`decide::Cell::gathers`]): the engine records the gathering long enough once that time has passed.
+    pub gathers_for: Option<GatherWait>,
+}
+
+/// How long a cell gathers at most: as its file writes it, and in milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatherWait {
+    pub written: String,
+    pub ms: u64,
+}
+
+/// The time a cell's file says it gathers for, in milliseconds: a time as [`crate::agents::span`] reads it, of a
+/// millisecond or more; none where it is no such time.
+fn gather_wait(text: &str) -> Option<u64> {
+    // default: a text that is no span, or a span too long to count in milliseconds, is no time to wait: the cell's
+    // check refuses it as `NoTime` at `gathers.wait`, so none stands only in a cell that does not compile.
+    let ms = u64::try_from(crate::agents::span(text).ok()?.as_millis()).ok()?;
+    (ms > 0).then_some(ms)
 }
 
 /// A datum or a group a cell watches: a version of it new to the cell runs the cell (design document
@@ -752,6 +776,18 @@ pub enum FaultKind {
     NoKind { block: String },
     /// A `do` is said for the block, and the cell does not watch it.
     NotWatched { block: String },
+    /// The cell gathers the block (`gathers.data`), and does not watch it: only what runs a cell can wait to run it.
+    GatheredNotWatched { block: String },
+    /// The cell gathers the block, by which the owner turns to the cell: a block people write, the owner's words or a
+    /// block that interrupts, which runs the cell at once.
+    GatheredFromTheOwner { block: String },
+    /// The cell's `gathers` names no datum: it would gather nothing and wait for nothing.
+    NothingGathered,
+    /// The cell takes the turn of its project and gathers: a work holding the turn lets it go while its walk waits to
+    /// gather, and does not take it back.
+    GatheringTakesTheTurn,
+    /// The time is no time such as `10m`, or is none at all.
+    NoTime { text: String },
     /// The cell says how it is given the block, and it is not given the block.
     NotGiven { block: String },
     /// The block has no writer: no cell of the order, no person and nothing outside writes it.
@@ -808,8 +844,9 @@ pub enum FaultKind {
     /// A condition reads a block that neither a cell before it, people nor the outside write, so that it is decided
     /// by nothing that comes before the cell.
     ConditionNotWrittenBefore { block: String },
-    /// A cell whose act ends the work has a condition: a work ends only as such a cell's run finishes, so the cell
-    /// always runs where the walk comes to it.
+    /// The last cell whose act ends the work has a condition: a work ends only as such a cell's run finishes, so the
+    /// walk, coming to the end of the flow, must come to a cell that always runs. A cell that ends the work before it
+    /// may have one.
     EndHasCondition,
     /// A cell uses a test the flow has no file `tests/<test>.toml` for.
     UndeclaredTest { test: String },
@@ -1009,6 +1046,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         card,
         root: parsed.root,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
+        owner_only_questions: parsed.owner_only_questions.clone(),
         question_words: (flow_file.tests.iter())
             .filter(|(_, test)| test.kind == TestKind::Answered)
             .filter_map(|(name, test)| {
@@ -1138,6 +1176,9 @@ struct Parsed {
     /// The name of the question the engine asks of a change to the paths a project protects, as the file beside the
     /// flows writes it; none where the flow's files hold no such file.
     protected_question: Option<String>,
+    /// The names of the questions the engine asks that the owner alone answers, as the file beside the flows says
+    /// (`owner_only`); none where the flow's files hold no such file.
+    owner_only_questions: Vec<String>,
 }
 
 /// What `flow.toml` says of the flow as a whole beside its order, limits and groups: the engine's data it uses, the
@@ -1263,7 +1304,11 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 earlier_ids: whole.earlier_ids,
                 root: whole.root,
                 ending: files.ending,
-                protected_question: files.asks.map(|asks| asks.protected.name),
+                protected_question: files.asks.as_ref().map(|asks| asks.protected.name.clone()),
+                owner_only_questions: (files.asks.iter())
+                    .filter(|asks| asks.hold.owner_only)
+                    .map(|asks| asks.hold.name.clone())
+                    .collect(),
             })
         }
         parsed => {
@@ -2439,8 +2484,15 @@ impl<'a> Definition<'a> {
         };
 
         // The cell ends the work where the file of its act says the act ends one.
-        let ends = file.kind == Kind::Engine && (file.act.as_ref()).is_some_and(|act| self.ending.contains(act));
-        if file.when.is_some() && ends {
+        let ends_at = |file: &CellFile| {
+            file.kind == Kind::Engine && (file.act.as_ref()).is_some_and(|act| self.ending.contains(act))
+        };
+        let ends = ends_at(file);
+        let last_end = ends
+            && !self.flow.order[place + 1..]
+                .iter()
+                .any(|later| self.cells.get(later).is_some_and(ends_at));
+        if file.when.is_some() && last_end {
             found.push(("when".to_string(), FaultKind::EndHasCondition));
         }
         let applies = self.keys(place, file, "when", file.when.as_ref(), &mut found);
@@ -2453,6 +2505,7 @@ impl<'a> Definition<'a> {
         };
         let takes = self.watching(file);
         found.extend(self.check_watches(file));
+        found.extend(self.check_gathers(file, &takes.runs_on));
         found.extend(check_list(&file.outputs, "outputs", declared));
         found.extend(self.check_own(id, file, &takes));
         found.extend(self.check_verdicts(id, file));
@@ -2484,6 +2537,12 @@ impl<'a> Definition<'a> {
                     _ => None,
                 })
                 .collect(),
+            gathers: (file.gathers.as_ref()).map(|g| Gathers {
+                blocks: g.data.iter().map(|b| BlockId(b.clone())).collect(),
+                // default: a count out of range is faulted at `gathers.versions`, so one stands only in a cell that
+                // does not compile.
+                versions: NonZeroU32::new(u32::try_from(g.versions).unwrap_or(0)).unwrap_or(NonZeroU32::MIN),
+            }),
             groups: (takes.watches.iter())
                 .filter(|w| w.is_group())
                 .map(|w| (BlockId(w.name.clone()), w.blocks.clone()))
@@ -2544,6 +2603,12 @@ impl<'a> Definition<'a> {
             takes_turn: file.takes_turn,
             split_question: file.split_question.clone(),
             watches: takes.watches,
+            gathers_for: (file.gathers.as_ref()).and_then(|g| {
+                Some(GatherWait {
+                    written: g.wait.clone(),
+                    ms: gather_wait(&g.wait)?,
+                })
+            }),
         };
         (cell, spec)
     }
@@ -2901,6 +2966,43 @@ impl<'a> Definition<'a> {
                 })
                 .collect(),
         }
+    }
+
+    /// What is wrong with what the cell gathers ([`CellFile::gathers`]): it gathers at least one datum, each datum it
+    /// gathers runs it, and none is one by which the owner turns to it; it takes no turn of its project, which a work
+    /// would let go while it waits to gather; it waits a time longer than none; and a count of versions from one.
+    fn check_gathers(&self, file: &CellFile, runs_on: &[BlockId]) -> Vec<(String, FaultKind)> {
+        let Some(gathers) = &file.gathers else {
+            return Vec::new();
+        };
+        let mut found = check_list(&gathers.data, "gathers.data", |name| {
+            if !runs_on.iter().any(|b| b.as_str() == name) {
+                return Some(FaultKind::GatheredNotWatched {
+                    block: name.to_string(),
+                });
+            }
+            (self.flow.blocks.get(name))
+                .filter(|b| b.people || b.interrupts || b.outside.as_deref() == Some(WORDS))
+                .map(|_| FaultKind::GatheredFromTheOwner {
+                    block: name.to_string(),
+                })
+        });
+        if gathers.data.is_empty() {
+            found.push(("gathers.data".to_string(), FaultKind::NothingGathered));
+        }
+        if file.takes_turn {
+            found.push(("gathers".to_string(), FaultKind::GatheringTakesTheTurn));
+        }
+        if gather_wait(&gathers.wait).is_none() {
+            let what = FaultKind::NoTime {
+                text: gathers.wait.clone(),
+            };
+            found.push(("gathers.wait".to_string(), what));
+        }
+        if let Err(what) = count(gathers.versions) {
+            found.push(("gathers.versions".to_string(), what));
+        }
+        found
     }
 
     /// The faults of what a cell names that it watches and reads: an agent cell that nothing runs; a datum or group

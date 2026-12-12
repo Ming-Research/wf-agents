@@ -7,16 +7,19 @@ The engine, its interface and the owner's page are served by one process.
 - rejected: an agent proposed a separate process that serves the page and meets the engine only through the store; the owner rejected it, because the reasons for splitting them did not hold, and one process answers the owner at once and tells the page directly what happens.
 
 ### decision a-new-build-is-installed-by-one-command
-The owner installs the artifact CI builds for macOS arm64 by one command, which checks it, waits for the engine to end, swaps the program and waits for the engine on it; the engine installs nothing.
+One command installs CI's macOS arm64 build: it reads only the settings it needs, checks the build, waits for the engine to end, swaps the program and waits for it; the engine installs nothing.
 - replaced: Installing by the steps of the data directory's README by hand was on main; the owner changed it, because each install needed someone watching it, and a step gone wrong stopped every work: a stop cut off a round, an old setting kept the new engine from starting.
 - replaced: Compiling the program on the machine that runs it at each install was on main; the owner changed it, because about 33 installs in ten days each compiled the whole repository on that machine and fought the running agents for the processor.
+- replaced: The install reading the whole settings file as the new program does, strictly, was on main; the owner changed it, because a change of the settings' format stopped the old install from installing the build that makes it, so installing took a hand crossing.
 - rejected: an agent proposed building only by hand at the install, for the one commit; the owner rejected it, because every install would wait for a whole build and a commit that does not build on macOS would show only then.
 - rejected: an agent proposed a deployment in which CI builds a package after a merge and the engine restarts on the new package when no round is running; the owner rejected it, because changing the engine by hand is fine once the system improves itself and passes acceptance on the test system.
 - rejected: an agent proposed that the engine install itself and restart on each green commit of main, as wf-board's deploy agent did; the owner rejected it, because a restart holds every work until the owner looks, so a redeploy at each merge would stop the night's works.
 
 ### decision the-flows-are-the-programs-own
-The engine runs the flows its program carries, built in from the source the program is built from and taken out into the data directory at start; a flow in a directory runs only where one is given.
+The engine runs every flow its program carries, built in from its source, in the order of their names, taken out into the data directory at start; a flow in a directory runs only where one is given.
+- replaced: Running only the flows named by `--program-flow` in the start script was on main; the owner changed it, because each new flow needed a hand edit of the script and a restart, and a flow not named was refused for items.
 - replaced: Taking the flow files from main's latest commit as the engine starts was on main; the owner changed it, because a flow main had moved on to could use a field the installed program did not know, and the engine then could not start.
+- rejected: an agent proposed that `--program-flow` stay accepted and ignored for one version, so that the install of that version needs no hand edit of the start script; the owner rejected it, because it keeps a transitional parameter in the code.
 - rejected: an agent proposed that the program carry its commit and the start script take the flow files from that commit; the owner rejected it, because program and flows would stay two things matched by a number, kept by a script outside the repository.
 
 ### decision agents-run-by-their-programs-print-mode

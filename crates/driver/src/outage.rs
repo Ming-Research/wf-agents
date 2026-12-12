@@ -362,7 +362,7 @@ pub fn candidates(
     // The standing limits are worked out from every round of every work, and only for an account no check of this wait
     // speaks of.
     let limits = std::cell::LazyCell::new(limits);
-    (accounts.live().into_iter())
+    (accounts.live_runnable().into_iter())
         .filter(|live| live.name != in_use)
         .map(|live| {
             let own = checked
@@ -1467,7 +1467,7 @@ mod tests {
             taker: AccountTaker::Owner,
             left_resets: None,
         });
-        Accounts::new(records, "claude")
+        Accounts::new(records, &["claude"])
     }
 
     /// A check under an account, taken at this time as the `taken`th of the wait.
@@ -1572,13 +1572,14 @@ mod tests {
         );
     }
 
-    // The accounts added for another program are neither checked nor taken at a usage limit, whatever their checks of
-    // the wait say. Fails where an account of the program the engine does not run is asked for or taken.
+    // The accounts added for a program the engine cannot run (the settings give it no table) are neither checked nor
+    // taken at a usage limit, whatever their checks of the wait say. Fails where an account of a program the engine
+    // cannot run is asked for or taken.
     #[test]
-    fn an_account_of_another_program_is_neither_checked_nor_taken_at_a_usage_limit() {
+    fn an_account_of_a_program_the_engine_cannot_run_is_neither_checked_nor_taken_at_a_usage_limit() {
         let mut records = accounts(&["use", "a", "b"]).every_record().to_vec();
         records[1].program = Some("codex".to_string());
-        let accounts = Accounts::new(records, "claude");
+        let accounts = Accounts::new(records, &["claude"]);
         let outage = at_limit(Some(Time(9_000)));
         let now = Time(5_000);
         let limits = BTreeMap::new();
@@ -1589,7 +1590,7 @@ mod tests {
                 name: "b".to_string(),
                 at: Time(2_000)
             },
-            "`a` is of another program: the account to check is `b`"
+            "`a` is of a program the engine cannot run: the account to check is `b`"
         );
         checks.insert(Some("a".to_string()), checked(Found::Well, 3_000, 1));
         checks.insert(
@@ -1601,7 +1602,40 @@ mod tests {
                 move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
                 Move::Take { .. }
             ),
-            "an account found well that is of another program is not taken"
+            "an account found well that is of a program the engine cannot run is not taken"
+        );
+    }
+
+    // The accounts added for another program that the engine can run are checked and taken at a usage limit as any
+    // other, the one whose usage resets first being taken. Fails where the engine moves among the accounts of the
+    // program of the account in use alone.
+    #[test]
+    fn an_account_of_another_program_the_engine_can_run_is_checked_and_taken_at_a_usage_limit() {
+        let mut records = accounts(&["use", "a", "b"]).every_record().to_vec();
+        records[1].program = Some("codex".to_string());
+        let accounts = Accounts::new(records, &["claude", "codex"]);
+        let outage = at_limit(Some(Time(9_000)));
+        let now = Time(5_000);
+        let limits = BTreeMap::new();
+        let mut checks = BTreeMap::new();
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            Move::Check {
+                name: "a".to_string(),
+                at: Time(2_000)
+            },
+            "`a` is of the other program, which the engine can run: it is the first account to check"
+        );
+        checks.insert(Some("a".to_string()), checked(Found::Well, 3_000, 1));
+        checks.insert(Some("b".to_string()), checked(Found::Well, 3_000, 1));
+        let resets = |name: &str| (name == "a").then_some(Time(7_000)).or(Some(Time(8_000)));
+        assert_eq!(
+            move_on(&outage, &accounts, || limits.clone(), &checks, resets, now),
+            Move::Take {
+                name: "a".to_string(),
+                left_resets: Some(Time(9_000))
+            },
+            "the account of the other program whose usage resets first is taken"
         );
     }
 
@@ -1793,7 +1827,7 @@ mod tests {
         };
         assert_eq!(moves(&found_offline, &accounts), Move::Stay);
         assert_eq!(
-            moves(&at_limit(None), &Accounts::new(Vec::new(), "claude")),
+            moves(&at_limit(None), &Accounts::new(Vec::new(), &["claude"])),
             Move::Stay,
             "none in use"
         );

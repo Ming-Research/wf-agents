@@ -12,7 +12,7 @@ use service::{Act, Acted, Carriers, Fault, Message, Round, RoundReply, Rounds, S
 use store::{Observations, Store, WorkNumber};
 use work::{Spent, Took};
 
-use crate::works::{START, Trial, act_on, add_to, home_flow, new_item, trial_flow};
+use crate::works::{START, Trial, act_on, add_to, deliver_flow, home_flow, new_item, trial_flow};
 
 /// Rounds that are ended twice: by the reply each was given with and by the one its stop is given with.
 #[derive(Default)]
@@ -129,6 +129,7 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
+        account_programs: Vec::new(),
         halts: service::Scripted::halts(),
         tests_tool: None,
         fork_tool: None,
@@ -138,10 +139,10 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(
         Box::new(store),
-        vec![trial_flow(), home_flow()],
+        vec![trial_flow(), home_flow(), deliver_flow()],
         carriers,
         clock,
-        driver::Launch::new("test", "claude"),
+        driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));

@@ -36,6 +36,9 @@ export type Part =
       skipped?: string;
       /// The architect's remark on it.
       remark?: Remark;
+      /// Where the architect answered it for the owner: when, and why it said. None where the owner answered, or the
+      /// question is not answered.
+      answeredByArchitect?: { at: number; why: string | null };
     };
 
 export type Choice = Extract<Part, { kind: 'choice' }>;
