@@ -221,6 +221,8 @@ pub fn keeper_flow() -> Compiled {
         .replacen(named, &format!("name = \"{KEEPER}\"\nroot = true"), 1);
     let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
     *plan = plan.replace("requires = { test = \"ready\" }\n", "");
+    source.files.remove("tests/ready.toml");
+    source.files.remove("blocks/dependencies.toml");
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
         acts: BTreeSet::from(["merge".to_string()]),
