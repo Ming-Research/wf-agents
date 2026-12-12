@@ -856,7 +856,7 @@ fn listened(lines: &[&str], literal: &Literal) -> bool {
 
 /// The names the flows give that are not the engine's own: each cell, line, group and block of every flow the
 /// repository defines, without what the engine declares, which `has` gives for the directory of each flow.
-fn flow_names(has: &dyn Fn(&Path) -> Has) -> BTreeSet<String> {
+fn flow_names(has: &dyn Fn(&Path, &flow::Source) -> Has) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let mut engines = places();
     engines.extend(interface_kinds());
@@ -865,7 +865,7 @@ fn flow_names(has: &dyn Fn(&Path) -> Has) -> BTreeSet<String> {
     engines.extend(dirs.map(|d| d.to_string_lossy().into_owned()));
     for dir in flows() {
         let source = flow::read(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-        let has = has(&dir);
+        let has = has(&dir, &source);
         let compiled = flow::compile(&source, &has).unwrap_or_else(|f| panic!("{}: {f:?}", dir.display()));
         for set in [&has.sources, &has.acts, &has.tools, &has.system] {
             engines.extend(set.iter().cloned());
@@ -1089,9 +1089,9 @@ const WRITER: &str = "crates/store/src/items.rs";
 
 /// What the guard finds in the sources of the repository: each place a source that is no test names a cell, a line, a
 /// group or a block of a flow, or marks a word of an external format that it does not need, as `<path>:<line>: <what>`.
-/// `has` gives, for the directory of each flow, what the engine itself declares, which the names do not count. It
-/// stops (panics) where a directory or a file cannot be read.
-pub fn findings(has: &dyn Fn(&Path) -> Has) -> Vec<String> {
+/// `has` gives, for the directory of each flow and the source read from it, what the engine itself declares, which the
+/// names do not count. It stops (panics) where a directory or a file cannot be read.
+pub fn findings(has: &dyn Fn(&Path, &flow::Source) -> Has) -> Vec<String> {
     let names = flow_names(has);
     assert!(names.len() > 20, "the flows' names are collected: {names:?}");
     let root = root();

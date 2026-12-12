@@ -2707,7 +2707,7 @@ mod tests {
             cells().any(|cell| cell.follows_main) && cells().any(|cell| cell.act.as_deref() == Some("adopt")),
             "a flow whose work follows main and a cell of the act adopt are among those checked"
         );
-        let beside = beside(&dirs, &compiled).expect("the files beside the flows");
+        let beside = beside(&dirs, &compiled, &mut Parsed::default()).expect("the files beside the flows");
         for flow in &compiled {
             let faults = carry::faults(flow, &beside.acts.check.values);
             assert_eq!(faults, Vec::<String>::new(), "{}", flow.name);
@@ -2730,7 +2730,7 @@ mod tests {
     fn each_line_of_every_flow_the_repository_defines_has_its_form_and_its_system_prompt_made() {
         use flow::system::Of;
         let (dirs, compiled) = every_flow();
-        let beside = beside(&dirs, &compiled).expect("the files beside the flows");
+        let beside = beside(&dirs, &compiled, &mut Parsed::default()).expect("the files beside the flows");
         let settings = carry::Settings::read(SAMPLE, &crate::programs()).expect("the sample reads");
         let declaration = flow::agents::Declaration::read(&declaration(), flow::agents::DECLARATION, &beside)
             .expect("the repository's declaration reads");

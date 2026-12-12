@@ -1304,7 +1304,8 @@ fn each_reason_for_sending_a_return_back_has_its_key_in_the_file_and_its_words_t
         );
         listed.push(key);
     }
-    let file_text = std::fs::read_to_string(root.join("agents/return/sent_back.toml")).expect("the file is read");
+    let file_text =
+        std::fs::read_to_string(support::root().join("agents/return/sent_back.toml")).expect("the file is read");
     let in_faults = file_text.lines().skip_while(|line| *line != "[faults]").skip(1);
     let mut file: Vec<&str> = (in_faults.take_while(|line| !line.starts_with('[')))
         .filter_map(|line| line.split_once(" = ").map(|(key, _)| key))
