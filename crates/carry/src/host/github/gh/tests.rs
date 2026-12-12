@@ -64,6 +64,56 @@ fn a_job_is_read_by_its_conclusion_and_one_that_did_not_run_is_skipped() {
     );
 }
 
+#[test]
+fn a_job_with_unknown_status_is_distinct_from_one_that_completed_without_a_verdict() {
+    let read = |status: Option<&str>, conclusion: Option<&str>| {
+        job(
+            &json!({ "id": 2, "name": "test", "status": status, "conclusion": conclusion,
+            "runner_name": "nuc-2" }),
+        )
+        .expect("a job with a runner")
+    };
+    for (status, reason) in [(Some("future"), "status future"), (None, "no status")] {
+        let completed = read(Some("completed"), Some(reason));
+        let unknown = read(status, None);
+        assert_eq!(completed.runner.as_deref(), Some("nuc-2"));
+        assert_eq!(completed.runner, unknown.runner);
+        assert_eq!(completed.outcome, Outcome::Broken(reason.to_string()));
+        assert_ne!(completed.outcome, unknown.outcome, "{status:?}");
+        assert!(completed.outcome.ended());
+        assert!(!unknown.outcome.ended(), "{status:?}");
+    }
+}
+
+#[test]
+fn a_job_without_a_recognised_status_is_said_in_the_result_words() {
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../flow/agents/tools/run_tests.toml"
+    ));
+    let mut tool: toml::Table = toml::from_str(text).expect("the file of run_tests reads");
+    let result = tool
+        .get_mut("result")
+        .and_then(toml::Value::as_table_mut)
+        .expect("run_tests has result words");
+    result.insert("job_status_missing".to_string(), "no status was supplied".into());
+    result.insert(
+        "job_status_unrecognised".to_string(),
+        "status {status} is unfamiliar".into(),
+    );
+    let tool: flow::agents::Tool = toml::Value::Table(tool).try_into().expect("the tool reads");
+    let words = tool.result.expect("the words of a result");
+    let lines = [
+        json!({ "id": 2, "name": "test" }),
+        json!({ "id": 3, "name": "test", "status": "future" }),
+    ]
+    .map(|body| super::super::fast::job_line(&words, &job(&body).expect("a job")));
+    assert_eq!(
+        lines,
+        ["- test: no status was supplied", "- test: status future is unfamiliar"].map(str::to_string)
+    );
+}
+
 // The time of a job is the whole seconds from its `started_at` to its `completed_at`, and only a job that ran to a
 // conclusion has one: a cancelled job, one not complete and one that did not run did not finish.
 #[test]
@@ -1414,12 +1464,12 @@ async fn a_list_of_jobs_that_says_no_total_or_pages_it_cannot_be_read_by_is_refu
     assert!(refused.why.contains("page=2"), "{}", refused.why);
 }
 
-// A job that gives no status is not one that passed or is pending: it is broken, saying so; one that gives no name is
+// A job that gives no status has an unknown outcome, saying why; one that gives no name is
 // not read at all, and the list that holds it is refused as a failure in passing, which GitHub gives of a job just
 // begun and gives whole a moment later, and the round is tried again. Fails where such a job is left out of the list, or
 // the refusal is of a kind no wait mends.
 #[tokio::test]
-async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_list() {
+async fn a_job_that_gives_no_status_is_unknown_and_one_with_no_name_refuses_the_list() {
     let dir = tempfile::tempdir().unwrap();
     let body =
         json!({ "total_count": 1, "jobs": [{ "id": 7, "name": "lint", "html_url": "https://github.com/o/r/runs/7" }] });
@@ -1427,7 +1477,7 @@ async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_l
     let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
         panic!("the jobs are listed");
     };
-    assert_eq!(jobs[0].outcome, Outcome::Broken("no status".to_string()));
+    assert_eq!(jobs[0].outcome, Outcome::Unknown(None));
     let dir = tempfile::tempdir().unwrap();
     let body = json!({ "total_count": 2, "jobs": [passed_job(1), { "id": 2, "status": "queued" }] });
     let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);

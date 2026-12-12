@@ -1076,8 +1076,7 @@ fn job(job: &Value) -> Option<Check> {
         (Some("in_progress"), _) => Outcome::Pending,
         // A job no runner has taken, whichever word GitHub has for waiting.
         (Some("queued" | "waiting" | "pending" | "requested"), _) => Outcome::Queued,
-        (Some(other), _) => Outcome::Broken(format!("status {other}")),
-        (None, _) => Outcome::Broken("no status".to_string()),
+        (status, _) => Outcome::Unknown(status.map(str::to_string)),
     };
     // Only a job that ran to a conclusion has a time to give; one cancelled or not complete did not finish.
     let took = match outcome {
@@ -1090,10 +1089,12 @@ fn job(job: &Value) -> Option<Check> {
     // A job that a runner took has waited from when GitHub created it to when it started; one that did not run, or has
     // not been taken, has not.
     let queued = match outcome {
-        Outcome::Passed | Outcome::Failed(_) | Outcome::Pending | Outcome::Broken(_) => job["created_at"]
-            .as_str()
-            .zip(job["started_at"].as_str())
-            .and_then(|(from, to)| seconds_between(from, to)),
+        Outcome::Passed | Outcome::Failed(_) | Outcome::Pending | Outcome::Broken(_) | Outcome::Unknown(_) => {
+            job["created_at"]
+                .as_str()
+                .zip(job["started_at"].as_str())
+                .and_then(|(from, to)| seconds_between(from, to))
+        }
         _ => None,
     };
     Some(Check {

@@ -71,7 +71,7 @@ pub enum Seen {
     /// A measurement of the work, which holds the turn on a machine only the engine dispatches to, saw runners of the
     /// machine busy with a job that is none of the measurement's run, those of these names: a job began on the machine
     /// beside it, which the engine's own dispatches cannot account for.
-    Beside(Vec<String>),
+    Beside { runners: Vec<String>, listed: RunnersSeen },
     /// A measurement of the work asked for the turn on the machine, and what came of it, which the engine keeps
     /// ([`MachineHold`]): said once, when its wait or its hold ended however it ended.
     Held(MachineHold),
@@ -103,8 +103,8 @@ pub struct Loads {
     stretches: BTreeMap<String, Stretch>,
     /// The machines where a measurement found a run the engine's turns do not know, until their stretch ends.
     foreign: BTreeSet<String>,
-    /// What a measurement saw beside it that has not been judged yet, each with the machine and the work.
-    beside: Vec<(String, WorkNumber, Vec<String>)>,
+    /// What a measurement saw beside it, with the machine and the runner listing it judged.
+    beside: Vec<(String, Time, Vec<String>, RunnersSeen)>,
     judged: BTreeMap<String, Time>,
     holds: Vec<MachineHold>,
 }
@@ -141,15 +141,18 @@ impl Loads {
             Seen::Foreign => {
                 self.foreign.insert(machine.to_string());
             }
-            Seen::Beside(runners) => self.beside.push((machine.to_string(), work, runners)),
+            Seen::Beside { runners, listed } => {
+                self.runners
+                    .insert((machine.to_string(), listed.source.clone()), (now, listed.clone()));
+                self.beside.push((machine.to_string(), now, runners, listed));
+            }
             Seen::Held(hold) => self.holds.push(hold),
             Seen::Taken(_) => {}
         }
     }
 
-    /// What measurements saw beside them since this was last asked, each as the machine, the work and the busy runners
-    /// that are none of the measurement's.
-    pub fn take_beside(&mut self) -> Vec<(String, WorkNumber, Vec<String>)> {
+    /// The machines, busy runners and runner listings of the reports not yet judged.
+    pub fn take_beside(&mut self) -> Vec<(String, Time, Vec<String>, RunnersSeen)> {
         std::mem::take(&mut self.beside)
     }
 
@@ -518,12 +521,7 @@ pub struct Beside {
 
 /// What the engine says to the architect of a job that began beside a measurement, as the title and the text of an
 /// observation, in the words of the flow.
-pub fn say_beside(
-    words: &ObservedWords,
-    now: Time,
-    listed: Option<(Time, RunnersSeen)>,
-    beside: &Beside,
-) -> (String, String) {
+pub fn say_beside(words: &ObservedWords, now: Time, listed: (Time, RunnersSeen), beside: &Beside) -> (String, String) {
     let holding = match beside.holding.is_empty() {
         true => "none".to_string(),
         false => (beside.holding.iter())
@@ -537,7 +535,7 @@ pub fn say_beside(
             .join("; "),
     };
     let runners = beside.runners.join(", ");
-    let listed = runners_said(words, now, listed);
+    let listed = runners_said(words, now, Some(listed));
     let slots = [
         ("machine", beside.machine.as_str()),
         ("holding", holding.as_str()),

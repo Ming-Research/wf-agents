@@ -809,34 +809,43 @@ fn listing(busy: [bool; 2]) -> (Layer, Option<Layer>) {
     (Ok(runners), None)
 }
 
-/// A request for the measurement `compare`, whose run is under way with a job taken by the runner `nuc-1` for a second
-/// of the clock that the test stops; the machine's two runners are idle until the run is asked for, and then listed as
-/// `later` says. The installation names the machine engine-only where `engine_only` is true. The test lets a second pass
-/// and then waits for the host to look at the runs once more, and ends the run; where `ends_at_a_look` the request ends
-/// at the first look after the listing changes, so that no look follows and the second is only let pass. What the
-/// request ended with, what the host said of the machine to the work's loop, and how many times the runners were listed.
-async fn measures_while_listed(
-    engine_only: bool,
-    later: (Layer, Option<Layer>),
-    ends_at_a_look: bool,
-) -> (Result<Option<String>, Failed>, Vec<Seen>, usize) {
-    let hub = on_14900k(Hub::new().with(measuring)).with(move |config| {
+fn beside_hub(engine_only: bool) -> Hub {
+    on_14900k(Hub::new().with(measuring)).with(move |config| {
         config.slow_poll = Duration::from_millis(100);
         if engine_only {
-            let machines = Machines::new(Arc::new(service::SystemClock)).engine_only(["14900k".to_string()]);
+            let machines = Machines::new(Arc::new(service::SystemClock)).engine_only([MACHINE.to_string()]);
             config.machines = Arc::new(machines);
         }
-    });
-    let head = hub.committed().await;
-    let own = Check {
-        runner: Some("nuc-1".to_string()),
+    })
+}
+
+fn bench_on(name: &str) -> Check {
+    Check {
+        runner: Some(name.to_string()),
         ..passed("bench")
-    };
+    }
+}
+
+fn bench_running_on(name: &str) -> Check {
+    Check {
+        runner: Some(name.to_string()),
+        ..check("bench", Outcome::Pending)
+    }
+}
+
+/// Runs one measurement with the machine idle at admission. Once it dispatches, stops the clock and lets the test
+/// control what GitHub says before the workflow ends.
+async fn measure_with_jobs(
+    hub: &Hub,
+    first: Vec<Check>,
+    finished: Vec<Check>,
+    during: impl AsyncFnOnce(&Hub, &str),
+) -> Beside {
+    let head = hub.committed().await;
     hub.github()
-        .of_workflow("measure.yml", &head, vec![own], Some(("measurement", timings())));
+        .of_workflow("measure.yml", &head, first, Some(("measurement", timings())));
     hub.github().runs_go_on();
-    let (repository, organisation) = listing([false, false]);
-    hub.github().lists_runners(repository, organisation);
+    list(hub, listing([false, false]));
     let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let reply = service::CallReply::new(WORK, HaltId(7), to);
     let mut stop = Stop::never().hosting(reply.hosting());
@@ -846,35 +855,75 @@ async fn measures_while_listed(
     let repository = Mutex::new(());
     let run = hub.host.run_tests(&branch, &asked, hub.call(), &repository, &mut stop);
     let (ended, ()) = tokio::join!(run, async {
-        stopped_once_asked(&hub, 1).await;
-        let (repository, organisation) = later;
-        hub.github().lists_runners(repository, organisation);
-        match ends_at_a_look {
-            true => tokio::time::sleep(Duration::from_secs(1)).await,
-            false => passed_and_looked_again(&hub, Duration::from_secs(1)).await,
-        }
+        stopped_once_asked(hub, 1).await;
+        during(hub, &head).await;
+        hub.github()
+            .of_workflow("measure.yml", &head, finished, Some(("measurement", timings())));
         hub.github().finish_runs();
     });
     tokio::time::resume();
-    // The workflow is told to take the gate where the machine is not engine-only, and nothing where it is.
     assert_eq!(
-        gates_dispatched(&hub),
-        [if engine_only { "" } else { "yes" }],
-        "the input the engine fills with the gate"
+        gates_dispatched(hub),
+        [if hub.host.config.machines.is_engine_only(MACHINE) {
+            ""
+        } else {
+            "yes"
+        }]
     );
-    (ended, reports(&mut heard), hub.github().runners_asked())
-}
-
-/// [`measures_while_listed`] with the machine's two runners busy as `busy` says, once the run is asked for.
-async fn measures_while_runners_are(engine_only: bool, busy: [bool; 2]) -> Beside {
-    let (ended, mut said, runners_asked) = measures_while_listed(engine_only, listing(busy), false).await;
+    let mut said = reports(&mut heard);
     let turns = turns_of(&mut said);
     Beside {
         said,
         turns,
         result: ended.expect("measured").expect("a result"),
-        runners_asked,
+        runners_asked: hub.github().runners_asked(),
     }
+}
+
+fn list(hub: &Hub, (repository, organisation): (Layer, Option<Layer>)) {
+    hub.github().lists_runners(repository, organisation);
+}
+
+async fn measure_with_bench(hub: &Hub, during: impl AsyncFnOnce(&Hub, &str)) -> Beside {
+    measure_with_jobs(hub, vec![bench_running_on("nuc-1")], vec![bench_on("nuc-1")], during).await
+}
+
+async fn measures_while_runners_are(engine_only: bool, busy: [bool; 2]) -> Beside {
+    let hub = beside_hub(engine_only);
+    measure_with_bench(&hub, async |hub, _| {
+        list(hub, listing(busy));
+        passed_and_looked_again(hub, Duration::from_secs(1)).await;
+    })
+    .await
+}
+
+async fn measures_while_assignments_arrive(first: Vec<Check>, mut later: Vec<Check>, busy: [bool; 2]) -> Beside {
+    let hub = beside_hub(true);
+    let finished = later.clone();
+    later[0] = bench_running_on("nuc-1");
+    measure_with_jobs(&hub, first, finished, async |hub, head| {
+        list(hub, listing(busy));
+        passed_and_looked_again(hub, Duration::from_secs(1)).await;
+        hub.github()
+            .of_workflow("measure.yml", head, later, Some(("measurement", timings())));
+        passed_and_looked_again(hub, Duration::from_secs(1)).await;
+    })
+    .await
+}
+
+fn assert_no_disturbance(ran: &Beside) {
+    assert_no_disturbance_in(ran, 1);
+}
+
+fn assert_no_disturbance_in(ran: &Beside, slices: usize) {
+    assert!(
+        !ran.said.iter().any(|seen| matches!(seen, Seen::Beside { .. })),
+        "{:?}",
+        ran.said
+    );
+    assert_eq!(ran.turns.len(), slices, "{:?}", ran.turns);
+    assert!(ran.turns.iter().all(|turn| !turn.disturbed), "{:?}", ran.turns);
+    assert!(!ran.result.contains("none of their runs"), "{}", ran.result);
 }
 
 // On a machine the installation names engine-only, where the engine dispatches every job and holds the machine for the
@@ -887,8 +936,17 @@ async fn measures_while_runners_are(engine_only: bool, busy: [bool; 2]) -> Besid
 #[tokio::test]
 async fn a_runner_busy_with_a_job_that_is_none_of_a_measurements_is_said_and_the_turn_kept_disturbed() {
     let ran = measures_while_runners_are(true, [true, true]).await;
-    let beside: Vec<&Seen> = ran.said.iter().filter(|seen| matches!(seen, Seen::Beside(_))).collect();
-    assert_eq!(beside, [&Seen::Beside(vec!["nuc-2".to_string()])], "{:?}", ran.said);
+    let beside: Vec<&Seen> = ran
+        .said
+        .iter()
+        .filter(|seen| matches!(seen, Seen::Beside { .. }))
+        .collect();
+    assert!(
+        matches!(beside.as_slice(), [Seen::Beside { runners, listed }]
+            if runners == &["nuc-2"] && (listed.online, listed.busy) == (2, 2)),
+        "{:?}",
+        ran.said
+    );
     let [turn] = &ran.turns[..] else {
         panic!("one turn is said: {:?}", ran.turns)
     };
@@ -907,27 +965,16 @@ async fn a_runner_busy_with_a_job_that_is_none_of_a_measurements_is_said_and_the
     );
 }
 
-// A measurement of two slices on a machine the installation names engine-only, with a runner busy with a job of no run of
-// the measurement's only while the second slice's run is under way: the result names the second slice alone and the
-// machine, the second slice's turn is kept disturbed and the first's clear. Fails where the slice said is not the one
-// that was timed beside a job (the first, or every one), or where one slice's mark is kept for another's turn. The second
-// slice goes on until the test lets it end, with the clock stopped.
-#[tokio::test]
-async fn a_runner_busy_beside_the_second_of_two_slices_is_said_of_that_slice_alone_and_disturbs_its_turn_only() {
+async fn measure_on_second_slice(during: impl AsyncFnOnce(&Hub)) -> Beside {
     let hub = on_14900k(Hub::new().with(for_an_hour)).with(|config| {
         config.slow_poll = Duration::from_millis(100);
         let machines = Machines::new(Arc::new(service::SystemClock)).engine_only([MACHINE.to_string()]);
         config.machines = Arc::new(machines);
     });
     let head = hub.committed().await;
-    let own = Check {
-        runner: Some("nuc-1".to_string()),
-        ..passed("bench")
-    };
-    in_two_slices(&hub, &head, vec![own]);
+    in_two_slices(&hub, &head, vec![bench_running_on("nuc-1")]);
     hub.github().runs_go_on_after(1);
-    let (repository, organisation) = listing([false, false]);
-    hub.github().lists_runners(repository, organisation);
+    list(&hub, listing([false, false]));
     let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let reply = service::CallReply::new(WORK, HaltId(7), to);
     let mut stop = Stop::never().hosting(reply.hosting());
@@ -938,20 +985,36 @@ async fn a_runner_busy_beside_the_second_of_two_slices_is_said_of_that_slice_alo
     let run = hub.host.run_tests(&branch, &asked, hub.call(), &repository, &mut stop);
     let (ended, ()) = tokio::join!(run, async {
         stopped_once_asked(&hub, 2).await;
-        let (repository, organisation) = listing([true, true]);
-        hub.github().lists_runners(repository, organisation);
-        passed_and_looked_again(&hub, Duration::from_secs(1)).await;
+        during(&hub).await;
+        in_two_slices(&hub, &head, vec![bench_on("nuc-1")]);
         hub.github().finish_runs();
     });
     tokio::time::resume();
-    let result = ended.expect("measured").expect("a result");
     let mut said = reports(&mut heard);
     let turns = turns_of(&mut said);
-    let disturbed: Vec<bool> = turns.iter().map(|turn| turn.disturbed).collect();
+    Beside {
+        said,
+        turns,
+        result: ended.expect("measured").expect("a result"),
+        runners_asked: hub.github().runners_asked(),
+    }
+}
+
+// Only the second slice times beside a foreign job. Its turn and the result identify that slice alone.
+#[tokio::test]
+async fn a_runner_busy_beside_the_second_of_two_slices_is_said_of_that_slice_alone_and_disturbs_its_turn_only() {
+    let ran = measure_on_second_slice(async |hub| {
+        list(hub, listing([true, true]));
+        passed_and_looked_again(hub, Duration::from_secs(1)).await;
+    })
+    .await;
+    let disturbed: Vec<bool> = ran.turns.iter().map(|turn| turn.disturbed).collect();
+    let result = ran.result;
     assert_eq!(
         disturbed,
         [false, true],
-        "the first slice's turn is clear and the second's disturbed: {turns:?}"
+        "the first slice's turn is clear and the second's disturbed: {:?}",
+        ran.turns
     );
     assert!(
         result.contains("in 2 slice(s)")
@@ -970,7 +1033,7 @@ async fn a_runner_busy_beside_the_second_of_two_slices_is_said_of_that_slice_alo
 async fn the_runner_of_a_measurements_own_job_is_no_job_beside_it() {
     let ran = measures_while_runners_are(true, [true, false]).await;
     assert!(
-        !ran.said.iter().any(|seen| matches!(seen, Seen::Beside(_))),
+        !ran.said.iter().any(|seen| matches!(seen, Seen::Beside { .. })),
         "{:?}",
         ran.said
     );
@@ -981,6 +1044,800 @@ async fn the_runner_of_a_measurements_own_job_is_no_job_beside_it() {
     assert!(!ran.result.contains("none of their runs"), "{}", ran.result);
 }
 
+// GitHub can list the measurement's runner as busy before it names that runner on the work it took. The same
+// run later names the runner. Fails if the earlier look reports a foreign job or marks the turn disturbed.
+#[tokio::test]
+async fn a_measurements_runner_reported_busy_before_its_assignment_is_not_foreign() {
+    let own = bench_on("nuc-1");
+    let queued = Check {
+        outcome: Outcome::Queued,
+        runner: None,
+        ..own.clone()
+    };
+    let ran = measures_while_assignments_arrive(vec![queued], vec![own], [true, false]).await;
+    assert_no_disturbance(&ran);
+}
+
+// A run may start before GitHub lists its jobs. The first busy sample gives no basis to name its runner as foreign.
+#[tokio::test]
+async fn a_measurement_whose_jobs_are_not_listed_yet_cannot_report_a_foreign_job() {
+    let ran = measures_while_assignments_arrive(Vec::new(), vec![bench_on("nuc-1")], [true, false]).await;
+    assert_no_disturbance(&ran);
+}
+
+// A runner of a finished job may still show as busy. Learning the finished job's runner leaves the earlier interval
+// uncertain because the finished job was not active on both sides of the sample.
+#[tokio::test]
+async fn an_unassigned_completed_job_can_account_for_a_busy_runner_beside_an_active_job() {
+    let active = Check {
+        outcome: Outcome::Pending,
+        ..bench_on("nuc-1")
+    };
+    let finished = Check {
+        id: active.id + 1,
+        name: "prepare".to_string(),
+        ..bench_on("nuc-2")
+    };
+    let first = vec![
+        active.clone(),
+        Check {
+            runner: None,
+            ..finished.clone()
+        },
+    ];
+    let final_jobs = vec![bench_on("nuc-1"), finished];
+    let ran = measures_while_assignments_arrive(first, final_jobs, [true, true]).await;
+    assert_no_disturbance(&ran);
+    assert_unknown_check(
+        &ran,
+        "job runner assignments while it listed these runners as busy (nuc-2)",
+    );
+}
+
+#[tokio::test]
+async fn a_new_measurement_job_does_not_explain_an_earlier_busy_runner_sample() {
+    let finished = Check {
+        runner: Some("nuc-2".to_string()),
+        ..passed("prepare")
+    };
+    let first = vec![bench_running_on("nuc-1"), check("prepare", Outcome::Queued)];
+    let later = vec![
+        bench_running_on("nuc-1"),
+        Check {
+            runner: finished.runner.clone(),
+            ..check("prepare", Outcome::Pending)
+        },
+    ];
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        first,
+        vec![bench_on("nuc-1"), finished],
+        async |hub, head| {
+            read_listing(hub, listing([true, true])).await;
+            read_listing(hub, listing([true, false])).await;
+            hub.github()
+                .of_workflow("measure.yml", head, later, Some(("measurement", timings())));
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_no_disturbance(&ran);
+    assert_unknown_check(
+        &ran,
+        "job runner assignments while it listed these runners as busy (nuc-2)",
+    );
+}
+
+#[tokio::test]
+async fn a_late_runner_assignment_explains_a_job_seen_active_across_the_sample() {
+    let first = vec![bench_running_on("nuc-1"), check("prepare", Outcome::Pending)];
+    let finished = vec![
+        bench_on("nuc-1"),
+        Check {
+            runner: Some("nuc-2".to_string()),
+            ..passed("prepare")
+        },
+    ];
+    let ran = measure_with_jobs(&beside_hub(true), first, finished, async |hub, _| {
+        read_listing(hub, listing([true, true])).await;
+    })
+    .await;
+    assert_no_disturbance(&ran);
+    assert_eq!(
+        ran.said
+            .iter()
+            .filter(|seen| matches!(seen, Seen::Runners(listed) if listed.busy == 2))
+            .count(),
+        1
+    );
+    assert!(!ran.result.contains("could not check for other jobs"), "{}", ran.result);
+}
+
+// The installation guide says a later assignment explains only samples that the assigned job spanned. The two busy
+// samples name the same runner. An assignment to either job must leave the sample spanned by the other job unexplained.
+#[tokio::test]
+async fn a_late_assignment_leaves_the_other_busy_sample_of_the_same_runner_unexplained() {
+    for assigned in ["prepare", "collect"] {
+        let first = vec![bench_running_on("nuc-1"), check("prepare", Outcome::Pending)];
+        let next = vec![
+            bench_running_on("nuc-1"),
+            passed("prepare"),
+            check("collect", Outcome::Pending),
+        ];
+        let mut identified = next.clone();
+        identified.iter_mut().find(|job| job.name == assigned).unwrap().runner = Some("nuc-2".to_string());
+        let mut finished = identified.clone();
+        for job in &mut finished {
+            job.outcome = Outcome::Passed;
+        }
+        let ran = measure_with_jobs(&beside_hub(true), first, finished, async |hub, head| {
+            let sample_window = 2 * hub.host.config.slow_poll;
+            list(hub, listing([true, true]));
+            passed_and_looked_again(hub, sample_window).await;
+            list(hub, listing([true, false]));
+            hub.github()
+                .of_workflow("measure.yml", head, next, Some(("measurement", timings())));
+            passed_and_looked_again(hub, sample_window).await;
+            list(hub, listing([true, true]));
+            passed_and_looked_again(hub, sample_window).await;
+            hub.github()
+                .of_workflow("measure.yml", head, identified, Some(("measurement", timings())));
+            passed_and_looked_again(hub, sample_window).await;
+        })
+        .await;
+        assert_no_disturbance(&ran);
+        assert_unknown_check(
+            &ran,
+            "job runner assignments while it listed these runners as busy (nuc-2)",
+        );
+        let mut counts: Vec<_> = ran
+            .said
+            .iter()
+            .filter_map(|seen| match seen {
+                Seen::Runners(listed) => Some(listed.busy),
+                _ => None,
+            })
+            .collect();
+        counts.dedup();
+        assert!(
+            counts.windows(3).any(|samples| samples == [2, 1, 2]),
+            "{assigned}: {counts:?}"
+        );
+    }
+}
+
+// The installation guide requires a busy runner that none of the slice's jobs accounts for to be reported. Having
+// seen the runner idle after its measurement job ended, a later busy state cannot be left over from that job.
+#[tokio::test]
+async fn a_finished_measurement_job_does_not_explain_a_runner_busy_again_after_being_idle() {
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..passed("prepare")
+    };
+    let jobs = vec![bench_running_on("nuc-1"), prepare.clone()];
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        jobs,
+        vec![bench_on("nuc-1"), prepare],
+        async |hub, _| {
+            read_listing(hub, listing([true, false])).await;
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_nuc_2_beside(&ran);
+}
+
+fn assert_nuc_2_beside(ran: &Beside) {
+    let beside: Vec<_> = ran
+        .said
+        .iter()
+        .filter(|seen| matches!(seen, Seen::Beside { .. }))
+        .collect();
+    assert!(
+        matches!(beside.as_slice(), [Seen::Beside { runners, listed }]
+            if runners == &["nuc-2"] && (listed.online, listed.busy) == (2, 2)),
+        "{:?}",
+        ran.said
+    );
+    assert!(ran.turns[0].disturbed, "{:?}", ran.turns);
+    assert!(ran.result.contains("none of their runs"), "{}", ran.result);
+}
+
+// The installation guide orders completion before the idle read. The jobs response after that read can identify
+// the runner that the already-finished job used.
+#[tokio::test]
+async fn a_late_runner_assignment_can_explain_which_finished_job_released_a_runner() {
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..passed("prepare")
+    };
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1"), passed("prepare")],
+        vec![bench_on("nuc-1"), prepare.clone()],
+        async |hub, head| {
+            let before = hub.github().runners_asked();
+            list(hub, listing([true, false]));
+            hub.github().hold_runners();
+            until("an idle sample after prepare finished", || {
+                hub.github().runners_asked() > before
+            })
+            .await;
+            hub.github().of_workflow(
+                "measure.yml",
+                head,
+                vec![bench_running_on("nuc-1"), prepare],
+                Some(("measurement", timings())),
+            );
+            let jobs_before = hub.github().jobs_looked().len();
+            hub.github().release_runners();
+            until("the jobs response that names prepare's runner", || {
+                hub.github().jobs_looked().len() > jobs_before
+            })
+            .await;
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_nuc_2_beside(&ran);
+}
+
+// The installation guide requires confirmation that a job ended before an idle read rules it out. An unknown
+// job state with a runner assignment does not give that confirmation.
+#[tokio::test]
+async fn an_unknown_job_status_before_an_idle_read_does_not_establish_runner_reuse() {
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..check("prepare", Outcome::Unknown(Some("future".to_string())))
+    };
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1"), prepare],
+        vec![bench_on("nuc-1"), passed("prepare")],
+        async |hub, _| {
+            read_listing(hub, listing([true, false])).await;
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_no_disturbance(&ran);
+}
+
+// The installation guide permits a foreign-job report only when none of the slice's jobs accounts for the runner.
+// A job seen on a runner before the sample can still account for it if GitHub leaves that job out of the next list.
+#[tokio::test]
+async fn an_assigned_measurement_job_missing_from_a_later_list_can_still_explain_its_busy_runner() {
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..check("prepare", Outcome::Pending)
+    };
+    let finished = Check {
+        runner: prepare.runner.clone(),
+        ..passed("prepare")
+    };
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1"), prepare],
+        vec![bench_on("nuc-1"), finished],
+        async |hub, head| {
+            let before = hub.github().runners_asked();
+            list(hub, listing([true, true]));
+            hub.github().hold_runners();
+            until("a runner sample after both jobs were assigned", || {
+                hub.github().runners_asked() > before
+            })
+            .await;
+            hub.github().of_workflow(
+                "measure.yml",
+                head,
+                vec![bench_running_on("nuc-1")],
+                Some(("measurement", timings())),
+            );
+            hub.github().release_runners();
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_no_disturbance(&ran);
+    assert_eq!(
+        ran.said.iter().filter(|seen| matches!(seen, Seen::Runners(_))).count(),
+        2,
+        "both interference checks ran while prepare was missing"
+    );
+}
+
+#[tokio::test]
+async fn a_missing_measurement_job_cannot_explain_its_runners_busy_state_after_release() {
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..passed("prepare")
+    };
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1"), prepare.clone()],
+        vec![bench_on("nuc-1"), prepare],
+        async |hub, head| {
+            read_listing(hub, listing([true, false])).await;
+            hub.github().of_workflow(
+                "measure.yml",
+                head,
+                vec![bench_running_on("nuc-1")],
+                Some(("measurement", timings())),
+            );
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_nuc_2_beside(&ran);
+}
+
+// The run queues between jobs. Its queue check sees the first job's runner idle before the next job starts.
+#[tokio::test]
+async fn the_queue_check_between_measurement_jobs_can_establish_runner_reuse() {
+    let hub = beside_hub(true).with(|config| config.start = config.slow_poll);
+    hub.github().requeue_runs();
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..passed("prepare")
+    };
+    let ran = measure_with_jobs(
+        &hub,
+        vec![check("bench", Outcome::Queued), prepare.clone()],
+        vec![bench_on("nuc-1"), prepare.clone()],
+        async |hub, head| {
+            let before = hub.github().runners_asked();
+            read_listing(hub, listing([false, false])).await;
+            assert_eq!(hub.github().runners_asked() - before, 1, "the queue check");
+            hub.github().of_workflow(
+                "measure.yml",
+                head,
+                vec![bench_running_on("nuc-1"), prepare],
+                Some(("measurement", timings())),
+            );
+            hub.github().start_runs();
+            read_listing(hub, listing([true, true])).await;
+            assert_eq!(
+                hub.github().runners_asked() - before,
+                2,
+                "the queue and interference checks"
+            );
+        },
+    )
+    .await;
+    assert_nuc_2_beside(&ran);
+}
+
+// The first jobs response took long enough for its cache entry to expire before the queue check. Only the
+// revalidation in that check sees the completed job before reading its runner idle.
+#[tokio::test]
+async fn the_queue_check_uses_jobs_revalidated_before_the_runner_read() {
+    let hub = beside_hub(true).with(|config| config.start = config.slow_poll);
+    hub.github().requeue_runs();
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..passed("prepare")
+    };
+    let queued = check("bench", Outcome::Queued);
+    let ran = measure_with_jobs(
+        &hub,
+        vec![queued.clone(), check("prepare", Outcome::Queued)],
+        vec![bench_on("nuc-1"), prepare.clone()],
+        async |hub, head| {
+            let github = hub.github();
+            until("the measurement is seen queued", || !github.jobs_looked().is_empty()).await;
+            let before = github.jobs_looked().len();
+            github.delay_next_jobs(hub.host.config.start * 2);
+            until("the old jobs response is ready", || github.jobs_looked().len() > before).await;
+            let from = github.calls().len();
+            let runners = github.runners_asked();
+            github.hold_runners();
+            github.of_workflow(
+                "measure.yml",
+                head,
+                vec![queued, prepare.clone()],
+                Some(("measurement", timings())),
+            );
+            until("the queue's runner read", || github.runners_asked() > runners).await;
+            assert_eq!(&github.calls()[from..], ["jobs", "runners"]);
+            assert!(
+                github.jobs_looked()[before + 1].counted,
+                "the revalidation saw prepare finish"
+            );
+            github.release_runners();
+            until("the idle listing has been read", || {
+                github.jobs_looked().len() > before + 2
+            })
+            .await;
+            github.of_workflow(
+                "measure.yml",
+                head,
+                vec![bench_running_on("nuc-1"), prepare],
+                Some(("measurement", timings())),
+            );
+            github.start_runs();
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_nuc_2_beside(&ran);
+}
+
+// Only the second jobs read at a queue check names the runner of a job that spanned an earlier busy sample.
+#[tokio::test]
+async fn the_queue_check_can_resolve_an_earlier_busy_sample() {
+    let hub = beside_hub(true).with(|config| config.start = config.slow_poll / 2);
+    hub.github().requeue_runs();
+    let prepare = check("prepare", Outcome::Pending);
+    let ran = measure_with_jobs(
+        &hub,
+        vec![bench_running_on("nuc-1"), prepare.clone()],
+        vec![bench_on("nuc-1")],
+        async |hub, head| {
+            let github = hub.github();
+            read_listing(hub, listing([true, true])).await;
+            let before = github.jobs_looked().len();
+            github.delay_next_jobs(hub.host.config.start);
+            until("the unassigned jobs read before the queue check", || {
+                github.jobs_looked().len() > before
+            })
+            .await;
+            let from = github.calls().len();
+            let runners = github.runners_asked();
+            github.hold_runners();
+            list(hub, listing([true, false]));
+            let assigned = Check {
+                runner: Some("nuc-2".to_string()),
+                ..prepare
+            };
+            github.of_workflow(
+                "measure.yml",
+                head,
+                vec![bench_running_on("nuc-1"), assigned],
+                Some(("measurement", timings())),
+            );
+            until("the queue's runner read", || github.runners_asked() > runners).await;
+            assert_eq!(&github.calls()[from..], ["jobs", "runners"]);
+            assert!(
+                github.jobs_looked()[before + 1].counted,
+                "the revalidation saw the assignment"
+            );
+            github.release_runners();
+        },
+    )
+    .await;
+    assert_no_disturbance(&ran);
+    assert!(
+        ran.said
+            .iter()
+            .any(|seen| matches!(seen, Seen::Runners(listed) if listed.busy == 2))
+    );
+    assert!(!ran.result.contains("could not check for other jobs"), "{}", ran.result);
+}
+
+// An incomplete listing can still report that a particular runner is idle. It cannot confirm interference.
+#[tokio::test]
+async fn a_partial_runner_listing_can_establish_runner_reuse_on_a_later_check() {
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..passed("prepare")
+    };
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1"), prepare.clone()],
+        vec![bench_on("nuc-1"), prepare],
+        async |hub, _| {
+            let partial = vec![
+                runner("nuc-1", true, None, MACHINE),
+                runner("nuc-2", true, Some(false), MACHINE),
+                runner("nuc-3", true, Some(true), MACHINE),
+            ];
+            read_listing(hub, (Ok(partial), None)).await;
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_unknown_check(&ran, "did not say whether the runner nuc-1");
+    assert_nuc_2_beside(&ran);
+}
+
+// GitHub says the first job completed with a cancelled conclusion. Its old assignment cannot explain reuse.
+#[tokio::test]
+async fn a_cancelled_completed_job_cannot_explain_runner_reuse() {
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..check("prepare", Outcome::Broken("cancelled".to_string()))
+    };
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1"), prepare.clone()],
+        vec![bench_on("nuc-1"), prepare],
+        async |hub, _| {
+            read_listing(hub, listing([true, false])).await;
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_nuc_2_beside(&ran);
+}
+
+// The job can finish between the runner listing and the fresh jobs response. That listing cannot establish that
+// the runner went idle after the job ended.
+#[tokio::test]
+async fn an_idle_runner_read_before_a_job_is_seen_finished_does_not_explain_its_later_busy_state() {
+    let prepare = Check {
+        runner: Some("nuc-2".to_string()),
+        ..passed("prepare")
+    };
+    let first = vec![bench_running_on("nuc-1"), check("prepare", Outcome::Queued)];
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        first,
+        vec![bench_on("nuc-1"), prepare.clone()],
+        async |hub, head| {
+            let before = hub.github().runners_asked();
+            list(hub, listing([true, false]));
+            hub.github().hold_runners();
+            until("a runner listing while prepare is queued", || {
+                hub.github().runners_asked() > before
+            })
+            .await;
+            hub.github().of_workflow(
+                "measure.yml",
+                head,
+                vec![bench_running_on("nuc-1"), prepare],
+                Some(("measurement", timings())),
+            );
+            let jobs_before = hub.github().jobs_looked().len();
+            hub.github().release_runners();
+            until("a jobs read after the idle listing", || {
+                hub.github().jobs_looked().len() > jobs_before
+            })
+            .await;
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    assert_no_disturbance(&ran);
+    let counts: Vec<_> = ran
+        .said
+        .iter()
+        .filter_map(|seen| match seen {
+            Seen::Runners(listed) => Some(listed.busy),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(counts, [1, 2]);
+}
+
+async fn measure_beside_an_unassigned_job(outcome: Outcome, ended: Outcome) -> Beside {
+    let first = vec![bench_running_on("nuc-1"), check("prepare", outcome)];
+    let finished = vec![bench_on("nuc-1"), check("prepare", ended)];
+    measure_with_jobs(&beside_hub(true), first, finished, async |hub, _| {
+        read_listing(hub, listing([true, true])).await;
+        // A later sample of the measurement's own runner cannot tell which job used the other runner earlier.
+        read_listing(hub, listing([true, false])).await;
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_unassigned_queued_job_leaves_a_busy_runner_unattributed_beside_an_active_job() {
+    let ran = measure_beside_an_unassigned_job(Outcome::Queued, Outcome::Passed).await;
+    assert_no_disturbance(&ran);
+    assert!(
+        ran.said
+            .iter()
+            .any(|seen| matches!(seen, Seen::Runners(listed) if listed.busy == 2))
+    );
+    assert_unknown_check(
+        &ran,
+        "GitHub did not give all its job runner assignments while it listed these runners as busy (nuc-2)",
+    );
+}
+
+#[tokio::test]
+async fn a_skipped_job_does_not_hide_a_foreign_runner_beside_an_active_job() {
+    let ran = measure_beside_an_unassigned_job(Outcome::Skipped, Outcome::Skipped).await;
+    assert!(
+        ran.said
+            .iter()
+            .any(|seen| matches!(seen, Seen::Beside { runners, .. } if runners == &["nuc-2"])),
+        "{:?}",
+        ran.said
+    );
+    assert!(ran.turns[0].disturbed, "{:?}", ran.turns);
+    assert!(ran.result.contains("none of their runs"), "{}", ran.result);
+    assert!(!ran.result.contains("could not check for other jobs"), "{}", ran.result);
+}
+
+// The run completes between scheduled looks. A busy runner after that cannot have interfered with the measurement.
+#[tokio::test]
+async fn a_completed_measurement_does_not_report_a_busy_runner() {
+    let hub = beside_hub(true).with(|config| config.fast_poll = config.slow_poll);
+    let ran = measure_with_bench(&hub, async |hub, _| {
+        list(hub, listing([true, false]));
+        until("the active measurement's runner listing", || {
+            hub.github().runners_asked() >= 2
+        })
+        .await;
+        hub.github().finish_runs();
+        list(hub, listing([false, true]));
+    })
+    .await;
+    assert_no_disturbance(&ran);
+}
+
+async fn assert_short_measurement_reports_interference(hub: &Hub, start_job: impl FnOnce(&Hub)) {
+    hub.github().queue_runs();
+    let ran = measure_with_bench(hub, async |hub, _| {
+        until("the first jobs read while queued", || {
+            !hub.github().jobs_looked().is_empty()
+        })
+        .await;
+        let before = hub.github().jobs_looked().len();
+        list(hub, listing([true, true]));
+        start_job(hub);
+        until("the first jobs read after starting", || {
+            hub.github().jobs_looked().len() > before
+        })
+        .await;
+        tokio::time::sleep(hub.host.config.slow_poll / 2).await;
+    })
+    .await;
+    assert!(
+        ran.said
+            .iter()
+            .any(|seen| matches!(seen, Seen::Beside { runners, .. } if runners == &["nuc-2"])),
+        "{:?}",
+        ran.said
+    );
+    assert!(ran.turns[0].disturbed, "{:?}", ran.turns);
+    assert!(ran.result.contains("none of their runs"), "{}", ran.result);
+}
+
+// After leaving the queue, the slice stays active for less than a slow poll after its first active jobs read.
+#[tokio::test]
+async fn a_short_measurement_reports_a_foreign_job_after_leaving_the_queue() {
+    assert_short_measurement_reports_interference(&beside_hub(true), |hub| hub.github().start_runs()).await;
+}
+
+// The workflow's usual duration would schedule another slow poll, which this slice ends before.
+#[tokio::test]
+async fn a_short_measurement_checks_for_interference_before_its_next_slow_poll() {
+    let hub = beside_hub(true);
+    hub.github()
+        .ran_before("measure.yml", &hub.host.project.main, &[120; 5]);
+    assert_short_measurement_reports_interference(&hub, |hub| hub.github().start_runs()).await;
+}
+
+// The jobs list sees the measurement start before the list of runs does.
+#[tokio::test]
+async fn an_active_measurement_job_triggers_a_runner_check_while_the_run_still_says_queued() {
+    let hub = beside_hub(true);
+    hub.github()
+        .ran_before("measure.yml", &hub.host.project.main, &[120; 5]);
+    assert_short_measurement_reports_interference(&hub, |hub| hub.github().requeue_runs()).await;
+}
+
+// The first active jobs read comes a slow poll into the queue wait. The interference check's fast poll crosses the
+// queue deadline while the status still says queued. The run's cached jobs have not expired at that poll.
+#[tokio::test]
+async fn due_queue_and_interference_checks_share_one_runner_list_and_one_job_revalidation() {
+    let hub = beside_hub(true).with(|config| {
+        config.fast_poll = config.slow_poll / 2;
+        config.start = config.slow_poll + config.fast_poll / 2;
+    });
+    hub.github()
+        .ran_before("measure.yml", &hub.host.project.main, &[120; 5]);
+    hub.github().queue_runs();
+    let ran = measure_with_bench(&hub, async |hub, _| {
+        until("the queued jobs read", || !hub.github().jobs_looked().is_empty()).await;
+        let queued_at = hub.github().jobs_looked()[0].at;
+        let before = hub.github().runners_asked();
+        list(hub, listing([true, true]));
+        hub.github().requeue_runs();
+        until("the first active jobs read", || hub.github().jobs_looked().len() >= 2).await;
+        let pending_at = hub.github().jobs_looked()[1].at;
+        assert!(
+            pending_at - queued_at < hub.host.config.start,
+            "the queue check is not yet due"
+        );
+        assert_eq!(hub.github().runners_asked(), before);
+        let from = hub.github().calls().len();
+        until("the interference sample", || hub.github().runners_asked() > before).await;
+        let during_sample = hub.github().calls();
+        assert_eq!(&during_sample[from..], ["runners", "jobs"]);
+        let reads = hub.github().jobs_looked();
+        assert_eq!(reads.len(), 3);
+        assert!(
+            reads[2].at - queued_at >= hub.host.config.start,
+            "the queue check is now due"
+        );
+        assert!(
+            reads[2].at - pending_at < hub.host.config.slow_poll,
+            "the cached jobs have not expired"
+        );
+        assert!(
+            !reads[2].counted,
+            "the sample revalidated the same run's jobs with its entity tag"
+        );
+    })
+    .await;
+    assert!(
+        ran.said
+            .iter()
+            .any(|seen| matches!(seen, Seen::Beside { runners, .. } if runners == &["nuc-2"]))
+    );
+}
+
+// The run was active when GitHub was asked for the runners but had ended before the listing was read.
+#[tokio::test]
+async fn a_measurement_that_ends_during_the_runner_read_does_not_report_interference() {
+    let hub = beside_hub(true);
+    let own = bench_on("nuc-1");
+    let pending = Check {
+        outcome: Outcome::Pending,
+        ..own.clone()
+    };
+    let ran = measure_with_jobs(&hub, vec![pending], vec![own.clone()], async |hub, head| {
+        list(hub, listing([true, false]));
+        let before = hub.github().runners_asked();
+        hub.github().hold_runners();
+        until("a runner read from the active run", || {
+            hub.github().runners_asked() > before
+        })
+        .await;
+        hub.github()
+            .of_workflow("measure.yml", head, vec![own], Some(("measurement", timings())));
+        hub.github().finish_runs();
+        list(hub, listing([false, true]));
+        hub.github().release_runners();
+    })
+    .await;
+    assert_no_disturbance(&ran);
+}
+
+// One job ended before the runner listing and another started after it. Their statuses do not establish overlap.
+#[tokio::test]
+async fn a_change_of_jobs_across_the_runner_read_does_not_establish_interference() {
+    let hub = beside_hub(true);
+    let first = bench_on("nuc-1");
+    let next = Check {
+        runner: Some("nuc-1".to_string()),
+        ..passed("next")
+    };
+    let finished = vec![first.clone(), next.clone()];
+    let ran = measure_with_jobs(&hub, vec![bench_running_on("nuc-1")], finished, async |hub, head| {
+        list(hub, listing([true, false]));
+        passed_and_looked_again(hub, Duration::from_secs(1)).await;
+        let before = hub.github().runners_asked();
+        hub.github().hold_runners();
+        until("the runner read between jobs", || hub.github().runners_asked() > before).await;
+        list(hub, listing([false, true]));
+        let jobs_read = hub.github().jobs_looked().len();
+        hub.github().of_workflow(
+            "measure.yml",
+            head,
+            vec![
+                first,
+                Check {
+                    outcome: Outcome::Pending,
+                    ..next
+                },
+            ],
+            Some(("measurement", timings())),
+        );
+        hub.github().release_runners();
+        until("the jobs read after the runner listing", || {
+            hub.github().jobs_looked().len() > jobs_read
+        })
+        .await;
+    })
+    .await;
+    assert_no_disturbance(&ran);
+}
+
 // On a machine the installation does not name engine-only, a busy runner may be one held at the gate or a job of a pull
 // request, which the engine did not dispatch and does not look for: nothing is said, the turn is kept clear, and the
 // runners are not listed. Fails where a busy runner is reported there, or where the runners are listed.
@@ -988,7 +1845,7 @@ async fn the_runner_of_a_measurements_own_job_is_no_job_beside_it() {
 async fn a_busy_runner_on_a_machine_not_named_engine_only_is_not_reported_as_a_job_beside_a_measurement() {
     let ran = measures_while_runners_are(false, [true, true]).await;
     assert!(
-        !ran.said.iter().any(|seen| matches!(seen, Seen::Beside(_))),
+        !ran.said.iter().any(|seen| matches!(seen, Seen::Beside { .. })),
         "{:?}",
         ran.said
     );
@@ -1000,22 +1857,144 @@ async fn a_busy_runner_on_a_machine_not_named_engine_only_is_not_reported_as_a_j
     assert_eq!(ran.runners_asked, 0, "the runners were not listed");
 }
 
-// Where GitHub cannot say which runners of an engine-only machine are busy, the look for a job beside a measurement is
-// not made as if none were: the request fails saying that the runners were not listed, and nothing is said to be beside
-// or not beside the measurement. Fails where an unread list is taken for no runner busy, and the request ends as if
-// nothing had happened.
-#[tokio::test]
-async fn a_look_beside_a_measurement_that_cannot_read_the_runners_fails_the_request_and_says_no_job_is_beside() {
-    let refused_list = (Err("the token may not read the runners".to_string()), None);
-    let (ended, said, _) = measures_while_listed(true, refused_list, true).await;
-    let failed = ended.expect_err("the request does not end as if nothing were beside the measurement");
-    assert!(
-        failed.why.contains("did not list the runners of the machine 14900k")
-            && failed.why.contains("the token may not read the runners"),
+fn refused_listing() -> (Layer, Option<Layer>) {
+    (Err("the token may not read the runners".to_string()), None)
+}
+
+async fn read_listing(hub: &Hub, runners: (Layer, Option<Layer>)) {
+    let before = hub.github().runners_asked();
+    list(hub, runners);
+    until("a runner listing during the measurement", || {
+        hub.github().runners_asked() > before
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+}
+
+fn assert_unknown_check(ran: &Beside, why: &str) {
+    assert_unknown_check_in(ran, 1, why);
+}
+
+fn assert_unknown_check_in(ran: &Beside, slice: usize, why: &str) {
+    assert!(ran.result.contains("What the slices wrote to"), "{}", ran.result);
+    assert_eq!(
+        ran.result.matches("could not check for other jobs in slice ").count(),
+        1,
         "{}",
-        failed.why
+        ran.result
     );
-    assert!(!said.iter().any(|seen| matches!(seen, Seen::Beside(_))), "{said:?}");
+    let warning = format!("could not check for other jobs in slice {slice} on {MACHINE} because ");
+    let Some((_, reason)) = ran.result.split_once(&warning) else {
+        panic!("the warning belongs to slice {slice}: {}", ran.result);
+    };
+    assert!(reason.contains(why), "{}", ran.result);
+}
+
+// An unread runner list after dispatch does not make the engine release the machine early or report interference.
+#[tokio::test]
+async fn an_unread_runner_list_leaves_the_active_measurement_holding_its_machine() {
+    let hub = beside_hub(true);
+    let ran = measure_with_bench(&hub, async |hub, _| {
+        read_listing(hub, refused_listing()).await;
+        assert!(hub.host.config.machines.held(MACHINE), "the workflow has not finished");
+    })
+    .await;
+    assert_no_disturbance(&ran);
+    assert_unknown_check(&ran, "the token may not read the runners");
+    assert!(ran.said.iter().any(|seen| matches!(
+        seen, Seen::Runners(listed) if !listed.unread.is_empty()
+    )));
+}
+
+async fn measure_after_a_queued_runner_check(runners: (Layer, Option<Layer>)) -> Beside {
+    let hub = beside_hub(true).with(|config| config.start = Duration::from_millis(100));
+    hub.github().queue_runs();
+    measure_with_bench(&hub, async |hub, _| {
+        read_listing(hub, runners).await;
+        assert!(
+            hub.github().cancels_at().is_empty(),
+            "an incomplete listing does not cancel a queued measurement"
+        );
+        assert!(
+            hub.host.config.machines.held(MACHINE),
+            "the queued workflow still owns the machine"
+        );
+        list(hub, listing([true, false]));
+        hub.github().start_runs();
+        passed_and_looked_again(hub, Duration::from_secs(1)).await;
+    })
+    .await
+}
+
+// The admission list was readable. A later unread list while the dispatched run queues cannot cancel it early.
+#[tokio::test]
+async fn an_unread_runner_list_leaves_a_dispatched_measurement_queued() {
+    let ran = measure_after_a_queued_runner_check(refused_listing()).await;
+    assert_no_disturbance(&ran);
+    assert_unknown_check(&ran, "the token may not read the runners");
+}
+
+#[tokio::test]
+async fn a_queued_measurement_reports_an_unread_organisation_even_with_an_online_runner() {
+    let (repository, _) = listing([true, false]);
+    let ran = measure_after_a_queued_runner_check((repository, Some(Err("no organisation runners".to_string())))).await;
+    assert_no_disturbance(&ran);
+    assert_unknown_check(&ran, "no organisation runners");
+}
+
+#[tokio::test]
+async fn a_queued_measurement_reports_an_online_runner_with_no_busy_status() {
+    let ran = measure_after_a_queued_runner_check((Ok(vec![runner("nuc-1", true, None, MACHINE)]), None)).await;
+    assert_no_disturbance(&ran);
+    assert_unknown_check(&ran, "did not say whether the runner nuc-1");
+}
+
+// Two incomplete reads while the second slice runs leave its hold in place and report its first gap once.
+#[tokio::test]
+async fn a_missing_busy_status_leaves_the_measurements_interference_check_unknown() {
+    let ran = measure_on_second_slice(async |hub| {
+        for name in ["nuc-1", "nuc-2"] {
+            read_listing(hub, (Ok(vec![runner(name, true, None, MACHINE)]), None)).await;
+            assert!(
+                hub.host.config.machines.held(MACHINE),
+                "the second slice has not finished"
+            );
+        }
+    })
+    .await;
+    assert_no_disturbance_in(&ran, 2);
+    assert_unknown_check_in(&ran, 2, "GitHub did not say whether the runner nuc-1");
+}
+
+// GitHub can say a runner is busy without naming it. Such an entry cannot establish the job's ownership.
+#[tokio::test]
+async fn an_unnamed_busy_runner_leaves_the_measurements_interference_check_unknown() {
+    let hub = beside_hub(true);
+    let ran = measure_with_bench(&hub, async |hub, _| {
+        read_listing(hub, (Ok(vec![runner("", true, Some(true), MACHINE)]), None)).await;
+    })
+    .await;
+    assert_no_disturbance(&ran);
+    assert_unknown_check(&ran, "did not name a busy runner");
+}
+
+// Subsequent samples still run after an unread listing and can establish interference in the same slice.
+#[tokio::test]
+async fn a_measurement_can_report_a_foreign_job_after_an_unread_runner_list() {
+    let hub = beside_hub(true);
+    let ran = measure_with_bench(&hub, async |hub, _| {
+        read_listing(hub, refused_listing()).await;
+        read_listing(hub, listing([true, true])).await;
+    })
+    .await;
+    assert_unknown_check(&ran, "the token may not read the runners");
+    assert!(
+        ran.said.iter().any(|seen| matches!(seen, Seen::Beside { .. })),
+        "{:?}",
+        ran.said
+    );
+    assert!(ran.turns[0].disturbed, "{:?}", ran.turns);
+    assert!(ran.result.contains("none of their runs"), "{}", ran.result);
 }
 
 // The names of the busy runners of a machine are told only where GitHub says which are busy: where a layer of the
