@@ -497,6 +497,36 @@ fn the_research_s_answer_to_a_doubt_handed_in_as_changing_nothing_is_sent_back()
     assert_eq!(w.round().1, "I1", "the implementation takes the answer");
 }
 
+#[test]
+fn the_research_can_answer_the_implementations_doubt_and_hand_over_to_deep_research() {
+    let mut w = W::planned();
+    w.hands_in(
+        "I1",
+        &[
+            ("code", None),
+            ("title", None),
+            ("evidence", None),
+            ("plan_doubts", None),
+        ],
+        Vec::new(),
+    );
+    let research = w.round();
+    let answer = [("deep_needed", Some("yes")), ("found", None), ("plan_doubts", None)];
+    assert_eq!(
+        w.sent_back_for("R1", &answer[..2], &[]),
+        [Unmet::WordOwed {
+            name: "plan_doubts".into(),
+            watched: ["plan_owner", "plan_agent", "acceptance"].map(BlockId::from).to_vec(),
+        }]
+    );
+    assert_eq!(w.round(), research);
+    assert_eq!(w.hands_in_with("R1", &answer, &[]), Vec::<&str>::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "D1");
+    assert!(w.told(run, &cell).iter().any(|name| name == "found"));
+    assert_eq!(decide::version_count(&w.work.records, &"plan_doubts".into()), 2);
+}
+
 // The same of a judge: the points of the plan's review, handed in as changing nothing beside its fail, are sent back for
 // that alone.
 #[test]

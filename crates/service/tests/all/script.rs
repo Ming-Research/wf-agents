@@ -229,8 +229,7 @@ fn a_round_the_script_says_nothing_of_commits_where_it_hands_in_what_an_act_desc
 #[test]
 fn a_round_the_script_says_nothing_of_hands_a_value_that_stands_alone_in_with_what_it_names_alone() {
     let flow = engineer();
-    // The research's first value of `deep_needed` is yes, which stands with nothing but what it found: the plan and the
-    // answers in its dialogues, which no cell before it reads, are not handed in beside it.
+    // The default return keeps the forward outputs the flow allows alongside `deep_needed` yes.
     let words = |block: &str| format!("The {block} as R1 wrote it in its run 1, round 1.");
     assert_eq!(
         Script::default()
@@ -239,6 +238,10 @@ fn a_round_the_script_says_nothing_of_hands_a_value_that_stands_alone_in_with_wh
         Ends::came(Came::hands_in(vec![
             handed("deep_needed", &words("deep_needed"), Some("yes")),
             handed("found", &words("found"), None),
+            handed("better_found", &words("better_found"), None),
+            handed("plan_review", &words("plan_review"), None),
+            handed("tree_review", &words("tree_review"), None),
+            handed("plan_doubts", &words("plan_doubts"), None),
         ]))
     );
 }
