@@ -3720,6 +3720,8 @@ mod tests {
             text: "It said this.".to_string(),
             took: cost,
             read: Some(9_000),
+            first_context: Some(10_000),
+            compacted_first: false,
             held: Some(10_000),
             expired: None,
             round: (RunId(7), 1),

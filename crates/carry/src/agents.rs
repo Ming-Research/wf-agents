@@ -2503,20 +2503,19 @@ impl Inner {
             (until, true, _) => {
                 // default: a round with no end time is asked as of when it was asked.
                 let after = asked_end.unwrap_or(asked_at);
-                let reopened = (work::sessions::of_line(work, &line))
-                    .filter(|s| matches!(s.why, Why::Compacted | Why::Lost) && s.at > after)
-                    .find(|s| work::sessions::number_at(work, &line, s.at) == of_session);
-                if let Some(reopened) = reopened {
+                // A session the program compacted after the round still holds the round's messages, which the program
+                // sends a fork begun at the round's last message (`research/fork-before-compaction.md`); a session it
+                // lost holds none of them. What a fork then held is told with its answer.
+                let lost = (work::sessions::of_line(work, &line))
+                    .filter(|s| s.why == Why::Lost && s.at > after)
+                    .any(|s| work::sessions::number_at(work, &line, s.at) == of_session);
+                if lost {
                     let (run, round) = (fork.run.0, fork.round);
-                    let how = match reopened.why {
-                        Why::Lost => {
-                            format!("begun again after run {run} round {round}, the agents' program having lost it")
-                        }
-                        _ => format!(
-                            "compacted after run {run} round {round}, and holds only a summary of what came before"
-                        ),
-                    };
-                    return Err(format!("The session was {how}: no fork can begin at that round's end.").into());
+                    return Err(format!(
+                        "The session was begun again after run {run} round {round}, the agents' program having lost \
+                         it: no fork can begin at that round's end."
+                    )
+                    .into());
                 }
                 let base = kept::base(&self.data, fork.work, fork.run, fork.round);
                 match (last_message_of(&base, using.program.as_ref()).await?, until) {
@@ -2636,7 +2635,7 @@ impl Inner {
         if let Some(stand_in) = stand_in.as_mut() {
             stand_in.take_away().await;
         }
-        let (answer, text, took, read, kept, usage, left) = asked.map_err(|unforked| unforked.failed)?;
+        let (answer, text, took, first, kept, usage, left) = asked.map_err(|unforked| unforked.failed)?;
         let last = match until {
             Some(_) => (fork.run, fork.round),
             None => (made.run, made.number),
@@ -2683,7 +2682,9 @@ impl Inner {
             answer,
             text,
             took,
-            read,
+            read: first.read,
+            first_context: first.whole,
+            compacted_first: first.compacted,
             held,
             expired,
             round: (fork.run, fork.round),
@@ -2888,7 +2889,11 @@ impl Inner {
                 },
             });
         }
-        let read = stream.own.first.map(|(read, _)| read);
+        let first = FirstCall {
+            read: stream.own.first.map(|(read, _)| read),
+            whole: stream.own.first.map(|(_, whole)| whole),
+            compacted: stream.own.compacted_first,
+        };
         // default: a stream with no answer text is told as the empty text, and `cli::read` just below refuses a stream
         // with no result.
         let text = stream.answer().unwrap_or_default();
@@ -2922,7 +2927,7 @@ impl Inner {
         // default: where the program gave no structured answer, its text is what is kept as the answer.
         let kept = answer.clone().unwrap_or_else(|| text.clone());
         write(&at("answer"), kept.as_bytes()).await?;
-        Ok((answer, text, took, read, at("answer"), stream.usage().cloned(), left))
+        Ok((answer, text, took, first, at("answer"), stream.usage().cloned(), left))
     }
 }
 
@@ -2981,14 +2986,24 @@ fn plus(first: Took, second: Took) -> Took {
     }
 }
 
-/// What a fork's program came to: its return, what it said at its end, what it cost, what its first call read from the
-/// cache, the file its answer is kept in, what its stream said of the usage, where it said anything, and how many
-/// processes the program left running in its group as it ended, which were stopped.
+/// A fork's first call to the model, as its stream tells it.
+struct FirstCall {
+    /// What it read from the cache, in tokens, where the stream tells a call.
+    read: Option<u64>,
+    /// Its whole prompt, in tokens: what it read, what it wrote and what it sent fresh.
+    whole: Option<u64>,
+    /// Whether the program compacted the session before it, so that the fork went on in a summary.
+    compacted: bool,
+}
+
+/// What a fork's program came to: its return, what it said at its end, what it cost, its first call, the file its
+/// answer is kept in, what its stream said of the usage, where it said anything, and how many processes the program
+/// left running in its group as it ended, which were stopped.
 type Forking = (
     Option<String>,
     String,
     Took,
-    Option<u64>,
+    FirstCall,
     PathBuf,
     Option<driver::Said>,
     usize,
@@ -6403,6 +6418,11 @@ mod tests {
         // It held what the round asked of ended with, and is told the round and the later rounds it left out; it cost
         // what its two messages' results say, whatever the later round and the pings cost.
         assert_eq!(forked.held, Some(4_000));
+        // Its first call's whole prompt is what its stream tells of the stand-in's first call: 100 fresh and 9,000 read.
+        assert_eq!(
+            (forked.read, forked.first_context, forked.compacted_first),
+            (Some(9_000), Some(9_100), false)
+        );
         assert_eq!(forked.round, (RunId(7), 1));
         assert_eq!(forked.later, [(RunId(8), 1)]);
         assert_eq!(forked.took.usd_micros, 500_000);
@@ -6430,25 +6450,14 @@ mod tests {
         };
         assert!(kept(3, "message.md").is_file());
         let mut refused = Vec::new();
-        for why in [Why::Compacted, Why::Lost] {
-            let mut reopened_after = work.clone();
-            reopened_after.sessions.push(reopened(11, why));
-            refused.push(
-                agents
-                    .inner
-                    .fork(&asked(&reopened_after))
-                    .await
-                    .expect_err("refused")
-                    .why,
-            );
-        }
+        let mut lost = work.clone();
+        lost.sessions.push(reopened(11, Why::Lost));
+        refused.push(agents.inner.fork(&asked(&lost)).await.expect_err("refused").why);
         std::fs::write(kept::stream_at(&base, 2), "{\"type\":\"result\"}\n").expect("named nothing");
         refused.push(agents.inner.fork(&asked(&work)).await.expect_err("refused").why);
         assert_eq!(
             refused,
             [
-                "The session was compacted after run 7 round 1, and holds only a summary of what came before: no fork \
-                 can begin at that round's end.",
                 "The session was begun again after run 7 round 1, the agents' program having lost it: no fork can begin \
                  at that round's end.",
                 "The session went on past the round, and no stream of the round's tries names a message of it: no fork \
@@ -6465,6 +6474,76 @@ mod tests {
         for what in ["message.md", "again.md"] {
             assert!(!kept(4, what).exists(), "{what}");
         }
+    }
+
+    // A fork of a round whose session the program compacted after it begins at that round's last message as any fork of
+    // a session that went on does, and holds the round's own context, listing the later rounds it leaves out: the
+    // program keeps the session's messages in its file and sends a fork the session as it stood at that message
+    // (`research/fork-before-compaction.md`). Fails where the compaction is refused, as it was, or where the fork is
+    // given the session's end. Tens of milliseconds.
+    #[tokio::test]
+    async fn a_fork_of_a_round_its_session_was_compacted_after_begins_at_that_rounds_last_message() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let (mut work, _) = went_on_past(&data);
+        // Compacted at 11, where run 8's round begins, after the round asked of ended at 6.
+        work.sessions.push(work::Session {
+            at: Seq(11),
+            line: "engineer".to_string(),
+            why: Why::Compacted,
+        });
+        let asked = Fork {
+            kept: Arc::new(work),
+            ..fork
+        };
+        let forked = agents.inner.fork(&asked).await.expect("the fork is asked");
+        let args = std::fs::read_to_string(data.join("args")).expect("its arguments");
+        let args: Vec<&str> = args.lines().collect();
+        assert_eq!(args[args.len() - 3..], ["--fork-session", "--resume-session-at", "u-1"]);
+        assert_eq!(forked.held, Some(4_000));
+        assert_eq!(forked.round, (RunId(7), 1));
+        assert_eq!(forked.later, [(RunId(8), 1)]);
+    }
+
+    // A fork says that its program compacted the session before the fork's first call where its stream tells the
+    // compaction before that call, and not where it tells it after: the fork went on in a summary only in the first
+    // case, and its first prompt is as the stream tells it either way. Fails where the carrier does not give the
+    // stream's reading to the fork's result, or gives any compaction of the stream as the one before the first call.
+    // Tens of milliseconds.
+    #[tokio::test]
+    async fn a_fork_is_told_to_have_compacted_only_where_its_stream_tells_it_before_the_first_call() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let (work, _) = went_on_past(&data);
+        let asked = Fork {
+            kept: Arc::new(work),
+            ..fork
+        };
+        // The line the program prints as it compacts the session, as `carry_base`'s fixture has it.
+        let compacted = r#"{"type":"system","subtype":"compact_boundary","uuid":"d364ad84"}"#;
+        let [start, usage, first, result, second, last] = FORK_STREAM;
+        write_program(&data, &[start, usage, compacted, first, result, second, last]);
+        let before = agents
+            .inner
+            .fork(&asked)
+            .await
+            .expect("asked, compacted before the first call");
+        assert_eq!(
+            (before.read, before.first_context, before.compacted_first),
+            (Some(9_000), Some(9_100), true)
+        );
+        write_program(&data, &[start, usage, first, compacted, result, second, last]);
+        let after = agents
+            .inner
+            .fork(&asked)
+            .await
+            .expect("asked, compacted after the first call");
+        assert_eq!(
+            (after.read, after.first_context, after.compacted_first),
+            (Some(9_000), Some(9_100), false)
+        );
     }
 
     /// Waits until the stand-in program has been started and has written its arguments, which it does before it

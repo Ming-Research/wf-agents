@@ -2922,9 +2922,14 @@ pub struct ForkPage {
     pub text: String,
     /// What it cost, in millionths of a dollar.
     pub usd_micros: u64,
-    /// What its first call read from the cache, and what the session held as the fork began, in tokens, where each is
-    /// known.
+    /// What its first call read from the cache and its whole prompt, and what the session held as the fork began, in
+    /// tokens, where each is known.
     pub read: Option<u64>,
+    #[serde(default)]
+    pub first_context: Option<u64>,
+    /// Whether the program compacted the session before that call, so that the fork went on in a summary.
+    #[serde(default)]
+    pub compacted_first: bool,
     pub held: Option<u64>,
     /// How many minutes before the cache had let go what the fork begins with, where it had: since the last call that
     /// read it, more than the cache's life had passed.
@@ -2964,6 +2969,8 @@ impl ForkPage {
             text: forked.text,
             usd_micros: forked.took.usd_micros,
             read: forked.read,
+            first_context: forked.first_context,
+            compacted_first: forked.compacted_first,
             held: forked.held,
             expired: forked.expired,
             round: (forked.round.0.0, forked.round.1),
@@ -12549,5 +12556,49 @@ pub(crate) mod tests {
             serde_json::to_value(&bar).expect("a lot on the bar is data"),
             serde_json::json!({ "from": 1, "to": 2, "works": [5], "result": { "kind": "held" }, "steps": 0 })
         );
+    }
+
+    // A page of a fork's answer is read from what an engine sends that does not yet tell how the fork began, as a
+    // command line of a newer version meets it, and holds what the engine tells of it as told, each field its own: the
+    // first prompt is not what the cache gave. Fails where `compactedFirst` is not read as false when the engine does
+    // not send it, where `first_context` is filled from another field, or where either is left out of the page.
+    #[test]
+    fn a_fork_page_is_read_from_an_older_engines_page_and_carries_how_the_fork_began_as_told() {
+        let older = serde_json::json!({
+            "into": "found", "answer": null, "text": "", "usdMicros": 1, "read": 90, "held": 100, "expired": null,
+            "round": [7, 1], "later": [], "kept": "/k/7-1.fork.1.answer", "account": "work", "instead": null,
+        });
+        let page: ForkPage = serde_json::from_value(older).expect("an older engine's page is read");
+        assert_eq!(
+            (page.read, page.first_context, page.compacted_first),
+            (Some(90), None, false)
+        );
+
+        let forked = service::Forked {
+            into: "found".to_string(),
+            answer: None,
+            text: String::new(),
+            took: work::Took::NOTHING,
+            read: Some(9_000),
+            first_context: Some(9_100),
+            compacted_first: true,
+            held: Some(10_000),
+            expired: None,
+            round: (decide::RunId(7), 1),
+            later: Vec::new(),
+            kept: "/k/7-1.fork.1.answer".to_string(),
+            account: "work".to_string(),
+            instead: None,
+            usage: None,
+            left: 0,
+        };
+        let page = ForkPage::of(forked);
+        assert_eq!(
+            (page.read, page.first_context, page.compacted_first),
+            (Some(9_000), Some(9_100), true)
+        );
+        let sent = serde_json::to_value(&page).expect("a page is data");
+        assert_eq!(sent["firstContext"], 9_100);
+        assert_eq!(sent["compactedFirst"], true);
     }
 }

@@ -34,7 +34,8 @@ A tool's result is not a datum for the cell that asked for it: the run that aske
 - replaced: A tool's result being no datum for any cell was on main; the owner changed it, because the test review must judge the evidence against what each call of `run_tests` gave, which no other record gives it whole, so the engine also writes it as a datum of its own.
 
 ### decision a-cell-asks-a-fork-by-a-tool
-A cell of the engineer flow asks a fork of a past round of a work by the tool `fork`, and the engine keeps each call and its result as the datum `fork_runs` for the test review.
+A cell of the engineer or the study flow asks a fork of a past round by the tool `fork`; the engine keeps each call and its result as the datum `fork_runs` where its flow has one.
+- rejected: an agent proposed leaving the study flow without the tool, its forks run in the research of the work that changes what it studied; the owner rejected it, because the results would be buried there, not a conclusion of their own, and one review would judge the measuring and the change.
 - replaced: Asking a fork only of a work that has ended was on main; the owner changed it, because the architect's work never ends, so a change to its rules or cells could not be tried on a fork in the flow before the merge.
 - rejected: an agent proposed no tool, the architect running outside the flow the forks the engineers ask for; the owner rejected it, because the verification stays inside the work, drawn on the flow, and does not wait for a person.
 - rejected: an agent proposed writing the calls of `run_tests` and of `fork` as one datum; the owner rejected it, because it changes the name and meaning of the datum the test review reads and the words of its task, and mixes two very different results in one.

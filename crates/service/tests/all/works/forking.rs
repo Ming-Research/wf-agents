@@ -96,6 +96,8 @@ pub(super) fn answered(took: Took) -> Forked {
         text: String::new(),
         took,
         read: Some(25_800),
+        first_context: Some(25_800),
+        compacted_first: false,
         held: Some(25_800),
         expired: None,
         round: (RunId(1), 1),

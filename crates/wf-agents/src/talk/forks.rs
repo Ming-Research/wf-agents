@@ -26,10 +26,13 @@ pub(super) async fn ask_fork(
 const FORK_FIELD: usize = 4_000;
 
 /// What a fork answered, in words: each field of its return that holds something, by its key, each cut at
-/// [`FORK_FIELD`] characters, saying where it is kept whole; else what its program said; then what it cost, the share
-/// of the session its first request read from the cache, said plainly where it missed it ([`driver::cache::missed`]); where the
-/// session went on past the round asked of, that the fork began at that round's end; and where the account the session
-/// ran under was removed, or it ran under none, that the fork ran under the account in use instead.
+/// [`FORK_FIELD`] characters, saying where it is kept whole; else what its program said; then what it cost; that the
+/// program compacted the session before the fork's first call, and that its first request held under half of what the
+/// round ended with ([`driver::cache::began_short`]), each where it holds; the share of the session its first request
+/// read from the cache, with how long its cache had expired where it read under half of it ([`driver::cache::missed`])
+/// and the cache had; where the session went on past the round asked of, that the fork began at that round's end; and
+/// where the account the session ran under was removed, or it ran under none, that the fork ran under the account in
+/// use instead.
 pub fn forked_said(page: &ForkPage) -> String {
     let mut out = String::new();
     let cut = |text: &str| -> String {
@@ -69,23 +72,36 @@ pub fn forked_said(page: &ForkPage) -> String {
             page.left
         ));
     }
-    let share = match (page.read, page.held) {
-        (Some(read), Some(held)) if held > 0 => Some((read.min(held) * 100 / held, read, held)),
+    // What was measured of how the fork began, each said where it holds and with no cause beside it.
+    if page.compacted_first {
+        out.push_str(
+            "The program compacted the session before the fork's first call, so the fork answered from a summary of \
+             what the round held.\n",
+        );
+    }
+    if let (Some(first), Some(held)) = (page.first_context, page.held)
+        && driver::cache::began_short(first, held)
+    {
+        out.push_str(&format!(
+            "Its first request held {first} of the {held} tokens the round ended with, under half: the fork did not \
+             hold what the round held, and its answer may not be what the round would give.\n"
+        ));
+    }
+    let share = match (page.read, page.first_context, page.held) {
+        (Some(read), Some(_), Some(held)) if held > 0 => Some((read.min(held) * 100 / held, read, held)),
         _ => None,
     };
     match (share, page.expired) {
-        (Some((share, read, held)), _) if !driver::cache::missed(read, held) => out.push_str(&format!(
-            "Its first request read {share}% of the session from the cache ({read} of the {held} tokens it held).\n"
-        )),
-        (Some((share, read, held)), Some(minutes)) => out.push_str(&format!(
+        (Some((share, read, held)), Some(minutes)) if driver::cache::missed(read, held) => out.push_str(&format!(
             "Its first request read only {share}% of the session from the cache ({read} of the {held} tokens it held): the \
              session's cache had expired {minutes} minutes before.\n"
         )),
-        (Some((share, read, held)), None) => out.push_str(&format!(
-            "Its first request read only {share}% of the session from the cache ({read} of the {held} tokens it held), \
-             under half: the fork did not begin as the session did, and was not read from the cache.\n"
+        (Some((share, read, held)), _) => out.push_str(&format!(
+            "Its first request read {share}% of the session from the cache ({read} of the {held} tokens it held).\n"
         )),
-        (None, _) => out.push_str("What its first request read from the cache, or what the session held, is not known.\n"),
+        (None, _) => out.push_str(
+            "What its first request held or read from the cache, or what the session held, is not known.\n",
+        ),
     }
     if !page.later.is_empty() {
         let later: Vec<String> = page
@@ -161,6 +177,8 @@ mod tests {
             text: String::new(),
             usd_micros: 41_000,
             read: Some(9_000),
+            first_context: Some(10_000),
+            compacted_first: false,
             held: Some(10_000),
             expired: None,
             round: (7, 1),
@@ -180,16 +198,24 @@ mod tests {
              request read 90% of the session from the cache (9000 of the 10000 tokens it held).\nThe answer is kept in \
              /k/7-1.fork.1.answer.\n"
         );
+        // A low share of the session read from the cache claims no cause: the cache may have expired.
         let under = ForkPage {
             read: Some(3_000),
             ..page()
         };
-        assert!(forked_said(&under).contains(
-            "read only 30% of the session from the cache (3000 of the 10000 tokens it held), under half: the fork did \
-             not begin as the session did, and was not read from the cache."
-        ));
-        // The one test of a miss, a round's and a fork's: under half. A fork that read 60% read the session, and one
-        // that read 40% did not.
+        let said_under = forked_said(&under);
+        assert!(
+            said_under.contains(
+                "Its first request read 30% of the session from the cache (3000 of the 10000 tokens it held).\n"
+            ),
+            "{said_under}"
+        );
+        assert!(
+            !said_under.contains("did not begin") && !said_under.contains("under half"),
+            "{said_under}"
+        );
+        // The one test of a low share: under half. A fork that read 60% read the session, one that read 40% read little
+        // of it, and half is not under; none says why.
         let said = |read| {
             forked_said(&ForkPage {
                 read: Some(read),
@@ -197,11 +223,8 @@ mod tests {
             })
         };
         assert!(said(6_000).contains("Its first request read 60% of the session from the cache"));
-        assert!(said(4_000).contains("Its first request read only 40% of the session from the cache"));
-        assert!(
-            said(5_000).contains("Its first request read 50% of the session from the cache"),
-            "half is not under"
-        );
+        assert!(said(4_000).contains("Its first request read 40% of the session from the cache"));
+        assert!(said(5_000).contains("Its first request read 50% of the session from the cache"));
         let expired = ForkPage {
             read: Some(0),
             expired: Some(42),
@@ -210,9 +233,16 @@ mod tests {
         assert!(forked_said(&expired).contains("the session's cache had expired 42 minutes before."));
         let unknown = ForkPage { held: None, ..page() };
         assert!(
-            forked_said(&unknown)
-                .contains("What its first request read from the cache, or what the session held, is not known.")
+            forked_said(&unknown).contains(
+                "What its first request held or read from the cache, or what the session held, is not known."
+            )
         );
+        // A page from an engine that told no first prompt is no page of a first prompt that held enough.
+        let older = ForkPage {
+            first_context: None,
+            ..page()
+        };
+        assert!(forked_said(&older).contains("is not known."));
         let removed = ForkPage {
             instead: Some(ForkInstead::Removed {
                 account: "home".to_string(),
@@ -247,6 +277,58 @@ mod tests {
             "It cost $0.0410.\nIts program left 2 processes running in its group as it ended, which were stopped.\n"
         ));
         assert!(!forked_said(&page()).contains("running in its group"));
+    }
+
+    // What was measured of how a fork began is said where it holds, with no cause beside a low share of the cache: that
+    // the program compacted the session before the fork's first call, and that the first request held under half of what
+    // its round ended with. A fork that held what its round held and read none of it from the cache says only the share.
+    // Fails where either is said where it does not hold, is not said where it holds, or a cache that had not expired is
+    // told as a fork that began otherwise.
+    #[test]
+    fn a_fork_is_said_to_have_compacted_or_held_under_half_of_its_round_only_where_it_did() {
+        let compacted =
+            "The program compacted the session before the fork's first call, so the fork answered from a summary";
+        let under =
+            |first: u64| format!("Its first request held {first} of the 10000 tokens the round ended with, under half");
+        let said = |first_context: u64, compacted_first: bool| {
+            forked_said(&ForkPage {
+                read: Some(0),
+                first_context: Some(first_context),
+                compacted_first,
+                ..page()
+            })
+        };
+        // None of the three that is a fault: a first prompt that held what the round held, whatever the cache read.
+        let plain = said(10_100, false);
+        assert!(!plain.contains(compacted) && !plain.contains("under half"), "{plain}");
+        assert!(
+            plain.contains("Its first request read 0% of the session from the cache (0 of the 10000 tokens it held)."),
+            "{plain}"
+        );
+        // Under half of what the round ended with.
+        let short = said(700, false);
+        assert!(short.contains(&under(700)), "{short}");
+        assert!(!short.contains(compacted), "{short}");
+        // At half, a first prompt is not under it.
+        assert!(!said(5_000, false).contains("under half"));
+        // Compacted before the first call, with the first prompt as long as before.
+        let summary = said(10_100, true);
+        assert!(summary.contains(compacted), "{summary}");
+        assert!(!summary.contains("under half"), "{summary}");
+        // Both, in that order, before what the cache read.
+        let both = said(700, true);
+        let at = |what: &str| both.find(what).unwrap_or(usize::MAX);
+        assert!(
+            at(compacted) < at(&under(700)) && at(&under(700)) < at("Its first request read"),
+            "{both}"
+        );
+        // The round's context not known: no first prompt is judged short.
+        let unknown = forked_said(&ForkPage {
+            held: None,
+            first_context: Some(1),
+            ..page()
+        });
+        assert!(!unknown.contains("under half"), "{unknown}");
     }
 
     // A fork that wrote nothing in the block it was asked to write in has that said after what it wrote elsewhere, as the

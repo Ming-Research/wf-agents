@@ -448,7 +448,9 @@ pub trait Program: Send + Sync {
 
     /// Who gives a session its id.
     fn naming(&self) -> Naming;
-    /// Whether a fork may begin at an earlier round's last message of its session, and not only at its end.
+    /// Whether a fork may begin at an earlier round's last message of its session, and not only at its end: it is
+    /// given the session as it stood at that message, even where the program compacted the session after the round
+    /// (`research/fork-before-compaction.md`).
     fn forks_at_earlier_round(&self) -> bool;
 
     /// A round's start, in the session as `round` says.
