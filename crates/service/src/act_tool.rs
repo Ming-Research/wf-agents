@@ -812,11 +812,7 @@ impl Words<'_> {
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
             OutOfReach::NotAtLimit(item) => at_item("not_at_limit", item),
             OutOfReach::LimitRemovedInBatch { item, cell, acts } => {
-                let mut positions: Vec<usize> = acts
-                    .iter()
-                    .take(1)
-                    .map(|at| self.read.request_position(*at) + 1)
-                    .collect();
+                let mut positions: Vec<usize> = acts.iter().map(|at| self.read.request_position(*at) + 1).collect();
                 positions.sort_unstable();
                 let text = if positions.len() == 1 {
                     "limit_removed"
