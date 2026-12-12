@@ -1879,8 +1879,8 @@ describe('the console page', () => {
 
   it('fades in what the marks and the keys mean while the pointer is on the question mark at the bottom left, and fades it out once it leaves, taking the pointer no more', async () => {
     await drawn();
-    const mark = container.querySelector('.console-help-mark') as HTMLElement;
-    const panel = () => container.querySelector('.console-help-panel') as HTMLElement;
+    const mark = container.querySelector('.console-help .hover-panel-mark') as HTMLElement;
+    const panel = () => container.querySelector('.console-help .hover-panel-body') as HTMLElement;
     const look = () => getComputedStyle(panel());
     // Hidden at first: no pointer, nothing to read.
     expect(panel().classList.contains('shown')).toBe(false);
@@ -1898,7 +1898,7 @@ describe('the console page', () => {
     expect(ms(hover)).toBeGreaterThan(0);
     await expect.poll(() => look().opacity).toBe('1');
     const listed = (label: string) =>
-      [...container.querySelectorAll(`.console-help-panel ul[aria-label="${label}"] > li`)].map((li) => li.textContent);
+      [...panel().querySelectorAll(`ul[aria-label="${label}"] > li`)].map((li) => li.textContent);
     expect(listed("The console's keys")).toEqual([
       '/ search',
       'e fold or unfold the card under the pointer',
@@ -1921,7 +1921,7 @@ describe('the console page', () => {
     // Every colour of the time track is there as a swatch of its own, saying what it is on pointing at it, the wait for
     // the project's turn to check and merge among them, in a colour no other kind of stretch has.
     const swatch = (kind: string) =>
-      container.querySelector(`.console-help-panel ul[aria-label="The console's marks"] .legend-track .us-${kind}`);
+      panel().querySelector(`ul[aria-label="The console's marks"] .legend-track .us-${kind}`);
     TRACK_KINDS.forEach((kind) => expect(swatch(kind)?.getAttribute('title')).toBe(TRACK_WORDS[kind]));
     expect(swatch('turn')?.getAttribute('title')).toBe('Waiting for its turn to check and merge');
     const colour = (kind: string) => getComputedStyle(swatch(kind) as Element).backgroundColor;
@@ -1937,8 +1937,8 @@ describe('the console page', () => {
 
   it('lays the legend out across, and keeps it inside the window at every size', async () => {
     await drawn();
-    const mark = container.querySelector('.console-help-mark') as HTMLElement;
-    const panel = container.querySelector('.console-help-panel') as HTMLElement;
+    const mark = container.querySelector('.console-help .hover-panel-mark') as HTMLElement;
+    const panel = container.querySelector('.console-help .hover-panel-body') as HTMLElement;
     // The pointer comes onto the mark as the page hears it, which opens the panel: where it is laid out is the test, and
     // what a pointer reaches is the test above's. The browser's own pointer costs over a second.
     mark.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));

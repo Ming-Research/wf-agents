@@ -3,9 +3,7 @@
 // it, a panel with the legend of every mark the console draws (`MARKS` in marks.tsx), the tree's and the colours of
 // the time track in an item's window, and the keys the console takes (principle every-mark-is-explained).
 
-import { useState } from 'react';
-
-import { Label } from '../parts';
+import { HoverPanel, Label } from '../parts';
 import { Legend, type MarkKey, TRACK_MARKS } from '../marks';
 import { MESSAGE_BOX } from '../works/words';
 import { TRACK_KINDS } from './track';
@@ -67,36 +65,12 @@ export const CONSOLE_KEYS: [string, string][] = [
 export const HELP_SAYS = "What the console's marks and keys mean";
 
 export function ConsoleHelp() {
-  const [shown, setShown] = useState(false);
   return (
-    <div className="console-help" onPointerEnter={() => setShown(true)} onPointerLeave={() => setShown(false)}>
-      {/* Always there, so that it fades in and out; hidden, it takes no pointer and is read by no reader. */}
-      <div
-        className={shown ? 'console-help-panel shown' : 'console-help-panel'}
-        role="note"
-        aria-label={HELP_SAYS}
-        aria-hidden={!shown}
-      >
-        <Label>Marks</Label>
-        <Legend marks={CONSOLE_MARKS} label="The console's marks" />
-        <Label>Keys</Label>
-        <ul className="legend" aria-label="The console's keys">
-          {CONSOLE_KEYS.map(([key, does]) => (
-            <li key={key}>
-              <span className="mono console-help-key">{key}</span> {does}
-            </li>
-          ))}
-        </ul>
-      </div>
-      <button
-        type="button"
-        className="button console-help-mark"
-        aria-label={HELP_SAYS}
-        aria-expanded={shown}
-        title={HELP_SAYS}
-        onFocus={() => setShown(true)}
-        onBlur={() => setShown(false)}
-      >
+    <HoverPanel
+      className="console-help"
+      label={HELP_SAYS}
+      role="note"
+      mark={(
         <svg
           viewBox="0 0 12 12"
           width="12"
@@ -110,7 +84,18 @@ export function ConsoleHelp() {
           <path d="M4.6 4.7a1.45 1.45 0 1 1 2.1 1.3c-.45.25-.7.55-.7 1.1v.3" />
           <path d="M6 8.75v.01" strokeLinecap="round" />
         </svg>
-      </button>
-    </div>
+      )}
+    >
+      <Label>Marks</Label>
+      <Legend marks={CONSOLE_MARKS} label="The console's marks" />
+      <Label>Keys</Label>
+      <ul className="legend" aria-label="The console's keys">
+        {CONSOLE_KEYS.map(([key, does]) => (
+          <li key={key}>
+            <span className="mono console-help-key">{key}</span> {does}
+          </li>
+        ))}
+      </ul>
+    </HoverPanel>
   );
 }

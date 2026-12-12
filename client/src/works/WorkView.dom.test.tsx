@@ -467,13 +467,15 @@ describe('the list of works', () => {
 });
 
 describe('the filter of the list of works by state', () => {
-  /// The buttons of states, each as its count, whether it is pressed (its state shown) and what it says on pointing
-  /// at it.
+  /// What the owner sees, followed by the pressed state, title and spoken name.
   const buttons = (page: ParentNode) =>
     [...page.querySelectorAll<HTMLButtonElement>('.state-choices button')].map((b) => [
-      b.textContent,
+      b.querySelector('.state-choice-name')?.textContent,
+      b.querySelector('.mono')?.textContent,
+      b.querySelector('.state-choice-status')?.textContent,
       b.getAttribute('aria-pressed'),
       b.title,
+      b.getAttribute('aria-label'),
     ]);
   const pressing = (page: ParentNode, says: string) =>
     [...page.querySelectorAll<HTMLButtonElement>('.state-choices button')].find((b) => b.title.startsWith(says));
@@ -483,20 +485,24 @@ describe('the filter of the list of works by state', () => {
     // 47 merged and 48 cancelled are left out; the rest stand in the list's order.
     expect(listed(page)).toEqual([42, 50, 43, 44, 45, 46, 49, 41]);
     expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 2 hidden by state, 5 things wait for you');
-    // A button for each state a work is in, in the order of states, and for not started, hidden though no work is
-    // in it, so that it can be shown again; none for waiting, which no work is in and which is not hidden.
-    expect(buttons(page)).toEqual([
-      ['5', 'true', 'Waiting for you: 5 works. Press to hide them'],
-      ['1', 'true', 'Stuck: 1 work. Press to hide it'],
-      ['1', 'true', 'Running: 1 work. Press to hide it'],
-      ['1', 'true', 'Paused: 1 work. Press to hide it'],
+    // Every state has a button in the same order, even when no works are in it.
+    expect.soft(buttons(page)).toEqual([
+      ['5', 'true', 'Waiting for you: 5 works, shown. Press to hide them'],
+      ['1', 'true', 'Stuck: 1 work, shown. Press to hide it'],
+      ['1', 'true', 'Running: 1 work, shown. Press to hide it'],
+      ['0', 'true', 'Waiting: 0 works, shown. Press to hide them'],
+      ['0', 'true', 'Idle: 0 works, shown. Press to hide them'],
+      ['1', 'true', 'Paused: 1 work, shown. Press to hide it'],
       ['0', 'false', 'Not started: 0 works, hidden. Press to show them'],
       ['1', 'false', 'Merged: 1 work, hidden. Press to show it'],
       ['1', 'false', 'Cancelled: 1 work, hidden. Press to show it'],
-    ]);
+    ].map(([count, pressed, says]) => [says.split(':')[0], count, pressed === 'true' ? 'Shown' : 'Hidden', pressed, says, says]));
     // Each button's sign is the dot of its state, in the tone the state lines of its works take.
     const dots = [...page.querySelectorAll('.state-choices button .now')].map((d) => d.className);
-    expect(dots).toEqual(['now now-owner', 'now now-failed', 'now now-running', 'now now-quiet', 'now now-quiet', 'now now-done', 'now now-quiet']);
+    expect(dots).toEqual([
+      'now now-owner', 'now now-failed', 'now now-running', 'now now-quiet', 'now now-quiet',
+      'now now-quiet', 'now now-quiet', 'now now-done', 'now now-quiet',
+    ]);
   });
 
   it('shows a state again at a press, hides one at a press, and keeps in the browser the states hidden', async () => {
