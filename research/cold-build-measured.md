@@ -48,7 +48,8 @@ of table: the clock from `clock`, or from `total` where a table has no `clock`, 
 
 The NUC has 8 threads where the build machine has 32, so a build there is held by the processor more than by the chain
 of crates: `total` on the NUC follows the work done, and says little of how long the chain is. What the chain costs on
-the build machine is worked out from the study's pages (inferred) until a measurement runs there.
+the build machine is still worked out from the study's pages (inferred): the build machine's clock is measured in "The
+baseline" below, but no chain has been worked out from its units.
 
 1. Is the cold build of the tests slower at main (3233db431) than at 89b6aa407, and by how much, in `total` and
    in `compiling`? The comparison: base 89b6aa407, candidate the tree of 3233db431. Expected from the study: `compiling`
@@ -160,9 +161,10 @@ shorter the build ended with web's test program.
 On the NUC the build keeps 6.2 threads busy on average at both commits (382.4 over 61.4, and 460.9 over 74.1), of the
 eight it has: it is held by the processor as much as by the chain. A change that only lets units run side by side can
 therefore not bring the NUC's clock back to 61.4 s with 460 processor seconds to spend. On the build machine, where the
-study saw at most 13 units at once on 32 processors, it can. Which of the two the build machine shows is not measured
-by this work: the engine can run a measurement only on the NUC until the measure workflow takes the build machine's
-gate.
+study saw at most 13 units at once on 32 processors, it can. The build machine's table is in "The baseline" below: there
+the build kept 6.1 processors busy on average at 89b6aa407 (142.37 processor seconds over 23.28 by the clock) and 6.5 at
+3a689c173 (175.89 over 27.22), of its 32. No chain has been worked out from its units, so which of the two it shows is
+not settled here.
 
 ## What the engine's own records say of real requests (read)
 
@@ -194,9 +196,11 @@ these runs compiled most and at the highest cost: 446 times at a mean of 9.71 s 
   moved to web's test program would start only when web's library is built, at the end of the longer chain.
 - Compiling more at once: carry's last unit is the place (run 3), and after it web's chain. A front end on several
   threads is not to be had from this toolchain (question 5), so only smaller crates do it.
-- The build machine's own clock needs a measurement there, with its other jobs held off.
+- The build machine's own clock is measured below, with its other jobs held off; no chain has been worked out from its units.
 
 ## The baseline (measured)
+
+### The NUC
 
 The declared measurement's own tool (`ci/measure_cold_build.py`, through `ci/whole_rebuild.py --cold`) timed the same
 comparison as runs 1 and 2, before it was declared on main: on a commit made only to be measured, whose tree is main at
@@ -220,12 +224,106 @@ run 1 (`web` 18.41 against 18.31, `carry` 12.34 against 12.29, `flow` 6.21 again
 `decide` 2.60 against 2.60): the time of the metadata file is when the crates that use the library may begin. The base,
 which has no `repo_flows`, writes its columns as 0.
 
-The build machine's baseline is not here: the engine runs a measurement only by main's declaration, so `cold-build-ci`
-can first run once #947 has merged.
+### The build machine, the 14900K
 
-A later work measures its own tree against 89b6aa407 the same way, by the declared measurements: a commit made only to
-be measured, with the work's tree and the parent 89b6aa407 (`git commit-tree <tree> -p 89b6aa407`, never on the
-work's branch), and a request of `run_tests` naming `cold-build` or `cold-build-ci` on it, with `arguments` `piece=tests`
-or `piece=lint`. The engine takes the newest commit of main the commit holds, 89b6aa407, as the base. Each such run
-times 89b6aa407 again beside the work's tree, and the work reads its change from that run's interval, not by setting
-its seconds against the seconds above, which were measured with the scratch directory in memory.
+The declared measurement `cold-build-ci` ran one request per piece on the build machine, the 14900K
+(`timed_jobs.machine`, measured). Each request named a commit made only to be measured, `0a930d97`, whose tree is that
+of 3a689c173 and whose parent is 89b6aa407 (read from Git).
+
+The baseline is the cold build at 3a689c173, the version #947 merged (PR771): its column in the table below, and the
+figures a later comparison is made with. 89b6aa407, main before #947, is measured beside it as the base. Each piece has a
+third side, a twin: the base measured again in the same run, so that its interval shows how much one run swings. The
+intervals are the engine's: each side's ratio to the base, round by round, at 95 in a hundred, given here as percentages
+off the base.
+
+Each piece ran one slice of six rounds, and no second one: `timed` holds slice 0 alone for each run (measured). The lint's
+machine turn finished, with a start (`machine_holds`, how = finished, measured). The tests' row in `machine_holds` has
+an ask and an end but no start. The `run_tests` result for `cold-build-ci` with `arguments=piece=tests` names run
+48944087457 and reports that its runs were already on the machine when asked for, so they took no machine turn; its
+`measurement.csv` has 18 rows with `piece=tests`. The result for `arguments=piece=lint` names run 48943210136; its CSV
+has 18 rows with `piece=lint`. These results establish the run-to-piece pairing (measured by the two `run_tests`
+results). The missing start agrees with the tests result, so the tests piece has no machine turn in the engine's records,
+and 'each turn finished' does not cover it. The same two results report that the clock decided each piece at its first
+look, with the baseline higher and the twin's interval holding the base.
+The tables are `tests-3a689c173-against-89b6aa407-14900k.csv` and
+`lint-3a689c173-against-89b6aa407-14900k.csv` (measured by the engine; each row is one build); `units.py` prints their
+clock medians, 23.28 and 27.22 for the tests, 14.49 and 16.81 for the lint.
+
+| The cold build, 14900K | 89b6aa407 (base) | twin | 3a689c173 (baseline) | baseline over base | twin over base |
+|---|---|---|---|---|---|
+| Of the tests, processor seconds (`total`) | 142.37 | 142.34 | 175.89 | +22.48 to +24.33 | −0.29 to +0.70 |
+| Of the tests, processor seconds (`compiling`) | 132.55 | 132.83 | 162.59 | +21.68 to +23.65 | not given |
+| Of the tests, by the clock | 23.28 | 23.27 | 27.22 | +11.70 to +17.75 | −4.62 to +0.75 |
+| Of the lint, processor seconds (`total`) | 50.76 | 50.88 | 61.52 | +21.04 to +22.43 | −0.18 to +0.91 |
+| Of the lint, processor seconds (`compiling`) | 50.20 | 50.28 | 60.90 | +21.19 to +22.68 | not given |
+| Of the lint, by the clock | 14.49 | 14.51 | 16.81 | +15.48 to +16.47 | −0.10 to +0.51 |
+
+The medians are over 6 rounds. 3a689c173 has 60 units in the tests' build where 89b6aa407 has 58, and 66 in the lint's
+where it has 63. For the tests, 3a689c173's linking is +32.45 to +45.11 in a hundred over the base, and the twin's linking
+does not hold the base (−4.26 to −0.02), so linking differs even between two runs of one commit. Linking and compiling
+are reported and not judged; only the clock decides.
+
+So on the 14900K the cold build at 3a689c173 is 12 to 18 in a hundred slower by the clock than at 89b6aa407 for the
+tests, and 15 to 16 for the lint. The commits measured on the two machines differ (`060cf7b62` on the NUC, `3a689c173`
+here), so the rise in processor seconds for the tests, 23 in a hundred on the NUC and 24 here, compares two numbers and
+is not one measurement.
+
+Both job logs show that the machine was quiet when timing began. [Machine time](#machine-time)
+
+#### Machine time
+
+The W994 rows in `timed_jobs`, joined to `timed` by `work` and `at`, give each full `measure` job's start as
+`created_at + queued_millis` and its end as the start plus `millis`. The times below are in milliseconds since 1970
+(measured).
+
+| Piece | Run | Started | Ended | Full job (s) |
+|---|---|---:|---:|---:|
+| lint | [48943210136][14900k-lint] | 1797057898000 | 1797058369000 | 471 |
+| tests | [48944087457][14900k-tests] | 1797058486000 | 1797059210000 | 724 |
+
+[14900k-lint]: https://github.com/Ming-Research/wf-agents/actions/runs/48943210136/job/150532875210
+[14900k-tests]: https://github.com/Ming-Research/wf-agents/actions/runs/48944087457/job/150535692028
+
+The lint job ended 117 seconds before the tests job started, so their timing steps did not overlap (read from the job
+windows). Each full job includes checkout, preparation, the gate wait and timing, cleanup and upload (read from
+`.github/workflows/measure.yml` at `0a930d97`). The job duration gives an upper bound on the time spent in the timing
+step. Subtracting the gate wait still leaves the other steps in the total.
+
+The engine's lint turn began at 1797057764012 ms and ended at 1797058376735 ms (`machine_holds`, measured). It spans
+612.7 seconds and began 132 seconds before the job was created. The lint's `run_tests` result reports zero seconds of
+engine wait for that turn. The tests' `machine_holds` row records an ask at 1797059009349 ms and an end at
+1797059221860 ms. Its missing start agrees with the tests' `run_tests` result, which reports no engine turn. The tests'
+hold duration is unknown.
+
+The `Time the measurement` job logs list `ARGUMENTS`, which independently confirms each run's piece. The logs show
+when the gate reported a quiet machine on 12 December 2026.
+
+- For `ARGUMENTS: piece=lint`, the gate logged `measure-gate: the machine is quiet after 23 s of waiting; timing begins`
+  at 06:48:03 UTC. [Lint job][14900k-lint]
+- For `ARGUMENTS: piece=tests`, the gate logged `measure-gate: the machine is quiet after 0 s of waiting; timing begins`
+  at 06:59:16 UTC. [Tests job][14900k-tests]
+
+The study of 8 December read 29.2 for the tests and 20.9 for the lint by the clock at 89b6aa407 (in "What was known
+before anything was measured here"). This run reads 23.28 and 14.49, which is 20 and 31 in a hundred less. The study's
+pages are not in the repository, so the reason is not known.
+
+The tests' twin clock interval, −4.62 to +0.75 in a hundred, extends beyond the declared resolution of 3 in a hundred
+(`wf-agents.toml`). The lint's interval of −0.10 to +0.51 lies within it. Each interval comes from one twin.
+
+Main has moved on from 3a689c173. The main the branch holds, 22f840cae, is nineteen commits after it, and 162 Rust files
+differ between the two (`git diff --name-only 3a689c173 22f840cae -- '*.rs'`; measured by git). Earlier mains: 7e9b0b3dd
+was twelve commits after 3a689c173 with 104 Rust files differing, 6ab8acf33 ten with 81, d8f418510 nine with 77,
+aea94add7 eight with 68, and d3c8a0870 three (PR772, PR773 and PR768).
+`git rev-list --count 3a689c173..<main>` gives the commit count for any later main.
+So the baseline is not the cold build of that main: a tree on a newer main carries those changes too.
+
+A later work measures its own tree the same way, by the declared measurements: a commit made only to be measured, with
+the work's tree and a parent it names (`git commit-tree <tree> -p <parent>`, never on the work's branch), and a request of
+`run_tests` naming `cold-build` or `cold-build-ci` on it, with `arguments` `piece=tests` or `piece=lint`. The engine uses
+the commit's Git merge base with the project's fetched main (`crates/carry/src/host/github/fast.rs`, `base_read`).
+Choose a parent that is an ancestor of main and check that `git merge-base <commit> origin/main` prints the intended
+base. A synthetic commit with `0a930d97` as its parent would still use `89b6aa407`, the merge base of `0a930d97` and
+`origin/main` (checked with Git).
+
+Each run times its base beside the work's tree. Read the change from that run's interval. The NUC table above used a
+scratch directory in memory and the build machine used one on disk.
