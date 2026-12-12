@@ -30,6 +30,19 @@ same choice in W962 gave “The fork wrote nothing in `plan_owner`” and unknow
 W449 returned `DECIDE` and a reason in `plan_owner`. The tool delivered both. These are observations of the tool.
 They establish neither the cause of any earlier failure nor the validity of the choice.
 
+## What the study could tell from the words
+
+Two forks of W1004 run 268 round 1 read proposed tool replies (W1091, `fork_runs` entries 309 and 322). They
+also described the earlier replies for the five rounds as the same empty-block notice, naming `evidence` for
+W567 and `plan_owner` for the others. This is a lead from the session. It cannot replace the original streams.
+
+The first reading found two ambiguities. A block missing from the return form could sound like a block left out
+of the reply. A reply without nonblank text could have omitted the block or left it blank. The second reading
+distinguished a form that does not allow the block, a program that gave only text, a missing block, a blank one,
+a value of another type, an opening message alone and a judgment in the requested block. Only the last gave a
+choice. Both readings warned against attributing a missing answer to a limit just because the program mentioned
+one. The limit in the question was an example. Neither trial ran a changed engine.
+
 ## What the reply proves
 
 The last `moments` entry at or before each beginning identifies launch 30. Its `launches` row names build
