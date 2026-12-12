@@ -239,10 +239,18 @@ a step in the December 8 comparison, compare the cost with and without that step
 same conditions, then subtract the earlier difference from the later one. Without that comparison the amount of
 the historical rise due to that step is unknown.
 
-### The measurement that was not run
+### Opening the counter on the NUC
 
 Three requests of `test-instructions` on 2026-12-12 07:45 UTC (the heads at the time: 00fb11e2e and 49244d8a2) were
 refused with "Nothing was run": since PR 775 (2e9de6684) the engine tells a measurement's workflow by `{gate}` whether to
 take the machine's gate, and refuses a measurement that may run on a machine the installation's settings do not name
 `engine_only` unless an input of it holds `{gate}`. The declaration of `test-instructions` assumes an engine-only NUC.
-The refusal describes those requests. A later run must show that the engine accepts the measurement.
+
+The next request on the NUC ran to completion after the installation change. The pilot measured
+`every_table::an_unknown_key_in_any_table_beside_the_flows_is_named_once` over six rounds against main at 22f840cae,
+with e778538c5 as the candidate. The medians were 5,066.764 M and 1,215.634 M instructions. The test took 23.99% of
+its baseline instructions, below the 40% criterion. The candidate's interval was −76.01% to −76.01% at the reported
+precision, and the twin's interval contained 1. The job took 447 s, and an individual base reading took 1.10 to 1.16 s.
+This pilot shows that the counter opens and gives a comparison. The independent validation is recorded in
+`test-instructions-measured.md`.
+[Run 48965097637](https://github.com/Ming-Research/wf-agents/actions/runs/48965097637)
