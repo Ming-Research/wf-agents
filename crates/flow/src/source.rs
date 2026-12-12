@@ -784,7 +784,7 @@ pub struct GathersFile {
 
 /// What the context of a cell's session must hold of a block it is given when the cell runs. A kind is written by its
 /// name, and one that counts by its name and the count, as `{ latest_entries = 20 }`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputKind {
     /// Only the latest version.
@@ -805,6 +805,51 @@ pub enum InputKind {
     /// Of a cell's questions, each question that stands with no answer, and each answered since the version the cell
     /// last worked from: its latest version and the answer. A question answered before that version is not given again.
     OpenAndNewlyAnswered,
+}
+
+impl<'de> Deserialize<'de> for InputKind {
+    /// Read counted kinds as fields so the strict reader can name extra keys in their table.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor, value::MapAccessDeserializer};
+
+        #[derive(Deserialize)]
+        struct Counts {
+            latest_entries: Option<NonZeroU32>,
+            new_entries: Option<NonZeroU32>,
+        }
+
+        struct NameOrCount;
+        impl<'de> Visitor<'de> for NameOrCount {
+            type Value = InputKind;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an input kind name or a table with one entry count")
+            }
+
+            fn visit_str<E: Error>(self, name: &str) -> Result<InputKind, E> {
+                match name {
+                    "latest" => Ok(InputKind::Latest),
+                    "last_and_latest" => Ok(InputKind::LastAndLatest),
+                    "all" => Ok(InputKind::All),
+                    "open_and_newly_answered" => Ok(InputKind::OpenAndNewlyAnswered),
+                    _ => Err(E::invalid_value(serde::de::Unexpected::Str(name), &self)),
+                }
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<InputKind, A::Error> {
+                let counts = Counts::deserialize(MapAccessDeserializer::new(map))?;
+                match (counts.latest_entries, counts.new_entries) {
+                    (Some(count), None) => Ok(InputKind::LatestEntries(count)),
+                    (None, Some(count)) => Ok(InputKind::NewEntries(count)),
+                    _ => Err(A::Error::custom(
+                        "expected exactly one of `latest_entries` and `new_entries`",
+                    )),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(NameOrCount)
+    }
 }
 
 impl InputKind {

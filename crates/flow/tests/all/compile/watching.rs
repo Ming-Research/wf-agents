@@ -965,6 +965,46 @@ fn the_latest_entries_of_what_is_no_record_and_the_open_questions_of_what_are_no
     assert!(message.contains("nonzero"), "{message}");
 }
 
+/// The valid definition with the kind of what the answering cell is given of its comments written as `kind`.
+fn comments_given_as(kind: &str) -> Source {
+    edit(
+        valid(),
+        "cells/answer.toml",
+        "comments = \"last_and_latest\"",
+        &format!("comments = {kind}"),
+    )
+}
+
+// A counted kind is a table of exactly one of the two counts: a table of both counts or of none, and a count's name
+// written bare, are each refused where the kind is written, with what the kind may be. Every case is checked before
+// one is said, so that a run shows each that is wrong.
+#[test]
+fn a_counted_kind_of_both_counts_or_none_or_a_count_s_name_alone_is_refused_where_it_is_written() {
+    let one_count = "exactly one of `latest_entries` and `new_entries`";
+    let wrong: Vec<String> = [
+        ("{ latest_entries = 3, new_entries = 3 }", one_count),
+        ("{}", one_count),
+        (
+            "\"latest_entries\"",
+            "an input kind name or a table with one entry count",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(kind, said)| {
+        let message = unreadable(&comments_given_as(kind), "cells/answer.toml");
+        (!message.contains(said)).then(|| format!("{kind}: {message}"))
+    })
+    .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// A key beside the count of a counted kind is named as one the format does not have, as in any other table.
+#[test]
+fn a_key_beside_the_count_of_a_counted_kind_is_named_as_one_the_format_does_not_have() {
+    let source = comments_given_as("{ latest_entries = 3, extra = 1 }");
+    unknown_key(&source, "cells/answer.toml", "extra");
+}
+
 // What every agent cell reads takes the two kinds on the data they fit, and is refused them on another, where
 // `[every_agent.kinds]` writes the kind.
 #[test]

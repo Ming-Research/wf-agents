@@ -16,7 +16,8 @@ fn runs() -> Compiled {
     )
 }
 
-/// The flow of [`runs`] whose datum of the calls comes from this source, written in these words.
+/// The flow of [`runs`] whose datum of the calls comes from this source, written in these words: a record of entries,
+/// given as its latest entries, as the repository's data of the calls are.
 pub(super) fn runs_from(from: &str, writes: &str) -> Compiled {
     let flow = r#"
         name = "runs"
@@ -28,7 +29,7 @@ pub(super) fn runs_from(from: &str, writes: &str) -> Compiled {
     "#;
     let waits = flow::waits_file();
     let merge_act = flow::act_file("merge");
-    let calls = format!("from = \"{from}\"\n\n[writes]\n{writes}");
+    let calls = format!("from = \"{from}\"\nrecords_entries = true\n\n[writes]\n{writes}");
     let parts = [
         (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
         (
@@ -53,7 +54,7 @@ pub(super) fn runs_from(from: &str, writes: &str) -> Compiled {
 
         [kinds]
         start = "last_and_latest"
-        calls = "all"
+        calls = { latest_entries = 2 }
     "#;
     let merge = r#"
         title = "Merge"

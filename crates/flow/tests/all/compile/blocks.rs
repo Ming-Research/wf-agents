@@ -532,11 +532,10 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
     assert!(compiled.is_ok(), "{:?}", compiled.err());
 }
 
-// The blocks of the engineer's flow each version of which is an entry beside those before it, and those a new version
-// of which is the owner turning to the cells they run, are each cell's own words and questions and no other, as the
-// files beside the flows that make them say (`records_entries`, `interrupts`).
+// Each cell's words and questions record entries and turn to the cells they run. Test and fork calls also record
+// entries, so the test review can take a bounded number of them.
 #[test]
-fn the_blocks_entries_are_added_to_and_that_turn_to_the_cells_are_each_cell_s_own_questions_and_words() {
+fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
     let source = flow::read(&dir).expect("the engineer's flow is read");
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
@@ -578,7 +577,10 @@ fn the_blocks_entries_are_added_to_and_that_turn_to_the_cells_are_each_cell_s_ow
         "r1_questions",
         "r1_words",
     ];
-    assert_eq!(records, own);
+    let mut recorded = own.to_vec();
+    recorded.extend(["fork_runs", "test_runs"]);
+    recorded.sort_unstable();
+    assert_eq!(records, recorded);
     let turning: Vec<&str> = (compiled.blocks.keys())
         .filter(|b| compiled.flow.interrupts(b))
         .map(|b| b.as_str())

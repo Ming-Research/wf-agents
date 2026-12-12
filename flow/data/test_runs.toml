@@ -1,9 +1,11 @@
 # The engine writes one version for each call of `run_tests` of the work, as the call ends, in the order the calls ended:
 # what the call asked for and the result the engineer was given: what each test said cut as `[result]` of
 # `agents/tools/run_tests.toml` says, and then the result cut where its `[given]` says. A cell reads it and none is run
-# by it. The engine parses nothing of the result: whoever reads this does.
+# by it. The engine parses nothing of the result: whoever reads this does. Each version is an entry beside those before
+# it, which replaces none, so a cell may be given only the latest so many of them, as a work's calls grow without bound.
 what = "Each call of `run_tests` this work made, one to a version, in the order the calls ended: what it asked for, and the result the call gave. A result says the commit it ran on, each test and check it was asked for with how it ended and how long it took, what a failed test said, and the number of each measurement. A work with no version of it made no call of `run_tests`."
 from = "test_runs"
+records_entries = true
 
 # What the engine writes, a text filled in a run: `{n}` how many calls of `run_tests` ended up to this one, `{request}`
 # what the call asked for as it was written, and `{result}` the result the call gave. `cut` is said after a result that
