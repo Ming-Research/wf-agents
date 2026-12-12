@@ -1866,13 +1866,13 @@ fn limited_flow() -> Compiled {
 fn sent_back_to_limit(
     h: &mut H,
     root: ItemNumber,
-    waits_for: &[ItemNumber],
     questions: Vec<Question>,
-) -> (ItemNumber, WorkNumber) {
+) -> (ItemNumber, WorkNumber, [ItemNumber; 2]) {
     let (item, work) = h.add(NewItem {
         under: vec![root],
-        ..new_item("Greet the user", waits_for, "limited")
+        ..new_item("Greet the user", &[], "limited")
     });
+    let dependencies = [under(h, "Choose a name", item).0, under(h, "Choose a greeting", item).0];
     h.let_on(work);
     let mut first = hands_in(&[("text", None)]);
     first.said.questions = questions;
@@ -1890,7 +1890,7 @@ fn sent_back_to_limit(
             }],
         }
     );
-    (item, work)
+    (item, work, dependencies)
 }
 
 // Only an answer that changes meaning takes the writer past its send-back limit. An answer that confirms the
@@ -1899,7 +1899,6 @@ fn sent_back_to_limit(
 fn the_answer_that_removed_the_limit_is_named_in_the_go_on_refusal() {
     let mut h = H::with(vec![plain(), keeper(), limited_flow()]);
     let (root, keeper) = root(&mut h);
-    let (dependency, _) = under(&mut h, "Prepare a name", root);
     let questions = ["first", "second"]
         .into_iter()
         .map(|name| {
@@ -1910,7 +1909,7 @@ fn the_answer_that_removed_the_limit_is_named_in_the_go_on_refusal() {
             question
         })
         .collect();
-    let (item, work) = sent_back_to_limit(&mut h, root, &[dependency], questions);
+    let (item, work, _) = sent_back_to_limit(&mut h, root, questions);
     let kept = h.d().work(work).expect("the writer");
     let version = |name| {
         let asked = kept.work.records.latest_asked(name).expect("the question");
@@ -1941,10 +1940,8 @@ fn the_answer_that_removed_the_limit_is_named_in_the_go_on_refusal() {
 fn the_dependency_edits_that_removed_the_limit_are_named_in_the_go_on_refusal() {
     let mut h = H::with(vec![plain(), keeper(), limited_flow()]);
     let (root, keeper) = root(&mut h);
-    let (first, _) = under(&mut h, "Choose a name", root);
-    let (second, _) = under(&mut h, "Choose a greeting", root);
+    let (target, work, [first, second]) = sent_back_to_limit(&mut h, root, Vec::new());
     let (extra, _) = under(&mut h, "Choose an ending", root);
-    let (target, work) = sent_back_to_limit(&mut h, root, &[first, second], Vec::new());
     let change = |change| BatchAct::Change {
         item: Named::Item(target),
         change,
