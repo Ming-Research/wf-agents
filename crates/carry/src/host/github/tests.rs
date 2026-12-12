@@ -15,6 +15,8 @@
 //!   test, which is run again twice and fails the commit where it takes longer each time.
 //! - `slow_edges`: the same check at its edges: a reading of exactly the line, one name in two units, and tests that
 //!   are not judged for their time.
+//! - `time_again`: a check whose tests that passed took longer than their machine's own history says, which runs the
+//!   full workflows again once on the same commit and machine and fails the commit only where they took longer again.
 //! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
 //! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
 //!   call began, and said not to be found where GitHub's list cannot show it.
@@ -64,6 +66,7 @@ mod sliced;
 mod slow;
 mod slow_edges;
 mod starts;
+mod time_again;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;

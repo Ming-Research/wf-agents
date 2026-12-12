@@ -534,6 +534,41 @@ fn a_first_version_handed_in_as_changing_nothing_is_sent_back() {
     assert!(w.hands_in_with("R0", &[("tree_entries", None)], &[]).is_empty());
 }
 
+/// Asserts that the work waits at this cell for the first version of this block alone.
+fn assert_waits_for_first(w: &W, cell: &str, block: &str) {
+    let Decision::Wait { at, on } = w.decision() else {
+        panic!("the work does not wait: {:?}", w.decision())
+    };
+    assert_eq!(at.as_str(), cell, "where the work waits, for {on:?}");
+    assert!(
+        matches!(&on[..], [Waited::First { block: first, .. }] if first.0 == block),
+        "what the work waits for at {cell}: {on:?}"
+    );
+}
+
+// A work none of whose cells that write what a later cell requires has run has not begun: it waits at the first cell
+// that has no input, for the first version of what runs it, and not at the plan's review for a ruling it cannot give
+// yet. Before the owner lets the work on it waits at the start for `start`; once let on, at the reading of the tree for
+// the item's `background`, which runs it as it is written.
+#[test]
+fn a_work_that_has_not_begun_waits_for_its_start_and_then_its_background_and_not_for_a_ruling() {
+    let mut w = W {
+        flow: engineer(),
+        work: Work::default(),
+        clock: 0,
+        finds_nothing: true,
+        room: Room::FREE,
+    };
+    w.on(wrote("dependencies", Outsider::Outside, Some("merged")));
+    w.on(wrote("main", Outsider::Outside, None));
+    assert_waits_for_first(&w, "S1", "start");
+    w.on(wrote("start", Outsider::Outside, None));
+    w.hands_in("S1", &[("place", None)], Vec::new());
+    assert_waits_for_first(&w, "R0", "background");
+    w.on(wrote("background", Outsider::Person, None));
+    assert_eq!(w.round().1, "R0");
+}
+
 /// The blocks handed in, each mattering, its content naming it.
 fn writes(blocks: &[(&str, Option<&str>)]) -> Vec<Handed> {
     (blocks.iter())

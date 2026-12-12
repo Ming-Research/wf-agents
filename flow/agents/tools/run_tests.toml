@@ -218,6 +218,10 @@ runner_missing = "Nothing was run: the workflow runs on {runner}, and this insta
 # Said where a measurement named failed at a step on every machine it may run on, for several works, and the observation
 # that says so is not taken in: `{name}`, `{machine}`, `{job}`, `{step}` and `{observation}` as `O<n>`.
 machine_fault = "Nothing was run: the measurement {name} failed at the step {step} of the job {job} on the machine {machine} for several works, which {observation} says and nobody has taken in; it is not run there until it is taken in. Nothing was pushed."
+# Said where a measurement named may run on a machine that takes the gate and none of its declared inputs holds the
+# place the engine fills with whether the workflow takes it: `{name}`, `{machine}` the first such machine, `{place}` the
+# place.
+gate_unmapped = "Nothing was run: the measurement {name} may run on {machine}, where it must take the machine's gate, and its declaration has no input that holds {place}, by which the engine tells the workflow to take it. Nothing was pushed."
 no_measure = "Nothing was run: the project declares no measurement, so none can be named. Nothing was pushed."
 unknown_measure = "Nothing was run: the project declares no measurement {name}; it declares {declared}. Nothing was pushed."
 not_open = "Nothing was run: the measurement {name} does not let you set {inputs}; it lets you set {open}. Nothing was pushed."

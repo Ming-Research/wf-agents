@@ -21,12 +21,14 @@ name: measure
 # at a time on the machine, so measurements do not wait for each other within a slice, and one that waits takes its turn
 # between two slices of another. On a machine the installation names engine-only, the engine sends no new run to the
 # machine from the moment it is asked for this slice, and dispatches this slice once the runs it sent there have ended,
-# so no run of the engine's is beside the slice, and the measurement's declaration gives no `gate`. On any other machine
-# other jobs run too, and the declaration gives `gate` as `yes`: the step that times first takes the machine's gate,
-# which holds the machine's other jobs off until the step ends, and fails where the machine has none; the prepare step
-# runs before it, so that those jobs do not wait for it. The scratch directory, which holds each side's build
-# directories, is in the runner's temporary directory, on the machine's disk: a runner makes one for each job and
-# empties it as the job begins and ends, so the directories of two runners of a machine are apart and none is left behind.
+# so no run of the engine's is beside the slice and the engine gives `gate` empty. On any other self-hosted machine
+# other jobs run too, and the engine gives `gate` as `yes`: the step that times first takes the machine's gate, which
+# holds the machine's other jobs off until the step ends, and fails where the machine has none; the prepare step runs
+# before it, so that those jobs do not wait for it. A measurement's declaration holds the place `{gate}` in the input it
+# names `gate`, and the engine refuses a request for a measurement that may run on such a machine and holds none. The
+# scratch directory, which holds each side's build directories, is in the runner's temporary directory, on the machine's
+# disk: a runner makes one for each job and empties it as the job begins and ends, so the directories of two runners of
+# a machine are apart and none is left behind.
 # In memory (`/dev/shm`, 15.6 GiB on that machine) a slice with a request of carry's tests ran out of room building the
 # third side (`research/rust-build-scratch-measured.md`).
 #
@@ -74,7 +76,7 @@ on:
         required: false
         default: ''
       gate:
-        description: yes where the step that times takes the machine's gate, as on a machine other jobs run on too; empty for none
+        description: yes where the step that times takes the machine's gate, which the engine says; empty for none
         required: false
         default: ''
 

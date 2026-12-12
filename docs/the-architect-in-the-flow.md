@@ -245,9 +245,9 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 | A work merged, by the engine or outside it | Narrows the items it delivered part of, and sees what its parent still lacks |
 | A study ended | Reads its conclusion and adds parts under the item that waited for it |
 | Every item an item's pause waited for ended | Reads the pause's reason and the item, and lets it on unless it is built in the session |
-| A work failed, or the engine judged it Stuck or Broken | Finds where it is stuck; changes the item where the item is at fault, otherwise tells the owner in its talk |
+| A work failed, or the engine judged it Stuck or Broken | Finds where it is stuck; changes the item where the item is at fault; where the switch is on, lets a work that made progress on, or, of a fault of the engine or the flow, observes it, tells the overseer and holds the item until its answer; a work with no progress whose item cannot be done is cancelled |
 | An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question, whether or not the switch of the architects' answers is on |
-| A question to the owner was asked or asked anew | Reads the question and the work; where the switch is on and it agrees with the option the asker recommends, answers it, and otherwise writes a remark |
+| A question to the owner was asked or asked anew | Reads the question and the work; where the switch is on, answers it with the option it judges right, but for a question that asks for a credential; a step outside the engine it answers needs becomes an outside item the work depends on; a question it leaves to the owner gets a remark whose first sentence says why |
 | An engineer or the engine added an observation | Takes it into an item, makes one, or leaves it, by the rules' section 7 |
 | Main went red; a nightly workflow failed or did not run | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
@@ -378,13 +378,12 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   project, or `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is
   given twenty such entries in a round; `answer` answers a version of a question, keeping the batch's reason as the
   answer's, and the work keeps that the architect made it: any option of the engineer's question named `split`, whether
-  or not the owner's switch of the architects' answers is on; of any other question only the option its asker
-  recommends, and only while the switch is on, the engine refusing the act otherwise and saying why. The architect that
-  would take another option writes a remark and leaves the question to the owner. The engine also refuses the owner's
-  own stop before a merge (`owner_only` in the file of the engine's questions) and any question on the root, where the
-  question whether to follow the policy stands. A question about passwords or keys, or money, is the rules' to refuse,
-  since it is read from what the question says; `close_pull` closes a pull request with a comment, which GitHub can
-  undo.
+  or not the owner's switch of the architects' answers is on; of any other question any option, only while the switch
+  is on, the engine refusing the act otherwise and saying why. The engine also refuses the owner's own stop before a
+  merge (`owner_only` in the file of the engine's questions) and any question on the root, where the question whether
+  to follow the policy stands. A question that asks for a password, a key or another credential is the rules' to
+  refuse, since it is read from what the question says; `close_pull` closes a pull request with a comment, which
+  GitHub can undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
 - The acts of a batch share one reason, `why`, which is kept as the reason of each act that keeps one; a pause also has
@@ -429,12 +428,13 @@ stands off until it is first turned on. The engine tells each project's architec
 `answering`, written into the work of the project's root as a new version at each change and for a root added later, and
 not before the switch is first turned on; K1 watches it, so a turn wakes K1, which goes through what waits on the owner.
 The switch is not in the system prompt, which a session cannot change midway. What stays the owner's, whatever the
-switch says: the question whether to follow the policy, the hold before a merge, passwords and keys, and money
-questions. The three things the engine stops for the owner (a cell at its limit, a spent budget, a work held after a
-restart) are no questions: while the switch is on they are the architect's to let on too, as above. A question answered
-by the architect shows on the page as the architect's, with its reason, and the owner may answer it again with another
-option, which runs the cell that asked as any such answer does. How the owner finds what the architect answered after
-returning is not built.
+switch says: the question whether to follow the policy (which holds no work), the hold before a merge, and the
+questions that ask for a password, a key or another credential; a step outside the engine goes to the overseer, as an
+outside item the work depends on, and the architect decides how much the works spend. The three things the engine stops
+for the owner (a cell at its limit, a spent budget, a work held after a restart) are no questions: while the switch is
+on they are the architect's to let on too, as above. A question answered by the architect shows on the page as the
+architect's, with its reason, and the owner may answer it again with another option, which runs the cell that asked as
+any such answer does. How the owner finds what the architect answered after returning is not built.
 
 ### Slots
 
@@ -688,7 +688,7 @@ an architect in the engine cannot mend, since it stops when the engine does. The
 own outside the engine that the owner talks to, independent of every project's architect, with an AGENTS.md of its own
 (`overseer/AGENTS.md`, which `overseer/assemble.py` puts together from `overseer/rules.md`, the constitution, the
 principles, the tree's rules and the general rules). It also passes on to the owner what only the owner decides of the
-system as a whole, such as the installation's settings, money or accounts; a matter of a project's own items the
+system as a whole, such as the installation's settings or accounts; a matter of a project's own items the
 architect asks the owner in the item's talk. It keeps no item, no policy and no notes.
 
 An architect asks the overseer with the act `tell`, naming `overseer` in place of a project (`work::OVERSEER`, a name
@@ -714,7 +714,7 @@ ends the work may have a condition where a later cell that ends it has none: the
 runs.
 
 The overseer does the first four kinds itself and passes the fifth to the owner. Before any step that cannot be undone,
-costs money, sends something outward, or touches keys or accounts, it asks the owner first; a pull request on the
+sends something outward, or touches keys or accounts, it asks the owner first; a pull request on the
 project's own repository is not outward. Its rules say what it watches in `wait` and what it leaves to the architects.
 
 ## Part 2. The page

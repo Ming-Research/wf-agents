@@ -108,8 +108,9 @@ impl InstallNeeds {
 pub struct Machines {
     /// The self-hosted runners' labels of the machines on which every job is dispatched by the engine, none by a push,
     /// a schedule, a pull request or a hand. On such a machine a measurement closes the machine from its request, waits
-    /// for the engine's runs there to end and takes no gate; on any other machine it takes the machine's gate as before.
-    /// Each is a label some project's `github.runners` lists, and none is `github`.
+    /// for the engine's runs there to end and its workflow is told to take no gate; on any other self-hosted machine
+    /// its workflow is told to take the machine's gate. Each is a label some project's `github.runners` lists, and none
+    /// is `github`.
     #[serde(default)]
     pub engine_only: Vec<String>,
 }

@@ -523,6 +523,8 @@ export function waitedWords(waited: Waited): string {
       return itemsWords(waited.items);
     case 'new':
       return `a new version of ${waited.block}, which ${waited.by.map(makerWords).join(' or ')} can write`;
+    case 'first':
+      return `the first version of ${waited.block}, which ${waited.by.map(makerWords).join(' or ')} can write`;
     case 'gathering':
       return `the engine to run it at ${clock(waited.until)}, or once ${waited.versions} versions of ${waited.data.join(', ')} are new (${waited.gathered} now)`;
   }
@@ -1066,6 +1068,7 @@ function whoGives(w: Waited): string | null {
     case 'calls':
     case 'answer':
     case 'new':
+    case 'first':
       return null;
   }
 }

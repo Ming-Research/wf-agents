@@ -108,14 +108,18 @@ step_seconds = ["whole-rebuild.yml"]
 # each run has a machine of its own. A machine the installation names `engine_only` (`[machines]` of the settings) has
 # only the engine's jobs, so the engine holds it for a slice: it sends no new run there from the moment the slice is
 # asked for, and dispatches the slice once the runs it placed there have ended and no runner there is busy, so that the
-# workflow takes no gate. On any other self-hosted machine, the step that times first sources the machine's gate,
-# `$HOME/.wf-agents-runner/measure-gate.sh`, and calls `wait_for_a_quiet_machine`, which holds the machine's other jobs
-# off until the step ends; the step fails, naming wf-agents' `docs/installing.md`, where the gate is not installed. This
-# project's measurements all run through its measure workflow, which times the measurement the input `measure` names,
-# the file `measure/<name>`, on the commit its change began from, a twin of that commit and the commit measured, and
-# writes a row for each round, piece and side (`.github/workflows/measure.yml`, `ci/measure.py`). Those on the
-# engine-only NUC give the workflow no `gate`; one on any other machine gives it `gate = "yes"`, which has the step that
-# times take the gate.
+# workflow takes no gate. On any other self-hosted machine, which other jobs run on too, the step that times first
+# sources the machine's gate, `$HOME/.wf-agents-runner/measure-gate.sh`, and calls `wait_for_a_quiet_machine`, which
+# holds the machine's other jobs off until the step ends; the step fails, naming wf-agents' `docs/installing.md`, where
+# the gate is not installed. The engine tells the workflow which: the place `{gate}` in an input is filled with `yes`
+# where the machine picked takes the gate and with nothing where it does not, so that the installation's settings are
+# the one place that says which machine is the engine's alone. A measurement that may run on a machine that takes the
+# gate holds `{gate}` in an input, or a request that names it is refused; one that runs only on `github` or on an
+# engine-only machine needs none. This project's measurements all run through its measure workflow, which times the
+# measurement the input `measure` names, the file `measure/<name>`, on the commit its change began from, a twin of that
+# commit and the commit measured, and writes a row for each round, piece and side (`.github/workflows/measure.yml`,
+# `ci/measure.py`). Those on the engine-only NUC need no `{gate}`; the one on the build machine, `cold-build-ci`, holds
+# it in its input `gate`.
 [ci.measure.rust-build]
 # What it measures, which an agent is told beside its name.
 about = """single-thread seconds on one core of the whole rebuild after a change of the lowest crate (the piece \
@@ -149,9 +153,11 @@ resolution = { total = 0.02 }
 # The inputs the workflow is always given. The engine fills `{commit}`, the commit measured; `{base}`, the commit the
 # work's change began from; `{call}`, a value only the request knows, which the workflow's `run-name` holds, so that the
 # engine finds the run; `{runner}`, the machine the engine picked, which the workflow runs on and names its run with;
-# and, of the slice, `{first}`, its first round's number from 1, `{rounds}`, how many rounds it runs, and `{pieces}`, the
-# pieces it measures apart by spaces, empty for every piece. One input holds each of `{call}`, `{commit}` and
-# `{runner}`, and one each of `{first}`, `{rounds}` and `{pieces}`.
+# `{gate}`, `yes` where that machine takes the gate and nothing where it does not, which only a measurement that may
+# run on a machine that takes it holds, as the comment above says; and, of the slice, `{first}`, its first round's
+# number from 1, `{rounds}`, how many rounds it runs, and `{pieces}`, the pieces it measures apart by spaces, empty for
+# every piece. One input holds each of `{call}`, `{commit}` and `{runner}`, and one each of `{first}`, `{rounds}` and
+# `{pieces}`.
 inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "rust-build", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
 # The inputs an agent may set; one it does not set takes the workflow's default. What an agent gives holds only
 # letters, digits, spaces and `_-.,/:=+`.
@@ -205,7 +211,7 @@ build), so it is the bound of a check whose change reaches the lowest crates. Ea
 jobs off for about ten minutes, so a work asks for it once, before its merge. `piece=tests` for the build of the \
 tests, `piece=lint` for clippy's; one a request (`ci/measure_cold_build.py`)"""
 workflow = "measure.yml"
-# The machine CI runs on, with its other jobs: the step that times takes its gate.
+# The machine CI runs on, with its other jobs: the engine tells the workflow, by `gate`, to take its gate.
 runners = ["14900k"]
 # The build runs on every core of the machine's 32 threads.
 cores = 32
@@ -221,7 +227,7 @@ twin = "twin"
 # Not yet measured here: 3 in a hundred as on the NUC, until the first run's twin says what the clock of this machine
 # swings by.
 resolution = { clock = 0.03 }
-inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "cold-build", gate = "yes", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
+inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "cold-build", gate = "{gate}", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
 open = ["arguments"]
 artifact = "measurement"
 file = "measurement.csv"

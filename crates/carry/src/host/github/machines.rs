@@ -133,8 +133,9 @@ pub(crate) enum Why {
     First,
     /// None was known to have an idle runner: the run queues on the machine of the work's build, or the first open.
     Queued,
-    /// It is the only machine the run may be placed on: the only one declared, or the one left of those declared where a
-    /// fault of a step keeps the measurement from the others.
+    /// It is the only machine the run may be placed on: the only one declared, the one left of those declared where a
+    /// fault of a step keeps the measurement from the others, or the one a full run again for time is kept to, its
+    /// first run's tests having been past that machine's history.
     Only,
     /// A run asked for before the engine started again was on it already, which its title says.
     Found,
@@ -428,6 +429,14 @@ impl Machines {
     /// Whether every job on the machine of this label is dispatched by the engine, as the installation says.
     pub(crate) fn is_engine_only(&self, label: &str) -> bool {
         self.engine_only.contains(label)
+    }
+
+    /// Whether a measurement placed on the machine of this label takes the machine's gate, so that its workflow is told
+    /// to ([`flow::agents::MEASURED_GATE`]): a self-hosted machine the installation does not name engine-only, where
+    /// jobs the engine does not dispatch run too. On GitHub's own machines each run has a machine of its own, and on an
+    /// engine-only one the engine empties the machine itself.
+    pub(crate) fn takes_the_gate(&self, label: &str) -> bool {
+        label != HOSTED && !self.is_engine_only(label)
     }
 
     /// Holds the machine closed to new runs, where it is engine-only, until what is returned is dropped.
@@ -749,6 +758,18 @@ mod tests {
     }
 
     const POLL: Duration = Duration::from_millis(5);
+
+    // Whether a measurement's workflow is told to take the machine's gate is the installation's one answer: a
+    // self-hosted machine it does not name engine-only takes it, and neither an engine-only machine, which the engine
+    // empties itself, nor GitHub's own machines, one to each run, does. Fails where any of the three is answered the
+    // other way. Nothing here waits or runs a program.
+    #[test]
+    fn a_self_hosted_machine_not_named_engine_only_takes_the_gate_and_no_other_machine_does() {
+        let machines = Machines::new(Arc::new(Still(7))).engine_only(["nuc".to_string()]);
+        assert!(machines.takes_the_gate("14900k"));
+        assert!(!machines.takes_the_gate("nuc"));
+        assert!(!machines.takes_the_gate(HOSTED));
+    }
 
     // Three requests for one machine take their turns one at a time in the order they came, each turn given only once
     // the one before it is let go of; a request for another machine waits for none of them. Nothing here runs a

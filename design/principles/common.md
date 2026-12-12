@@ -7,7 +7,7 @@ Each kind of problem found is ended by something that converges: an item that fi
 Why: Telling someone about one occurrence ends nothing; someone has to type it into a chat every time, which does not scale. A cause left alone sends back a return of every work that reaches the cell, each costing a round, and a work paused at each send-back left its agent idle. (Article 4)
 
 ### principle solve-within-the-design-first
-A new mechanism (a new kind of thing, a switch, or a second way to do what one way does) waits for the owner's yes and is a general rule: a need it misses changes that rule, never adds a special case beside it.
+A new mechanism (a new kind of thing, a switch, or a second way to do what one way does) waits for the owner's yes, or the architect's while his switch is on, and is a general rule: a need it misses changes that rule, never adds a special case beside it.
 Why: Each mechanism is one more to know and keep consistent, and a second way drifts from the first. In one day the engine's limits got five special cases no one could state together; agents added unasked triggers per cell and per answering pair.
 
 ### principle one-name-one-meaning

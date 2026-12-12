@@ -202,6 +202,10 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             let by: Vec<String> = by.iter().map(maker).collect();
             format!("{}: a new version of {block}", by.join(" or "))
         }
+        Waited::First { block, by } => {
+            let by: Vec<String> = by.iter().map(maker).collect();
+            format!("{}: the first version of {block}", by.join(" or "))
+        }
         Waited::Gathering {
             until,
             gathered,
@@ -716,6 +720,19 @@ mod tests {
         assert_eq!(
             waited(&gathering, Fit::Excerpt(4)),
             "the engine to run it at 2027-01-15 08:10 UTC, or once 20 versions of happened, architects are new (3 now)"
+        );
+    }
+
+    // A work that has not begun is said as waiting for the first version of what runs its first cell, by whom writes it.
+    #[test]
+    fn a_work_that_has_not_begun_is_said_with_the_first_version_it_waits_for() {
+        let first = Waited::First {
+            block: "background".to_string(),
+            by: vec![Maker::Owner],
+        };
+        assert_eq!(
+            waited(&first, Fit::Excerpt(4)),
+            "the owner: the first version of background"
         );
     }
 }

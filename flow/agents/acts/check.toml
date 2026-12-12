@@ -86,6 +86,13 @@ unconfirmed = "The test `{test}` is new to the project and took {time} seconds i
 # joined by `slower_between`. Among the notes, `not_judged` says a machine whose merged checks are too few to judge
 # (`{machine}`, `{checks}` it has, `{needed}`), `unshared` says a machine none of whose tests in the commit is in each of its
 # last merged checks (`{machine}`, `{checks}`), and `unnamed` says how many tests said no machine they ran on (`{count}`).
+# Before the check fails by it, it runs the full workflows again once, on the same commit and on the machine that was
+# past its history. Where the run again is within the history, the check says `slower_passed_again` among its notes:
+# `{machine}` the machines that were past it, joined by commas, `{first}` the links of the first run and `{again}` of the
+# run again. Where the run again is past the line as well, the check fails, saying `slower_still` (`{first}` as above)
+# and then `slower` of the run again.
+slower_passed_again = "The tests that ran on the machine {machine} took longer than that machine's own history says in the first run of the full workflows ({first}), and did not in the run again on the same commit and machine ({again}), so the commit is not held for how long its tests took."
+slower_still = "The tests took longer than their machine's own history says in the first run of the full workflows ({first}), and the check ran the full workflows again on the same commit and machine. They took longer in that run too."
 slower = "The tests that ran on the machine {machine} took longer than that machine's own history says. The {tests} tests this commit shares with each of the machine's last {checks} merged checks took {sum} ms together here, and {median} ms at the median in those checks: past the line of {line} ms. The tests furthest above their own median: {slowest}."
 slower_test = "`{test}` ({unit}) took {millis} ms, against a median of {median} ms"
 slower_between = "; "

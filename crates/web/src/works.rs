@@ -1031,6 +1031,10 @@ pub enum Waited {
     /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one,
     /// by the flow's declaration of the block.
     New { block: String, by: Vec<Maker> },
+    /// The work has not begun: the cell it stands at has never run and no block that runs it has a version; the first
+    /// version of this block is owed by whoever made the item, each who can write one by the flow's declaration of
+    /// the block. It is none of what waits on the owner.
+    First { block: String, by: Vec<Maker> },
     /// The cell gathers what runs it: the engine runs it at `until`, once the earliest version it gathered has waited
     /// as long as its file says, or at once when `versions` of the data it gathers are new; `gathered` are new now.
     Gathering {
@@ -4323,6 +4327,10 @@ impl Now {
                                 block: block.to_string(),
                                 by: by.iter().map(Maker::of).collect(),
                             },
+                            WaitedOf::First { block, by } => Waited::First {
+                                block: block.to_string(),
+                                by: by.iter().map(Maker::of).collect(),
+                            },
                             WaitedOf::Limit { runs, by } => Waited::Limit {
                                 runs: *runs,
                                 by: by.to_string(),
@@ -7425,6 +7433,12 @@ pub(crate) mod tests {
             new("words", Maker::Owner),
         ];
         assert_eq!(at(&waits(idle), &[]), State::Idle);
+        // A work that has not begun waits for the first version of what runs its first cell: it waits, and is not idle.
+        let first = Waited::First {
+            block: "background".to_string(),
+            by: vec![Maker::Owner],
+        };
+        assert_eq!(at(&waits(vec![first]), &[]), State::Waiting);
         // A pause that has begun no round is not started, whoever paused it; one that has begun a round is paused.
         assert_eq!(at(&paused(false), &[]), State::NotStarted);
         assert_eq!(at(&paused(true), &[]), State::Paused);

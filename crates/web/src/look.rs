@@ -804,6 +804,7 @@ impl Said<'_> {
             Waited::Turn { holder, .. } => self.text("waited_turn", &[("work", &WorkNumber(*holder).to_string())]),
             Waited::Items { items } => self.text("waited_items", &[("items", &self.items(items))]),
             Waited::New { block, by } => self.text("waited_new", &[("by", &self.makers(by)), ("block", block)]),
+            Waited::First { block, by } => self.text("waited_first", &[("by", &self.makers(by)), ("block", block)]),
             Waited::Gathering {
                 until,
                 gathered,

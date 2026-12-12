@@ -37,7 +37,8 @@ What the engine holds for a person (a cell at its limit, a spent budget, a work 
 - rejected: an agent proposed that the architect let a work on once for the same cause and wait for the owner after that; the owner rejected it, because it is a new engine mechanism, and a long work that makes progress would still stop at the owner.
 
 ### decision the-architect-answers-the-owners-questions-while-his-switch-is-on
-While the owner's switch is on, the architect answers a question with the option its asker recommends, for a reason it gives; it never answers the policy, a hold before a merge, passwords or money.
+With the switch on, the architect answers every question put to the owner with its reason; only his hold before a merge, credentials and the policy's follow stay his; outside steps go to the overseer.
+- replaced: The architect answering only the option its asker recommends, and never the policy, passwords or money, was on main; the owner changed it, because each question left to him stops its work while he is away.
 - replaced: The architect answering only the question of how a work is split, and no other question, was on main; the owner changed it, because with the owner away the questions piled up and the works stopped at them.
 - rejected: an agent proposed letting the architect answer the question that releases a work the owner chose to hold before its merge, like the others; the owner rejected it, because a hold still means the owner looks before the merge.
 - rejected: an agent proposed that the architect never answer the question about protected files; the owner rejected it, because nearly every work changes protected files, so nearly every work would still wait for the owner at that question.

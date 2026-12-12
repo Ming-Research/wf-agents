@@ -998,8 +998,10 @@ CREATE TABLE machines (
 -- under one asking, so it has a run for each. The check asks for the same tests of one commit again where a test it is
 -- judging for its time took longer than the project's limit, and it asks for a full workflow of the commit again, once,
 -- as soon as the workflow's own run has ended, where a job of that run did not pass with no failed test of its own to
--- explain it (so that a workflow may have two runs under one asking, and the check is judged by the later); each such
--- run is told from the one before it by `again`: none for the run first asked for, and one more for each run again; a
+-- explain it, and once more, for all the full workflows, where the tests that passed were past the history of their
+-- machine and nothing else failed, on the machine that was past it (so that a workflow may have several runs under one
+-- asking, and the check is judged by the latest); each such run is told from the one before it by `again`: none for the
+-- run first asked for, one more for the run again for a job, and four more for the run again for time; a
 -- call that names the same measurement more than once has `again` count its entries, so that each is a run of its own.
 -- A measurement runs in slices, each a run of its own: `slice` says which slice of the measurement's runs a run is, from
 -- 0, and is 0 for every other run. So the same asking, source, commit, workflow, measurement, `again` and `slice` is kept
@@ -1017,7 +1019,8 @@ CREATE TABLE machines (
 -- (`picked_machine`, as the project's declaration names it) and why (`picked_why`: `build_here`, the work's build is on it
 -- and it had an idle runner; `first`, the first machine declared that was open and had an idle runner; `queued`, none had
 -- an idle runner, so the run queued on the machine of the work's build or the first open; `only`, the one machine the run
--- may be placed on (the one declared, or the one left where a fault of a step keeps the measurement from the others);
+-- may be placed on (the one declared, the one left where a fault of a step keeps the measurement from the others, or the
+-- one a full run again for time is kept to);
 -- `from_title`, a run asked for before the engine started again was on it already, which its title says); both are null for a host's
 -- command, for a reading of main, and for a run kept before they were. `run_id` is the number GitHub gives the run, which
 -- tells a run from every other: a round of the check tried again reads the runs of the round before it, each under an

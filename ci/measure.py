@@ -26,7 +26,7 @@ machine's other jobs do not wait for it. A measurement with nothing to prepare r
 the measurement once for each round, piece and side: in each round, each piece in each side in an order that rotates by
 the round's number (base, twin, candidate; then twin, candidate, base; and so on), so that no side always runs first,
 and the rotation goes on from one slice to the next. The workflow runs it under the machine's gate where it is given
-`gate` as `yes`, which the measurement's declaration gives.
+`gate` as `yes`, which the engine gives for a machine other jobs run on too.
 
 What a measurement is given, in its environment: `MEASURE_PHASE`; `MEASURE_SIDE`, the side; `MEASURE_PIECES`, the
 pieces to measure apart by spaces, in the prepare phase; `MEASURE_ROUND`, the round's number, and `MEASURE_PIECE`, the

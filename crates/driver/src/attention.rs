@@ -434,6 +434,7 @@ pub fn on_items(waited: &Waited) -> bool {
         | Waited::Answer { .. }
         | Waited::Outside { .. }
         | Waited::New { .. }
+        | Waited::First { .. }
         | Waited::Gathering { .. } => false,
     }
 }
@@ -454,6 +455,7 @@ fn on_overseer(waited: &Waited) -> bool {
         | Waited::Answer { .. }
         | Waited::Outside { .. }
         | Waited::New { .. }
+        | Waited::First { .. }
         | Waited::Gathering { .. } => false,
     }
 }

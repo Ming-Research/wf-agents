@@ -180,6 +180,11 @@ pub(super) fn history_of_m(checks: u64) -> Vec<driver::timed::Merge> {
         .collect()
 }
 
+/// The merged checks of the machine `m`, `history_of_m`, as the suites the check judges by, from `checks` of them.
+pub(super) fn history_of_m_suites(checks: u64) -> driver::timed::Suites {
+    driver::timed::suites(&history_of_m(checks), 19)
+}
+
 /// The JUnit of a run whose one test took half a second, in the file of the job `test`, which says its machine is `m`.
 fn on_m() -> Vec<(String, Vec<u8>)> {
     let xml = r#"<testsuites><properties><property name="machine" value="m"/></properties><testsuite name="carry"><testcase name="tools::tests::a" time="0.5"/></testsuite></testsuites>"#;

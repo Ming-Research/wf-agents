@@ -6,7 +6,9 @@
 //! - The tests of a work's check that got slower: those the check shares with each of a machine's last merged checks,
 //!   added up in the work's check and in each of those, past the median of the sums by [`SLOWER_BY`] times
 //!   ([`slower`]); judged by the history of the machine the tests ran on alone, so that a machine or an image changed
-//!   starts a history of its own, and said by the tests furthest above their own median.
+//!   starts a history of its own, and said by the tests furthest above their own median. The check before the merge
+//!   runs the full workflows again once, on the same commit and machine, before it fails a work by it, and judges the
+//!   run again (decision `a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine`).
 //! - The series of the merges: for each, what its check took, job by job and tests in all, and the tests it added with
 //!   what they take ([`series`]).
 //! - What each machine's merged checks say now: how many there are, and where the latest stands against the rest
@@ -117,8 +119,9 @@ impl Merge {
     /// The check of a merged work: the runs of the full workflows that its latest check asked for on the commit its
     /// latest merge names as checked, all of them, since the check runs every full workflow of the project under one
     /// asking on one commit; none where it has none. Of a workflow the check ran again on the commit, once its run had a
-    /// job red that no failed test explained, only the latest run stands, the one the check judged: the first run's
-    /// times are not the merged check's. A check that failed, or was run again, was before the one that merged the work.
+    /// job red that no failed test explained, or because the tests that passed were past the history of their machine,
+    /// only the latest run stands, the one the check judged: the first run's times are not the merged check's. A check
+    /// that failed, or was run again, was before the one that merged the work.
     /// A work merged in a lot whose last it was not had its commit judged by the lot's last commit, under the last
     /// work: it has no run on its own and gives none, and the runs a search for a lot's first failing commit asked for
     /// are on no commit that merged. A work with no merge kept, as one merged before merges were kept, is read by its
@@ -1913,6 +1916,37 @@ mod tests {
             check.tests,
             BTreeMap::from([(key("t1"), 10), (key("t3"), 7), (key("t9"), 50)]),
             "t1 at the run again's time, and no test only the first run had"
+        );
+    }
+
+    // A workflow the check ran again for how long its tests took (`again` four above the first run), and then again for a
+    // job of that run (one more), is in the merged check by the last of the three alone, though the slow first run's
+    // tests were read first. Fails where the slow first run, or the run again for time that the job's run again follows,
+    // is what the machine's history keeps.
+    #[test]
+    fn a_merged_works_check_holds_only_the_last_run_of_a_workflow_run_again_for_time_and_for_a_job() {
+        let mut work = Work::default();
+        for (at, again, millis) in [(1, 0, 900), (2, 4, 600), (3, 5, 100)] {
+            let mut run = ran(
+                at,
+                "run/1/round/1",
+                "a",
+                Source::Full,
+                "ci.yml",
+                &[("test", millis)],
+                &[("t1", true, millis)],
+            );
+            run.reading.again = again;
+            work.timed.push(run);
+        }
+        let check = Merge::of(WorkNumber(5), &work).expect("the work has a full check");
+        assert_eq!(
+            check.jobs.iter().map(|(n, m)| (n.as_str(), *m)).collect::<Vec<_>>(),
+            [("ci.yml:test", 100)]
+        );
+        assert_eq!(
+            check.tests,
+            BTreeMap::from([(("unit".to_string(), "t1".to_string()), 100)])
         );
     }
 

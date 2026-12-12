@@ -223,6 +223,10 @@ pub enum Waited {
     /// what it waits for: each of these can write one, a person or a source outside the work among them, and a cell
     /// among them writes one only where it runs, which it does not.
     New { block: BlockId, by: Vec<Maker> },
+    /// The work has not begun: the cell at which it stands has never run and none of the blocks that run it has a
+    /// version, and a person or a source outside the work writes this one, `by`; its first version is owed by whoever
+    /// made the item. Nothing the cells before it write is waited for, and nothing here is the owner's to rule on.
+    First { block: BlockId, by: Vec<Maker> },
     /// The cell gathers what is new to it ([`crate::flow::Gathers`]): every block new to it is one it gathers, fewer of
     /// their versions are new than its count, `gathered` of them, the earliest at the place `since`, and the engine has
     /// not found that one waited long enough. The engine gives it: once the earliest has waited as long as the cell's
@@ -1862,6 +1866,9 @@ impl<'a> Walk<'a> {
     /// result, it is stalled there. Every cell before it was passed, with nothing new to it or its condition not
     /// holding, and every one after it is held, so none of those cells will write what it waits for.
     fn waiting(&self, i: usize, on: Vec<Waited>) -> Decision {
+        if let Some(begun) = self.not_begun(i, &on) {
+            return begun;
+        }
         let at = self.flow.cells()[i].id.clone();
         // A call owed to the cell that has no result is still to come, where the owner turning to the cell left it out
         // of what the work waits for.
@@ -1889,6 +1896,51 @@ impl<'a> Walk<'a> {
             on: keys,
             by: self.stalling(i, cells),
         }
+    }
+
+    /// Where the work waits at the cell at this place for preconditions alone, and the cells that write what they need
+    /// have all never run, what it waits for is not at that cell but before it: the first cell that applies and has
+    /// never run, none of whose blocks that run it has a version, which a person or a source outside the work can write.
+    /// The work waits at it for the first version of each such block. None where the work waits for anything else, where
+    /// a cell that writes a precondition has run, or where no such cell stands before this one.
+    fn not_begun(&self, i: usize, on: &[Waited]) -> Option<Decision> {
+        if self.ix().open().next().is_some() {
+            return None;
+        }
+        let mut writers = Vec::new();
+        for waited in on {
+            let Waited::Precondition { by, .. } = waited else {
+                return None;
+            };
+            writers.extend(by.iter().filter_map(|maker| match maker {
+                Maker::Cell { cell } => Some(cell),
+                _ => None,
+            }));
+        }
+        if writers.is_empty() || writers.into_iter().any(|cell| self.ix().has_finished(cell)) {
+            return None;
+        }
+        let versioned = |block: &BlockId| self.ix().block(block).is_some_and(|versions| versions.count() > 0);
+        self.flow.cells()[..i].iter().enumerate().find_map(|(j, cell)| {
+            if !self.applies(j) || self.ix().has_finished(&cell.id) || cell.runs_on.iter().any(versioned) {
+                return None;
+            }
+            let on: Vec<Waited> = (cell.runs_on.iter())
+                .filter_map(|block| {
+                    let by: Vec<Maker> = (self.makers(&[block]).into_iter())
+                        .filter(|maker| !matches!(maker, Maker::Cell { .. }))
+                        .collect();
+                    (!by.is_empty()).then(|| Waited::First {
+                        block: block.clone(),
+                        by,
+                    })
+                })
+                .collect();
+            (!on.is_empty()).then(|| Decision::Wait {
+                at: cell.id.clone(),
+                on,
+            })
+        })
     }
 
     /// The work at its last cell, which nothing new runs, every cell before it passed: the cell has no record, or it
@@ -2045,27 +2097,42 @@ impl<'a> Walk<'a> {
 
     /// Why the cell at this place is entered, and what it waits for instead: what is new to it, and the results of the
     /// calls its runs asked for once all are in. While one of them has no result, or a question the cell waits for
-    /// stands unanswered, the cell waits for it, and only the owner turning to it enters it meanwhile, what it waits for
-    /// still waited for (design document `data-and-context`, 32, 35), by a version no run of the cell has seen: none
-    /// that finished was told it, and none still open holds it. A run so entered that asks for calls in turn leaves what
-    /// the owner wrote for the run their results begin; one abandoned saw nothing, and the cell is entered for it again.
-    /// A cell its question holds that is owed results all of which are in is entered for them, with what the owner
-    /// wrote that is new to it, as one its question does not hold is: it answers the owner at once (34).
+    /// stands unanswered, the cell waits for it, and only the owner turning to it enters it meanwhile (and, of a
+    /// question alone, what has come to the cell from before it or from outside the work since a run of it was told what
+    /// the question was asked on), what it waits for still waited for (design document `data-and-context`, 32, 35), by a
+    /// version no run of the cell has seen: none that finished was told it, and none still open holds it. A run so
+    /// entered that asks for calls in turn leaves what the owner wrote for the run their results begin; one abandoned
+    /// saw nothing, and the cell is entered for it again. A cell its question holds that is owed results all of which
+    /// are in is entered for them, with what the owner wrote that is new to it, as one its question does not hold is:
+    /// it answers the owner at once (34); one entered for input that came after its question is given the results it
+    /// is owed with that input, as is one no question holds.
     fn entering(&self, i: usize) -> (Vec<Cause>, Vec<Waited>) {
         let mut because = self.needs(i);
         let (calls, open) = self.owed(i);
         let held = self.held(i);
-        if !open.is_empty() || !held.is_empty() {
-            let cell = &self.flow.cells()[i].id;
-            // The latest version of the block a run of the cell that was not abandoned was told of: of those that
-            // finished, as the index keeps it, and of those still open.
-            let seen = |block: &BlockId| {
-                let open = (self.ix().open())
-                    .filter(|r| &r.started.cell == cell)
-                    .filter_map(|r| self.ix().told(&r, block))
-                    .max();
-                self.ix().seen(cell, block).max(open)
-            };
+        let cell = &self.flow.cells()[i].id;
+        // The latest version of the block a run of the cell that was not abandoned was told of: of those that
+        // finished, as the index keeps it, and of those still open.
+        let seen = |block: &BlockId| {
+            let open = (self.ix().open())
+                .filter(|r| &r.started.cell == cell)
+                .filter_map(|r| self.ix().told(&r, block))
+                .max();
+            self.ix().seen(cell, block).max(open)
+        };
+        // A question asked on what a run of the cell was told holds the work only while nothing reaches the cell from
+        // before it or from outside the work after that: such an input may answer or undo the question, and the cell
+        // is entered for it as for any other, with the question given to it, and for the results it is owed, all of
+        // which are in. What the cell was told and did not deal with when it asked, what only a later cell wrote, and
+        // the results of calls still to come, are left as they were; so is a cell no run of which was told anything,
+        // as one the engine asked a question of ahead of its first run, which the question stands on no input of the
+        // cell's to make stale.
+        let released = !held.is_empty()
+            && (because.iter()).any(|cause| {
+                matches!(cause, Cause::Changed { block, .. }
+                    if !self.flow.interrupts(block) && self.came_after(i, block, seen(block)))
+            });
+        if !open.is_empty() || (!held.is_empty() && !released) {
             let results = open.is_empty() && !calls.is_empty();
             // The latest version the cell did not write itself: a dialogue the cell answers in holds its own answer
             // after what it was told, which is never new to it.
@@ -2095,6 +2162,17 @@ impl<'a> Walk<'a> {
             because.push(Cause::Results { halts: calls });
         }
         (because, Vec::new())
+    }
+
+    /// Whether a version of the block that is new to the cell at this place came after the latest a run of it was told
+    /// of, `told`, and was not written by a cell after it alone: what such a version is has reached the cell since it
+    /// asked what a question holds it for. False where no run of the cell was told the block, so that nothing is after.
+    fn came_after(&self, i: usize, block: &BlockId, told: Option<Seq>) -> bool {
+        let Some(told) = told else {
+            return false;
+        };
+        let (_, new) = self.new_versions(&self.flow.cells()[i].id, block);
+        new.take_while(|v| v.at > told).any(|v| !self.later(&v, i))
     }
 
     /// The calls the cell at this place is owed the results of, in the order they were made, and those of them that

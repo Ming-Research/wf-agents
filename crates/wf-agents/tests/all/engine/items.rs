@@ -126,12 +126,13 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
         )
     );
     engine.says(&add("1"));
-    // Added with no request, nothing runs its first cell, and only the review makes the merge's precondition hold: the
-    // work is stalled, and shown as the pause it was added with holds it: no round of it has begun, so it is not started.
+    // Added with no request, nothing runs its first cell, and only the review makes the merge's precondition hold: no
+    // round of the work has begun, and it waits at the first cell that lacks its input for the first version of that
+    // input, the request, which the owner writes.
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 not started).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: not started, paused at merge\n",
+            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 waiting).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: waits at plan for the owner: the first version of request\n",
             root_waits(1),
             home_waits(3)
         )

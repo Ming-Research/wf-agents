@@ -381,6 +381,15 @@ measurements do not wait for each other at the gate. A measurement's `too_long` 
 together: a slice may take what the slices before it left, and one that would not end within it is not asked for. A
 measurement's workflow fails, naming this guide, where the gate is not installed.
 
+The engine tells the workflow whether to take the gate, so that the settings are the one place that says which machine
+is the engine's alone: it gives the input that holds `{gate}` the text `yes` for a slice placed on a self-hosted machine
+the settings do not name engine-only, and nothing for a slice placed on an engine-only machine or on `github`. A
+project that measures on such a machine adds three things: the place `{gate}` in an input of the measurement's
+declaration (`gate = "{gate}"`); the input `gate` in its measure workflow, whose step that times takes the gate where it
+is `yes`, as this repository's `.github/workflows/measure.yml` does; and the gate on the machine, as below. A request
+that names a measurement that may run on such a machine and holds no `{gate}` in its inputs is refused before anything
+is run, naming the measurement and the machine, so that nothing is timed beside the machine's other jobs unseen.
+
 A measurement's declaration may say `cores`, how many cores its workflow times on, which only the workflow knows. The
 result an agent is given says it beside how long the measurement's slices waited for their turns, how long they held
 the machine and why it stopped; where the declaration leaves it out, the result says the project does not say. The
@@ -394,9 +403,9 @@ kinds of cores may not have (the 14900K gave none on 2026-12-11, `research/test-
 without it fails the measurement's prepare step, naming the error the system gave, before anything is built.
 
 This project's measurement `cold-build-ci`, which times the cold build on the build machine (`docs/fast-checks.md`,
-How time is counted, 8), is one that takes the gate: its declaration gives the measure workflow `gate = "yes"`, and the
-workflow's step that times takes the gate only where it is given that, so that the same workflow takes none on the
-engine-only NUC, which has no gate.
+How time is counted, 8), is one that takes the gate: its declaration holds `gate = "{gate}"`, so the engine gives the
+measure workflow `gate` as `yes` for a slice placed on the build machine, and the workflow's step that times takes the
+gate only where it is given that, so that the same workflow takes none on the engine-only NUC, which has no gate.
 
 The measurements an agent asks for are not the only ones that take the gate. This project's workflow
 `.github/workflows/whole-rebuild.yml` measures, each night, the whole rebuild at each commit main took since its last

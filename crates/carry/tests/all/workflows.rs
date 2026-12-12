@@ -1780,9 +1780,9 @@ fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
 // step that times, given no `gate`, takes none (the machine is the engine's, which sent no other run there) and times the
 // slice's rounds of those pieces in the three checkouts, by the work's own file of that name in each, so that a
 // measurement the work adds is timed in the checkout that lacks it; it writes `measurement.csv`, a row for each round,
-// piece and side. The last step takes the checkouts away. What the harness does with the times is the
-// harness's own tests' (`ci/measure_test.py`); this is the one run of the workflow's shell before main runs it. Two
-// rounds of one piece of a measurement that does nothing: about a second.
+// piece and side. The last step takes the checkouts away. What the harness does with the times is the harness's own
+// tests' (`ci/measure_test.py`); this is the one run of the workflow's shell before main runs it. Two rounds of one
+// piece of a measurement that does nothing: about a second.
 #[test]
 fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_taking_no_gate_where_none_is_given() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -1867,12 +1867,12 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
     assert!(!temp.join("base").exists() && !temp.join("twin").exists());
 }
 
-// The measure workflow's step that times, given `gate`, which a measurement's declaration gives as `yes` exactly where
-// it runs elsewhere than the engine-only NUC (`each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads_it`):
-// as `yes`, the step takes the machine's gate before it starts the harness, so after the prepare step, a step before it,
-// and before the first timed run; where the machine has no gate it fails naming the guide that says how to install one,
-// and starts nothing; empty, it takes none though the machine has one; any other value fails. The step is run under bash
-// with a stand-in harness and a stand-in gate, each of which writes down that it ran. Milliseconds of bash and python.
+// The measure workflow's step that times, given `gate`, which the engine gives as `yes` where it placed the slice on a
+// self-hosted machine the installation does not name engine-only: as `yes`, the step takes the machine's gate before it
+// starts the harness, so after the prepare step, a step before it, and before the first timed run; where the machine
+// has no gate it fails naming the guide that says how to install one, and starts nothing; empty, it takes none though
+// the machine has one; any other value fails. The step is run under bash with a stand-in harness and a stand-in gate,
+// each of which writes down that it ran. Milliseconds of bash and python.
 #[test]
 fn the_measure_workflows_step_that_times_takes_the_gate_before_the_harness_exactly_where_it_is_given_yes() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -2066,24 +2066,16 @@ fn each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads
                 "{name}: no file measure/{script}, which the harness would refuse"
             );
         }
-        // The engine empties the engine-only NUC for a slice, and the NUC has no gate (docs/installing.md); every other
-        // machine has other jobs, which only the gate holds off. So a measurement takes the gate exactly where it runs
-        // on another machine, and one declaration cannot run both on the NUC and elsewhere. The installation names the
-        // NUC engine-only and the declaration gives `gate`, so this rule holds the two to agree.
-        let runners: Vec<&str> = (declared["runners"].as_array().expect("runners").iter())
-            .map(|r| r.as_str().expect("a machine"))
-            .collect();
-        let gate = given.iter().find(|(k, _)| k == "gate").map(|(_, v)| v.as_str());
-        let on_the_nuc = runners.iter().filter(|r| **r == "nuc").count();
-        assert!(
-            on_the_nuc == 0 || on_the_nuc == runners.len(),
-            "{name}: runs on {runners:?}, the NUC and other machines, which one gate input cannot serve"
-        );
-        assert_eq!(
-            gate,
-            (on_the_nuc == 0).then_some("yes"),
-            "{name}: runs on {runners:?}, and gives gate {gate:?}: `gate = \"yes\"` exactly where it runs elsewhere than the NUC"
-        );
+        // Whether the workflow takes the machine's gate is the engine's to say, from the installation's settings: the
+        // declaration holds only the place the engine fills, in the input the workflow reads it from, and never a
+        // value.
+        for (input, value) in &given {
+            assert_eq!(
+                input == "gate",
+                value == "{gate}",
+                "{name}: the input {input} is {value:?}; the input `gate` holds `{{gate}}` and no other input does"
+            );
+        }
 
         let jobs = block(&text, "jobs");
         let runs_on: Vec<&str> = (jobs.iter().copied())

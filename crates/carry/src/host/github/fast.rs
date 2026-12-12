@@ -71,6 +71,14 @@ use decide::Obstacle;
 use service::{Along, Queued};
 use work::timed::{Base, Job, Picked, Reading, Source, Step, Test};
 
+/// How many runs again a call is above the run it follows where the check runs the full workflows again for how long the
+/// tests took. A run again for a job is one above its run, and a run asked for anew after a check the project runs first
+/// is two above the first, its run again for a job three. Four is the least that gives a run again for time (four and
+/// five above its run, so six and seven above the run asked for anew) an `again` none of those has, so that a value of
+/// `again` names one kind of run, in the calls and in the readings kept; at one it would be the very call of a run again
+/// for a job.
+const TIME_AGAIN: u32 = 4;
+
 /// A request for runs of the workflows: the commit they run on, and which of the work's asks it is, by which its runs
 /// are found again.
 #[derive(Clone, Copy, Debug)]
@@ -563,6 +571,16 @@ impl Full {
         }
         full
     }
+}
+
+/// What the first run of the full workflows on a commit was, where the check runs them again because the tests that
+/// passed were past the history of their machine and nothing else failed: the links of its runs, the machines that were
+/// past their history, and what its jobs said of themselves, which the run again says too.
+struct ForTime {
+    first: String,
+    machines: Vec<String>,
+    /// The notes and the observations of the first run's jobs that did not pass and passed when run again.
+    flaky: Vec<String>,
 }
 
 /// A full workflow run again on the commit, once its run had ended with a job red that nothing explains ([`to_run_again`]):
@@ -1533,6 +1551,23 @@ impl<A: Api> GitHub<A> {
                 refuse(missing);
                 continue;
             }
+            // A machine that takes the gate times only under it, and only an input that holds `{gate}` tells the
+            // workflow to take it: where none does, the measurement would be timed beside the machine's other jobs
+            // unseen.
+            if !measurement.maps_the_gate()
+                && let Some(machine) =
+                    (measurement.runners.iter()).find(|runner| self.config.machines.takes_the_gate(runner))
+            {
+                refuse(fill(
+                    &words.gate_unmapped,
+                    &[
+                        ("name", name),
+                        ("machine", machine),
+                        ("place", flow::agents::MEASURED_GATE),
+                    ],
+                ));
+                continue;
+            }
             let refusing = |runner: &String| {
                 refused_on
                     .iter()
@@ -1966,7 +2001,17 @@ impl<A: Api> GitHub<A> {
         let plan = Plan {
             workflow: &declared.workflow,
             results: &declared.artifact,
-            inputs: declared.inputs_of(request.commit, of.base, &call, &machine, slice, measuring.set),
+            inputs: declared.inputs_of(
+                request.commit,
+                of.base,
+                &call,
+                flow::agents::Placed {
+                    runner: &machine,
+                    gate: self.config.machines.takes_the_gate(&machine),
+                },
+                slice,
+                measuring.set,
+            ),
             call,
             limit,
             runner: &machine,
@@ -2580,8 +2625,9 @@ impl<A: Api> GitHub<A> {
     /// run again ([`GitHub::again`]), as are the tests new to the project that passed and took longer than the limit
     /// the project declares for one test ([`Slow`]), which are run again though nothing failed. Where the tests passed,
     /// how long the tests main already has took is judged as well, by the history of the machine each ran on
-    /// ([`slower`]); a commit that took longer by it fails, and says that beside what the new tests came to. None where
-    /// it was told to stop.
+    /// ([`slower`]); where they took longer by it, the full workflows are run again once on the same commit and
+    /// machine ([`GitHub::again_for_time`]) and the run again is judged whole in place of the first, a commit that took
+    /// longer by it in both runs failing. None where it was told to stop.
     ///
     /// Where the project runs some checks first ([`CiFull::first_checks`]), the fast workflow runs them beside the full
     /// workflows, and the verdict is as [`GitHub::judge_first`] gives it; where the fast workflow cannot run them, the
@@ -2614,7 +2660,7 @@ impl<A: Api> GitHub<A> {
         let Some(ran) = self.execute_full(full, request, main, None, Vec::new(), stop).await? else {
             return Ok(None);
         };
-        let Some(mut verdict) = self.judge_ran(full, request, main, Full::of(ran), stop).await? else {
+        let Some(mut verdict) = self.judge_ran(full, request, main, Full::of(ran), None, stop).await? else {
             return Ok(None);
         };
         verdict.notes.extend(not_run);
@@ -2694,7 +2740,10 @@ impl<A: Api> GitHub<A> {
         let urls = urls.join(", ");
         let failed = red.borrow().clone();
         if failed.is_empty() {
-            let Some(mut verdict) = self.judge_ran(full, request, main, Full::of(full_ran), stop).await? else {
+            let Some(mut verdict) = self
+                .judge_ran(full, request, main, Full::of(full_ran), None, stop)
+                .await?
+            else {
                 return Ok(None);
             };
             let unjudged: Vec<String> = (full.first_checks.iter())
@@ -2739,7 +2788,7 @@ impl<A: Api> GitHub<A> {
                 let Some(ran) = self.execute_full(full, anew, main, None, full_ran, stop).await? else {
                     return Ok(None);
                 };
-                let Some(verdict) = self.judge_ran(full, anew, main, Full::of(ran), stop).await? else {
+                let Some(verdict) = self.judge_ran(full, anew, main, Full::of(ran), None, stop).await? else {
                     return Ok(None);
                 };
                 verdict
@@ -2757,13 +2806,17 @@ impl<A: Api> GitHub<A> {
     }
 
     /// The verdict of the check before a merge on what the full workflows came to, as [`GitHub::judge_full`] says it;
-    /// none where it was told to stop.
+    /// none where it was told to stop. `again_for_time` is none for the first run of the full workflows on the commit:
+    /// where its tests that passed were past the history of their machine and nothing else failed, the full workflows
+    /// are run again once on the same commit and on the machine that was past it ([`GitHub::again_for_time`]), and the
+    /// run again is judged in its place. It is the first run's, and what it says of that, where this is that run again.
     async fn judge_ran(
         &self,
         full: &CiFull,
         request: Request<'_>,
         main: &str,
         ran: Full,
+        again_for_time: Option<&ForTime>,
         stop: &Stop,
     ) -> Result<Option<Verdict>, Failed> {
         let (commit, named) = (request.commit, Named::default());
@@ -2829,6 +2882,29 @@ impl<A: Api> GitHub<A> {
                 verdict.notes.extend(notes);
                 by_history = failed;
             }
+            if by_history.is_some() && again_for_time.is_none() {
+                let first = ForTime {
+                    first: urls.join(", "),
+                    machines: judged.slower.iter().map(|slower| slower.machine.clone()).collect(),
+                    flaky: verdict.observations.clone(),
+                };
+                return self.again_for_time(full, request, main, first, stop).await;
+            }
+            match (&mut by_history, again_for_time) {
+                (Some(history), Some(first)) => {
+                    let opening = fill(&check.slower_still, &[("first", first.first.as_str())]);
+                    *history = format!("{opening}\n\n{history}");
+                }
+                (None, Some(first)) => verdict.notes.push(fill(
+                    &check.slower_passed_again,
+                    &[
+                        ("machine", &first.machines.join(", ")),
+                        ("first", first.first.as_str()),
+                        ("again", &urls.join(", ")),
+                    ],
+                )),
+                (_, None) => {}
+            }
         }
         if !red && slow.candidates.is_empty() {
             verdict.failed = by_history;
@@ -2879,6 +2955,48 @@ impl<A: Api> GitHub<A> {
         verdict.notes.extend(again.flaky.iter().cloned());
         verdict.notes.extend(again.notes);
         verdict.observations.extend(again.flaky);
+        Ok(Some(verdict))
+    }
+
+    /// The verdict of the check before a merge where the tests that passed in the full workflows' first run on the
+    /// commit were past the history of their machine and nothing else failed: the full workflows are run again, once, on
+    /// the same commit and only on the machines that were past it, so that the second reading is judged by the same
+    /// history; where none of those machines is one the declaration names (a machine of the host's, named by its results
+    /// alone), the workflows are placed as any run is. The run again has a call of its own, above the job reruns' and
+    /// the run asked for anew's, so that a round tried again reads it and asks for no other, and the commit is judged by
+    /// it alone, whole, as [`GitHub::judge_ran`] says. None where it was told to stop.
+    async fn again_for_time(
+        &self,
+        full: &CiFull,
+        request: Request<'_>,
+        main: &str,
+        first: ForTime,
+        stop: &Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        let mut pinned = full.clone();
+        pinned.runners.retain(|runner| first.machines.contains(runner));
+        if pinned.runners.is_empty() {
+            pinned.runners = full.runners.clone();
+        }
+        let again = Request {
+            again: request.again + TIME_AGAIN,
+            ..request
+        };
+        let Some(ran) = self.execute_full(&pinned, again, main, None, Vec::new(), stop).await? else {
+            return Ok(None);
+        };
+        // The run again is judged by the function that asked for it, which a future cannot hold inside itself unboxed.
+        let judging = Box::pin(self.judge_ran(full, again, main, Full::of(ran), Some(&first), stop));
+        let Some(mut verdict) = judging.await? else {
+            return Ok(None);
+        };
+        // What the first run's jobs said stands, before what the run again says.
+        let said: Vec<String> = (first.flaky.iter())
+            .filter(|said| !verdict.observations.contains(said))
+            .cloned()
+            .collect();
+        verdict.notes.splice(0..0, said.iter().cloned());
+        verdict.observations.splice(0..0, said);
         Ok(Some(verdict))
     }
 
