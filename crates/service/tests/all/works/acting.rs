@@ -92,8 +92,8 @@ fn trial_closing(script: Script, host: Arc<HostAsked>) -> Trial {
     Trial::opened_by(script, (None, None), Scripted::halts(), forks)
 }
 
-/// The project's root on the keeper's flow, #1, let on.
-fn root(trial: &mut Trial) -> WorkNumber {
+/// Adds the project's root on the keeper's flow, #1.
+fn add_root(trial: &mut Trial) -> WorkNumber {
     let (item, work) = trial.add_placed(NewItem {
         flow: KEEPER.to_string(),
         root: true,
@@ -101,6 +101,12 @@ fn root(trial: &mut Trial) -> WorkNumber {
         ..new_item("Keep the project", &[])
     });
     assert_eq!(item, ItemNumber(1), "the requests name the root as #1");
+    work
+}
+
+/// The project's root on the keeper's flow, #1, let on.
+fn root(trial: &mut Trial) -> WorkNumber {
+    let work = add_root(trial);
     trial.act(work, Act::Resume { why: None }).expect("the root is let on");
     work
 }
@@ -266,6 +272,49 @@ async fn a_batch_the_driver_refuses_says_every_refusal_in_the_tools_words() {
         .find(|kept| kept.head.item == other)
         .map(|kept| kept.item.title.clone());
     assert_eq!(title.as_deref(), Some("Home"));
+}
+
+// A fresh opinion from a person takes a build past its send-back limit while the batch is checked. The refusal names
+// the request act that wrote it even when an earlier request act expanded to two, and the refusal keeps neither change.
+#[tokio::test(start_paused = true)]
+async fn a_refused_go_on_names_the_earlier_act_that_removed_the_limit() {
+    let batch = concat!(
+        r##"{"why": "Tidy.", "acts": [{"change": "#2", "title": "Greet politely", "level": "1"}, "##,
+        r##"{"change": "#2", "write": {"opinions": "Use a shorter greeting."}}, "##,
+        r##"{"go_on": "#2"}, {"go_on": "#3"}]}"##,
+    );
+    let mut script = script_asking(&act(batch));
+    script.flows.extend(super::acts::objecting().flows);
+    let mut trial = trial(script, None);
+    let keeper = add_root(&mut trial);
+    let under_root = |title| NewItem {
+        under: vec![ItemNumber(1)],
+        ..new_item(title, &[])
+    };
+    let (item, work) = trial.add_placed(under_root("Greet the user"));
+    let (idle, _) = trial.add_placed(under_root("Say goodbye"));
+    assert_eq!((item, idle), (ItemNumber(2), ItemNumber(3)));
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.until_the_owners_call(work).await;
+    trial.let_go_on(work);
+    let at_limit = |decision: &decide::Decision| {
+        matches!(decision, decide::Decision::Wait { at, on } if at.as_str() == "build"
+            && on.contains(&decide::Waited::Limit { runs: 3, by: "review".into() }))
+    };
+    trial.until(work, at_limit).await;
+    let before = trial.work(work).records.written.len();
+    trial.act(keeper, Act::Resume { why: None }).unwrap();
+    let results = until_acted(&mut trial, keeper, 1).await;
+    assert!(at_limit(&trial.decision(work)));
+    assert_eq!(trial.work(work).records.written.len(), before);
+    assert_eq!(trial.service.driver().work(work).unwrap().item.title, "Greet the user");
+    assert_eq!(made_of(&trial, keeper), [Some(false)]);
+    assert_eq!(
+        results,
+        ["Nothing was done, as the batch was refused:\n\
+          - act 3, `go_on`: #2 would no longer wait at its limit at build after act 2 in this batch.\n\
+          - act 4, `go_on`: #3 waits at no limit that you let it go on past."]
+    );
 }
 
 // A request that names the new acts wrongly is answered with every fault, nothing being made: an observation not

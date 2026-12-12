@@ -154,7 +154,7 @@ async fn a_run_let_go_on_is_not_let_go_on_a_second_time_and_a_call_there_is_none
 
 /// The trial's script with the review objecting to each of the first three builds: the build goes round twice, and the
 /// review's third objection in a row is its limit, so that the work waits at the build for the owner.
-fn objecting() -> Script {
+pub(super) fn objecting() -> Script {
     let mut script = trial_script();
     let rounds = &mut script.flows.get_mut("trial").expect("the trial flow has rounds").rounds;
     let objects = (rounds.iter())
