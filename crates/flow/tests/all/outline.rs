@@ -164,16 +164,22 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
         (outline.cells.iter()).all(|c| c.watches.iter().all(|w| w.name != "expected_files")),
         "no cell watches the changed expected files"
     );
-    let runs_kind = t2
-        .given
-        .iter()
-        .find(|g| g.block.as_str() == "test_runs")
-        .map(|g| g.kind);
-    assert_eq!(
-        runs_kind,
-        Some(flow::InputKind::All),
-        "a version for each call, each given once"
-    );
+    // A version for each call, of which the latest five are given, so that a work of many calls does not give the
+    // review more than an agent's program takes; the earlier ones are read by `version` or `query`. Fails where a datum
+    // of the calls is given whole again, or is no record of entries, which the kind needs.
+    let kind_of = |block: &str| (t2.given.iter()).find(|g| g.block.as_str() == block).map(|g| g.kind);
+    let five = std::num::NonZeroU32::new(5).expect("five is not zero");
+    for block in ["test_runs", "fork_runs"] {
+        assert_eq!(
+            kind_of(block),
+            Some(flow::InputKind::LatestEntries(five)),
+            "{block}: the latest five calls"
+        );
+        assert!(
+            flow.flow.adds_entries(&BlockId::from(block)),
+            "{block}: each call is an entry beside those before it"
+        );
+    }
     assert!(
         (outline.cells.iter())
             .filter(|c| c.id.as_str() != "T2")

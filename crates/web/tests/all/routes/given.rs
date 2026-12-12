@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde_json::json;
 use web::given::Alike;
+use web::view::InputKind;
 use web::{Flows, Offered};
 
 use crate::routes::{SHOWN, Shared, get_json, has, serve, tiny};
@@ -389,21 +390,17 @@ async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_
         // where its file reads or watches it (design document `data-and-context`, 21).
         let inputs: Vec<&serde_json::Value> = parts.iter().filter(|p| p["what"] == json!("input")).collect();
         let given = cell["given"].as_array().unwrap();
-        let given_blocks: Vec<String> = (given.iter())
-            .map(|g| g["block"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(
-            inputs.len(),
-            given_blocks.len(),
-            "{id}: one part for each datum it is given"
-        );
-        for (part, block) in inputs.iter().zip(&given_blocks) {
+        assert_eq!(inputs.len(), given.len(), "{id}: one part for each datum it is given");
+        for (part, given) in inputs.iter().zip(given) {
+            let block = given["block"].as_str().expect("the datum's name");
             assert_eq!(part["block"], json!(block), "{id}");
-            let kind_of = given.iter().find(|g| g["block"] == json!(block)).map(|g| &g["kind"]);
-            let kind = match kind_of.and_then(|k| k.as_str()) {
-                Some("lastAndLatest") => "last_and_latest",
-                Some(kind) => kind,
-                None => panic!("{id}: {block} is given in no kind"),
+            let kind = match serde_json::from_value(given["kind"].clone()).expect("the definition's input kind") {
+                InputKind::Latest => "latest".to_string(),
+                InputKind::LastAndLatest => "last_and_latest".to_string(),
+                InputKind::All => "all".to_string(),
+                InputKind::LatestEntries(count) => format!("latest_entries = {count}"),
+                InputKind::NewEntries(count) => format!("new_entries = {count}"),
+                InputKind::OpenAndNewlyAnswered => "open_and_newly_answered".to_string(),
             };
             assert_eq!(part["kind"], json!(kind), "{id}: {block}");
             assert!(!text_of(part).is_empty(), "{id}: {block} is sent no words");
