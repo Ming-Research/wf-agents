@@ -5,9 +5,11 @@
 //! the check and never to the work's, is the project's full workflows run by hand on it, each once, or twice where a job
 //! of its run did not pass with no failed test of its own to explain it (the run again is judged in place of the
 //! first), and judged by the JUnit they upload and by their jobs' conclusions, never by the pull request's checks or a
-//! log, where only tests failed the fast workflow running them again, on the commit and on main's head; and the merge
-//! pushes that very commit to main itself (`merging`). A work that has ended has, where it did not merge, its pull
-//! request closed.
+//! log, where only tests failed the fast workflow running them again, on the commit and on main's head, and where a
+//! workflow failed again with nothing of its own to explain it that workflow running on main's head; a step of the
+//! search for the first commit of a lot that fails runs on its commit only what failed the lot's last, by the fast
+//! workflow or by those full workflows; and the merge pushes that very commit to main itself (`merging`). A work that
+//! has ended has, where it did not merge, its pull request closed.
 //!
 //! What it does is found again on GitHub, never by what the engine kept: the pull request by the work's branch, and a
 //! run of a workflow by the value its name holds, worked out from what asked for it. A check given again after the
@@ -80,8 +82,8 @@ pub use machines::Machines;
 pub use nightly::{NIGHTLY_EVERY, Nightly};
 
 use super::{
-    Asking, Branch, Failed, Host, Landing, Named, NotMerged, Pushed, Readied, Ready, ToRun, Verdict, commit_to_run,
-    continuing,
+    Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
+    commit_to_run, continuing,
 };
 use crate::git::{self, With};
 use crate::held::Stop;
@@ -715,12 +717,14 @@ impl<A: Api> Host for GitHub<A> {
     /// (`wf-check/<the work's branch>/run/<run>`), never to the work's branch, and judged there. Forced, as a later
     /// round of the same run may make another commit, main having moved meanwhile. The branch is deleted once a verdict
     /// is read; where none is, as for a round stopped or failed, the runs it asked for may still check the commit out,
-    /// and the branch is left to the next round, or to the end of the work ([`Host::end`]).
-    async fn verdict(
+    /// and the branch is left to the next round, or to the end of the work ([`Host::end`]). A step of the search of a
+    /// lot judges its commit on that branch as well, the part of the check named alone ([`GitHub::judge_part`]).
+    async fn judge(
         &self,
         branch: &Branch<'_>,
         commit: &str,
         main: &str,
+        part: &Part,
         asking: Asking,
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
@@ -733,10 +737,10 @@ impl<A: Api> Host for GitHub<A> {
             commit,
             asking,
             again: 0,
-            first: false,
+            runs: fast::Runs::Own,
             given: &given,
         };
-        let verdict = self.judge_full(request, main, stop).await?;
+        let verdict = self.judge_part(request, main, part, stop).await?;
         if verdict.is_some() {
             // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
             let _ = self.api.delete(&checking).await;
@@ -1176,7 +1180,7 @@ impl<A: Api> GitHub<A> {
                 commit: &commit,
                 asking,
                 again: 0,
-                first: false,
+                runs: fast::Runs::Own,
                 given: &given,
             };
             // The fast workflow first, then each measurement in the order named, each given the commit the work's

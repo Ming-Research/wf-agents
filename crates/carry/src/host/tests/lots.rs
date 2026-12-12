@@ -131,3 +131,61 @@ async fn a_lot_whose_last_commit_fails_is_halved_to_the_first_that_fails_as_its_
     .expect("not stopped");
     assert_eq!((found.last, found.red, found.steps), (held, None, 1));
 }
+
+// Each commit before the last is judged on the part of the check that failed the last, as its verdict names it: tests
+// and checks run by name, or full workflows, are asked for as they were named, and the whole check where the last failed
+// by the whole. The commit found is given the verdict on it of that part. Fails where a step is judged whole though the
+// last named a part, or on another part than the last's.
+#[tokio::test]
+async fn each_step_of_a_search_is_judged_on_the_part_that_failed_the_last_commit() {
+    let commits: Vec<String> = ["c1", "c2", "c3", "c4"].map(String::from).to_vec();
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let asking = Asking::Round(RunId(9), 1);
+    let named = Part::Named {
+        tests: vec!["tools::tests::b".to_string()],
+        checks: vec!["lint".to_string()],
+        new_tests: Vec::new(),
+    };
+    let workflows = Part::Workflows(vec!["gate.yml".to_string()]);
+    for part in [named, workflows, Part::Whole] {
+        let fails_last = Verdict {
+            part: Some(part.clone()),
+            ..failing("the last fails")
+        };
+        let third = Verdict {
+            part: Some(part.clone()),
+            ..failing("the third fails")
+        };
+        let host = Fake::new("m")
+            .judges(Ok(Some(fails_last)))
+            .judges(Ok(Some(Verdict::default())))
+            .judges(Ok(Some(third.clone())));
+        let found = lot_verdict(
+            &host,
+            &last(&place),
+            &commits,
+            "m",
+            (asking, &Mutex::new(())),
+            &mut Stop::never(),
+        )
+        .await
+        .expect("the host judges")
+        .expect("not stopped");
+        let step = |commit: &str| match &part {
+            Part::Whole => Asked::Verdict(commit.to_string()),
+            part => Asked::Part(commit.to_string(), part.clone()),
+        };
+        let asked: Vec<Asked> = (host.asked().into_iter())
+            .filter(|asked| matches!(asked, Asked::Verdict(_) | Asked::Part(..)))
+            .collect();
+        assert_eq!(
+            asked,
+            [Asked::Verdict("c4".to_string()), step("c2"), step("c3")],
+            "{part:?}"
+        );
+        assert_eq!((found.red, found.steps), (Some((2, third)), 2), "{part:?}");
+    }
+}

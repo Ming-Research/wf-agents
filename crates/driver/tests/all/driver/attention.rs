@@ -880,6 +880,7 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 project: PROJECT.to_string(),
                 tests: red_tests("m1"),
                 checks: Vec::new(),
+                workflows: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
             },
@@ -922,6 +923,7 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 project: PROJECT.to_string(),
                 tests: red_tests("m4"),
                 checks: Vec::new(),
+                workflows: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
             },
@@ -957,6 +959,7 @@ fn a_work_that_depends_on_one_waiting_for_main_is_no_line() {
             project: PROJECT.to_string(),
             tests: red_tests("m1"),
             checks: Vec::new(),
+            workflows: Vec::new(),
             works: vec![wa],
             nightly: Vec::new(),
         }],
@@ -984,6 +987,7 @@ fn a_red_main_is_the_projects_own() {
             project: PROJECT.to_string(),
             tests: red_tests("m1"),
             checks: Vec::new(),
+            workflows: Vec::new(),
             works: vec![w],
             nightly: Vec::new(),
         }],
@@ -998,6 +1002,7 @@ fn a_red_main_is_the_projects_own() {
                 project: PROJECT.to_string(),
                 tests: red_tests("m1"),
                 checks: Vec::new(),
+                workflows: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
             },
@@ -1005,6 +1010,7 @@ fn a_red_main_is_the_projects_own() {
                 project: "two".to_string(),
                 tests: red_tests("n1"),
                 checks: Vec::new(),
+                workflows: Vec::new(),
                 works: vec![other],
                 nightly: Vec::new(),
             },
@@ -1430,9 +1436,10 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
 // A check the project's fast workflow runs by name that failed on the commit of a check and on the head of main is a red
 // of main as a test is: the line says it, with the work that waits for it, `run_tests` is told it, and what the readings
 // say of that head is known to the checks of the works. A merge of a work whose full run passed the check on the commit
-// the check judged gives main's new head that pass: the new head is known to pass, which is what the merge decides. No
-// line and nothing told hold without the merge too, as no reading of the new head says the check fails. Under a second
-// alone, a store on disk; no other test holds the driver to a check red on main.
+// the check judged gives main's new head that pass, and the pass of the full workflow it ran in: the new head is known
+// to pass both, which is what the merge decides. No line and nothing told hold without the merge too, as no reading of
+// the new head says the check fails. Under a second alone, a store on disk; no other test holds the driver to a check
+// red on main.
 #[test]
 fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_passing_commit_ends() {
     use driver::red_main::{Known, RedCheck};
@@ -1473,6 +1480,7 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
         head: "m1".to_string(),
         tests: Default::default(),
         checks: [("lint".to_string(), false)].into(),
+        workflows: Default::default(),
     };
     assert_eq!(h.d().known_on_main(w), [on_m1]);
     // Another work of the project passed the lint on the commit its check judged, and merged it as main's new head.
@@ -1496,6 +1504,7 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
         head: "m2".to_string(),
         tests: Default::default(),
         checks: [("lint".to_string(), true)].into(),
+        workflows: [("ci.yml".to_string(), true)].into(),
     };
     assert_eq!(h.d().known_on_main(w), [on_m2]);
 }
@@ -1532,6 +1541,7 @@ fn the_lines_of_an_engine_cells_round_hold_what_the_records_know_of_the_head_of_
         head: "m1".to_string(),
         tests: Default::default(),
         checks: [("lint".to_string(), false)].into(),
+        workflows: Default::default(),
     }];
     assert_eq!(h.d().known_on_main(w), known, "what the records know, the premise");
     let flow = checked();

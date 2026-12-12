@@ -402,6 +402,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "failing",
             "failing_test",
             "failing_check",
+            "failing_workflow",
             "failing_line",
             "came",
             "came_range",
@@ -3709,6 +3710,10 @@ pub struct Check {
     /// `check_named` says it, joined by `tests_between`, `{failed}` the link of the first run and `{again}` of the run
     /// again.
     pub again_whole: String,
+    /// Full workflows that did not pass on the commit only by jobs nothing of their own explains, did not pass again when
+    /// run again, and did not pass on the head of main either: `{workflows}` each as `check_named` says a check, joined by
+    /// `tests_between`, `{main}` and `{head}`.
+    pub workflow_on_main_too: String,
     pub only_here: String,
     pub on_main_too: String,
     pub test_named: String,
@@ -3737,6 +3742,16 @@ pub struct Check {
     /// A test new to the project that took longer than that limit in the full workflows, which is not judged yet because
     /// the commit failed before it was run again: `{test}`, `{time}` what it took, in seconds, and `{line}`.
     pub unconfirmed: String,
+    /// What a step of the search for the first commit of a lot that fails says, which runs on a commit before the lot's
+    /// last only what failed the last: `search_ran`, `{commit}` the commit judged and `{run}` what the run found, as a
+    /// result says it; a test new to the project that took longer than the limit on the last commit, where the commit
+    /// judged has it, `search_new_test`, `{test}`, `{times}` its times on the last commit in seconds joined by commas,
+    /// `{line}` the limit in seconds and `{commit}`; and where what failed cannot be judged on the commit, so that the
+    /// full workflows judge it, the note `search_not_judged`, `{commit}` and `{why}`, what the search's run found there
+    /// or why it could not run.
+    pub search_ran: String,
+    pub search_new_test: String,
+    pub search_not_judged: String,
     /// What the check before a merge says of how long the tests that passed took, against the history of the machine
     /// each ran on. Where the tests of a machine took longer together than its own history says, the check fails with
     /// `slower`: `{machine}`, `{tests}` how many tests the commit shares with each of the machine's last `{checks}`
@@ -3778,8 +3793,8 @@ pub struct CheckLot {
     pub left: String,
     pub conflict: String,
     /// Said as what failed of the work whose commit is the first of its lot that fails: `{works}`, `{last}`, `{commit}`
-    /// its commit, `{before}` the commit before it, which passed, `{steps}` how many commits were judged to find it, and
-    /// `{why}` what failed on its commit.
+    /// its commit, `{before}` the commit before it, which passed what failed on the last, `{steps}` how many commits were
+    /// judged to find it, and `{why}` what failed on its commit.
     pub red: String,
 }
 

@@ -406,18 +406,19 @@ branches_without = "The host of {project} keeps no branches apart from the local
 branch_line = "- {name}, at {commit}"
 # Main: its head as its works were last told, `{head}` the start of its name and `{commit}` as `main_commit` says it
 # where the line of main's commits holds it; or each head told, or none. `main_unread` where the watch of main could not
-# read it, the head said being the last read. Then `main_red`, `main_green` (`{tests}` and `{checks}` how many
-# passed), or `main_not_known`.
+# read it, the head said being the last read. Then `main_red`, `main_green` (`{tests}`, `{checks}` and `{workflows}`
+# how many passed), or `main_not_known`.
 main_head = "Main of {project}: its head is {head}{commit}, as its works were last told."
 main_commit = ", \"{subject}\", committed at {at}"
 main_heads = "Main of {project}: its works were last told more than one head: {heads}."
 main_no_head = "Main of {project}: its head is not known, as no work of it that has not ended is told main's head."
 main_unread = "Its head could not be read since {since}: {why}."
 main_red = "Red since {since}."
-main_green = "Green: the latest reading on {head} of each of its {tests} tests and {checks} checks passed."
-main_not_known = "Not known since {head}: no reading of a test or a check stands on it."
+main_green = "Green: the latest reading on {head} of each of its {tests} tests, {checks} checks and {workflows} full workflows passed."
+main_not_known = "Not known since {head}: no reading of a test, a check or a full workflow stands on it."
 main_not_known_no_head = "Not known, as its head is not known."
-# A red main: what fails, `{failing}` as `failing_test` or `failing_check` names it, and `{head}` where it last failed.
+# A red main: what fails, `{failing}` as `failing_test`, `failing_check` or `failing_workflow` names it, and `{head}`
+# where it last failed.
 # Where each came in, those that came in between the same two heads together: after `{passed}`, the head it last passed
 # on, up to `{failed}`, the head it first failed on, by `{count}` commits of main, each a `merge_line` (`{pulls}` as
 # `merge_pulls` says them, or nothing); or why that is not known, one of the `line_` texts. The works waiting for main,
@@ -425,6 +426,7 @@ main_not_known_no_head = "Not known, as its head is not known."
 failing = "Failing on its head:"
 failing_test = "test {name} of {unit}"
 failing_check = "check {name}"
+failing_workflow = "workflow {name}"
 failing_line = "- {failing}, failed on {head}"
 came = "Where they came in:"
 came_range = "- {failing}: after {passed}, its last pass, to {failed}, its first failure, by {count} commits of main:"

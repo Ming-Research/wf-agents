@@ -988,8 +988,11 @@ CREATE TABLE machines (
 -- A run of the project's CI that the host read, and how it came to the work: `asking` is what asked for it (`call/<call>`
 -- of `run_tests`, or `run/<run>/round/<round>` of the check before the merge), `source` is `fast` (the fast workflow),
 -- `first` (the fast workflow's run of the checks a project runs first, which the check before the merge asks for on the
--- commit beside the full workflows), `full` (the full workflows), `measure` (a measurement a call of `run_tests` named:
--- it has jobs and no test and no step)
+-- commit beside the full workflows), `full` (the full workflows), `search` (a run, of the fast workflow or of full
+-- workflows, that a step of the search of a lot that fails asks for on a commit before the lot's last, of only what failed
+-- the last: no reading of main), `main_full` (a full workflow the check before the merge runs on main's head, to tell
+-- whether main fails it as the commit does: a reading of main, where no commit the check judged is), `measure` (a
+-- measurement a call of `run_tests` named: it has jobs and no test and no step)
 -- or `command` (a host's run of the project's check command, which has no job and no test), `commit_id` is the commit it
 -- ran on, and `workflow` is the workflow it is a run of, by the name of its file (empty for a host's command). A run of a
 -- measurement says which measurement it is of in `measure`, the name the project declares it by, since every measurement

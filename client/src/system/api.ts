@@ -425,14 +425,16 @@ export interface OutsideMain {
   notBy?: NotByCommit[];
 }
 
-/// The main branch of a project is red: the tests and checks that fail on its head, since when the earliest of those
-/// failures began, and the works of the project that wait for main to pass, by number.
+/// The main branch of a project is red: the tests, checks and workflows that fail on its head, since when the earliest
+/// of those failures began, and the works of the project that wait for main to pass, by number.
 export interface RedMain {
   project: string;
   since: number;
   tests: RedTest[];
   /// The checks the project's fast workflow runs by name that fail on its head. Left out where none does.
   checks?: RedCheck[];
+  /// The full workflows that fail on its head. Left out where none does.
+  workflows?: RedWorkflow[];
   waiting: number[];
   /// The nightly workflows of the project that failed on main, which no work waits for. Left out where none did.
   nightly?: NightlyRed[];
@@ -512,6 +514,12 @@ export interface RedTest {
 
 /// A check the project's fast workflow runs by name that fails on the head of main: its name and the head it failed on.
 export interface RedCheck {
+  name: string;
+  head: string;
+}
+
+/// A full workflow that fails on the head of main: its name and the head it failed on.
+export interface RedWorkflow {
   name: string;
   head: string;
 }

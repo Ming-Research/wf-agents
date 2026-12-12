@@ -73,6 +73,14 @@ pub(super) fn ci_runs(commit: &str, times: usize) -> Vec<(String, String, String
     vec![one; times]
 }
 
+/// The runs of `ci.yml` on the commit, twice, its red having nothing of its own to explain it, and then once on main's
+/// head, as the check reads whether main fails it as well.
+fn full_and_main(commit: &str, main: &str) -> Vec<(String, String, String, String)> {
+    let mut ran = ci_runs(commit, 2);
+    ran.push(("ci.yml".to_string(), main.to_string(), String::new(), String::new()));
+    ran
+}
+
 /// The project's full workflow as main holds it in these tests: the page, the tests and the docs, and `check`, which
 /// needs every other job and so sums them up.
 pub(super) const CI: &str = "name: ci\njobs:\n  page:\n    runs-on: x\n  test:\n    runs-on: x\n  docs:\n    runs-on: x\n  \
@@ -522,6 +530,7 @@ fn known_of(head: &str, tests: &[(&str, bool)], checks: &[(&str, bool)]) -> Know
         head: head.to_string(),
         tests: of(tests),
         checks: of(checks),
+        workflows: Default::default(),
     }
 }
 
@@ -892,6 +901,8 @@ async fn a_run_again_on_the_commit_or_on_mains_head_that_judged_nothing_fails_th
     hub.github().of_workflow("fast.yml", &head, jobs, None);
     let verdict = hub.verdict(&head).await.unwrap().expect("judged");
     assert_eq!(verdict.held, None, "{verdict:?}");
+    // A run again whose results could not be read tells nothing apart, so a search judges the whole check.
+    assert_eq!(verdict.part, Some(Part::Whole), "{verdict:?}");
     let failed = verdict.failed.expect("failed");
     assert!(
         failed.starts_with(&format!("The full workflows ran on the commit {head}")),
@@ -970,7 +981,8 @@ async fn a_test_the_run_again_did_not_run_fails_the_commit_and_is_never_said_to_
 // full workflow is run again once and the commit fails as the full workflows found it, though main's lint is red. Where
 // the summing job is red alone, it is accounted for but is no check the fast workflow runs by name and nothing explains
 // it, so the full workflow is run again once and the commit fails: a run by name again would find nothing red and pass
-// it. Reference: the summing job `check` of the project's
+// it. In both, the workflow red again with nothing of its own to explain it is run on main's head as well, where its run
+// judges nothing here, so main is not known to fail it. Reference: the summing job `check` of the project's
 // own `ci.yml` (it needs every other job and runs `if: always()`), as `CI` here writes it. Well under a second alone
 // each way, a repository on disk and GitHub in memory; no other test has the summing job red beside a red check or alone.
 #[tokio::test]
@@ -1017,14 +1029,22 @@ async fn a_red_check_beside_the_red_job_that_sums_the_others_up_is_the_only_red_
                 let failed = verdict.failed.expect("failed");
                 assert!(failed.contains("- page: failed"), "{failed}");
                 assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
-                assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
+                assert_eq!(
+                    runs(&hub),
+                    full_and_main(&head, &main),
+                    "the full workflow, twice, then on main"
+                );
             }
             ["check"] => {
                 assert_eq!(verdict.held, None, "{verdict:?}");
                 let failed = verdict.failed.expect("failed: the summing job alone is red");
                 assert!(failed.contains("- check: failed"), "{failed}");
                 assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
-                assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
+                assert_eq!(
+                    runs(&hub),
+                    full_and_main(&head, &main),
+                    "the full workflow, twice, then on main"
+                );
             }
             other => unreachable!("a case of the loop: {other:?}"),
         }

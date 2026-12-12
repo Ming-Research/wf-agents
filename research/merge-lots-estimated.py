@@ -14,8 +14,11 @@ throughput depends on the rounds' times only through their mean, which is why th
 
 `--full-steps` makes each step of the search a whole round of the full workflows, as the first part of #845 does,
 instead of the 3 minutes of running only what was red, which the conclusion assumed (the second part).
+`--round-seconds` and `--step-seconds` set the round's and a step's seconds in place of the 513 and the 180 above, as
+#907 measured them for each project (research/lot-search-steps-measured.md).
 
-Run: python3 research/merge-lots-estimated.py [--lots 20000] [--seed 1] [--full-steps]
+Run: python3 research/merge-lots-estimated.py [--lots 20000] [--seed 1] [--full-steps] [--round-seconds 513]
+[--step-seconds 180]
 """
 
 import argparse
@@ -28,7 +31,7 @@ RATES = [("12-06 and 12-07", 0.073, 0.122), ("lowered", 0.05, 0.02), ("q 3%, r 2
 SIZES = [1, 2, 3, 4, 6, 8, 12, 16]
 
 
-def simulate(most, q, r, lots, rng, full_steps):
+def simulate(most, q, r, lots, rng, full_steps, round_s=ROUND_S, step_s=STEP_S):
     """Works merged an hour, and runs of the full workflows a merge, over this many lots checked."""
     seconds, runs, merged = 0.0, 0, 0
     kept = 0  # works that stay from a lot that failed, which fail no more
@@ -36,7 +39,7 @@ def simulate(most, q, r, lots, rng, full_steps):
         fresh = most - kept
         reds = sum(1 for _ in range(fresh) if rng.random() < q)
         while True:
-            seconds += ROUND_S
+            seconds += round_s
             runs += 1
             if rng.random() >= r:
                 break
@@ -47,10 +50,10 @@ def simulate(most, q, r, lots, rng, full_steps):
         steps = math.ceil(math.log2(most)) if most > 1 else 0
         for _ in range(reds):
             if full_steps:
-                seconds += steps * ROUND_S
+                seconds += steps * round_s
                 runs += steps
             else:
-                seconds += steps * STEP_S
+                seconds += steps * step_s
         kept = most - reds
     return merged * 3600.0 / seconds, runs / merged
 
@@ -60,6 +63,8 @@ def main():
     parser.add_argument("--lots", type=int, default=20000)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--full-steps", action="store_true")
+    parser.add_argument("--round-seconds", type=float, default=ROUND_S)
+    parser.add_argument("--step-seconds", type=float, default=STEP_S)
     args = parser.parse_args()
     rng = random.Random(args.seed)
     print("| at most | " + " | ".join(name for name, _, _ in RATES) + " |")
@@ -67,7 +72,9 @@ def main():
     for most in SIZES:
         cells = []
         for _, q, r in RATES:
-            per_hour, per_merge = simulate(most, q, r, args.lots, rng, args.full_steps)
+            per_hour, per_merge = simulate(
+                most, q, r, args.lots, rng, args.full_steps, args.round_seconds, args.step_seconds
+            )
             cells.append(f"{per_hour:.1f} / {per_merge:.2f}")
         print(f"| {most} | " + " | ".join(cells) + " |")
 

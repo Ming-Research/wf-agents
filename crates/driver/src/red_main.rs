@@ -1,29 +1,34 @@
-//! Whether the main branch of a project is red on a test or on a check the project's fast workflow runs by name, worked
-//! out from the works' records whenever it is read and stored nowhere (principle `state-from-records`).
+//! Whether the main branch of a project is red on a test, on a check the project's fast workflow runs by name, or on a
+//! full workflow, worked out from the works' records whenever it is read and stored nowhere (principle
+//! `state-from-records`).
 //!
 //! The check before a merge runs the tests and the named checks that failed the full workflows, or the checks the project
-//! runs first, again, on the commit and, where they still fail there, on the head of main. Its runs are kept as readings
-//! of the work (module [`work::timed`]), all under the one asking of the round of the check: the full workflows and the
-//! run of the checks run first on the commit checked, the fast workflow on that commit, and the fast workflow on the head
-//! of main. So a reading is a run on the head of main where its asking is a round of the check (`run/...`), its source is
-//! the fast workflow, and its commit is not one the full workflows or the checks run first of the same asking ran on. A
-//! call of `run_tests` (`call/...`) and the check's own runs on the commit checked are not.
+//! runs first, again, on the commit and, where they still fail there, on the head of main; and a full workflow that failed
+//! only by jobs nothing of its own explains, on the head of main. Its runs are kept as readings of the work (module
+//! [`work::timed`]), all under the one asking of the round of the check: the full workflows and the run of the checks run
+//! first on the commit checked, the fast workflow on that commit, the fast workflow on the head of main, and a full
+//! workflow on the head of main ([`Source::MainFull`]). So a reading is a run on the head of main where its asking is a
+//! round of the check (`run/...`), its source is the fast workflow or a full workflow on main, and its commit is not one
+//! the full workflows or the checks run first of the same asking ran on. A call of `run_tests` (`call/...`), the check's
+//! own runs on the commit checked, and the runs of a step of a lot's search ([`Source::Search`]), on a commit of the
+//! lot, are not. A full workflow's run says whether the workflow passed, by its jobs: it failed where one of them failed.
 //!
 //! A merge is a reading of the head it lands as well, of what the work's full workflows and checks run first found of the
 //! commit that was checked ([`work::Merged`]): the merge landed a commit of the same tree, and a merge is made only of a
-//! check that passed. Each test and each named check that passed in those runs, and failed in none of them, passed on the
-//! head the merge landed, at the time of the merge. What the work found before it merged is no reading of main, whatever
-//! it passed: it ran on the commit checked, and the commit that main has once the work merges is another.
-//! The passes of a merge are read only where they matter: for a test or a check that is failing on main when the merge
-//! is made, which they end, and, where the merge landed the head main has, for each that has failed, so that a reading
-//! stands on that head. The others are not read, so that what is read does not grow with every merge made.
+//! check that passed. Each test and each named check that passed in those runs, and failed in none of them, and each full
+//! workflow no run of which there had a job that failed, passed on the head the merge landed, at the time of the merge.
+//! What the work found before it merged is no reading of main, whatever it passed: it ran on the commit checked, and the
+//! commit that main has once the work merges is another. The passes of a merge are read only where they matter: for a
+//! test, a check or a workflow that is failing on main when the merge is made, which they end, and, where the merge
+//! landed the head main has, for each that has failed, so that a reading stands on that head. The others are not read,
+//! so that what is read does not grow with every merge made.
 //!
-//! A test or a check is red on main of a project while the latest reading of it on the current head of main, in any
-//! work of the project, failed; a test is red as well where the check judged it, a test new to the project, to have
-//! taken longer than the project's limit for one test (`over_line` of its reading, which says that and nothing of
-//! whether the results say it passed). What the readings say of a test or a check is its spans of failure, each from a
-//! failure to the pass that ended it. Main has been red since the start of the run of such spans, of all the tests,
-//! that overlap or touch, up to the spans still open: one passing while another goes on failing leaves main red, and a
+//! A test, a check or a full workflow is red on main of a project while the latest reading of it on the current head of
+//! main, in any work of the project, failed; a test is red as well where the check judged it, a test new to the project,
+//! to have taken longer than the project's limit for one test (`over_line` of its reading, which says that and nothing
+//! of whether the results say it passed). What the readings say of a test, a check or a workflow is its spans of failure,
+//! each from a failure to the pass that ended it. Main has been red since the start of the run of such spans, of all of
+//! them, that overlap or touch, up to the spans still open: one passing while another goes on failing leaves main red, and a
 //! new red is one that begins after every span had ended. A reading is on the current head where its commit, the whole
 //! id, is in the latest version of the block of main of a work that has not ended: the engine writes that block into
 //! each of them each time the head changes ([`crate::Driver::outside`]) with the head in its words, and every version
@@ -68,8 +73,16 @@ pub struct RedCheck {
     pub head: String,
 }
 
-/// What the readings on a head of main say of each test and each named check that ran there: whether it passed, by the
-/// latest reading of it on that head, in any work of the project.
+/// A full workflow that fails on the head of main: its name, and the head of main it failed on, as the latest reading of
+/// it has it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RedWorkflow {
+    pub name: String,
+    pub head: String,
+}
+
+/// What the readings on a head of main say of each test, each named check and each full workflow that ran there:
+/// whether it passed, by the latest reading of it on that head, in any work of the project.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Known {
     /// The head of main the readings ran on, whole.
@@ -78,6 +91,8 @@ pub struct Known {
     pub tests: BTreeMap<String, bool>,
     /// Each named check by its name, whether it passed.
     pub checks: BTreeMap<String, bool>,
+    /// Each full workflow by its name, whether it passed: no job of its run failed.
+    pub workflows: BTreeMap<String, bool>,
 }
 
 /// The main branch of a project is red.
@@ -92,6 +107,8 @@ pub struct Red {
     pub tests: Vec<RedTest>,
     /// The named checks that are red now, in the order of their names.
     pub checks: Vec<RedCheck>,
+    /// The full workflows that are red now, in the order of their names.
+    pub workflows: Vec<RedWorkflow>,
     /// The works of the project that have not ended and wait for main to pass, in the order of their numbers.
     pub waiting: Vec<WorkNumber>,
     /// The nightly workflows of the project whose latest run that judged anything failed on main, in the order of their
@@ -99,16 +116,18 @@ pub struct Red {
     pub nightly: Vec<Failure>,
 }
 
-/// A test, by its unit and its name, or a check the project's fast workflow runs by name, by its name.
+/// A test, by its unit and its name, a check the project's fast workflow runs by name, by its name, or a full workflow,
+/// by its name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Failing {
     Test { unit: String, name: String },
     Check { name: String },
+    Workflow { name: String },
 }
 
-/// Where a test or a check that is red on main came to fail, as its readings on main say: the head of the latest
-/// reading of it that passed before the failures that make it red, none where no reading of it passed before them, and
-/// the head of the first of those failures. The merges main took between the two brought the failure in.
+/// Where a test, a check or a full workflow that is red on main came to fail, as its readings on main say: the head of
+/// the latest reading of it that passed before the failures that make it red, none where no reading of it passed before
+/// them, and the head of the first of those failures. The merges main took between the two brought the failure in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Came {
     pub failing: Failing,
@@ -126,7 +145,7 @@ pub struct Member<'a> {
     pub ended: bool,
 }
 
-/// What one reading of a test or a check on the head of main said.
+/// What one reading of a test, a check or a full workflow on the head of main said.
 struct Seen {
     time: Time,
     /// The place of the entry that kept it, which orders the readings kept in one moment.
@@ -141,11 +160,12 @@ struct Seen {
 /// A test a reading says, by its unit and its name, and whether it passed and was not judged over the line.
 type TestSaid<'a> = (&'a str, &'a str, bool);
 
-/// A named check a reading says, by its name, and whether it passed.
+/// A named check or a full workflow a reading says, by its name, and whether it passed.
 type CheckSaid<'a> = (&'a str, bool);
 
 /// What a reading of a run on a head of main said, as red is read from it: when and at what place it was kept, the
-/// commit it ran on, each test it ran with whether it passed, and each named check with whether it passed.
+/// commit it ran on, each test it ran with whether it passed, each named check with whether it passed, and each full
+/// workflow with whether it passed.
 struct Said<'a> {
     time: Time,
     /// The place of the entry that kept it.
@@ -153,6 +173,15 @@ struct Said<'a> {
     commit: &'a str,
     tests: Vec<TestSaid<'a>>,
     checks: Vec<CheckSaid<'a>>,
+    workflows: Vec<CheckSaid<'a>>,
+}
+
+/// Whether a full workflow's run passed, as its jobs came to: none of them failed and one passed. None where no job came
+/// to either, as a run cancelled, which says nothing.
+fn workflow_passed(reading: &Reading) -> Option<bool> {
+    let failed = (reading.jobs.iter()).any(|job| job.passed == Some(false));
+    let passed = (reading.jobs.iter()).any(|job| job.passed == Some(true));
+    (failed || passed).then_some(!failed)
 }
 
 /// The tests and the named checks a reading says, each as it came to.
@@ -168,8 +197,9 @@ fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
 }
 
 /// Each reading of the work of a run on the head of main that `head` says yes to the commit of: the runs of the check on
-/// the head of main.
-fn fast_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>> {
+/// the head of main, of the fast workflow and of the full workflows it ran there ([`Source::MainFull`]). A run a step of
+/// a lot's search asked for ([`Source::Search`]) is on a commit of the lot, and is none.
+fn runs_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>> {
     let mut asked: BTreeMap<&str, Vec<&work::timed::Timed>> = BTreeMap::new();
     for timed in &work.timed {
         if timed.reading.asking.starts_with("run/") {
@@ -189,17 +219,37 @@ fn fast_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
         }
         for timed in readings {
             let reading = &timed.reading;
-            if reading.source == Source::Fast && !checked.contains(reading.commit.as_str()) && head(&reading.commit) {
-                let (tests, checks) = says_of(reading);
-                found.push(Said {
-                    // default: the store refuses a work with an entry no moment covers, so the time of a reading's
-                    // place is always known.
-                    time: work.time_of(timed.at).unwrap_or_default(),
-                    place: timed.at,
-                    commit: reading.commit.as_str(),
-                    tests,
-                    checks,
-                });
+            if checked.contains(reading.commit.as_str()) || !head(&reading.commit) {
+                continue;
+            }
+            // default: the store refuses a work with an entry no moment covers, so the time of a reading's place is
+            // always known.
+            let time = work.time_of(timed.at).unwrap_or_default();
+            match reading.source {
+                Source::Fast => {
+                    let (tests, checks) = says_of(reading);
+                    found.push(Said {
+                        time,
+                        place: timed.at,
+                        commit: reading.commit.as_str(),
+                        tests,
+                        checks,
+                        workflows: Vec::new(),
+                    });
+                }
+                Source::MainFull => {
+                    if let Some(passed) = workflow_passed(reading) {
+                        found.push(Said {
+                            time,
+                            place: timed.at,
+                            commit: reading.commit.as_str(),
+                            tests: Vec::new(),
+                            checks: Vec::new(),
+                            workflows: vec![(reading.workflow.as_str(), passed)],
+                        });
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -208,12 +258,14 @@ fn fast_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
 
 /// What the merge of a work gives the head it landed, as the check's own runs found the commit that was checked (its full
 /// workflows, and the run of the checks the project runs first beside them): the tests that `test` says yes to and the
-/// named checks that `check` says yes to that passed in them and failed in none of them. None where it gives none.
+/// named checks that `check` says yes to that passed in them and failed in none of them, and the full workflows that
+/// `workflow` says yes to none of whose runs there had a job that failed. None where it gives none.
 fn merge_said<'a>(
     work: &'a Work,
     merged: &'a work::Merged,
     test: &dyn Fn(&str, &str) -> bool,
     check: &dyn Fn(&str) -> bool,
+    workflow: &dyn Fn(&str) -> bool,
 ) -> Option<Said<'a>> {
     let full: Vec<&Reading> = (work.timed.iter())
         .map(|t| &t.reading)
@@ -241,7 +293,18 @@ fn merge_said<'a>(
         .filter(|job| check(&job.name) && !failed_checks.contains(job.name.as_str()))
         .map(|job| (job.name.as_str(), true))
         .collect();
-    if tests.is_empty() && checks.is_empty() {
+    let mut workflows: BTreeMap<&str, bool> = BTreeMap::new();
+    for reading in full
+        .iter()
+        .filter(|r| r.source == Source::Full && workflow(&r.workflow))
+    {
+        if let Some(passed) = workflow_passed(reading) {
+            let all = workflows.entry(reading.workflow.as_str()).or_insert(true);
+            *all = *all && passed;
+        }
+    }
+    let workflows: Vec<CheckSaid<'_>> = (workflows.into_iter()).filter(|(_, passed)| *passed).collect();
+    if tests.is_empty() && checks.is_empty() && workflows.is_empty() {
         return None;
     }
     Some(Said {
@@ -252,11 +315,12 @@ fn merge_said<'a>(
         commit: merged.commit.as_str(),
         tests,
         checks,
+        workflows,
     })
 }
 
-/// Where the readings of a test or a check on main stand as the merges are read in order: the readings in order, how many
-/// have been passed, and whether it is failing at that point.
+/// Where the readings of a test, a check or a full workflow on main stand as the merges are read in order: the readings
+/// in order, how many have been passed, and whether it is failing at that point.
 #[derive(Default)]
 struct Track {
     readings: Vec<(Kept, bool)>,
@@ -266,11 +330,12 @@ struct Track {
     on_head: bool,
 }
 
-/// A test, by its unit and its name, or a named check.
+/// A test, by its unit and its name, a named check, or a full workflow.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Name<'a> {
     Test(&'a str, &'a str),
     Check(&'a str),
+    Workflow(&'a str),
 }
 
 /// When and where a reading was kept: its time, the work and its place.
@@ -289,13 +354,13 @@ impl Track {
     }
 }
 
-/// The merges of the project that give a head a pass that matters, each with the passes that do: a pass matters where the
-/// test or the check is failing when the merge is made, which it ends, or where the merge landed the head main has, which
-/// every reading of main stands on. The merges are read in the order of their time, a test or a check only from its first
-/// failure on main to the first merge that gives it a pass, so that what is read does not grow with every merge made
-/// after a red was fixed, and the merges made while nothing is failing are not read at all. A test or a check that no
-/// reading on the head main has says anything of, and that no merge landing that head passes, has no span to give: it is
-/// not red, and the head has no reading of it. So no merge is read for it.
+/// The merges of the project that give a head a pass that matters, each with the passes that do: a pass matters where
+/// the test, the check or the workflow is failing when the merge is made, which it ends, or where the merge landed the
+/// head main has, which every reading of main stands on. The merges are read in the order of their time, each only from
+/// its first failure on main to the first merge that gives it a pass, so that what is read does not grow with every
+/// merge made after a red was fixed, and the merges made while nothing is failing are not read at all. One that no
+/// reading on the head main has says anything of, and that no merge landing that head passes, has no span to give: it
+/// is not red, and the head has no reading of it. So no merge is read for it.
 fn carried<'a>(
     members: &[Member<'a>],
     readings: &[(WorkNumber, Vec<Said<'a>>)],
@@ -308,7 +373,8 @@ fn carried<'a>(
             let on_head = current(said.commit);
             let tests = (said.tests.iter()).map(|&(unit, name, passed)| (Name::Test(unit, name), passed));
             let checks = (said.checks.iter()).map(|&(name, passed)| (Name::Check(name), passed));
-            for (name, passed) in tests.chain(checks) {
+            let workflows = (said.workflows.iter()).map(|&(name, passed)| (Name::Workflow(name), passed));
+            for (name, passed) in tests.chain(checks).chain(workflows) {
                 let track = tracks.entry(name).or_default();
                 track.readings.push((key, passed));
                 track.on_head |= on_head;
@@ -343,10 +409,12 @@ fn carried<'a>(
                 merged,
                 &|unit, name| loose.contains(&Name::Test(unit, name)),
                 &|name| loose.contains(&Name::Check(name)),
+                &|name| loose.contains(&Name::Workflow(name)),
             );
             if let Some(said) = said {
                 anchored.extend(said.tests.iter().map(|&(unit, name, _)| Name::Test(unit, name)));
                 anchored.extend(said.checks.iter().map(|&(name, _)| Name::Check(name)));
+                anchored.extend(said.workflows.iter().map(|&(name, _)| Name::Workflow(name)));
             }
         }
         tracks.retain(|name, track| track.on_head || anchored.contains(name));
@@ -376,6 +444,7 @@ fn carried<'a>(
             merged,
             &|unit, name| wanted.contains(&Name::Test(unit, name)),
             &|name| wanted.contains(&Name::Check(name)),
+            &|name| wanted.contains(&Name::Workflow(name)),
         );
         let Some(said) = said else { continue };
         for &(unit, name, _) in &said.tests {
@@ -385,6 +454,11 @@ fn carried<'a>(
         }
         for &(name, _) in &said.checks {
             if let Some(track) = tracks.get_mut(&Name::Check(name)) {
+                track.failing = false;
+            }
+        }
+        for &(name, _) in &said.workflows {
+            if let Some(track) = tracks.get_mut(&Name::Workflow(name)) {
                 track.failing = false;
             }
         }
@@ -466,18 +540,24 @@ fn commit_in(words: &str) -> Option<&str> {
     (words.split(|c: char| !c.is_ascii_hexdigit())).find(|run| run.len() == 40 || run.len() == 64)
 }
 
-/// Each test, by its unit and its name, and each named check, by its name, with what each reading of it said.
-type SeenOnMain<'a> = (BTreeMap<(&'a str, &'a str), Vec<Seen>>, BTreeMap<&'a str, Vec<Seen>>);
+/// What the readings on main of a project say, each with what each reading of it said: each test, by its unit and its
+/// name; each named check, by its name; and each full workflow, by its name.
+struct SeenOnMain<'a> {
+    tests: BTreeMap<(&'a str, &'a str), Vec<Seen>>,
+    checks: BTreeMap<&'a str, Vec<Seen>>,
+    workflows: BTreeMap<&'a str, Vec<Seen>>,
+}
 
-/// Each test and each named check the readings on main of a project say anything of, with what each reading of it
-/// said, in no order: the runs of the checks on the heads of main, and the passes of the merges that matter
+/// Each test, each named check and each full workflow the readings on main of a project say anything of, with what each
+/// reading of it said, in no order: the runs of the checks on the heads of main, and the passes of the merges that matter
 /// ([`carried`]). `current` says whether a commit is a head of main the works not ended were told last.
 fn seen_on_main<'a>(members: &[Member<'a>], current: &dyn Fn(&str) -> bool) -> SeenOnMain<'a> {
     let mut seen_tests: BTreeMap<(&'a str, &'a str), Vec<Seen>> = BTreeMap::new();
     let mut seen_checks: BTreeMap<&'a str, Vec<Seen>> = BTreeMap::new();
+    let mut seen_workflows: BTreeMap<&'a str, Vec<Seen>> = BTreeMap::new();
     let mut readings: Vec<(WorkNumber, Vec<Said<'a>>)> = members
         .iter()
-        .map(|m| (m.number, fast_on_main(m.work, &|_| true)))
+        .map(|m| (m.number, runs_on_main(m.work, &|_| true)))
         .collect();
     let given = carried(members, &readings, current);
     readings.extend(given.into_iter().map(|(work, said)| (work, vec![said])));
@@ -498,24 +578,32 @@ fn seen_on_main<'a>(members: &[Member<'a>], current: &dyn Fn(&str) -> bool) -> S
             for (name, passed) in &said.checks {
                 seen_checks.entry(*name).or_default().push(seen(*passed));
             }
+            for (name, passed) in &said.workflows {
+                seen_workflows.entry(*name).or_default().push(seen(*passed));
+            }
         }
     }
-    (seen_tests, seen_checks)
+    SeenOnMain {
+        tests: seen_tests,
+        checks: seen_checks,
+        workflows: seen_workflows,
+    }
 }
 
 /// Where main is red in the project, if it is: of its works, with how each waits given by `waiting`. Where no work of
-/// it has not ended, nothing tells what the head of main is: no test or check is red then, and one that last failed is
+/// it has not ended, nothing tells what the head of main is: nothing is red then, and one that last failed is
 /// not known to be red or green.
 pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNumber) -> bool) -> Option<Red> {
     let going: Vec<&Member<'_>> = members.iter().filter(|m| !m.ended && m.main.is_some()).collect();
     // The works of a project are mostly told one head, so the readings are matched against the distinct words.
     let heads = told_heads(members);
     let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
-    let (seen_tests, seen_checks) = seen_on_main(members, &current);
+    let seen = seen_on_main(members, &current);
     let mut tests = Vec::new();
     let mut checks = Vec::new();
+    let mut workflows = Vec::new();
     let mut spans: Vec<(Time, Option<Time>)> = Vec::new();
-    for ((unit, name), list) in seen_tests {
+    for ((unit, name), list) in seen.tests {
         if let Some(head) = judged(list, &mut spans) {
             tests.push(RedTest {
                 unit: unit.to_string(),
@@ -524,7 +612,7 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
             });
         }
     }
-    for (name, list) in seen_checks {
+    for (name, list) in seen.checks {
         if let Some(head) = judged(list, &mut spans) {
             checks.push(RedCheck {
                 name: name.to_string(),
@@ -532,7 +620,15 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
             });
         }
     }
-    if tests.is_empty() && checks.is_empty() {
+    for (name, list) in seen.workflows {
+        if let Some(head) = judged(list, &mut spans) {
+            workflows.push(RedWorkflow {
+                name: name.to_string(),
+                head,
+            });
+        }
+    }
+    if tests.is_empty() && checks.is_empty() && workflows.is_empty() {
         return None;
     }
     let waiting = (going.iter())
@@ -545,23 +641,25 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
         since,
         tests,
         checks,
+        workflows,
         waiting,
         nightly: Vec::new(),
     })
 }
 
-/// What the readings on each head of main the works have been told say of each test and each named check: the latest
-/// reading of it on that head, in any work of the project. A head no reading ran on, and a reading of a head main has
-/// left, are not here.
+/// What the readings on each head of main the works have been told say of each test, each named check and each full
+/// workflow: the latest reading of it on that head, in any work of the project. A head no reading ran on, and a reading
+/// of a head main has left, are not here.
 pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
     let heads = told_heads(members);
     let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
     let mut tests: BTreeMap<(&str, &str, &str), (Kept, bool)> = BTreeMap::new();
     let mut checks: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
+    let mut workflows: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
     for member in members {
-        let mut saids = fast_on_main(member.work, &current);
+        let mut saids = runs_on_main(member.work, &current);
         let landed = (member.work.merges.iter()).filter(|merged| current(&merged.commit));
-        saids.extend(landed.filter_map(|merged| merge_said(member.work, merged, &|_, _| true, &|_| true)));
+        saids.extend(landed.filter_map(|merged| merge_said(member.work, merged, &|_, _| true, &|_| true, &|_| true)));
         for said in saids {
             let key = (said.time, member.number, said.place);
             for (unit, name, passed) in &said.tests {
@@ -572,6 +670,12 @@ pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
             }
             for (name, passed) in &said.checks {
                 let entry = checks.entry((said.commit, *name)).or_insert((key, *passed));
+                if key >= entry.0 {
+                    *entry = (key, *passed);
+                }
+            }
+            for (name, passed) in &said.workflows {
+                let entry = workflows.entry((said.commit, *name)).or_insert((key, *passed));
                 if key >= entry.0 {
                     *entry = (key, *passed);
                 }
@@ -594,18 +698,25 @@ pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
         });
         at.checks.insert(name.to_string(), passed);
     }
+    for ((commit, name), (_, passed)) in workflows {
+        let at = known.entry(commit).or_insert_with(|| Known {
+            head: commit.to_string(),
+            ..Known::default()
+        });
+        at.workflows.insert(name.to_string(), passed);
+    }
     known.into_values().collect()
 }
 
-/// Where each test and each named check that is red on main of the project came to fail ([`Came`]), the tests in the
-/// order of their units and names, then the checks in the order of their names; read from the same readings as
-/// [`of_project`], so that what is red here is what is red there.
+/// Where each test, each named check and each full workflow that is red on main of the project came to fail
+/// ([`Came`]), the tests in the order of their units and names, then the checks and then the workflows in the order of
+/// their names; read from the same readings as [`of_project`], so that what is red here is what is red there.
 pub fn came_of_project(members: &[Member<'_>]) -> Vec<Came> {
     let heads = told_heads(members);
     let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
-    let (seen_tests, seen_checks) = seen_on_main(members, &current);
+    let seen = seen_on_main(members, &current);
     let mut came = Vec::new();
-    for ((unit, name), list) in seen_tests {
+    for ((unit, name), list) in seen.tests {
         if let Some((passed, failed)) = came_in(list) {
             let failing = Failing::Test {
                 unit: unit.to_string(),
@@ -618,9 +729,19 @@ pub fn came_of_project(members: &[Member<'_>]) -> Vec<Came> {
             });
         }
     }
-    for (name, list) in seen_checks {
+    for (name, list) in seen.checks {
         if let Some((passed, failed)) = came_in(list) {
             let failing = Failing::Check { name: name.to_string() };
+            came.push(Came {
+                failing,
+                passed,
+                failed,
+            });
+        }
+    }
+    for (name, list) in seen.workflows {
+        if let Some((passed, failed)) = came_in(list) {
+            let failing = Failing::Workflow { name: name.to_string() };
             came.push(Came {
                 failing,
                 passed,
@@ -674,8 +795,8 @@ impl Driver {
             .collect()
     }
 
-    /// What the readings on the heads of main say of each test and each named check, for the project the work's item
-    /// belongs to ([`known_of_project`]); none where it belongs to none.
+    /// What the readings on the heads of main say of each test, each named check and each full workflow, for the
+    /// project the work's item belongs to ([`known_of_project`]); none where it belongs to none.
     pub fn known_on_main(&self, work: WorkNumber) -> Vec<Known> {
         let Some(project) = self.project_of(work) else {
             return Vec::new();
@@ -683,7 +804,7 @@ impl Driver {
         self.known_of(project)
     }
 
-    /// What the readings on the heads of main of the project say of each test and each named check
+    /// What the readings on the heads of main of the project say of each test, each named check and each full workflow
     /// ([`known_of_project`]).
     pub fn known_of(&self, project: &str) -> Vec<Known> {
         (self.members(Some(project)).into_values())
@@ -691,7 +812,7 @@ impl Driver {
             .collect()
     }
 
-    /// Where each test and each named check that is red on the main of the project came to fail
+    /// Where each test, each named check and each full workflow that is red on the main of the project came to fail
     /// ([`came_of_project`]).
     pub fn red_came(&self, project: &str) -> Vec<Came> {
         (self.members(Some(project)).into_values())
@@ -714,9 +835,9 @@ impl Driver {
         heads
     }
 
-    /// Where main of the project is red on a test or a named check of its checks, as the readings on its head say
-    /// ([`of_project`]): what the architect of the project watches ([`crate::watched`]). Neither the works that wait
-    /// for main nor the nightly workflows are read: the nightly workflows are watched apart.
+    /// Where main of the project is red on a test, a named check or a full workflow of its checks, as the readings on
+    /// its head say ([`of_project`]): what the architect of the project watches ([`crate::watched`]). Neither the works
+    /// that wait for main nor the nightly workflows are read: the nightly workflows are watched apart.
     pub(crate) fn red_of_checks(&self, project: &str) -> Option<Red> {
         let members = self.members(Some(project));
         (members.get(project)).and_then(|members| of_project(project, members, |_| false))
@@ -774,6 +895,7 @@ impl Driver {
                     since: failure.since,
                     tests: Vec::new(),
                     checks: Vec::new(),
+                    workflows: Vec::new(),
                     waiting: Vec::new(),
                     nightly: vec![failure],
                 }),
@@ -1359,7 +1481,7 @@ mod tests {
                 .map(|(i, work)| member(i as u64 + 2, work, &block, true)),
         );
         let readings: Vec<(WorkNumber, Vec<Said<'_>>)> = (members.iter())
-            .map(|m| (m.number, fast_on_main(m.work, &|_| true)))
+            .map(|m| (m.number, runs_on_main(m.work, &|_| true)))
             .collect();
         let read: Vec<(u64, &str, usize, usize)> = (carried(&members, &readings, &|commit| commit == "CUR").iter())
             .map(|(work, said)| (work.0, said.commit, said.tests.len(), said.checks.len()))
@@ -1547,6 +1669,7 @@ mod tests {
                 head: "A".to_string(),
                 tests: BTreeMap::from([("t".to_string(), true), ("u".to_string(), true)]),
                 checks: BTreeMap::new(),
+                workflows: BTreeMap::new(),
             }]
         );
     }
@@ -1616,6 +1739,155 @@ mod tests {
         let came = came_of_project(&[member(1, &work, &block, false)]);
         assert_eq!(came.len(), 1, "{came:?}");
         assert_eq!((came[0].passed.as_deref(), came[0].failed.as_str()), (None, "A"));
+    }
+
+    /// A run of the full workflow `workflow` that the check of the round `ask` ran on main's head `main`, at the place
+    /// `at`, with one job that came to `passed`; none where it came to neither.
+    fn main_full(work: &mut Work, at: u64, ask: &str, (workflow, main): (&str, &str), passed: Option<bool>) {
+        let mut on_main = reading(&format!("run/{ask}/round/1"), Source::MainFull, main, &[]);
+        on_main.workflow = workflow.to_string();
+        on_main.jobs = vec![Job {
+            passed,
+            ..job("build", true, false)
+        }];
+        push(work, at, on_main);
+    }
+
+    // The runs of a step of a lot's search are on commits of the lot, and are no reading of main's head even on a commit
+    // that is one: a search's fast run that passed `t` and failed `u` there changes nothing. A full workflow's run on
+    // main's head under the same round says only whether that workflow passed: its tests are no reading of them, and its
+    // commit is no commit the round checked, so the round's fast run on that head still reads `t` red. Fails where a
+    // search's reading is taken for main's, or where the run on main's head makes the head one the round checked.
+    #[test]
+    fn a_search_reading_is_no_reading_of_main() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut without = work_of(30);
+        says(&mut without, 1, "main at A");
+        check(&mut without, 5, "1", "C", "A", &[("t", false)], &[("t", false)]);
+        let mut with = without.clone();
+        let search = |tests: &[(&str, bool)]| {
+            with_jobs(
+                reading("run/1/round/1", Source::Search, "A", tests),
+                vec![job("lint", false, true)],
+            )
+        };
+        push(&mut with, 10, search(&[("t", true)]));
+        push(&mut with, 11, search(&[("u", false)]));
+        let mut on_main = reading("run/1/round/1", Source::MainFull, "A", &[("t", true)]);
+        on_main.workflow = "gate.yml".to_string();
+        on_main.jobs = vec![job("build", true, false)];
+        push(&mut with, 12, on_main);
+        let (with, without) = ([member(1, &with, &block, false)], [member(1, &without, &block, false)]);
+        let red = red_of(&with).expect("`t` failed on main's head A");
+        assert_eq!(Some(&red), red_of(&without).as_ref());
+        assert_eq!((red.tests.len(), red.since), (1, Time(700)));
+        assert!(red.checks.is_empty() && red.workflows.is_empty(), "{red:?}");
+        assert_eq!(came_of_project(&with), came_of_project(&without));
+        let known = known_of_project(&with);
+        assert_eq!(known.len(), 1, "{known:?}");
+        assert_eq!(known[0].tests, BTreeMap::from([("t".to_string(), false)]));
+        assert!(known[0].checks.is_empty(), "{known:?}");
+        assert_eq!(known[0].workflows, BTreeMap::from([("gate.yml".to_string(), true)]));
+    }
+
+    // A full workflow the check ran on main's head is known there by its latest run on the head main has, and one that
+    // failed there makes main red since that run, came in after the head it last passed on; a run on a head main has left
+    // is not known, and one none of whose jobs came to a verdict says nothing. Fails where a run on a head main left is
+    // known, where an earlier run on the head decides, or where a workflow that failed on main is no red.
+    #[test]
+    fn a_workflow_red_on_main_is_known_and_makes_main_red() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(40);
+        says(&mut work, 1, "main at B");
+        check(&mut work, 5, "1", "C", "B", &[], &[]);
+        main_full(&mut work, 8, "1", ("gate.yml", "B"), Some(true));
+        says(&mut work, 10, "main at A");
+        check(&mut work, 12, "2", "D", "A", &[], &[]);
+        main_full(&mut work, 15, "2", ("gate.yml", "A"), Some(true));
+        main_full(&mut work, 16, "2", ("gate.yml", "A"), Some(false));
+        check(&mut work, 20, "3", "E", "A", &[], &[]);
+        main_full(&mut work, 23, "3", ("gate.yml", "A"), None);
+        let members = [member(1, &work, &block, false)];
+        assert_eq!(
+            known_of_project(&members),
+            [Known {
+                head: "A".to_string(),
+                workflows: BTreeMap::from([("gate.yml".to_string(), false)]),
+                ..Known::default()
+            }]
+        );
+        let red = red_of(&members).expect("gate.yml failed on main's head A");
+        assert_eq!(
+            red.workflows,
+            [RedWorkflow {
+                name: "gate.yml".to_string(),
+                head: "A".to_string()
+            }]
+        );
+        assert!(red.tests.is_empty() && red.checks.is_empty(), "{red:?}");
+        assert_eq!(red.since, Time(1600), "the run on A that failed");
+        assert_eq!(
+            came_of_project(&members),
+            [Came {
+                failing: Failing::Workflow {
+                    name: "gate.yml".to_string()
+                },
+                passed: Some("A".to_string()),
+                failed: "A".to_string(),
+            }]
+        );
+    }
+
+    // A full workflow red on main ends by a later run on the same head that passed, and by the merge of a work whose
+    // check passed that workflow on the commit it checked: a failure after that merge, on a later head, is a red of its
+    // own time, and the head the merge landed is known to pass it. Fails where a pass on main or a merge's pass of the
+    // workflow does not end its red.
+    #[test]
+    fn a_workflow_red_of_main_ends_by_a_pass_or_a_merge() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut passes = work_of(30);
+        says(&mut passes, 1, "main at A");
+        check(&mut passes, 5, "1", "C", "A", &[], &[]);
+        main_full(&mut passes, 8, "1", ("gate.yml", "A"), Some(false));
+        assert!(red_of(&[member(1, &passes, &block, false)]).is_some(), "red on A");
+        check(&mut passes, 12, "2", "D", "A", &[], &[]);
+        main_full(&mut passes, 15, "2", ("gate.yml", "A"), Some(true));
+        assert_eq!(red_of(&[member(1, &passes, &block, false)]), None, "passed on A again");
+
+        let mut found = work_of(80);
+        says(&mut found, 1, "main at A");
+        check(&mut found, 5, "1", "C", "A", &[], &[]);
+        main_full(&mut found, 8, "1", ("gate.yml", "A"), Some(false));
+        let mut fixer = work_of(60);
+        let mut checked = with_jobs(
+            reading("run/2/round/1", Source::Full, "F", &[]),
+            vec![job("build", true, false)],
+        );
+        checked.workflow = "gate.yml".to_string();
+        push(&mut fixer, 30, checked);
+        fixer.merges.push(Merged {
+            at: Seq(40),
+            checked: "F".to_string(),
+            commit: "M".to_string(),
+        });
+        let both = |found: &Work| red_of(&[member(1, found, &block, false), member(2, &fixer, &block, true)]);
+        assert_eq!(both(&found).map(|red| red.since), Some(Time(800)));
+        says(&mut found, 45, "main at M");
+        assert_eq!(both(&found), None);
+        let known = known_of_project(&[member(1, &found, &block, false), member(2, &fixer, &block, true)]);
+        assert_eq!(
+            known,
+            [Known {
+                head: "M".to_string(),
+                workflows: BTreeMap::from([("gate.yml".to_string(), true)]),
+                ..Known::default()
+            }]
+        );
+        says(&mut found, 50, "main at N");
+        check(&mut found, 55, "3", "G", "N", &[], &[]);
+        main_full(&mut found, 58, "3", ("gate.yml", "N"), Some(false));
+        let red = both(&found).expect("red again on N");
+        assert_eq!((red.workflows[0].head.as_str(), red.since), ("N", Time(5800)));
     }
 
     // The head of main a version of the block of main names is the whole name of a commit in its words, and none where

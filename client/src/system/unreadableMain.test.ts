@@ -51,6 +51,12 @@ describe('what is said of each project main', () => {
     expect(entry.said).toContain('lint fails on its head abc123');
   });
 
+  it('is an entry for a project whose main is red on a full workflow alone, no test or check failing', () => {
+    const [entry] = mainEntries([red({ project: 'Gate', tests: [], workflows: [{ name: 'gate.yml', head: 'abc123' }] })], []);
+    expect(entry.project).toBe('Gate');
+    expect(entry.said).toContain('gate.yml fails on its head abc123');
+  });
+
   it('is nothing for a project red on a nightly workflow alone, with no test failing on its head, and its head read', () => {
     const nightlyAlone = red({
       project: 'Night',

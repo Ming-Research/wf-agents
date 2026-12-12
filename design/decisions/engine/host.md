@@ -33,7 +33,8 @@ On GitHub the check pushes each commit it judges, forced, to a branch only the e
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-The check runs the full workflows together on a lot's last commit and each commit a search judges, again once for a red job or slow tests, by JUnit and jobs, first checks beside; one red cancels them.
+The full workflows run together on a lot's last commit, again once for a red job or slow tests, by JUnit and jobs, first checks beside; one red cancels them; a search's steps run only what failed.
+- replaced: Running the whole check on each commit a search judges was on main; the owner changed it, because a step of only what failed took 341 s and 29.8 job-minutes against 457 s and 78.9 whole at Whitefoot, 1.09 times the works an hour (data: `research/lot-search-steps-measured.md`).
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 - replaced: Running the full workflows alone was on main; the owner changed it, because 21 of Whitefoot's 242 merge checks were red in static or proof, which a run of those two finds in a median of 111 s against the full set's 448 s (data: `research/premerge-first-checks-measured.md`).
@@ -46,7 +47,7 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
-A round tried again reads the runs earlier rounds asked for, asks for workflows with none, none once a first check is red; a run is named by work, check run, workflow, commit, run again and first.
+A round tried again reads earlier rounds' runs, asks for workflows with none, none once a first check is red; a run is named by work, check run, workflow, commit, run again, and first, search or main.
 - replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
 
 ### decision a-fault-on-a-look-at-a-run-ends-the-round
@@ -54,8 +55,10 @@ A fault of GitHub's on any look at a run ends that workflow's wait and so the ro
 - rejected: an agent proposed retrying the look a few times inside the wait before the round ends; the owner rejected it, because the retries would happen where the chart cannot show them, and it is one more mechanism to keep.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-Where only tests and checks run by name failed, or new tests ran over the limit, the check reruns them: one that passes is flaky, one red on main holds the lot, else the first red commit's work fails.
+Tests and checks that alone failed by name and new tests over the limit run again, then on main, as does a workflow red twice by nothing of its own; red on main holds the lot, else the commit fails.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.
+- replaced: A full workflow red again with no failed test to explain it failing the commit at once was on main; the owner changed it, because while main broke a workflow, each lot's first work would be sent back with a red it had not made.
+- rejected: an agent proposed running such a workflow on main only where the search found the lot's first commit red; the owner rejected it, because main's red would hold the lot only after about log2 of its size wasted steps, and the rule would sit in the search apart from the tests'.
 - replaced: Running again on main only the tests that failed, and failing the work at once for a check run by name that was red, was on main; the owner changed it, because while main's lint was red every work was sent back with a red it had not made.
 - rejected: an agent proposed letting through every red the change did not cause, with an item to fix it; the owner rejected it, because while main is red, a change that broke the same test would not be seen.
 - rejected: an agent proposed holding the work for every such red until an item fixes it; the owner rejected it, because one red would then hold every work after it.

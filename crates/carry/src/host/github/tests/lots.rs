@@ -1,10 +1,16 @@
-//! A lot on the GitHub host: the verdict on its commits halves to the first that fails, each step the whole check of the
-//! lot's last work, on the commit that work's check branch holds; and the lot lands by one atomic push of main and each
-//! pull request's branch, which moves nothing where main moved.
+//! A lot on the GitHub host: the verdict on its commits halves to the first that fails, each step running, as the lot's
+//! last work asks and on the commit that work's check branch holds, only what failed the last commit by its own change,
+//! and the whole check where that cannot be judged on the step's commit; and the lot lands by one atomic push of main and
+//! each pull request's branch, which moves nothing where main moved. Each test here runs in well under a second alone, a
+//! repository on disk and GitHub in memory, and is the only one that holds the runs of a step of the search.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::fast::{Request, Runs};
+use super::red::runs;
+use super::slow::{Case, SLOW, fast_in_turn, full};
 use super::*;
+use crate::host::{LotVerdict, NewTest, Part};
 
 /// The second work of a lot, beside the hub's own.
 const SECOND: WorkNumber = WorkNumber(2);
@@ -41,29 +47,37 @@ fn fails(hub: &Hub, commit: &str) {
     (hub.github()).of_workflow("fast.yml", commit, again, Some(("test-results", b_passed())));
 }
 
-// Asked for the verdict on four commits whose last fails and whose third is the first that fails, the host runs the
-// whole check of the lot's last work on the fourth, then the second, then the third, each pushed to that work's check
-// branch before its run is asked for, and names the third, found in two steps. Fails where a step is judged on a commit
-// its check branch does not hold, under another work or round, or where the search judges a commit it need not.
-#[tokio::test]
-async fn a_red_lot_is_halved_by_whole_checks_of_its_last_work_each_on_the_commit_its_check_branch_holds() {
-    let hub = Hub::new();
+/// The work's four commits, each made on the one before it on the work's branch.
+async fn four(hub: &Hub) -> [String; 4] {
     let first = hub.committed().await;
     let place = hub.place();
-    let commits = [
+    [
         first,
         commit(&place.dir, "two.txt", "Two.\n"),
         commit(&place.dir, "three.txt", "Three.\n"),
         commit(&place.dir, "four.txt", "Four.\n"),
-    ];
-    hub.green(&commits[0]);
-    hub.green(&commits[1]);
-    fails(&hub, &commits[2]);
-    fails(&hub, &commits[3]);
+    ]
+}
+
+/// The verdict on the lot's commits, as the round `asking` of the lot's last work, the hub's, asks for it.
+async fn lot_judged(hub: &Hub, commits: &[String], asking: Asking) -> LotVerdict {
+    let place = hub.place();
     let main = hub.main_on_github();
-    let on_main = vec![passed("lint"), passed("test")];
-    (hub.github()).of_workflow("fast.yml", &main, on_main, Some(("test-results", b_passed())));
-    // What the check branches hold as each run is asked for.
+    crate::host::lot_verdict(
+        &*hub.host,
+        &branch(&place),
+        commits,
+        &main,
+        (asking, &Mutex::new(())),
+        &mut Stop::never(),
+    )
+    .await
+    .expect("the lot is judged")
+    .expect("nothing stopped it")
+}
+
+/// What the check branches hold each time a run is asked for, from now on, in the order the runs are asked for.
+fn branches_at_dispatch(hub: &Hub) -> Arc<std::sync::Mutex<Vec<String>>> {
     let held = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (bare, seen) = (hub.github().bare.clone(), held.clone());
     hub.github().on_dispatch(move || {
@@ -77,59 +91,388 @@ async fn a_red_lot_is_halved_by_whole_checks_of_its_last_work_each_on_the_commit
         );
         seen.lock().unwrap().push(heads);
     });
-    let asking = hub.round();
-    let judged = crate::host::lot_verdict(
-        &*hub.host,
-        &branch(&place),
-        &commits,
-        &main,
-        (asking, &Mutex::new(())),
-        &mut Stop::never(),
-    )
-    .await
-    .expect("the lot is judged")
-    .expect("nothing stopped it");
-    assert!(judged.last.failed.is_some(), "{judged:?}");
-    assert_eq!(judged.red.as_ref().map(|(at, _)| *at), Some(2), "the third: {judged:?}");
-    assert_eq!(judged.steps, 2);
-    let checking = check_branch(&branch(&place), asking);
-    // The name each run is asked under, as the host names a run of the work's round on the commit.
-    let given = hub.host.given();
-    let named = |commit: &str| {
-        let request = super::super::fast::Request {
-            work: WORK,
-            commit,
-            asking,
-            again: 0,
-            first: false,
-            given: &given,
-        };
-        hub.host.call(request, "ci.yml")
-    };
-    let held = held.lock().unwrap().clone();
-    let full: Vec<(String, Vec<String>, String)> = (hub.dispatched().into_iter().zip(held))
-        .filter_map(|(asked, heads)| match asked {
-            Asked::Dispatch { workflow, inputs, .. } if workflow == "ci.yml" => {
-                let input = |name: &str| (inputs.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone());
-                let values = inputs.iter().map(|(_, v)| v.clone()).collect();
-                Some((input("commit").unwrap_or_default(), values, heads))
+    held
+}
+
+/// Each run GitHub was asked for: its workflow, the commit it runs on and the value its call is named by.
+fn calls(hub: &Hub) -> Vec<(String, String, String)> {
+    (hub.dispatched().into_iter())
+        .map(|asked| match asked {
+            Asked::Dispatch { workflow, inputs, .. } => {
+                let input = |name: &str| {
+                    (inputs.iter())
+                        .find(|(n, _)| n == name)
+                        .map_or(String::new(), |(_, v)| v.clone())
+                };
+                (workflow, input("commit"), input("call"))
             }
-            _ => None,
+            other => panic!("{other:?}"),
         })
+        .collect()
+}
+
+/// How many runs of each workflow on each commit GitHub was asked for.
+fn counted(hub: &Hub) -> BTreeMap<(String, String), usize> {
+    let mut counted = BTreeMap::new();
+    for (workflow, commit, ..) in runs(hub) {
+        *counted.entry((workflow, commit)).or_insert(0) += 1;
+    }
+    counted
+}
+
+/// The value a run of the hub's work is named by: of its round `asking`, on the commit, of the workflow, as `runs` says.
+fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str) -> String {
+    let given = hub.host.given();
+    let request = Request {
+        work: WORK,
+        commit,
+        asking,
+        again: 0,
+        runs,
+        given: &given,
+    };
+    hub.host.call(request, workflow)
+}
+
+// A lot of four whose last commit fails only by the lint, a check the fast workflow runs by name, which fails again there
+// and passes on main's head: the full workflows run on the fourth commit alone, and each commit the search judges, the
+// second and then the third, runs only the lint by the fast workflow, under a call of the search's own, with the commit
+// on the last work's check branch as its run is asked for. The third is found in two steps and said as that run found
+// it. Fails where a step runs the full workflows or anything but the lint, or runs under another work, round or call.
+#[tokio::test]
+async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check_alone() {
+    let hub = Hub::new();
+    let commits = four(&hub).await;
+    hub.green(&commits[0]);
+    hub.green(&commits[1]);
+    fails(&hub, &commits[2]);
+    fails(&hub, &commits[3]);
+    let main = hub.main_on_github();
+    let on_main = vec![passed("lint"), passed("test")];
+    (hub.github()).of_workflow("fast.yml", &main, on_main, Some(("test-results", b_passed())));
+    let held = branches_at_dispatch(&hub);
+    let asking = hub.round();
+    let judged = lot_judged(&hub, &commits, asking).await;
+    let lint = Part::Named {
+        tests: Vec::new(),
+        checks: vec!["lint".to_string()],
+        new_tests: Vec::new(),
+    };
+    assert_eq!(judged.last.part.as_ref(), Some(&lint), "{judged:?}");
+    let (at, red) = judged.red.clone().expect("a commit of the lot fails");
+    assert_eq!((at, judged.steps), (2, 2), "the third, in two steps");
+    let failed = red.failed.expect("the third fails");
+    let opening = format!(
+        "On {} the check ran only what failed on the lot's last commit:\n\nThe fast workflow ran on the commit {}",
+        commits[2], commits[2]
+    );
+    assert!(failed.starts_with(&opening), "{failed}");
+    assert_eq!(red.part, Some(lint));
+    let ran: Vec<(String, String, String, String)> = runs(&hub);
+    let lint_alone = "[\"lint\"]".to_string();
+    let expected = [
+        ("ci.yml", commits[3].as_str(), "", ""),
+        (
+            "fast.yml",
+            commits[3].as_str(),
+            "tools::tests::b\n",
+            lint_alone.as_str(),
+        ),
+        ("fast.yml", main.as_str(), "", lint_alone.as_str()),
+        ("fast.yml", commits[1].as_str(), "", lint_alone.as_str()),
+        ("fast.yml", commits[2].as_str(), "", lint_alone.as_str()),
+    ];
+    let expected: Vec<_> = (expected.iter())
+        .map(|(w, c, t, k)| (w.to_string(), c.to_string(), t.to_string(), k.to_string()))
         .collect();
-    let order: Vec<&str> = full.iter().map(|(commit, ..)| commit.as_str()).collect();
-    let expected = [commits[3].as_str(), commits[1].as_str(), commits[2].as_str()];
-    assert_eq!(order, expected, "the fourth, the second, the third");
-    for (commit, values, heads) in &full {
-        assert!(
-            values.contains(&named(commit)),
-            "run as the last work's round asks: {values:?}"
+    assert_eq!(
+        ran, expected,
+        "the full workflows on the fourth alone, then the lint alone"
+    );
+    let checking = check_branch(&branch(&hub.place()), asking);
+    let held = held.lock().unwrap().clone();
+    for ((workflow, commit, call), heads) in calls(&hub).into_iter().zip(held).skip(3) {
+        assert_eq!(
+            call,
+            call_of(&hub, asking, &commit, Runs::Search, &workflow),
+            "{commit}"
         );
         assert!(
             heads.lines().any(|line| line == format!("{checking} {commit}")),
             "{commit} is on {checking} as its run is asked for: {heads}"
         );
     }
+}
+
+// A lot of four whose last commit fails by the full workflow `slow.yml` alone, a job of it red with nothing of its own
+// to explain it, red again when run again, and green on main's head: each commit the search judges runs `slow.yml`
+// alone, run again where it is red again, and never `ci.yml`, which passed. Fails where a step runs a workflow that did
+// not fail the last commit.
+#[tokio::test]
+async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_alone() {
+    let hub = Hub::new().with(super::again::two_full);
+    let commits = four(&hub).await;
+    let green = || Some(("test-results", fast::junit_green()));
+    for commit in &commits {
+        hub.github()
+            .of_workflow("ci.yml", commit, vec![passed("lint"), passed("test")], green());
+    }
+    hub.github()
+        .of_workflow("slow.yml", &commits[1], vec![passed("proof")], green());
+    for commit in &commits[2..] {
+        hub.github()
+            .of_workflow("slow.yml", commit, vec![check("proof", red())], green());
+    }
+    let main = hub.main_on_github();
+    hub.github()
+        .of_workflow("slow.yml", &main, vec![passed("proof")], green());
+    let judged = lot_judged(&hub, &commits, hub.round()).await;
+    let slow = Part::Workflows(vec!["slow.yml".to_string()]);
+    assert_eq!(judged.last.part.as_ref(), Some(&slow), "{judged:?}");
+    let (at, red) = judged.red.clone().expect("a commit of the lot fails");
+    assert_eq!((at, judged.steps), (2, 2), "the third, in two steps");
+    assert_eq!(red.part, Some(slow));
+    let failed = red.failed.expect("the third fails");
+    assert!(
+        failed.starts_with(&format!(
+            "On {} the check ran only what failed on the lot's last commit:",
+            commits[2]
+        )),
+        "{failed}"
+    );
+    assert!(
+        failed.contains(&format!("`slow.yml` was run again on the commit {}", commits[2])),
+        "{failed}"
+    );
+    let key = |workflow: &str, commit: &str| (workflow.to_string(), commit.to_string());
+    let expected = BTreeMap::from([
+        (key("ci.yml", &commits[3]), 1),
+        (key("slow.yml", &commits[3]), 2),
+        (key("slow.yml", &main), 1),
+        (key("slow.yml", &commits[1]), 1),
+        (key("slow.yml", &commits[2]), 2),
+    ]);
+    assert_eq!(counted(&hub), expected);
+}
+
+// A lot of four whose last commit fails `tools::tests::b` again, which passes on main's head: the second commit has no
+// test of that name, the run of the search building every unit, so it does not fail there and the search goes on to the
+// third, which fails it. Fails where a test a commit does not have counts against it.
+#[tokio::test]
+async fn a_failing_test_a_commit_does_not_have_does_not_fail_it() {
+    let hub = Hub::new();
+    let commits = four(&hub).await;
+    let red_by_b = || vec![passed("lint"), check("test", red())];
+    hub.github()
+        .of_workflow("ci.yml", &commits[3], red_by_b(), Some(("test-results", fast::junit())));
+    for commit in &commits[2..] {
+        hub.github()
+            .of_workflow("fast.yml", commit, red_by_b(), Some(("test-results", fast::junit())));
+    }
+    hub.github().of_workflow(
+        "fast.yml",
+        &commits[1],
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", fast::junit_green())),
+    );
+    let main = hub.main_on_github();
+    hub.github().of_workflow(
+        "fast.yml",
+        &main,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", b_passed())),
+    );
+    let judged = lot_judged(&hub, &commits, hub.round()).await;
+    let b = Part::Named {
+        tests: vec!["tools::tests::b".to_string()],
+        checks: Vec::new(),
+        new_tests: Vec::new(),
+    };
+    assert_eq!(judged.last.part, Some(b), "{judged:?}");
+    assert_eq!(judged.red.as_ref().map(|(at, _)| *at), Some(2), "{judged:?}");
+    assert_eq!(judged.steps, 2);
+}
+
+/// A lot of two whose last commit fails `tools::tests::b` again, which passes on main's head, and whose first commit's
+/// run of the search gives these results of the test: the step cannot judge it there, so the host judges that commit by
+/// the whole check, within the one step. The full workflows run on it, under the round's own call and not the search's,
+/// and their failure is the step's, with a note that says why.
+async fn the_whole_check_judges_a_step_whose_run_gave(results: &str) {
+    let hub = Hub::new();
+    let first = hub.committed().await;
+    let commits = [first, commit(&hub.place().dir, "two.txt", "Two.\n")];
+    let red_by_b = || vec![passed("lint"), check("test", red())];
+    for commit in &commits {
+        hub.github()
+            .of_workflow("ci.yml", commit, red_by_b(), Some(("test-results", fast::junit())));
+    }
+    hub.github().of_workflow(
+        "fast.yml",
+        &commits[1],
+        red_by_b(),
+        Some(("test-results", fast::junit())),
+    );
+    let cannot = vec![("test.xml".to_string(), results.as_bytes().to_vec())];
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &commits[0],
+        vec![
+            (vec![passed("lint"), passed("test")], Some(("test-results", cannot))),
+            (red_by_b(), Some(("test-results", fast::junit()))),
+        ],
+    );
+    let main = hub.main_on_github();
+    hub.github().of_workflow(
+        "fast.yml",
+        &main,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", b_passed())),
+    );
+    let asking = hub.round();
+    let judged = lot_judged(&hub, &commits, asking).await;
+    let (at, red) = judged.red.clone().expect("a commit of the lot fails");
+    assert_eq!((at, judged.steps), (0, 1), "one step, on the first");
+    let failed = red.failed.expect("the first fails");
+    assert!(
+        failed.starts_with(&format!("The full workflows ran on the commit {}", commits[0])),
+        "{failed}"
+    );
+    let note = format!(
+        "What failed on the lot's last commit could not be judged on {} alone, so the full workflows judged that \
+         commit:\n\nThe fast workflow ran on the commit {}",
+        commits[0], commits[0]
+    );
+    assert!(
+        red.notes.first().is_some_and(|said| said.starts_with(&note)),
+        "{:?}",
+        red.notes
+    );
+    let on_first: Vec<(String, String)> = (calls(&hub).into_iter())
+        .filter(|(_, commit, _)| *commit == commits[0])
+        .map(|(workflow, _, call)| (workflow, call))
+        .collect();
+    let call = |runs: Runs, workflow: &str| (workflow.to_string(), call_of(&hub, asking, &commits[0], runs, workflow));
+    assert_eq!(
+        on_first,
+        [
+            call(Runs::Search, "fast.yml"),
+            call(Runs::Own, "ci.yml"),
+            call(Runs::Own, "fast.yml")
+        ]
+    );
+}
+
+// Where the search's run on a step's commit skipped `tools::tests::b`, the step cannot judge it, and the whole check
+// judges that commit. Fails where the search takes what it cannot judge for a pass or a failure, or where the whole
+// check finds the search's run for its own.
+#[tokio::test]
+async fn what_the_search_cannot_judge_the_whole_check_judges() {
+    let skipped = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><skipped/></testcase></testsuite></testsuites>"#;
+    the_whole_check_judges_a_step_whose_run_gave(skipped).await;
+}
+
+// Where the search's run on a step's commit did not build a unit that may hold `tools::tests::b`, the step cannot tell
+// whether the commit has the test, and the whole check judges that commit. Fails where a test that may be in a unit not
+// built is taken for one the commit does not have.
+#[tokio::test]
+async fn a_unit_the_search_did_not_build_has_the_whole_check_judge_its_commit() {
+    let unbuilt = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a"/></testsuite>
+<testsuite name="db::rounds"><error message="build failed"/></testsuite></testsuites>"#;
+    the_whole_check_judges_a_step_whose_run_gave(unbuilt).await;
+}
+
+// A test new to the project that took longer than the limit on the lot's last commit in all three of its runs there,
+// and that does not on main's head, is found at the first commit of the lot that has it: the second has no test of its
+// name, the third has it, and its work is the one sent back, told the test's times on the last commit and the limit,
+// and that a later work may be what made it slow; it is not told that the test took too long on its own commit. Fails
+// where the search judges the test's time on a step's commit, or misses the commit that added it.
+#[tokio::test]
+async fn a_too_slow_new_test_is_found_at_the_first_commit_it_runs_on() {
+    let hub = Hub::limited();
+    let commits = four(&hub).await;
+    let a: Case = ("carry", "tools::tests::a", true, 10);
+    let slow: Case = ("carry", SLOW, true, 300);
+    full(&hub, &commits[3], &[a, slow]);
+    fast_in_turn(&hub, &commits[3], &[&[slow], &[slow]]);
+    let main = hub.main_on_github();
+    fast_in_turn(&hub, &main, &[&[a]]);
+    fast_in_turn(&hub, &commits[1], &[&[a]]);
+    fast_in_turn(&hub, &commits[2], &[&[("carry", SLOW, true, 50)]]);
+    let judged = lot_judged(&hub, &commits, hub.round()).await;
+    let new_test = NewTest {
+        name: SLOW.to_string(),
+        millis: vec![300, 300, 300],
+        limit: 200,
+    };
+    let expected = Part::Named {
+        tests: Vec::new(),
+        checks: Vec::new(),
+        new_tests: vec![new_test],
+    };
+    assert_eq!(judged.last.part, Some(expected.clone()), "{judged:?}");
+    let (at, red) = judged.red.clone().expect("a commit of the lot fails");
+    assert_eq!((at, judged.steps), (2, 2), "the third, in two steps");
+    assert_eq!(red.part, Some(expected));
+    let failed = red.failed.expect("the third fails");
+    let said = format!(
+        "The test `{SLOW}` is new to the project and took 0.3, 0.3, 0.3 seconds on the lot's last commit, over the 0.2 \
+         seconds one test may take; {} is the first commit of the lot that has it. A later work of the lot may be what \
+         made it slow: run it on {} and see its time.",
+        commits[2], commits[2]
+    );
+    assert!(failed.ends_with(&said), "{failed}");
+    assert!(!failed.contains("in the three runs of it the check made"), "{failed}");
+}
+
+// The search given again as the same round of the lot's last work, its runs having ended and the process that read
+// main's head being a new one, finds every run it asked for by its call and asks for none: the step's run by name, and the whole check that step fell back to as it could not
+// judge its commit. The verdict is the same. Fails where a step's run, or the whole check a step fell back to, is asked
+// for twice.
+#[tokio::test]
+async fn a_search_tried_again_dispatches_nothing_new() {
+    let hub = Hub::new();
+    let first = hub.committed().await;
+    let place = hub.place();
+    let commits = [
+        first,
+        commit(&place.dir, "two.txt", "Two.\n"),
+        commit(&place.dir, "three.txt", "Three.\n"),
+    ];
+    fails(&hub, &commits[2]);
+    // The second commit's run of the search has no job of the lint, so the full workflows judge it, and pass it.
+    hub.github()
+        .of_workflow_in_turn("fast.yml", &commits[1], vec![(vec![passed("test")], None)]);
+    let green = Some(("test-results", fast::junit_green()));
+    hub.github()
+        .of_workflow("ci.yml", &commits[1], vec![passed("lint"), passed("test")], green);
+    let main = hub.main_on_github();
+    let on_main = vec![passed("lint"), passed("test")];
+    (hub.github()).of_workflow("fast.yml", &main, on_main, Some(("test-results", b_passed())));
+    let asking = hub.round();
+    let first = lot_judged(&hub, &commits, asking).await;
+    let asked = hub.dispatched().len();
+    assert_eq!(
+        (first.red.as_ref().map(|(at, _)| *at), first.steps),
+        (Some(2), 1),
+        "{first:?}"
+    );
+    let on_second: Vec<String> = (calls(&hub).into_iter())
+        .filter(|(_, commit, _)| *commit == commits[1])
+        .map(|(workflow, ..)| workflow)
+        .collect();
+    assert_eq!(
+        on_second,
+        ["fast.yml", "ci.yml"],
+        "the search's run, then the whole check"
+    );
+    // A process that began again has read nothing of main's head.
+    hub.host.flights.lock().unwrap().clear();
+    let again = lot_judged(&hub, &commits, asking).await;
+    assert_eq!(hub.dispatched().len(), asked, "nothing is asked for twice");
+    assert_eq!(
+        (again.red.map(|(at, red)| (at, red.failed)), again.steps),
+        (first.red.map(|(at, red)| (at, red.failed)), first.steps)
+    );
 }
 
 /// Two works of a lot, each with its pull request open at its head, and the commits the check made of them, the first on

@@ -1,5 +1,6 @@
 // How a project's red main stands, in words, for the System view's part of what holds now. The owner needs it to know
-// that the project's works wait on a test that fails on main's head, which no change of theirs fixes. The engine works
+// that the project's works wait on a test, a check or a full workflow that fails on main's head, which no change of
+// theirs fixes. The engine works
 // the fact out from the checks it ran on main's head (`crates/driver`, module `red_main`), so the view works out none of
 // its own, and shows a project whose main is not known to be red no row. A nightly workflow of the project that failed
 // on main, and one the engine cannot say as it is (`crates/driver`, module `nightly`), are said here in the same way.
@@ -7,13 +8,13 @@
 import { NIGHTLY_WORDS, redMainSaidWords } from '../works/words';
 import type { NightlyRed, NightlyUnknown, RedMain } from './api';
 
-/// How many of the tests and checks that fail a row names; the rest are counted.
+/// How many of the tests, checks and workflows that fail a row names; the rest are counted.
 const TESTS = 5;
 
-/// The tests and checks that fail on main's head, since when, and how many works wait for it to pass.
+/// The tests, checks and workflows that fail on main's head, since when, and how many works wait for it to pass.
 export function redMainWords(red: RedMain): string {
-  // default: the engine leaves `checks` out of a project whose checks did not fail.
-  const failing = [...red.tests, ...(red.checks ?? [])];
+  // default: the engine leaves `checks` and `workflows` out of a project none of whose checks or workflows failed.
+  const failing = [...red.tests, ...(red.checks ?? []), ...(red.workflows ?? [])];
   return redMainSaidWords({
     named: failing.slice(0, TESTS).map((thing) => thing.name),
     more: Math.max(0, failing.length - TESTS),
