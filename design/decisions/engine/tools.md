@@ -76,6 +76,10 @@ A project's tests meet one contract: JUnit results, one name each, fast and full
 - replaced: A declaration that names one runner for each workflow (`runner`) was on main; the owner changed it, because the engine picks among machines, so each workflow names those it may run on in order (`runners`) and takes the one picked as an input.
 - rejected: an agent proposed also reading the old `runner` key as a list of one while projects change; the owner rejected it, because it would be a second way to write the same thing, which someone must remember to remove.
 
+### decision a-fork-tool-failure-gives-only-known-facts
+A failed fork tool result gives the start, stage, recognized error and model-call evidence it knows, says what is unknown, and omits raw program output.
+- rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.
+
 ### decision agents-read-the-records-by-one-query
 An agent reads the engine's records through `query`, a read-only SQL query asked for in its return, and its cell's data by `version`; the architect also reads through `look` what the engine works out.
 - rejected: an agent proposed that the engine give each round everything it might need from the records; the owner rejected it, because SQL is needed: an agent given a query, the store and a short description gets what it wants on the first try, while what the engine gives is a guess.

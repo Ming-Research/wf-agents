@@ -2822,7 +2822,7 @@ impl Inner {
             let _ = tokio::fs::remove_file(file).await;
         }
         let saved = write(&at("stream.jsonl"), &lines.bytes).await;
-        let took = || {
+        let took = |stream: &cli::Stream| {
             let known = stream.took_or_not_known().map(|spent| spent.took);
             if unread.is_some() {
                 Some(Took {
@@ -2867,7 +2867,7 @@ impl Inner {
                 };
                 return Err(Unforked {
                     limited: kind == Some(Failure::UsageLimit),
-                    failed: failed(why, ForkEnd::Stopped, kind.map(ForkProblem::Reported), took(), 0),
+                    failed: failed(why, ForkEnd::Stopped, kind.map(ForkProblem::Reported), took(&stream), 0),
                 });
             }
             Err(process::RunFailed {
@@ -2881,20 +2881,20 @@ impl Inner {
                     process::RunFailure::Starting => ForkEnd::StoppedAsItBegan,
                     _ => ForkEnd::ProcessIo,
                 };
-                return Err(failed(why, end, None, took(), 0).into());
+                return Err(failed(why, end, None, took(&stream), 0).into());
             }
         };
         if let Err(why) = saved {
-            return Err(failed(why, ForkEnd::OutputIo, None, took(), left).into());
+            return Err(failed(why, ForkEnd::OutputIo, None, took(&stream), left).into());
         }
         if let Some(why) = &unread {
-            return Err(failed(why.clone(), ForkEnd::OutputIo, None, took(), left).into());
+            return Err(failed(why.clone(), ForkEnd::OutputIo, None, took(&stream), left).into());
         }
         let words = &of.beside.cost.program;
         let read = stream.read(words);
         let stderr = String::from_utf8_lossy(&stderr);
         let ended = || process::ended(words, &using.command, status, &process::tail(stderr.trim().as_bytes()));
-        let classify = |no: &cli::NoResult| {
+        let classify = |stream: &cli::Stream, no: &cli::NoResult| {
             let stderr_tail;
             let report = if stream.has_result() {
                 no.report.as_str()
@@ -2920,7 +2920,7 @@ impl Inner {
             if !status.success() {
                 why = format!("{why}; {}", ended());
             }
-            let (problem, limited) = read.as_ref().err().map_or((None, false), |no| classify(no));
+            let (problem, limited) = read.as_ref().err().map_or((None, false), |no| classify(&stream, no));
             return Err(Unforked {
                 limited,
                 failed: failed(
@@ -2930,7 +2930,7 @@ impl Inner {
                         expected: messages,
                     },
                     problem,
-                    took(),
+                    took(&stream),
                     left,
                 ),
             });
@@ -2958,8 +2958,8 @@ impl Inner {
                     NoReturnKind::Unreadable => ForkEnd::UnreadableReturn,
                     NoReturnKind::ProgramError => ForkEnd::ProgramError,
                 };
-                let (problem, limited) = classify(&no);
-                let took = no.spent.map(|spent| spent.took).or_else(took);
+                let (problem, limited) = classify(&stream, &no);
+                let took = no.spent.map(|spent| spent.took).or_else(|| took(&stream));
                 if text.is_empty() {
                     let mut why = no.why.trim_end_matches('.').to_string();
                     if !status.success() {

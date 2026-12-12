@@ -4,7 +4,7 @@
 //! the test says; the first work the trial adds is the second work of its store (the home the items stand under is the
 //! first), and the second item's is the fourth.
 
-use decide::HaltId;
+use decide::{HaltId, run::Failure};
 use service::{
     Act, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkPreparation, ForkProblem, ForkProgress, Forked, Script,
     Scripted,
