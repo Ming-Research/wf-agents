@@ -170,6 +170,12 @@ of each part.
    copy of it under another name with its items at a root; a test of the crate holds that copy equal to compiling the
    files under that name (decision tests-take-the-repositorys-deliver-flow-compiled-once-from-one-crate).
 
+   A test that needs what is written beside the flows (`flow/agents/`) takes it from the same crate, which reads it once
+   for a process and gives a copy. A read shapes every file there and grows with them, and was the largest start of
+   many tests, so a test reads no more than it uses: of the pull-request, questions and cost files, which many tests
+   use alone, it calls the reader `flow::agents` gives for that file (`pull_request`, `asks`, `cost`), which makes the
+   checks the whole read makes of it.
+
 5. **The flows as the repository defines them.** The flow's routing is kept right by tests in the suite, which run at
    every change, not by trying the flow once; a cell's words are tried apart (10), not its routing. A trial goes
    one way through the flow; the next change then meets a way no one ever ran.

@@ -37,19 +37,26 @@ pub struct Asked<'a> {
 
 /// Writes each agent's cell's situations, as the module says, the definition compiled against what the engine has;
 /// for each cell, a line of how many it wrote, where, and how many lines of what a round stands in the search found
-/// for it.
-pub fn write(asked: &Asked, has: &flow::Has) -> Result<Vec<String>, String> {
+/// for it. What is beside the flows is read once, from the files the definition's source holds, which compiling it
+/// reads.
+pub fn write(asked: &Asked) -> Result<Vec<String>, String> {
     let shown = |e: &dyn std::fmt::Display| format!("{}: {e}", asked.dir.display());
     let source = flow::read(asked.dir).map_err(|e| shown(&e))?;
-    let compiled = flow::compile(&source, has).map_err(|faults| {
+    let beside = match asked.dir.parent() {
+        Some(root) => flow::agents::from_files(root, &flow::agents::held_in(&source.files)),
+        None => Err(shown(&"the flows' directory holds it, and it has none")),
+    };
+    // default: where what is beside the flows cannot be read there are no reserved names, and the error below says why,
+    // once the definition has compiled.
+    let has = crate::has(beside.as_ref().ok());
+    let compiled = flow::compile(&source, &has).map_err(|faults| {
         let n = faults.len();
         format!(
             "{} does not compile ({n} faults): `wf-agents flow check` says each",
             asked.dir.display()
         )
     })?;
-    let root = (asked.dir.parent()).ok_or_else(|| shown(&"the flows' directory holds it, and it has none"))?;
-    let beside = flow::agents::read(root)?;
+    let beside = beside?;
     let cells: Vec<&CellSpec> = (compiled.cells.iter())
         .filter(|c| c.kind == Kind::Agent && asked.cell.is_none_or(|id| c.id.as_str() == id))
         .collect();
@@ -270,7 +277,7 @@ mod tests {
             first: true,
             bounds: context::witness::BOUNDS,
         };
-        let said = write(&asked, &crate::has(&engineer())).expect("the first entry of R1 is found");
+        let said = write(&asked).expect("the first entry of R1 is found");
         let files: Vec<_> = std::fs::read_dir(out.path().join("R1"))
             .expect("R1's directory")
             .map(|e| e.expect("an entry").file_name().to_string_lossy().to_string())
@@ -311,7 +318,7 @@ mod tests {
                 draws: 1,
             },
         };
-        let why = write(&asked, &crate::has(&engineer())).expect_err("T4 is not reached in three rounds");
+        let why = write(&asked).expect_err("T4 is not reached in three rounds");
         assert!(why.contains("found no first entry of T4"), "{why}");
     }
 }

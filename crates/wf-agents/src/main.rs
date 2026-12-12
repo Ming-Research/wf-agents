@@ -960,7 +960,7 @@ fn main() -> ExitCode {
                 first,
                 bounds: context::witness::BOUNDS,
             };
-            match situations::write(&asked, &has(&dir)) {
+            match situations::write(&asked) {
                 Ok(said) => {
                     said.iter().for_each(|line| println!("{line}"));
                     ExitCode::SUCCESS
@@ -1460,16 +1460,23 @@ fn programs() -> carry::Registry {
         .expect("each program has a name of its own")
 }
 
-/// What the engine has, by name, for the definition in this directory. Of the parts of a line's system prompt, the
-/// names of those that are not the line's own sets of rules, which no line names and no set of rules takes, are those
-/// `agents/session.toml` beside the flows gives them (`flow::system::reserved`); where the files beside the flows
-/// cannot be read, none, and what would read them says why.
-fn has(dir: &Path) -> Has {
+/// What is written beside the flows, as the files a definition's source holds say it, which are the files compiling it
+/// reads; or why they cannot be read. `dir` is the definition's directory, beside which `agents/` is: it only names
+/// where the files were read from.
+fn read_beside(dir: &Path, source: &Source) -> Result<flow::agents::Agents, String> {
+    let root = dir
+        .parent()
+        .ok_or_else(|| format!("{}: no directory holds it", dir.display()))?;
+    flow::agents::from_files(root, &flow::agents::held_in(&source.files))
+}
+
+/// What the engine has, by name, for a definition whose files beside the flows were read as `beside`. Of the parts of a
+/// line's system prompt, the names of those that are not the line's own sets of rules, which no line names and no set of
+/// rules takes, are those `agents/session.toml` beside the flows gives them (`flow::system::reserved`); where the files
+/// beside the flows could not be read, none, and what would read them says why.
+fn has(beside: Option<&flow::agents::Agents>) -> Has {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
-    let beside = dir.parent().map(flow::agents::read);
-    // default: where the files beside the flows cannot be read there are no reserved names, as the comment above says,
-    // and what would read them says why.
-    let system = (beside.and_then(Result::ok)).map(|beside| flow::system::reserved(&beside));
+    let system = beside.map(flow::system::reserved);
     Has {
         sources: names(&SOURCES),
         texts: driver::texts(),
@@ -1479,6 +1486,14 @@ fn has(dir: &Path) -> Has {
         tools: names(&TOOLS),
         system: system.into_iter().flatten().collect(),
     }
+}
+
+/// What the engine has, by name, for the definition in this directory, whose source was read from it: [`has`] of what the
+/// source's own files say is beside the flows.
+fn has_of(dir: &Path, source: &Source) -> Has {
+    // default: where what is beside the flows cannot be read there are no reserved names, as `has` says, and what would
+    // read them says why.
+    has(read_beside(dir, source).as_ref().ok())
 }
 
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
@@ -1492,16 +1507,20 @@ fn check(dir: &Path) -> ExitCode {
     };
     // Where there is an `agents` directory beside the flows, what is in it names the parts of the system prompt the
     // definition may use: where it cannot be read, the parts are not checked, which the check does not say as it passes.
-    if let Some(beside) = dir.parent().filter(|beside| beside.join("agents").is_dir())
-        && let Err(why) = flow::agents::read(beside)
+    // It is read once, from the files the source holds, which compiling the definition reads.
+    let beside = read_beside(dir, &source);
+    if let Some(root) = dir.parent().filter(|root| root.join("agents").is_dir())
+        && let Err(why) = &beside
     {
         eprintln!(
             "{}: what is beside the flows cannot be read, so the parts of the system prompt are not checked: {why}",
-            beside.display()
+            root.display()
         );
         return ExitCode::FAILURE;
     }
-    match flow::compile(&source, &has(dir)) {
+    // default: where what is beside the flows cannot be read there are no reserved names, as `has` says, and the check
+    // above says why where there is an `agents` directory.
+    match flow::compile(&source, &has(beside.as_ref().ok())) {
         Ok(compiled) => {
             let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
             println!(
@@ -1911,6 +1930,35 @@ fn a_block_taken_by_two_names_says_both_names() {
     );
 }
 
+// The names that no set of a flow's rules may take, those the parts of the system prompt that are not the line's own are
+// given, are read from the files the definition's source holds and not from the directory again: a text of the engine's
+// that the held `session.toml` names another way is reserved under that name, and the directory is as it was. Fails
+// where the names are read from the disk.
+#[test]
+fn the_names_reserved_to_the_system_prompt_are_those_of_the_files_the_source_holds() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
+    let mut source = flow::read(&dir).expect("the flow is read");
+    let named = "words = \"how_you_work_here.md\"";
+    let session = source
+        .files
+        .get_mut("../agents/session.toml")
+        .expect("the source holds the parts of the session");
+    assert!(session.contains(named), "{session}");
+    *session = session.replace(named, "words = \"renamed.md\"");
+    let text = source.files["../agents/how_you_work_here.md"].clone();
+    source.files.insert("../agents/renamed.md".to_string(), text);
+    let held = has_of(&dir, &source).system;
+    assert!(
+        held.contains("renamed.md") && !held.contains("how_you_work_here.md"),
+        "{held:?}"
+    );
+    let disk = has_of(&dir, &flow::read(&dir).expect("the flow is read")).system;
+    assert!(
+        disk.contains("how_you_work_here.md") && !disk.contains("renamed.md"),
+        "{disk:?}"
+    );
+}
+
 #[test]
 fn the_flow_page_is_printed_at_the_flow_view() {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 7490));
@@ -1926,7 +1974,7 @@ fn listed_as(dir: &Path) -> String {
         .ok()
         // default: the name is only a list label (documented as the directory's name where the flow does not compile),
         // and the page shows the unreadable or faulty definition itself when it is opened.
-        .and_then(|source| flow::compile(&source, &has(dir)).ok());
+        .and_then(|source| flow::compile(&source, &has_of(dir, &source)).ok());
     match compiled {
         Some(compiled) => compiled.name,
         None => dir
@@ -1954,7 +2002,7 @@ fn offered(dirs: &[PathBuf]) -> Result<web::Flows, String> {
         offered.push(web::Offered::dir(
             name,
             dir.clone(),
-            Box::new(move |_: &Source| has(&in_dir)),
+            Box::new(move |source: &Source| has_of(&in_dir, source)),
         ));
     }
     Ok(web::Flows(offered))

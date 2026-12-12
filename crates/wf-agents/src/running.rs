@@ -35,8 +35,8 @@ const HELD: &str = "engine.lock";
 /// line one of whose cells is given it begins a new session; a carrier writes `tree`, as it reads the design tree on the work's branch after a round that committed to
 /// it, and, with the real carriers, `main`, through the acts' watch of main. A block of a source that nothing has
 /// written yet stays unwritten, and a cell that reads one starts from no version of it.
-fn has(dir: &Path) -> Has {
-    crate::has(dir)
+fn has(dir: &Path, source: &Source) -> Has {
+    crate::has_of(dir, source)
 }
 
 /// The flows the engine runs.
@@ -376,7 +376,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let offered = (dirs.iter().zip(installed))
             .map(|(dir, (name, installed))| {
                 let in_dir = dir.clone();
-                let mut offered = web::Offered::dir(name, dir.clone(), Box::new(move |_: &Source| has(&in_dir)));
+                let mut offered =
+                    web::Offered::dir(name, dir.clone(), Box::new(move |source: &Source| has(&in_dir, source)));
                 offered.alike.project = project.clone();
                 offered.installed = Some(installed);
                 offered
@@ -1271,6 +1272,7 @@ fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
     let mut faults = Vec::new();
     let mut held = Vec::new();
     let mut flows = Vec::new();
+    let mut parsed = Parsed::default();
     for dir in dirs {
         let source = match flow::read(dir) {
             Ok(source) => source,
@@ -1279,7 +1281,12 @@ fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
                 continue;
             }
         };
-        match flow::compile(&source, &has(dir)) {
+        // What is beside the flows is read from the files the source holds, once for the flows that hold the same, and
+        // kept for the start's checks of it ([`beside`]).
+        let words = parsed.of_source(dir, &source);
+        // default: where what is beside the flows cannot be read there are no reserved names, as `crate::has` says, and
+        // the start says why, naming the same files.
+        match flow::compile(&source, &crate::has(words.and_then(|words| words.as_ref().ok()))) {
             Ok(compiled) => flows.push(compiled),
             Err(found) => faults.extend(
                 found
@@ -1308,7 +1315,7 @@ fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
             let programs = crate::programs();
             let settings = carry::settings::Settings::load_reading(file, &programs);
             let settings_text = settings.text;
-            let beside = beside(dirs, &flows);
+            let beside = beside(dirs, &flows, &mut parsed);
             faults.extend(settings.faults);
             match (settings.settings, settings_text, beside) {
                 (Some(settings), Some(text), Ok(beside)) => {
@@ -1384,16 +1391,49 @@ fn start(settings: &carry::Settings, beside: &flow::agents::Agents, flows: &[Com
     Start { faults, held }
 }
 
+/// The directory that holds a flow's directory, which has `agents/` beside the flows, as the file system names it; or why
+/// it cannot be named.
+fn holder(dir: &Path) -> Result<PathBuf, String> {
+    let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    (dir.parent().map(Path::to_path_buf)).ok_or_else(|| format!("{}: no directory holds it", dir.display()))
+}
+
+/// What is written beside the flows, as the files a flow was read with say it, read once for each distinct set of files
+/// beside a directory: the flows of one directory hold one set, so the engine reads it once at its start, and the
+/// names its flows are compiled against and what the start checks of the words are of the same read.
+#[derive(Default)]
+struct Parsed(Vec<(PathBuf, flow::agents::Held, Result<flow::agents::Agents, String>)>);
+
+impl Parsed {
+    /// What the files `source` holds say is beside the flows, read on the first ask for them; none where the directory
+    /// that holds the flow's directory cannot be named, which [`beside`] says.
+    fn of_source(&mut self, dir: &Path, source: &Source) -> Option<&Result<flow::agents::Agents, String>> {
+        // default: a directory that cannot be named has no words to read, and `beside` says why.
+        let root = holder(dir).ok()?;
+        Some(self.of(root, flow::agents::held_in(&source.files)))
+    }
+
+    /// What the files `held`, read beside `root`, say is beside the flows.
+    fn of(&mut self, root: PathBuf, held: flow::agents::Held) -> &Result<flow::agents::Agents, String> {
+        let at = match self.0.iter().position(|(at, kept, _)| *at == root && *kept == held) {
+            Some(at) => at,
+            None => {
+                let words = flow::agents::from_files(&root, &held);
+                self.0.push((root, held, words));
+                self.0.len() - 1
+            }
+        };
+        &self.0[at].2
+    }
+}
+
 /// What is written beside the flows, with the form of return of each line of each flow that compiled made of it; or why it
 /// cannot be: the flows are not all in one directory, what is beside them cannot be read, differs between the flows, or a
 /// line's form cannot be made of it. Every flow is beside the one directory: what every flow shares is written once,
-/// beside them all. It is read from the files the flows were compiled from, which each flow's version keeps, so that
-/// what the engine says is what the versions hold; where no flow compiled, from the directory.
-fn beside(dirs: &[PathBuf], flows: &[Compiled]) -> Result<flow::agents::Agents, String> {
-    let holder = |dir: &PathBuf| {
-        let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        (dir.parent().map(Path::to_path_buf)).ok_or_else(|| format!("{}: no directory holds it", dir.display()))
-    };
+/// beside them all. It is the read of the files the flows were compiled from, which each flow's version keeps, so that
+/// what the engine says is what the versions hold, made by `parsed` when the flows were compiled and not again; where
+/// no flow compiled, it is read from the directory.
+fn beside(dirs: &[PathBuf], flows: &[Compiled], parsed: &mut Parsed) -> Result<flow::agents::Agents, String> {
     let mut roots = Vec::new();
     for dir in dirs {
         let root = holder(dir)?;
@@ -1419,7 +1459,7 @@ fn beside(dirs: &[PathBuf], flows: &[Compiled]) -> Result<flow::agents::Agents, 
                     first.name, other.name
                 ));
             }
-            flow::agents::from_files(root, &held)?
+            parsed.of(root.clone(), held).clone()?
         }
         // default: no flow compiled, so there are no files of a flow to read it from; what is beside the flows is read
         // from the directory, and the flows' own faults are said.
@@ -1501,7 +1541,10 @@ mod tests {
         let dirs = carried::take(temp.path(), carried::FLOWS).unwrap();
         let flows: Vec<Compiled> = dirs
             .iter()
-            .map(|dir| flow::compile(&flow::read(dir).unwrap(), &has(dir)).unwrap())
+            .map(|dir| {
+                let source = flow::read(dir).unwrap();
+                flow::compile(&source, &has(dir, &source)).unwrap()
+            })
             .collect();
         let mut raised: Vec<(String, u32)> = raised_lines(&flows).into_iter().map(|r| (r.line, r.above)).collect();
         raised.sort();
@@ -1611,7 +1654,7 @@ mod tests {
     fn engineer() -> Compiled {
         let dir = flows().join("engineer");
         let source = flow::read(&dir).expect("the flow is read");
-        flow::compile(&source, &has(&dir)).expect("the flow compiles")
+        flow::compile(&source, &has(&dir, &source)).expect("the flow compiles")
     }
 
     /// Runs git in the directory, which must pass.
@@ -2247,7 +2290,8 @@ mod tests {
     fn a_setting_that_keeps_a_variable_the_flows_give_every_agents_program_keeps_the_engine_from_starting() {
         let dir = tempfile::tempdir().expect("a directory");
         let mut settings = settings(dir.path());
-        let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        let beside =
+            beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
         assert_eq!(start(&settings, &beside, &[engineer()]).faults, Vec::<String>::new());
         settings.agents.env = vec!["GIT_ALLOW_PROTOCOL".to_string()];
         let started = start(&settings, &beside, &[engineer()]);
@@ -2270,7 +2314,8 @@ mod tests {
         let repo = dir.path().join("repo");
         repository(&repo, Some(&declaration()));
         let text = SAMPLE.replace("/path/to/the/repository", &repo.display().to_string());
-        let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        let beside =
+            beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
         let flows = [engineer()];
         let found = started_on(&text, &flows, &beside, dir.path());
         assert_eq!((found.faults, found.held), (Vec::<String>::new(), Vec::<String>::new()));
@@ -2332,7 +2377,8 @@ mod tests {
         );
         assert_ne!(slow, good, "the declaration names the limits that are replaced");
         with_project(&mut settings, dir.path(), "untimed", Some(&slow), false);
-        let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        let beside =
+            beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
         let started = start(&settings, &beside, &[engineer()]);
         assert_eq!(started.faults, Vec::<String>::new(), "no fault of the engine's");
         assert_eq!(started.held.len(), 4, "{:?}", started.held);
@@ -2389,7 +2435,8 @@ mod tests {
         let repo = dir.path().join("repo");
         repository(&repo, None);
         settings.projects.get_mut("example").expect("the sample's project").repo = repo;
-        let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        let beside =
+            beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
         let started = start(&settings, &beside, &[engineer()]);
         assert_eq!(started.faults, Vec::<String>::new());
         assert_eq!(started.held.len(), 1, "{:?}", started.held);
@@ -2444,7 +2491,8 @@ mod tests {
         let fast_limit = |limit: &str| good.replacen("too_long = \"25m\"", &format!("too_long = \"{limit}\""), 1);
         with_project(&mut settings, dir.path(), "short", Some(&fast_limit("5m")), true);
         with_project(&mut settings, dir.path(), "exact", Some(&fast_limit("10m")), true);
-        let beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        let beside =
+            beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
         let started = start(&settings, &beside, &[engineer()]);
         assert_eq!(started.faults, Vec::<String>::new());
         let names: Vec<&str> = started
@@ -2483,15 +2531,49 @@ mod tests {
     // The flows given are beside one directory, whose files every flow shares; flows from two are refused.
     #[test]
     fn flows_from_more_than_one_directory_are_refused() {
-        let read = beside(&[flows().join("engineer"), flows().join("deliver")], &[]).expect("one directory");
+        let read = beside(
+            &[flows().join("engineer"), flows().join("deliver")],
+            &[],
+            &mut Parsed::default(),
+        )
+        .expect("one directory");
         assert_eq!(read.root, std::fs::canonicalize(flows()).unwrap());
         let other = tempfile::tempdir().expect("a directory");
         std::fs::create_dir_all(other.path().join("elsewhere")).unwrap();
-        let refused = beside(&[flows().join("engineer"), other.path().join("elsewhere")], &[]).expect_err("refused");
+        let refused = beside(
+            &[flows().join("engineer"), other.path().join("elsewhere")],
+            &[],
+            &mut Parsed::default(),
+        )
+        .expect_err("refused");
         assert!(
             refused.starts_with("the flows are in more than one directory"),
             "{refused}"
         );
+    }
+
+    // The engine reads what is beside the flows once for the flows that were read with the same files, however many it
+    // starts with, and again only for a flow read with others: two flows of the repository hold one read, and one that
+    // holds an edited file another. Fails where a flow is read again for what it holds the same of.
+    #[test]
+    fn what_is_beside_the_flows_is_read_once_for_the_flows_that_hold_the_same_files() {
+        let mut parsed = Parsed::default();
+        let dirs = [flows().join("engineer"), flows().join("deliver")];
+        for dir in &dirs {
+            let source = flow::read(dir).expect("the flow is read");
+            let words = parsed.of_source(dir, &source).expect("the directory is named");
+            assert!(words.is_ok(), "{words:?}");
+        }
+        assert_eq!(parsed.0.len(), 1);
+        let source = flow::read(&dirs[0]).expect("the flow is read");
+        let mut edited = source.clone();
+        (edited.files.get_mut("../agents/waits.toml"))
+            .expect("the source holds the file")
+            .push_str("\n# edited\n");
+        parsed.of_source(&dirs[0], &edited).expect("the directory is named");
+        assert_eq!(parsed.0.len(), 2);
+        parsed.of_source(&dirs[0], &source).expect("the directory is named");
+        assert_eq!(parsed.0.len(), 2);
     }
 
     // What the engine says to every agent is read from the files the flows were compiled from, which each flow's version
@@ -2509,9 +2591,11 @@ mod tests {
         let old = "heading = \"## What you returned was sent back\"";
         assert!(text.contains(old), "the heading is written as the test expects");
         *text = text.replace(old, "heading = \"## Sent back once\"");
-        let read = beside(&[flows().join("engineer")], &[compiled]).expect("the files beside the flows");
+        let read = beside(&[flows().join("engineer")], &[compiled], &mut Parsed::default())
+            .expect("the files beside the flows");
         assert_eq!(read.sent_back.heading, "## Sent back once");
-        let on_disk = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        let on_disk =
+            beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
         assert_eq!(on_disk.sent_back.heading, "## What you returned was sent back");
     }
 
@@ -2525,7 +2609,8 @@ mod tests {
             .find(|(p, _)| p == "../agents/waits.toml")
             .expect("the version keeps the file");
         text.push_str("\n# edited\n");
-        let refused = beside(&[flows().join("engineer")], &[first, second]).expect_err("refused");
+        let refused =
+            beside(&[flows().join("engineer")], &[first, second], &mut Parsed::default()).expect_err("refused");
         assert!(refused.contains("engineer") && refused.contains("other"), "{refused}");
         assert!(refused.contains("different files"), "{refused}");
     }
@@ -2539,7 +2624,8 @@ mod tests {
     fn the_start_says_every_fault_of_the_prompts_and_holds_the_project_that_lacks_a_file() {
         let dir = tempfile::tempdir().expect("a directory");
         let settings = settings(dir.path());
-        let mut beside = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        let mut beside =
+            beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
         let compiled = [engineer()];
         let started = start(&settings, &beside, &compiled);
         assert_eq!(
@@ -2598,7 +2684,8 @@ mod tests {
         let compiled = (dirs.iter())
             .map(|dir| {
                 let source = flow::read(dir).expect("the flow is read");
-                flow::compile(&source, &has(dir)).unwrap_or_else(|faults| panic!("{}: {faults:?}", dir.display()))
+                flow::compile(&source, &has(dir, &source))
+                    .unwrap_or_else(|faults| panic!("{}: {faults:?}", dir.display()))
             })
             .collect();
         (dirs, compiled)

@@ -3924,13 +3924,22 @@ pub fn read_files(root: &Path) -> Result<Held, String> {
 /// engine says is what the version keeps.
 pub fn held_of(files: &[(String, String)]) -> Held {
     (files.iter())
-        .filter_map(|(path, text)| {
-            let beside = path.strip_prefix("../")?;
-            beside
-                .starts_with(&format!("{AGENTS_DIR}/"))
-                .then(|| (beside.to_string(), text.clone()))
-        })
+        .filter_map(|(path, text)| Some((beside_name(path)?.to_string(), text.clone())))
         .collect()
+}
+
+/// What the files a [`crate::Source`] holds hold of what is beside the flows, as [`held_of`] gives it of a compiled
+/// flow's: the files the source is compiled from, so that what is read of them is what compiling it reads.
+pub fn held_in(files: &BTreeMap<String, String>) -> Held {
+    (files.iter())
+        .filter_map(|(path, text)| Some((beside_name(path)?.to_string(), text.clone())))
+        .collect()
+}
+
+/// The path from the directory that holds the flows of a file a flow keeps under `../agents/`; none for any other file.
+fn beside_name(path: &str) -> Option<&str> {
+    let beside = path.strip_prefix("../")?;
+    beside.starts_with(&format!("{AGENTS_DIR}/")).then_some(beside)
 }
 
 /// Reads it all from the directory that holds the flows, anew each time, so that an edit of a file shows; or says which
