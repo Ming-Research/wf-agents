@@ -12,7 +12,8 @@ implementation was asked to do (`plan_agent`, `acceptance`) and by the repositor
 design tree.
 
 1. Does `evidence` show each condition of `acceptance` on the change? Check each run it names in `test_runs`; a work
-   with no `test_runs` made no call of `run_tests`.
+   with no `test_runs` made no call of `run_tests`. You are given its latest calls: `version` gives call n as version
+   n, and `query` finds a call by its commit or run in `contents`.
 2. Was each new or extended test red on the code before the change, where its kind needs that, as a run in `test_runs`
    shows?
 3. For each test the change removes, skips, narrows or weakens: is what it checked still checked, or is a technical
@@ -78,9 +79,11 @@ head = "last_and_latest"
 background = "latest"
 test_times = "latest"
 expected_files = "latest"
-# One version for each call of `run_tests`, so that each is given once.
-test_runs = "all"
-# One version for each call of `fork`, so that each is given once.
-fork_runs = "all"
+# One version for each call of `run_tests`, of which the latest five are given, so that a round is not given more the
+# more calls a work makes: given whole, a work's 101 calls came to 1,058,917 characters, past what an agent's program
+# takes, and its latest five to 44,846. The task says how to read an earlier one.
+test_runs = { latest_entries = 5 }
+# One version for each call of `fork`, of which the latest five are given, as of `run_tests`.
+fork_runs = { latest_entries = 5 }
 # Once said yes, it is kept while what made it so is still there.
 needs_testing = "latest"
