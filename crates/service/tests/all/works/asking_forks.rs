@@ -326,6 +326,16 @@ async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_fork_tool_failure_says_its_stage_without_copying_internal_details() {
+    let mut trial = Trial::asking_forks(REQUEST);
+    let failed = service::ForkFailed::from("Cannot read /private/fork-test/credential");
+    let (_, result, _) = asked_once(&mut trial, vec![Err(failed)]).await;
+    assert!(!result.contains("/private/fork-test/credential"), "{result}");
+    assert!(result.contains("The fork's program did not start."), "{result}");
+    assert!(result.contains("The specific cause is unknown."), "{result}");
+}
+
 // Reads: the file's words say how a result is worded: `read` for the share of the session the fork's first request read
 // from the cache, `expired` in its place "where that is under half and the session's cache had expired", `compacted`
 // and `shorter` before it where the program compacted the session before the fork's first call and where the first

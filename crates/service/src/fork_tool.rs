@@ -187,12 +187,18 @@ mod tests {
         assert!(answered.contains("The fork cost $1.2345."), "{answered}");
         assert!(answered.contains("read 90% of the session"), "{answered}");
         let empty = result(&tool, "found", &Ok(Ok(forked(r#"{"outcome": {"outputs": {}}}"#, 300))));
-        assert!(empty.starts_with("The fork wrote nothing in `found`."), "{empty}");
+        assert!(
+            empty.starts_with("The fork returned an outcome that omitted `found`."),
+            "{empty}"
+        );
         // A low share, with no expired cache, claims no cause.
         assert!(empty.contains("read 30% of the session"), "{empty}");
         assert!(!empty.contains("only") && !empty.contains("did not begin"), "{empty}");
         let failed = result(&tool, "found", &Err("The fork's task failed: gone".to_string()));
-        assert_eq!(failed, "No answer was given: The fork's task failed: gone");
+        assert_eq!(
+            failed,
+            "The fork's task failed. Whether the program started and the specific cause are unknown."
+        );
     }
 
     // A result says what was measured of how the fork began, each where it holds and neither as the cause of the other
