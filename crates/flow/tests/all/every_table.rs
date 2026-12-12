@@ -315,7 +315,7 @@ fn declared(place: &Place) -> Place {
 
 /// What the read of the repository's declaration says with the key planted in each of its tables.
 fn missed_in_the_declaration() -> Missed {
-    let beside = agents::read(&root()).expect("the files beside the flows are read");
+    let beside = crate::support::read_beside();
     let text = fs::read_to_string(root().join("../wf-agents.toml")).expect("the declaration reads");
     Declaration::read(&text, "wf-agents.toml", &beside).expect("the declaration reads as it is");
     let mut missed = Missed::new();

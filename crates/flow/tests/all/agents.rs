@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use flow::agents::{self, Declaration, OfTheLine, OfTheReturn, SessionPart, ToldAs};
 
+use crate::support::read_beside;
+
 /// The directory of the repository's flows, beside which the files are: the one place what the engine says to every
 /// agent is written, which every test of it reads.
 fn beside() -> PathBuf {
@@ -50,7 +52,7 @@ fn declaration_text() -> String {
 
 /// A declaration as the engine reads a project's: from its text, against the files beside the tests' flows.
 fn declared(text: &str) -> Result<Declaration, String> {
-    Declaration::read(text, "main:wf-agents.toml", &agents::read(&beside()).unwrap())
+    Declaration::read(text, "main:wf-agents.toml", &read_beside())
 }
 
 /// A copy of the files beside the repository's flows, in a directory of the test's own, which the test may change: its
@@ -79,7 +81,7 @@ fn copy(name: &str) -> PathBuf {
 // renames or takes from another file fails here, and no test holds a copy of the words.
 #[test]
 fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     assert_eq!(read.root, beside());
     assert_eq!(read.installation.names, list_of(&raw("installation.toml")["names"]));
 
@@ -343,7 +345,7 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
 // where the views of `look`, worked out from the records at the moment they are asked for, are kept as a copy of them.
 #[test]
 fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_keeps_them() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
     assert_eq!(not_kept, ["look", "query", "version"]);
     assert!(read.tools["run_tests"].kept && read.tools["fork"].kept);
@@ -535,7 +537,7 @@ fn a_declaration_that_the_host_could_not_use_is_refused_with_where_it_was_read()
 
 #[test]
 fn what_the_engine_writes_as_it_works_is_read_alone_as_read_reads_it() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     let writes = agents::writes(&beside()).unwrap();
     assert_eq!(writes.commits, read.commits);
     assert_eq!(writes.acts.start.text, read.acts.start.text);
@@ -555,7 +557,7 @@ fn what_the_engine_writes_as_it_works_is_read_alone_as_read_reads_it() {
 // does, as one that gives a default would.
 #[test]
 fn the_pull_request_the_questions_and_the_cost_are_each_read_alone_as_read_reads_them() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     assert_eq!(agents::pull_request(&beside()).unwrap(), read.pull_request);
     assert_eq!(agents::asks(&beside()).unwrap(), read.asks);
     assert_eq!(agents::cost(&beside()).unwrap(), read.cost);
@@ -854,7 +856,7 @@ fn every_key_a_declaration_does_not_have_is_named_at_once_beside_the_faults_of_i
 // everywhere.
 #[test]
 fn the_lines_every_commit_ends_with_name_their_numbers_after_a_blank_line() {
-    let commits = agents::read(&beside()).unwrap().commits;
+    let commits = read_beside().commits;
     assert_eq!(
         commits.lines("36", "W12"),
         ("Item: 36".to_string(), "Work: W12".to_string())
@@ -1040,8 +1042,7 @@ fn a_declaration_may_name_the_inputs_of_the_budget_and_the_work_and_a_budget_of_
     assert_eq!(agents::budget_of("10m"), Ok(600));
     assert_eq!(agents::budget_of(" 1s "), Ok(1));
     assert!(agents::budget_of("0m").is_err());
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let read = agents::read(&root).expect("what is written beside the flows is read");
+    let read = read_beside();
     let fast = (read.tools.get("run_tests").and_then(|tool| tool.fast.as_ref())).expect("run_tests has [fast]");
     assert_eq!(agents::budget_of(&fast.budget), Ok(600), "the budget every project has");
 }
@@ -1178,7 +1179,7 @@ fn a_limit_that_the_grammar_of_a_time_does_not_allow_is_refused_where_the_declar
 fn the_declaration_of_this_repository_writes_the_limit_of_one_test_and_the_engine_reads_it() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join("wf-agents.toml")).unwrap();
-    let read = Declaration::read(&text, "main:wf-agents.toml", &agents::read(&root.join("flow")).unwrap())
+    let read = Declaration::read(&text, "main:wf-agents.toml", &read_beside())
         .unwrap_or_else(|why| panic!("the declaration of this repository: {why}"));
     let ci = read.ci.expect("the declaration has a [ci]");
     assert_eq!(ci.test_too_long.as_deref(), Some("200ms"));
@@ -1622,8 +1623,7 @@ fn a_declaration_that_gives_a_format_of_the_tree_is_refused() {
 fn the_declaration_of_this_repository_is_read_with_the_files_beside_its_flows() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join("wf-agents.toml")).unwrap();
-    let beside = agents::read(&root.join("flow")).expect("the real files beside the flows are read");
-    let read = Declaration::read(&text, "main:wf-agents.toml", &beside).expect("the declaration is read");
+    let read = Declaration::read(&text, "main:wf-agents.toml", &read_beside()).expect("the declaration is read");
     assert!(!read.files.contains_key("tree_rules"));
 }
 
@@ -1742,7 +1742,7 @@ fn a_tool_file_that_lacks_a_text_the_engine_says_or_names_one_it_does_not_is_ref
 // `flow/agents/pull_request.toml`, read as the engine reads it.
 #[test]
 fn the_title_of_a_merge_writes_the_pull_requests_number_as_pr_and_the_number_with_no_hash() {
-    let read = agents::read(&beside()).expect("the real files beside the flows are read");
+    let read = read_beside();
     let title = agents::fill(
         &read.pull_request.merged,
         &[("name", "Greet the user"), ("number", "12")],
@@ -1783,8 +1783,7 @@ fn a_given_that_has_the_words_of_a_cut_test_only_where_the_tool_says_what_each_t
 
 #[test]
 fn the_files_of_the_real_flow_hold_every_text_the_engine_says_of_each_tool() {
-    let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let read = agents::read(&real).expect("the real files beside the flows are read");
+    let read = read_beside();
     for (tool, known) in agents::TOOL_TEXTS {
         let mut held: Vec<&str> = read.tools[*tool].texts.keys().map(String::as_str).collect();
         let mut known = known.to_vec();
@@ -2282,7 +2281,7 @@ fn the_files_a_flow_is_kept_with_are_the_files_beside_the_flows_read_as_they_are
     let held = agents::held_of(&source.files());
     assert_eq!(held, agents::read_files(&beside()).unwrap());
     let from_the_flow = agents::from_files(&beside(), &held).unwrap();
-    let from_the_directory = agents::read(&beside()).unwrap();
+    let from_the_directory = read_beside();
     assert_eq!(format!("{from_the_flow:?}"), format!("{from_the_directory:?}"));
 }
 
@@ -2298,10 +2297,7 @@ fn the_words_the_engine_says_are_those_of_the_files_held_not_of_the_disk() {
     held.insert(path.to_string(), text);
     let said = agents::from_files(&beside(), &held).unwrap();
     assert_eq!(said.sent_back.heading, "## Sent back once");
-    assert_eq!(
-        agents::read(&beside()).unwrap().sent_back.heading,
-        "## What you returned was sent back"
-    );
+    assert_eq!(read_beside().sent_back.heading, "## What you returned was sent back");
 }
 
 // A file the reading needs that is not among those held is refused with its path, as one that is not on the disk is.
@@ -2346,7 +2342,7 @@ fn a_tool_s_requests_and_the_bound_of_a_tell_are_refused_where_they_could_not_ho
 // apart. Fails where the words name another bound than the file's.
 #[test]
 fn the_words_of_act_name_the_bound_of_a_tell_its_file_gives() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     let act = &read.tools["act"];
     let most = act.tell_bytes.expect("the file of act bounds a tell");
     assert_eq!(most % 1024, 0, "the bound is a whole number of KB");

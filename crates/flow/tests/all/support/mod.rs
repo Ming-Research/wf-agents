@@ -31,6 +31,16 @@ pub fn valid() -> Source {
     source
 }
 
+/// What is written beside the repository's flows (`flow/agents/`), as the engine reads it all, read once for the process:
+/// no test of this program changes those files (a test that changes them reads a copy, in a directory of its own), so
+/// each call is given a copy of the one read.
+pub fn read_beside() -> flow::agents::Agents {
+    static READ: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    READ.get_or_init(|| flow::agents::read(&root).expect("what is written beside the flows is read"))
+        .clone()
+}
+
 /// What the engine has: the source outside a work and the acts the small flow names, two tools, and two parts of a
 /// line's system prompt that it fills in itself.
 pub fn has() -> Has {
