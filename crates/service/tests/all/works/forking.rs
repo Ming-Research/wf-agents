@@ -94,6 +94,11 @@ pub(super) fn answered(took: Took) -> Forked {
         into: "found".to_string(),
         answer: Some("{}".to_string()),
         text: String::new(),
+        diagnostic: service::ForkDiagnostic::started(service::ForkProgress {
+            end: service::ForkEnd::Returned,
+            question_calls: None,
+            problem: None,
+        }),
         took,
         read: Some(25_800),
         first_context: Some(25_800),
@@ -206,6 +211,11 @@ async fn a_fork_that_ran_and_gave_no_answer_is_kept_with_what_it_took_and_says_w
     let run = trial.first_round_back(work).await;
     trial.will_answer(Err(ForkFailed {
         why: "The fork wrote no answer.".to_string(),
+        diagnostic: service::ForkDiagnostic::started(service::ForkProgress {
+            end: service::ForkEnd::MissingReturn,
+            question_calls: None,
+            problem: None,
+        }),
         took: Some(took()),
         left: 2,
     }));

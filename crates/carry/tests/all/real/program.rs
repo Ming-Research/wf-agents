@@ -411,6 +411,7 @@ impl Reader for Read {
     fn returned(&self, words: &flow::agents::ProgramWords) -> Result<Value, NoReturn> {
         if let Some(error) = &self.error {
             return Err(NoReturn {
+                kind: program::NoReturnKind::ProgramError,
                 why: flow::agents::fill(&words.error, &[("said", error.as_str())]),
                 report: error.clone(),
             });
@@ -418,6 +419,7 @@ impl Reader for Read {
         (self.returned.as_ref())
             .and_then(|returned| returned.get(REPLY).cloned())
             .ok_or_else(|| NoReturn {
+                kind: program::NoReturnKind::MissingReturn,
                 why: words.no_return.clone(),
                 report: String::new(),
             })
@@ -791,6 +793,14 @@ async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_no
         "The engine stopped the command line, whose stream said it would not end by itself: {\"stop\":true}"
     );
     let cost = |failed: &service::ForkFailed| failed.took.map(|took| (took.usd_micros, took.unpriced));
+    assert!(matches!(
+        stopped.diagnostic.attempt,
+        service::ForkAttempt::Started(service::ForkProgress {
+            end: service::ForkEnd::Stopped,
+            problem: Some(service::ForkProblem::Reported(Failure::PromptTooLong)),
+            ..
+        })
+    ));
     assert_eq!(cost(&stopped), Some((250 + 250 + 150, false)));
     std::fs::write(calls(&real).join("unreadable"), "").expect("the script is told to make it");
     let unreadable = tokio::time::timeout(

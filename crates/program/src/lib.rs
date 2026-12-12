@@ -361,8 +361,18 @@ impl Fields {
 /// reported of it, in no word of the engine's, which the kind of the failure is told by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoReturn {
+    pub kind: NoReturnKind,
     pub why: String,
     pub report: String,
+}
+
+/// What the reader established when it could not take a structured return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoReturnKind {
+    MissingResult,
+    ProgramError,
+    MissingReturn,
+    Unreadable,
 }
 
 /// What a line at the end of a kept stream is, as the page reads a try's result back from the stream's end.

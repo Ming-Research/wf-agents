@@ -5,7 +5,10 @@
 //! first), and the second item's is the fourth.
 
 use decide::HaltId;
-use service::{Act, Forked, Script, Scripted};
+use service::{
+    Act, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkPreparation, ForkProblem, ForkProgress, Forked, Script,
+    Scripted,
+};
 use store::WorkNumber;
 use work::{Ask, Halt, Work};
 
@@ -100,7 +103,8 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
     };
     let before = unchanged(trial.work(first));
 
-    trial.will_answer(Ok(wrote("Two readings of `later`.")));
+    let answer = "DECIDE: Keep {into}.\nReason: Preserve the same meaning.";
+    trial.will_answer(Ok(wrote(answer)));
     let (_, second) = trial.add("Greet the user again", &[]);
     assert_eq!(second, WorkNumber(5));
     trial.act(second, Act::Resume { why: None }).unwrap();
@@ -108,7 +112,10 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
 
     let (_, result) = fork_call(&trial.work(second));
     let result = result.expect("the call has its result");
-    assert!(result.starts_with("found:\nTwo readings of `later`."), "{result}");
+    assert_eq!(
+        result.split("\n\nThe fork cost").next(),
+        Some(format!("found:\n{answer}").as_str())
+    );
     assert!(result.contains("The fork cost $0.0810."), "{result}");
     assert!(result.contains("read 100% of the session"), "{result}");
     let asked = trial.forks.asked.lock().expect("the forks asked").clone();
@@ -201,7 +208,7 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
         ),
         (
             r#"{"work": 3, "run": 9, "into": "found", "question": "Which?"}"#,
-            "No answer was given: ",
+            "The fork's program did not start. The requested run has no such completed round.",
         ),
     ];
     for (request, said) in cases {
@@ -300,26 +307,33 @@ async fn a_request_that_names_a_round_asks_the_fork_of_that_round_and_not_the_ru
     assert_eq!((asked[0].work, asked[0].run.0, asked[0].round), (WorkNumber(3), 1, 1));
 }
 
-// Reads: a fork that cannot be asked, whether refused before its program ran (nothing taken) or failed after it ran
-// (something taken), is the call's result in the file's `failed` words, with the cause the carrier gave, and a work that
+// Reads: a fork refused before its program ran or failed after it ran gives the call's result in the file's words
+// for the stage and known cause, and a work that
 // asked is let go on, not paused (plan B2: "comes back as the tool's text, not a pause"). What a fork that ran took is
 // kept with the work it was asked of, and a refused one leaves nothing there. Fails where the call has another result,
 // where the work is paused (`asked_once` takes the work to its end, and `Trial::drive` fails where a work stops at a
 // pause), or where a refused fork is recorded.
 #[tokio::test(start_paused = true)]
 async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_pauses_nothing() {
-    let refused = service::ForkFailed::from("The line of the session is busy.");
-    let broke = service::ForkFailed {
+    let refused = ForkFailed::before_start("The line of the session is busy.", ForkPreparation::SessionBusy);
+    let broke = ForkFailed {
         why: "The program ended with no answer.".to_string(),
+        diagnostic: ForkDiagnostic::started(ForkProgress {
+            end: ForkEnd::MissingReturn,
+            question_calls: None,
+            problem: None,
+        }),
         took: Some(took()),
         left: 0,
     };
-    for (failed, kept) in [(refused, 0), (broke, 1)] {
+    for (failed, kept, wanted) in [
+        (refused, 0, "The fork's program did not start. The session is busy"),
+        (broke, 1, "The program ended without a structured return."),
+    ] {
         let why = failed.why.clone();
         let mut trial = Trial::asking_forks(REQUEST);
         let (_, result, asked) = asked_once(&mut trial, vec![Err(failed)]).await;
-        assert!(result.starts_with("No answer was given: "), "{result}");
-        assert!(result.contains(&why), "{result}");
+        assert!(result.starts_with(wanted), "{result}");
         assert_eq!(asked.len(), 1, "the fork was asked once");
         // The first work's own call asked a fork too.
         assert_eq!(trial.work(WorkNumber(3)).forked.len(), kept + 1, "{why}");
@@ -334,6 +348,134 @@ async fn a_fork_tool_failure_says_its_stage_without_copying_internal_details() {
     assert!(!result.contains("/private/fork-test/credential"), "{result}");
     assert!(result.contains("The fork's program did not start."), "{result}");
     assert!(result.contains("The specific cause is unknown."), "{result}");
+}
+
+// These strings come from different parts of the carrier's diagnostic and the program's attempted answer.
+const PRIVATE_DETAILS: &str = "unrelated-comment /private/fork-test/credential rejected-attempt raw-stop-line";
+
+#[tokio::test(start_paused = true)]
+async fn a_program_error_and_plain_text_have_distinct_safe_fork_tool_results() {
+    for (end, problem, activity, cause) in [
+        (
+            ForkEnd::ProgramError,
+            Some(Failure::Unavailable),
+            Some(true),
+            "The model service was unavailable.",
+        ),
+        (
+            ForkEnd::ProgramError,
+            None,
+            Some(true),
+            "The specific cause is unknown.",
+        ),
+        (
+            ForkEnd::PlainText,
+            None,
+            Some(false),
+            "The program ended with plain text and no structured return.",
+        ),
+    ] {
+        let forked = Forked {
+            answer: None,
+            text: PRIVATE_DETAILS.to_string(),
+            diagnostic: ForkDiagnostic::started(ForkProgress {
+                end,
+                question_calls: activity,
+                problem: problem.map(ForkProblem::Reported),
+            }),
+            ..answered(took())
+        };
+        let mut trial = Trial::asking_forks(REQUEST);
+        let (_, result, _) = asked_once(&mut trial, vec![Ok(forked)]).await;
+        assert!(result.contains(cause), "{result}");
+        let activity = if activity == Some(true) {
+            "reported a model call for the question"
+        } else {
+            "reported no model call for the question"
+        };
+        assert!(result.contains(activity), "{result}");
+        for private in PRIVATE_DETAILS.split_whitespace() {
+            assert!(!result.contains(private), "{result}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fork_tool_result_reports_incomplete_and_stopped_attempts_with_the_evidence_it_has() {
+    for (end, problem, stage, cause) in [
+        (
+            ForkEnd::Incomplete { ended: 1, expected: 2 },
+            None,
+            "ended only 1 of 2 messages",
+            "The specific cause is unknown.",
+        ),
+        (
+            ForkEnd::Stopped,
+            Some(Failure::PromptTooLong),
+            "The program started and was stopped.",
+            "The prompt exceeded the model's limit.",
+        ),
+    ] {
+        let failed = ForkFailed {
+            why: PRIVATE_DETAILS.to_string(),
+            diagnostic: ForkDiagnostic::started(ForkProgress {
+                end,
+                question_calls: None,
+                problem: problem.map(ForkProblem::Reported),
+            }),
+            took: Some(took()),
+            left: 0,
+        };
+        let mut trial = Trial::asking_forks(REQUEST);
+        let (_, result, _) = asked_once(&mut trial, vec![Err(failed)]).await;
+        assert!(result.contains(stage), "{result}");
+        assert!(result.contains(cause), "{result}");
+        assert!(
+            result.contains("Whether the question reached the model is unknown."),
+            "{result}"
+        );
+        for private in PRIVATE_DETAILS.split_whitespace() {
+            assert!(!result.contains(private), "{result}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fork_tool_gives_both_attempts_in_order_with_one_total_and_one_accounting_record() {
+    let first = ForkAttempt::Started(ForkProgress {
+        end: ForkEnd::ProgramError,
+        problem: Some(ForkProblem::Reported(Failure::UsageLimit)),
+        question_calls: Some(true),
+    });
+    let mut failed = ForkFailed::before_start(PRIVATE_DETAILS, ForkPreparation::CredentialUnavailable);
+    failed.diagnostic.earlier = Some(first);
+    failed.took = Some(took());
+    failed.left = 2;
+    let mut trial = Trial::asking_forks(REQUEST);
+    let (_, result, asked) = asked_once(&mut trial, vec![Err(failed)]).await;
+    assert!(
+        result.starts_with("First attempt: The program reported an error"),
+        "{result}"
+    );
+    assert!(result.contains("The account reached its usage limit."), "{result}");
+    assert!(
+        result.contains(
+            "\nSecond attempt: The fork's program did not start. The account's credential could not be supplied."
+        ),
+        "{result}"
+    );
+    assert_eq!(result.matches("The fork cost $0.0810.").count(), 1, "{result}");
+    assert_eq!(asked.len(), 1);
+    let target = trial.work(WorkNumber(3));
+    assert_eq!(
+        target.fork_began.len(),
+        2,
+        "one beginning per call, including the target's own call"
+    );
+    assert_eq!(target.forked.len(), 2, "one spend per call");
+    assert_eq!(target.forked[1].took, took());
+    assert_eq!(target.left_behind.len(), 1);
+    assert_eq!(target.left_behind[0].processes, 2);
 }
 
 // Reads: the file's words say how a result is worded: `read` for the share of the session the fork's first request read

@@ -126,8 +126,8 @@ use engine::Came;
 use flow::agents::Declaration;
 use serde::{Deserialize, Serialize};
 use service::{
-    Clock, Doings, Fork, ForkFailed, ForkLeft, Forked, Mark, Ping, PingReply, Round, RoundReply, Rounds, SystemClock,
-    Teller, Telling, Tokens, Told,
+    Clock, Doings, Fork, ForkDiagnostic, ForkEnd, ForkFailed, ForkLeft, ForkPreparation, ForkProblem, ForkProgress,
+    Forked, Mark, Ping, PingReply, Round, RoundReply, Rounds, SystemClock, Teller, Telling, Tokens, Told,
 };
 use store::WorkNumber;
 use tokio::process::Command;
@@ -150,7 +150,7 @@ use crate::{
     account, acts, branch, expected, failure, follows, git, head, kept, protected, returns, session, system,
     tests_only, tools,
 };
-use program::{Begin, Program, Registry, RoundStart};
+use program::{Begin, NoReturnKind, Program, Registry, RoundStart};
 
 /// What is written beside the flows, which every flow shares: the words the agents are sent, and the definitions the
 /// form of a return is made of.
@@ -1252,7 +1252,7 @@ impl Inner {
                     }
                     let ran = match ran {
                         Ok(ran) => ran,
-                        Err(why) => {
+                        Err(process::RunFailed { why, .. }) => {
                             let said = program::Fields::default();
                             let kind = failure::of(&why, &said, None, using.program.as_ref());
                             return Ok(Carried::Failed(why, kind, said, kept.stream.spent()));
@@ -2265,7 +2265,7 @@ impl Inner {
             stderr,
             left: stopped,
             ..
-        } = ran.map_err(failed)?
+        } = ran.map_err(|failure| failed(failure.why))?
         else {
             let minutes = (left / 60_000).to_string();
             return Err((fill(&said.stopped, &[("minutes", &minutes)]), priced()));
@@ -2375,12 +2375,14 @@ impl Inner {
     /// run in the worktree as it is. What the fork was told, its stream and its answer are kept beside the round's, its
     /// hooks' files are its own and taken away after.
     async fn fork(&self, fork: &Fork) -> Result<Forked, ForkFailed> {
+        let no_session = |why| ForkFailed::before_start(why, ForkPreparation::SessionUnavailable);
         let of = crate::projects::of(&self.projects, &fork.item)?;
         let (outline, work) = (&*fork.outline, &*fork.kept);
         // The work's rounds are placed in their sessions as the version it is on has its cells, whichever is installed.
         let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
         let started = (work.records.started.iter()).find(|s| s.run == fork.run);
-        let line = (started.and_then(|s| line_of(&s.cell))).ok_or("The round's cell runs in no session.")?;
+        let line = (started.and_then(|s| line_of(&s.cell)))
+            .ok_or_else(|| no_session("The round's cell runs in no session.".to_string()))?;
         // The forks of the line one after another, so that the first of a round's forks writes the session into the
         // cache for the rest to read and no two take the same number; one whose asker gives it up while it waits
         // begins nothing.
@@ -2388,7 +2390,9 @@ impl Inner {
             let waiting = self.fork_lock(fork.work, &line).lock_owned();
             tokio::select! {
                 turn = waiting => turn,
-                () = given_up(fork.cut.clone()) => return Err("The fork was given up before its turn.".into()),
+                () = given_up(fork.cut.clone()) => return Err(ForkFailed::before_start(
+                    "The fork was given up before its turn.", ForkPreparation::GivenUp,
+                )),
             }
         };
         // Held until the fork has ended, and what it stood in is taken away.
@@ -2396,13 +2400,20 @@ impl Inner {
         let reads_only = (outline.lines.iter())
             .find(|l| l.name == line)
             .and_then(|l| l.reads_only)
-            .ok_or("The version of the flow the work is on does not say whether the line's agents only read.")?;
+            .ok_or_else(|| {
+                no_session(
+                    "The version of the flow the work is on does not say whether the line's agents only read."
+                        .to_string(),
+                )
+            })?;
         let of_session = work::sessions::number_at(work, &line, work::sessions::start(work, fork.run, fork.round));
         let made = self
             .session_line(&line_of, reads_only, work, fork.work, &line, of_session, of)
-            .map_err(|no| match no {
-                NoLine::Round => "No round of the session ran.".to_string(),
-                NoLine::System(why) => format!("What the session began with was not kept: {why}."),
+            .map_err(|no| {
+                no_session(match no {
+                    NoLine::Round => "No round of the session ran.".to_string(),
+                    NoLine::System(why) => format!("What the session began with was not kept: {why}."),
+                })
             })?;
         // The round's message named the files that hold its results whole, which the fork may read again: each is
         // written again, from what the work holds, as a result's file is kept for the round it is given to alone.
@@ -2411,7 +2422,7 @@ impl Inner {
         let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
         let given_calls = context::given_results(work, fork.run, fork.round);
         tools::keep_wholes(work, &of.beside.tools, &files, given_calls).await?;
-        let using = self.using(&made.on.program)?;
+        let using = self.using(&made.on.program).map_err(no_session)?;
         // The account the session's last try ran under, whose cache holds it; else the one in use, which it says: that
         // one was removed, the try ran under none, or that one is at its usage limit, which has not reset. With none in
         // use, no token can be given and nothing is run.
@@ -2427,22 +2438,23 @@ impl Inner {
         if let Some(expected) = account.as_deref().and_then(|name| fork.accounts.holder(name))
             && made.on.program != expected
         {
-            return Err(format!(
+            return Err(no_session(format!(
                 "The session was made by the agents' program {}, and the account the fork runs under was added for {}: \
                  no fork of it can be run.",
                 made.on.program, expected
-            )
-            .into());
+            )));
         }
         // The fork writes its answer in a block of the return its session had, which holds a text.
         let texts = text_blocks(&made.form);
         if !texts.contains(&fork.into) {
-            return Err(format!(
-                "`{}` is no block of the return the session had that holds a text. The blocks that do: {}.",
-                fork.into,
-                texts.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", ")
-            )
-            .into());
+            return Err(ForkFailed::before_start(
+                format!(
+                    "`{}` is no block of the return the session had that holds a text. The blocks that do: {}.",
+                    fork.into,
+                    texts.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", ")
+                ),
+                ForkPreparation::InvalidDestination,
+            ));
         }
         // The later rounds of the session, which the fork leaves out, beginning at the end of the round asked of.
         let asked_at = work::sessions::start(work, fork.run, fork.round);
@@ -2477,14 +2489,13 @@ impl Inner {
         let begins = match (until, forks_early, fork.ended) {
             (None, false, _) | (None, true, true) => None,
             (Some(_), false, _) => {
-                return Err(format!(
+                return Err(no_session(format!(
                     "The session went on past run {} round {}, and the agents' program {} can fork a session only at \
                      its end: no fork can begin at that round's end.",
                     fork.run.0,
                     fork.round,
                     using.program.name()
-                )
-                .into());
+                )));
             }
             (until, true, _) => {
                 // default: a round with no end time is asked as of when it was asked.
@@ -2497,21 +2508,25 @@ impl Inner {
                     .any(|s| work::sessions::number_at(work, &line, s.at) == of_session);
                 if lost {
                     let (run, round) = (fork.run.0, fork.round);
-                    return Err(format!(
+                    return Err(no_session(format!(
                         "The session was begun again after run {run} round {round}, the agents' program having lost \
                          it: no fork can begin at that round's end."
-                    )
-                    .into());
+                    )));
                 }
                 let base = kept::base(&self.data, fork.work, fork.run, fork.round);
-                match (last_message_of(&base, using.program.as_ref()).await?, until) {
+                match (
+                    last_message_of(&base, using.program.as_ref())
+                        .await
+                        .map_err(no_session)?,
+                    until,
+                ) {
                     (Some(message), _) => Some(message),
                     (None, Some(_)) => {
-                        return Err(
+                        return Err(no_session(
                             "The session went on past the round, and no stream of the round's tries names a \
                              message of it: no fork can begin at its end."
-                                .into(),
-                        );
+                                .to_string(),
+                        ));
                     }
                     (None, None) => None,
                 }
@@ -2523,10 +2538,13 @@ impl Inner {
         let _line = match begins {
             Some(_) => None,
             None => Some(self.lock(fork.work, &line).try_lock_owned().map_err(|_| {
-                format!(
-                    "A round or a ping of the line {line} of {} is under way, and this fork can begin only at the \
+                ForkFailed::before_start(
+                    format!(
+                        "A round or a ping of the line {line} of {} is under way, and this fork can begin only at the \
                      session's end: ask it once they have ended.",
-                    fork.work
+                        fork.work
+                    ),
+                    ForkPreparation::SessionBusy,
                 )
             })?),
         };
@@ -2536,10 +2554,14 @@ impl Inner {
             account::recorded(&fork.accounts, account.as_deref()).as_ref(),
             no_account,
         )
-        .await?;
+        .await
+        .map_err(|why| ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable))?;
         let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
         if !place.dir.exists() && !fork.ended {
-            return Err(format!("{} has not ended, and its worktree is not there.", fork.work).into());
+            return Err(ForkFailed::before_start(
+                format!("{} has not ended, and its worktree is not there.", fork.work),
+                ForkPreparation::WorktreeUnavailable,
+            ));
         }
         // What stands in for an ended work's worktree, which is let go, is a checkout
         // with no branch, taken away after: one made now, or one an earlier fork could not take away. The work's own
@@ -2599,29 +2621,23 @@ impl Inner {
                     self.forked(fork, &made, begins.as_deref(), (&place.dir, &credential), false)
                         .await
                 }
-                Err(why) => Err(Unforked::from(why)),
+                Err(why) => Err(ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable).into()),
             };
-            asked = match asked {
-                Ok(mut forking) => {
-                    // default: a first ask that failed before its program ran has no spend, and took nothing.
-                    forking.2 = plus(first.took.unwrap_or(Took::NOTHING), forking.2);
-                    forking.6 += first.left;
-                    Ok(forking)
-                }
-                Err(mut second) => {
-                    second.failed.took = match (first.took, second.failed.took) {
-                        (Some(a), Some(b)) => Some(plus(a, b)),
-                        (a, b) => a.or(b),
-                    };
-                    second.failed.left += first.left;
-                    Err(second)
-                }
-            };
+            asked = after_failed_fork(first, asked);
         }
         if let Some(stand_in) = stand_in.as_mut() {
             stand_in.take_away().await;
         }
-        let (answer, text, took, first, kept, usage, left) = asked.map_err(|unforked| unforked.failed)?;
+        let Forking {
+            answer,
+            text,
+            diagnostic,
+            took,
+            first,
+            kept,
+            usage,
+            left,
+        } = asked.map_err(|unforked| unforked.failed)?;
         let last = match until {
             Some(_) => (fork.run, fork.round),
             None => (made.run, made.number),
@@ -2667,6 +2683,7 @@ impl Inner {
             into: fork.into.clone(),
             answer,
             text,
+            diagnostic,
             took,
             read: first.read,
             first_context: first.whole,
@@ -2766,7 +2783,10 @@ impl Inner {
         // them ([`Keeping::calls_in`]).
         let mut calls = Tail::of(&calls_at);
         let take = |line: &[u8], stream: &mut cli::Stream, lines: &mut Lines| {
-            stream.line(line);
+            // Recovery skips empty lines. Keep the original bytes, including malformed nonempty lines.
+            if !line.is_empty() {
+                stream.line(line);
+            }
             lines.push(line);
         };
         // A calls file that cannot be read fails the fork, as it fails a round's try, since the calls it holds would go
@@ -2801,78 +2821,118 @@ impl Inner {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
             let _ = tokio::fs::remove_file(file).await;
         }
-        write(&at("stream.jsonl"), &lines.bytes).await?;
-        // What the calls it could not read cost is not known, stopped or ended.
-        // A fork keeps what its calls took, not the context or the compactions of the session ([`work::Forked`]).
-        let took = || match &unread {
-            None => stream.took_or_not_known().map(|spent| spent.took),
-            Some(_) => Some(
-                stream
-                    .took()
-                    // default: with no call read, what the calls in the file it could not read took is not known, and
-                    // `not_known` says so; the calls it read are counted, their cost not known whole.
-                    .map_or_else(Took::not_known, |spent| Took {
-                        unpriced: true,
-                        ..spent.took
-                    }),
-            ),
+        let saved = write(&at("stream.jsonl"), &lines.bytes).await;
+        let took = || {
+            let known = stream.took_or_not_known().map(|spent| spent.took);
+            if unread.is_some() {
+                Some(Took {
+                    unpriced: true,
+                    ..known.unwrap_or(Took::NOTHING)
+                })
+            } else {
+                known
+            }
         };
-        let Ran::Ended {
-            status, stderr, left, ..
-        } = ran?
-        else {
-            // Stopped as its stream said it would not end by itself, the fork failed for the cause it said, in the
-            // words a round's failure has.
-            if let Some((kind, said)) = stream.stopped() {
+        let question_calls = stream
+            .message_calls(messages)
+            .filter(|reported| *reported || unread.is_none());
+        let diagnostic = |end, problem| {
+            ForkDiagnostic::started(ForkProgress {
+                end,
+                question_calls,
+                problem,
+            })
+        };
+        let failed = |why, end, problem, took, left| ForkFailed {
+            why,
+            diagnostic: diagnostic(end, problem),
+            took,
+            left,
+        };
+        let (status, stderr, left) = match ran {
+            Ok(Ran::Ended {
+                status, stderr, left, ..
+            }) => (status, stderr, left),
+            Ok(Ran::Stopped) => {
+                let (why, kind) = match stream.stopped() {
+                    Some((kind, said)) => (
+                        flow::agents::fill(&of.beside.cost.program.stopped, &[("said", said.as_str())]),
+                        Some(*kind),
+                    ),
+                    None => (
+                        "The fork's program was stopped before it ended: whoever asked it gave the request up."
+                            .to_string(),
+                        None,
+                    ),
+                };
                 return Err(Unforked {
-                    limited: *kind == Failure::UsageLimit,
-                    failed: ForkFailed {
-                        why: flow::agents::fill(&of.beside.cost.program.stopped, &[("said", said.as_str())]),
-                        took: took(),
-                        left: 0,
-                    },
+                    limited: kind == Some(Failure::UsageLimit),
+                    failed: failed(why, ForkEnd::Stopped, kind.map(ForkProblem::Reported), took(), 0),
                 });
             }
-            return Err(ForkFailed {
-                why: "The fork's program was stopped before it ended: whoever asked it gave the request up."
-                    .to_string(),
-                took: took(),
-                left: 0,
+            Err(process::RunFailed {
+                why,
+                at: process::RunFailure::Spawn,
+            }) => {
+                return Err(ForkFailed::before_start(why, ForkPreparation::SpawnFailed).into());
             }
-            .into());
+            Err(process::RunFailed { why, at }) => {
+                let end = match at {
+                    process::RunFailure::Starting => ForkEnd::StoppedAsItBegan,
+                    _ => ForkEnd::ProcessIo,
+                };
+                return Err(failed(why, end, None, took(), 0).into());
+            }
         };
-        if let Some(why) = &unread {
-            return Err(ForkFailed {
-                why: why.clone(),
-                took: took(),
-                left,
-            }
-            .into());
+        if let Err(why) = saved {
+            return Err(failed(why, ForkEnd::OutputIo, None, took(), left).into());
         }
-        let limited = || {
-            let report =
-                (!stream.has_result()).then(|| process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes()));
-            limit_met(&using.program, &lines.bytes, report, &of.beside.cost.program)
+        if let Some(why) = &unread {
+            return Err(failed(why.clone(), ForkEnd::OutputIo, None, took(), left).into());
+        }
+        let words = &of.beside.cost.program;
+        let read = stream.read(words);
+        let stderr = String::from_utf8_lossy(&stderr);
+        let ended = || process::ended(words, &using.command, status, &process::tail(stderr.trim().as_bytes()));
+        let classify = |no: &cli::NoResult| {
+            let stderr_tail;
+            let report = if stream.has_result() {
+                no.report.as_str()
+            } else {
+                stderr_tail = process::tail(stderr.trim().as_bytes());
+                stderr_tail.as_str()
+            };
+            let (reported, policy) = failure::classified(report, &no.said, no.spent.as_ref(), using.program.as_ref());
+            let problem = if stream.refused(Begin::Resume, &stderr) {
+                Some(ForkProblem::SessionUnavailable)
+            } else {
+                reported.map(ForkProblem::Reported)
+            };
+            (problem, policy == Failure::UsageLimit)
         };
         // The question is the last of the messages the start gives: a stream that holds fewer results than the start
         // gives messages holds no answer to it, the last result it holds answering an earlier message.
-        if stream.results() < messages {
+        let results = stream.results();
+        if results < messages {
             let mut why = format!(
-                "The fork's question was not answered: its program ended {} of the fork's {messages} messages",
-                stream.results()
+                "The fork's question was not answered: its program ended {results} of the fork's {messages} messages",
             );
             if !status.success() {
-                let end = process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes());
-                let ended = process::ended(&of.beside.cost.program, &using.command, status, &end);
-                why = format!("{why}; {ended}");
+                why = format!("{why}; {}", ended());
             }
+            let (problem, limited) = read.as_ref().err().map_or((None, false), |no| classify(no));
             return Err(Unforked {
-                limited: limited(),
-                failed: ForkFailed {
-                    why: format!("{why}."),
-                    took: stream.took_or_not_known().map(|spent| spent.took),
+                limited,
+                failed: failed(
+                    format!("{why}."),
+                    ForkEnd::Incomplete {
+                        ended: results,
+                        expected: messages,
+                    },
+                    problem,
+                    took(),
                     left,
-                },
+                ),
             });
         }
         let first = FirstCall {
@@ -2880,40 +2940,60 @@ impl Inner {
             whole: stream.own.first.map(|(_, whole)| whole),
             compacted: stream.own.compacted_first,
         };
-        // default: a stream with no answer text is told as the empty text, and `cli::read` just below refuses a stream
-        // with no result.
+        // The command line keeps the program's own text even when the tool will report a failure.
         let text = stream.answer().unwrap_or_default();
-        // Read whole again, at the prices the stream was read at.
-        let mut whole = cli::whole(&using.program, &lines.bytes);
-        whole.learned = stream.learned.clone();
-        let (answer, took) = match whole.read(&of.beside.cost.program) {
-            Ok(read) => (Some(read.structured.to_string()), read.spent.took),
-            // Neither a return nor words: why is what the stream and the program's end say.
-            Err(no) if text.is_empty() => {
-                // What the stream says is a sentence of the words beside the flows, which ends in a stop: the program's
-                // end is joined to it after a semicolon and the whole is made a sentence once.
-                let mut why = no.why.trim_end_matches('.').to_string();
-                if !status.success() {
-                    let end = process::tail(String::from_utf8_lossy(&stderr).trim().as_bytes());
-                    let ended = process::ended(&of.beside.cost.program, &using.command, status, &end);
-                    why = format!("{why}; {ended}");
+        let (answer, took, end, problem) = match read {
+            Ok(read) => (
+                Some(read.structured.to_string()),
+                read.spent.took,
+                ForkEnd::Returned,
+                None,
+            ),
+            Err(no) => {
+                let end = match no.kind {
+                    NoReturnKind::MissingResult | NoReturnKind::MissingReturn if text.trim().is_empty() => {
+                        ForkEnd::MissingReturn
+                    }
+                    NoReturnKind::MissingResult | NoReturnKind::MissingReturn => ForkEnd::PlainText,
+                    NoReturnKind::Unreadable => ForkEnd::UnreadableReturn,
+                    NoReturnKind::ProgramError => ForkEnd::ProgramError,
+                };
+                let (problem, limited) = classify(&no);
+                let took = no.spent.map(|spent| spent.took).or_else(took);
+                if text.is_empty() {
+                    let mut why = no.why.trim_end_matches('.').to_string();
+                    if !status.success() {
+                        why = format!("{why}; {}", ended());
+                    }
+                    return Err(Unforked {
+                        limited,
+                        failed: failed(
+                            flow::agents::sentence(&format!("The fork wrote no answer: {why}")),
+                            end,
+                            problem,
+                            took,
+                            left,
+                        ),
+                    });
                 }
-                return Err(Unforked {
-                    limited: limited(),
-                    failed: ForkFailed {
-                        why: flow::agents::sentence(&format!("The fork wrote no answer: {why}")),
-                        took: no.spent.or_else(|| stream.took_or_not_known()).map(|spent| spent.took),
-                        left,
-                    },
-                });
+                (None, took.unwrap_or(Took::NOTHING), end, problem)
             }
-            // default: a refusal with no spend of its own takes the spend the stream counted.
-            Err(no) => (None, no.spent.unwrap_or_else(|| stream.spent()).took),
         };
         // default: where the program gave no structured answer, its text is what is kept as the answer.
-        let kept = answer.clone().unwrap_or_else(|| text.clone());
-        write(&at("answer"), kept.as_bytes()).await?;
-        Ok((answer, text, took, first, at("answer"), stream.usage().cloned(), left))
+        let kept = at("answer");
+        write(&kept, answer.as_deref().unwrap_or(&text).as_bytes())
+            .await
+            .map_err(|why| failed(why, ForkEnd::OutputIo, problem, Some(took), left))?;
+        Ok(Forking {
+            answer,
+            text,
+            diagnostic: diagnostic(end, problem),
+            took,
+            first,
+            kept,
+            usage: stream.usage().cloned(),
+            left,
+        })
     }
 }
 
@@ -2938,22 +3018,26 @@ impl From<ForkFailed> for Unforked {
     }
 }
 
-/// Whether a fork's program that gave no answer met the usage limit of the account it ran under, as the kind of a
-/// round's failure is told ([`failure::of`]): by what its stream says, and by what it reported, its result's words, or,
-/// where it printed no result, `report`, what it wrote of itself.
-fn limit_met(
-    program: &Arc<dyn Program>,
-    lines: &[u8],
-    report: Option<String>,
-    words: &flow::agents::ProgramWords,
-) -> bool {
-    let Err(no) = cli::read(program, lines, words) else {
-        return false;
-    };
-    // default: a stream that reads cleanly met no limit, and the report is the program's stderr tail where it printed
-    // no result.
-    let report = report.unwrap_or(no.report);
-    failure::of(&report, &no.said, no.spent.as_ref(), program.as_ref()) == Failure::UsageLimit
+/// Add the first attempt's facts and accounting to the retry, which has its own stage and outcome.
+fn after_failed_fork(first: ForkFailed, second: Result<Forking, Unforked>) -> Result<Forking, Unforked> {
+    match second {
+        Ok(mut second) => {
+            second.diagnostic.earlier = Some(first.diagnostic.attempt);
+            // default: a first attempt that took nothing adds no usage to the retry.
+            second.took = plus(first.took.unwrap_or(Took::NOTHING), second.took);
+            second.left += first.left;
+            Ok(second)
+        }
+        Err(mut second) => {
+            second.failed.diagnostic.earlier = Some(first.diagnostic.attempt);
+            second.failed.took = match (first.took, second.failed.took) {
+                (Some(a), Some(b)) => Some(plus(a, b)),
+                (a, b) => a.or(b),
+            };
+            second.failed.left += first.left;
+            Err(second)
+        }
+    }
 }
 
 /// What two calls of a program took together: their costs and tokens added, some of the cost not known where some of
@@ -2985,15 +3069,16 @@ struct FirstCall {
 /// What a fork's program came to: its return, what it said at its end, what it cost, its first call, the file its
 /// answer is kept in, what its stream said of the usage, where it said anything, and how many processes the program
 /// left running in its group as it ended, which were stopped.
-type Forking = (
-    Option<String>,
-    String,
-    Took,
-    FirstCall,
-    PathBuf,
-    Option<driver::Said>,
-    usize,
-);
+struct Forking {
+    answer: Option<String>,
+    text: String,
+    diagnostic: ForkDiagnostic,
+    took: Took,
+    first: FirstCall,
+    kept: PathBuf,
+    usage: Option<driver::Said>,
+    left: usize,
+}
 
 /// A checkout at an ended work's worktree's place that a fork ran in: taken away once the fork is done with it, or,
 /// where the fork is given up before, as it is dropped; the work held until it is.
@@ -4076,7 +4161,7 @@ fn text_blocks(form: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use decide::{Pause, Returned, Round as Began, Seq};
-    use service::Token;
+    use service::{ForkAttempt, Token};
     use store::AccountAct;
     use work::Back;
 
@@ -5386,6 +5471,10 @@ mod tests {
                 ..fork.clone()
             };
             let refused = agents.inner.fork(&asked).await.expect_err("refused");
+            assert_eq!(
+                refused.diagnostic.attempt,
+                ForkAttempt::NotStarted(ForkPreparation::InvalidDestination)
+            );
             assert!(
                 refused.why.contains(&format!("`{into}` is no block"))
                     && refused.why.contains("`found`")
@@ -5966,6 +6055,14 @@ mod tests {
             failed.why,
             "The fork's question was not answered: its program ended 1 of the fork's 2 messages."
         );
+        assert_eq!(
+            failed.diagnostic,
+            ForkDiagnostic::started(ForkProgress {
+                end: ForkEnd::Incomplete { ended: 1, expected: 2 },
+                question_calls: None,
+                problem: None,
+            })
+        );
         let took = failed.took.expect("what its call cost");
         assert_eq!(
             (took.uncached_tokens, took.cached_tokens, took.output_tokens),
@@ -6000,6 +6097,14 @@ mod tests {
         let failed = agents.inner.fork(&fork).await.expect_err("no answer");
         assert!(failed.why.starts_with("The fork wrote no answer: "), "{}", failed.why);
         assert_eq!(
+            failed.diagnostic.attempt,
+            ForkAttempt::Started(ForkProgress {
+                end: ForkEnd::ProgramError,
+                question_calls: Some(true),
+                problem: None,
+            })
+        );
+        assert_eq!(
             failed.took,
             Some(Took {
                 usd_micros: 400_000,
@@ -6011,6 +6116,69 @@ mod tests {
             })
         );
         assert_eq!(failed.left, 1, "what the fork's program left is counted");
+    }
+
+    #[test]
+    fn a_paid_fork_and_a_retry_refused_before_start_keep_both_reasons_and_the_first_spend() {
+        let took = Took {
+            usd_micros: 200_000,
+            unpriced: true,
+            uncached_tokens: 12,
+            cache_written_tokens: Some(5),
+            cached_tokens: 8,
+            output_tokens: 2,
+        };
+        let first = ForkFailed {
+            why: "The program reached its usage limit.".to_string(),
+            diagnostic: ForkDiagnostic::started(ForkProgress {
+                end: ForkEnd::ProgramError,
+                question_calls: Some(true),
+                problem: Some(ForkProblem::Reported(Failure::UsageLimit)),
+            }),
+            took: Some(took),
+            left: 2,
+        };
+        let first_attempt = first.diagnostic.attempt;
+        let second = ForkFailed::before_start("Cannot prepare the credential.", ForkPreparation::CredentialUnavailable);
+        let second_attempt = second.diagnostic.attempt;
+        let Err(result) = after_failed_fork(first, Err(second.into())) else {
+            panic!("the retry did not start");
+        };
+        assert_eq!(result.failed.diagnostic.earlier, Some(first_attempt));
+        assert_eq!(result.failed.diagnostic.attempt, second_attempt);
+        assert_eq!(result.failed.took, Some(took));
+        assert_eq!(result.failed.left, 2);
+    }
+
+    // The program's error text is kept for the command line, while the tool receives the typed cause. One fork
+    // of the stand-in command line exercises its actual Claude reader and the nonempty-text branch.
+    #[tokio::test]
+    async fn a_fork_with_error_text_keeps_the_text_and_reports_the_program_error() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let error = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"The service could not answer.","api_error_status":529,"total_cost_usd":0.0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}"#;
+        let question = r#"{"type":"user","message":{"content":"Why?"},"parent_tool_use_id":null}"#;
+        write_program(&data, &[FORK_STREAM[0], FORK_STREAM[3], question, error]);
+        let result = agents
+            .inner
+            .fork(&fork)
+            .await
+            .expect("the program gave text for the command line");
+        assert_eq!(result.answer, None);
+        assert_eq!(result.text, "The service could not answer.");
+        assert_eq!(
+            result.diagnostic.attempt,
+            ForkAttempt::Started(ForkProgress {
+                end: ForkEnd::ProgramError,
+                question_calls: Some(false),
+                problem: Some(ForkProblem::Reported(Failure::Unavailable)),
+            })
+        );
+        assert_eq!(
+            std::fs::read_to_string(result.kept).expect("the kept answer"),
+            result.text
+        );
     }
 
     // A fork whose request is given up is stopped while its program runs, and gives what the lines of its stream it had
@@ -6441,7 +6609,12 @@ mod tests {
         let mut refused = Vec::new();
         let mut lost = work.clone();
         lost.sessions.push(reopened(11, Why::Lost));
-        refused.push(agents.inner.fork(&asked(&lost)).await.expect_err("refused").why);
+        let lost = agents.inner.fork(&asked(&lost)).await.expect_err("refused");
+        assert_eq!(
+            lost.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::SessionUnavailable)
+        );
+        refused.push(lost.why);
         std::fs::write(kept::stream_at(&base, 2), "{\"type\":\"result\"}\n").expect("named nothing");
         refused.push(agents.inner.fork(&asked(&work)).await.expect_err("refused").why);
         assert_eq!(

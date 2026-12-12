@@ -368,11 +368,11 @@ of each part.
     the cell's text: which words can be read another way, what is missing or unneeded, how to fix each, quoting the
     text. An agent that knows it is being tested does not do what it would in real work (an inference, not measured).
     The return cannot show which words can be read another way; the fork, holding everything the round saw, can. Asking
-    why it acted as it did is refused whole by the model's safety check (it happened on 2026-11-08). Each fork is sent a
-    first message, the same for every fork of the round, before its question, so that the first fork writes the
-    session's history to the prompt cache and the forks asked after it read it; what a fork cost is kept with the work,
-    in what it spent. A fork names the block of the session's return that holds a text, `--into`, and writes its answer
-    there, saying why where it has nothing to point out: one that wrote nothing in it is said to have written nothing.
+    why it acted as it did is refused whole by the model's safety check (it happened on 2026-11-08). Claude receives
+    an opening message shared by all forks of the round so they can use the same prompt cache, then receives the
+    question. Codex receives one message containing both. A fork's spend covers all its messages and is kept with the
+    work. A fork names the text block for its answer with `--into` and writes there, including its reason if it has
+    nothing to point out.
     A cell of the engineer flow or of the study flow asks the same by the tool `fork`, of any work, one that goes on, as
     the architect's work does, as well as one that has ended: a fork of a work that has not ended begins at the round's
     last message, reads nothing a round or a ping writes after it, and so holds nothing of its session's line, while the
@@ -381,11 +381,14 @@ of each part.
     under way. A round that has not ended is not forked, and the round asked where none is named is the run's last that
     ended. A session the program compacted after the round is forked at the round all the same, for the program keeps
     the session's messages and sends a fork the session as it stood there; one the program lost is not. What a fork was
-    measured to hold is told with its answer, each where it holds and with no cause: that the program compacted the
-    session before the fork's first call, so that it answered from a summary, and that its first request held under half
+    measured to hold is told with its result, each where it holds and with no cause: that the program compacted the
+    session before the fork's first call, and that its first request held under half
     of what the round ended with; its first request's share read from the cache is told with how long the cache had
     expired. The engine keeps each call and what it gave as the datum `fork_runs` where the flow has one, which the test
-    review reads beside what the change's evidence says of it. What a model reads of the tool's words and of the
+    review reads beside what the change's evidence says of it. If the tool has no answer to hand back, it says whether
+    the program could start, how far it got, and what the stream reports about model calls for the question. It gives
+    the error it can identify, says when the cause is unknown, and distinguishes a plain reply and a missing, blank
+    or invalid block. The tool uses fixed messages for these facts. What a model reads of the tool's words and of the
     sentence that names the block can be tried only on a fork of a past round once the words are installed, since the
     engine runs a commit of main.
 

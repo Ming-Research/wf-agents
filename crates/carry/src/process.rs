@@ -105,6 +105,19 @@ pub(crate) enum Ran {
     Stopped,
 }
 
+#[derive(Debug)]
+pub(crate) struct RunFailed {
+    pub why: String,
+    pub at: RunFailure,
+}
+
+#[derive(Debug)]
+pub(crate) enum RunFailure {
+    Spawn,
+    Starting,
+    Running,
+}
+
 /// What is done with each line of a program's standard output, without its newline, as it comes.
 pub(crate) type Lines<'a> = &'a mut (dyn FnMut(&[u8]) + Send);
 
@@ -117,7 +130,9 @@ pub(crate) async fn run(
     group_file: Option<&Path>,
     stop: &mut Stop,
 ) -> Result<Ran, String> {
-    run_with(command, stdin, group_file, stop, None, None, PACE).await
+    run_with(command, stdin, group_file, stop, None, None, PACE)
+        .await
+        .map_err(|failed| failed.why)
 }
 
 /// Runs the program as [`run`] does, each line of its standard output given to `lines` as it comes, and not kept; and
@@ -130,7 +145,7 @@ pub(crate) async fn streamed(
     stop: &mut Stop,
     enough: Option<oneshot::Receiver<()>>,
     lines: Lines<'_>,
-) -> Result<Ran, String> {
+) -> Result<Ran, RunFailed> {
     run_with(command, stdin, group_file, stop, enough, Some(lines), PACE).await
 }
 
@@ -143,16 +158,17 @@ async fn run_with(
     enough: Option<oneshot::Receiver<()>>,
     lines: Option<Lines<'_>>,
     pace: Pace,
-) -> Result<Ran, String> {
+) -> Result<Ran, RunFailed> {
     command
         .process_group(0)
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let program = crate::programs::named(command.as_std().get_program());
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("{program} cannot be started: {e}"))?;
+    let mut child = command.spawn().map_err(|e| RunFailed {
+        why: format!("{program} cannot be started: {e}"),
+        at: RunFailure::Spawn,
+    })?;
     let group = child.id();
     // A program the engine's process could end under without stopping it is not run: it would spend and change its
     // worktree where nothing guards, counts or stops it.
@@ -168,7 +184,10 @@ async fn run_with(
             }
             // default: the child was stopped as it began, and its wait only reaps it; the run fails saying why.
             let _ = child.wait().await;
-            return Err(format!("{program} was stopped as it began: {why}"));
+            return Err(RunFailed {
+                why: format!("{program} was stopped as it began: {why}"),
+                at: RunFailure::Starting,
+            });
         }
     };
     let mut noted = Noted::default();
@@ -188,9 +207,12 @@ async fn run_with(
                 if let Some(stopper) = stopper {
                     stopper.let_go().await;
                 }
-                return Err(format!(
-                    "{program} was stopped as it began, as its group {group} could not be written down, which a stop of the engine would leave it running by: {why}"
-                ));
+                return Err(RunFailed {
+                    why: format!(
+                        "{program} was stopped as it began, as its group {group} could not be written down, which a stop of the engine would leave it running by: {why}"
+                    ),
+                    at: RunFailure::Starting,
+                });
             }
         }
     }
@@ -203,7 +225,10 @@ async fn run_with(
         // default: the group file is taken away after the run, and one that is not there is what is wanted.
         let _ = tokio::fs::remove_file(file).await;
     }
-    ran
+    ran.map_err(|why| RunFailed {
+        why,
+        at: RunFailure::Running,
+    })
 }
 
 /// Writes the group and the time its first process started into the file, which [`stop_left`] reads, and gives what it
@@ -2042,7 +2067,7 @@ mod tests {
             lister: counting(dir.path()),
             ..QUICK
         };
-        async fn run(pace: Pace, stop: &mut Stop) -> Result<Ran, String> {
+        async fn run(pace: Pace, stop: &mut Stop) -> Result<Ran, RunFailed> {
             let mut command = Command::new("sh");
             command.args(["-c", "sleep 0.1"]);
             run_with(command, None, None, stop, None, None, pace).await

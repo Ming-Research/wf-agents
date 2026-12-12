@@ -13,7 +13,7 @@ use decide::{BlockId, RunId, Seq};
 use driver::{Said, Window};
 use flow::Compiled;
 use flow::agents::{ProgramWords, fill};
-use program::{Begin, Fields, Program, Reader, Reported};
+use program::{Begin, Fields, NoReturnKind, Program, Reader, Reported};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use work::{Spent, Time, Took, Work, sessions};
@@ -381,6 +381,7 @@ pub struct Read {
 /// it, whatever was read.
 #[derive(Debug)]
 pub struct NoResult {
+    pub kind: NoReturnKind,
     /// Why there is no return, as a sentence in the words beside the flows.
     pub why: String,
     /// What the program itself reported of it, in no word of the engine's: what the kind of the failure is told by, so
@@ -644,6 +645,35 @@ impl Stream {
         self.reader.results().len()
     }
 
+    /// Whether the stream reports a model call in this input message, counting the first as one. An incomplete span
+    /// or an unreadable stream cannot establish the absence of a report.
+    pub fn message_calls(&self, message: usize) -> Option<bool> {
+        let span = message.checked_sub(1)?;
+        let result = self.reader.results().get(span);
+        if self
+            .reader
+            .calls()
+            .iter()
+            .rev()
+            .take_while(|call| call.span >= span)
+            .any(|call| call.span == span)
+            || result.is_some_and(|result| {
+                let usage = result.usage;
+                usage.input > 0
+                    || usage.written > 0
+                    || usage.read > 0
+                    || usage.output > 0
+                    || usage.thinking.is_some_and(|tokens| tokens > 0)
+            })
+        {
+            Some(true)
+        } else {
+            result
+                .filter(|result| !result.uncounted && result.unreadable.is_none() && self.reader.unreadable() == 0)
+                .map(|_| false)
+        }
+    }
+
     /// Whether the program said, as its stream began, that it had taken its message in and opened its session.
     pub fn began(&self) -> bool {
         self.reader.begun().is_some()
@@ -806,10 +836,12 @@ impl Stream {
 
     /// The results of the message being answered and of those before it: its result, where it has one, and the
     /// earlier ones.
-    fn last_and_earlier(&self) -> (Option<Reported>, Vec<Reported>) {
-        let mut results = self.reader.results().to_vec();
-        let last = if self.has_result() { results.pop() } else { None };
-        (last, results)
+    fn last_and_earlier(&self) -> (Option<&Reported>, &[Reported]) {
+        let results = self.reader.results();
+        match results.split_last() {
+            Some((last, earlier)) if self.has_result() => (Some(last), earlier),
+            _ => (None, results),
+        }
     }
 
     /// What the try's prompts came to as the program's result says: the tokens sent fresh, read from the cache and
@@ -825,7 +857,7 @@ impl Stream {
     pub fn what_it_took(&self) -> Spent {
         match self.last_and_earlier() {
             (Some(last), earlier) if last.unreadable.is_none() => {
-                let spent = spent_of_result(&last, &earlier, self.cost().0);
+                let spent = spent_of_result(last, earlier, self.cost().0);
                 Spent {
                     took: Took {
                         unpriced: self.unpriced() || spent.took.unpriced,
@@ -842,32 +874,31 @@ impl Stream {
     /// its reader says; or says why there is no return to take, with what the round took where the result could be
     /// read. What it cost is what [`Stream::cost`] says, whatever the session cost before: a result is counted from the
     /// result before it. What it says of why there is none is in these words.
-    pub fn read(self, words: &ProgramWords) -> std::result::Result<Read, Box<NoResult>> {
-        let (usd_micros, _) = self.cost();
-        let unpriced = self.unpriced();
-        let took = self.took_or_not_known();
+    pub fn read(&self, words: &ProgramWords) -> std::result::Result<Read, Box<NoResult>> {
         let fields = self.reader.fields();
         let (last, earlier) = self.last_and_earlier();
         let Some(last) = last else {
             return Err(Box::new(NoResult {
+                kind: NoReturnKind::MissingResult,
                 why: words.no_stream_result.clone(),
                 report: String::new(),
-                spent: took,
+                spent: self.took_or_not_known(),
                 said: fields,
             }));
         };
         if let Some(report) = last.unreadable.clone() {
             return Err(Box::new(NoResult {
+                kind: NoReturnKind::Unreadable,
                 why: fill(&words.unreadable_result, &[("why", &report)]),
                 report,
-                spent: took,
+                spent: self.took_or_not_known(),
                 said: fields,
             }));
         }
-        let spent = spent_of_result(&last, &earlier, usd_micros);
+        let spent = spent_of_result(last, earlier, self.cost().0);
         let spent = Spent {
             took: Took {
-                unpriced: unpriced || spent.took.unpriced,
+                unpriced: self.unpriced() || spent.took.unpriced,
                 ..spent.took
             },
             ..spent
@@ -875,6 +906,7 @@ impl Stream {
         match self.reader.returned(words) {
             Ok(structured) => Ok(Read { structured, spent }),
             Err(no) => Err(Box::new(NoResult {
+                kind: no.kind,
                 why: no.why,
                 report: no.report,
                 spent: Some(spent),
@@ -1355,6 +1387,7 @@ mod tests {
         let mut cut = attempt("so-1", &[r#"{"outcome": "#], Some(refused));
         cut.push(ended);
         let no = self::read(cut.join("\n").as_bytes(), &program()).expect_err("no return");
+        assert_eq!(no.kind, NoReturnKind::Unreadable);
         assert!(
             no.why
                 .starts_with(&format!("{none} Its last attempt at the return is no JSON (")),
@@ -1593,6 +1626,7 @@ mod tests {
     fn an_error_and_what_is_no_result_are_not_taken() {
         let error = r#"{"type":"result","is_error":true,"result":"There's an issue with the selected model."}"#;
         let refused = read(error.as_bytes(), &program()).expect_err("an error is not taken");
+        assert_eq!(refused.kind, NoReturnKind::ProgramError);
         assert!(refused.why.contains("issue with the selected model"), "{}", refused.why);
         let nothing = read(b"Error: something", &program()).expect_err("what is no JSON is not taken");
         // A line that is no JSON may hold a call, so what the round took is not known, and is said so, not nothing.
@@ -1613,10 +1647,8 @@ mod tests {
             Some((0, true))
         );
         let bare = r#"{"type":"result","is_error":false,"result":"hello","total_cost_usd":0.1}"#;
-        assert!(
-            read(bare.as_bytes(), &program()).is_err(),
-            "a result with no structured return"
-        );
+        let no = read(bare.as_bytes(), &program()).expect_err("a plain reply");
+        assert_eq!(no.kind, NoReturnKind::MissingReturn);
     }
 
     #[test]
@@ -1724,6 +1756,44 @@ mod tests {
         assert_eq!(no.why, program().no_return);
         // The tokens of both messages are what it took.
         assert_eq!(no.spent.map(|s| s.took.output_tokens), Some(5 + 8));
+    }
+
+    #[test]
+    fn the_question_call_is_read_from_its_own_span_even_when_the_opening_cost_money() {
+        let opening = r#"{"type":"result","is_error":false,"total_cost_usd":0.03,"structured_output":{"opening":true},"usage":{"input_tokens":4,"cache_creation_input_tokens":0,"cache_read_input_tokens":30,"output_tokens":2}}"#;
+        let question = r#"{"type":"user","message":{"content":"Why?"},"parent_tool_use_id":null}"#;
+        let failed = r#"{"type":"result","is_error":true,"result":"Service error","total_cost_usd":0.03,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}"#;
+        let mut live = Stream::default();
+        live.line(opening.as_bytes());
+        assert_eq!(live.message_calls(1), Some(true));
+        assert_eq!(
+            live.message_calls(2),
+            None,
+            "the opening alone leaves the question unknown"
+        );
+        live.line(question.as_bytes());
+        live.line(failed.as_bytes());
+        let reader = claude();
+        let bytes = [opening, "", question, failed].join("\n");
+        for stream in [live, whole(&reader, bytes.as_bytes())] {
+            assert_eq!(stream.results(), 2);
+            assert_eq!(stream.message_calls(2), Some(false));
+            let no = stream.read(&program()).expect_err("the program reported a failure");
+            assert_eq!(no.kind, NoReturnKind::ProgramError);
+            let took = no.spent.expect("the opening spent tokens").took;
+            assert_eq!(
+                (took.uncached_tokens, took.cached_tokens, took.output_tokens),
+                (4, 30, 2)
+            );
+        }
+        let torn = [opening, question, "unreadable line", failed].join("\n");
+        let torn = whole(&reader, torn.as_bytes());
+        assert_eq!(torn.results(), 2);
+        assert_eq!(
+            torn.message_calls(2),
+            None,
+            "a missing report could be in the unreadable line"
+        );
     }
 
     /// The lines of the real one-message stream (`../tests/fixtures/stream.jsonl`), the command line's own output.

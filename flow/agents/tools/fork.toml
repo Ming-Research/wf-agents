@@ -12,12 +12,13 @@ words = '''
 
 # What the tool says in place of a fork's answer, each text filled where it is said.
 # `unreadable`: the request is not of that shape, `{error}` what the reading said. `no_work`: the work asked of is not
-# among the engine's, `{work}` its number. `failed`: the fork could not be asked or gave no answer, `{why}` the cause.
+# among the engine's, `{work}` its number. A failure says what the engine knows about each attempt's start, end,
+# cause and model calls for the question. Its text uses these facts alone, never the program's raw output.
 # `answered`: `{into}` the block asked, `{text}` what the fork wrote in it, `{cost}` what it cost in dollars, `{start}`
 # what was measured of how the fork began, as `compacted` and `shorter` say it, each followed by a space, and empty
 # where neither holds, `{cache}` what its first request read, as `read`, `expired` or `unknown_cache` say it, and
-# `{cost}` followed by `unpriced` where what some of its calls cost is not known. `nothing`: the same where the block
-# holds nothing. `compacted`: the program compacted the session before the fork's first call, so that the fork answered
+# `{cost}` followed by `unpriced` where what some of its calls cost is not known. `unanswered`: the same with a reason
+# where the block holds no answer. `compacted`: the program compacted the session before the fork's first call, so it went on
 # from a summary of what the round held. `shorter`: the fork's first request held under half of what the round ended
 # with, `{first}` the tokens it held and `{held}` the tokens the round ended with. `read` and `expired`: `{share}` the
 # share of the session its first request read from the cache; `expired` where that is under half and the session's cache
@@ -31,11 +32,51 @@ requests = 4
 [texts]
 unreadable = "No fork was asked: the request is not `{\"work\": n, \"run\": n, \"round\": n, \"into\": \"block\", \"question\": \"...\"}`, `round` left out or a number: {error}."
 no_work = "No fork was asked: there is no work {work}."
-failed = "No answer was given: {why}"
 answered = "{into}:\n{text}\n\nThe fork cost ${cost}. {start}{cache}"
-nothing = "The fork wrote nothing in `{into}`.\n\nThe fork cost ${cost}. {start}{cache}"
+unanswered = "{reason}\n\nThe fork cost ${cost}. {start}{cache}"
+failed_cost = "{reason}\n\nThe fork cost ${cost}."
+retried = "First attempt: {first}\nSecond attempt: {second}"
+task_failed = "The fork's task failed. Whether the program started and the specific cause are unknown."
+not_started = "The fork's program did not start. {reason}"
+empty_question = "The question was blank."
+missing_destination = "The request did not name a block for the answer."
+invalid_destination = "The session's return form does not allow `{into}` as a text block."
+round_unavailable = "The requested run has no such completed round."
+round_under_way = "The requested round is still under way."
+session_unavailable = "The requested session or its starting point is unavailable."
+session_busy = "The session is busy and the fork needs to start at its end."
+worktree_unavailable = "The work's checkout is unavailable."
+credential_unavailable = "The account's credential could not be supplied."
+given_up = "The request was given up before the program started."
+spawn_failed = "The engine could not launch the program."
+progress = "{stage} {activity}"
+progress_with_cause = "{stage} {cause} {activity}"
+plain_text = "The program ended with plain text and no structured return."
+missing_return = "The program ended without a structured return."
+unreadable_return = "The program's structured return could not be read."
+program_error = "The program reported an error and gave no structured return."
+incomplete = "The program started but ended only {ended} of {expected} messages. It gave no result for the question."
+stopped = "The program started and was stopped."
+stopped_as_it_began = "The program was stopped as it began because the engine could not set up process tracking."
+process_io = "The program started, but the engine could not finish reading or waiting for it."
+output_io = "The program started, but the engine could not read or keep its output."
+tools_return = "The fork asked for tools without returning an outcome."
+no_outcome = "The fork returned no outcome."
+omitted_block = "The fork returned an outcome that omitted `{into}`."
+blank_block = "The fork returned blank text in `{into}`."
+wrong_block_type = "The fork returned a value other than text in `{into}`."
+unknown_cause = "The specific cause is unknown."
+usage_limit = "The account reached its usage limit."
+service_unavailable = "The model service was unavailable."
+prompt_too_long = "The prompt exceeded the model's limit."
+offline = "The program could not reach the model service."
+no_model = "The requested model was unavailable."
+flagged = "The service's safety check stopped the request."
+question_call = "The program reported a model call for the question."
+no_question_call = "The program reported no model call for the question."
+unknown_question_call = "Whether the question reached the model is unknown."
 unpriced = ", and more: what some of its calls cost is not known"
-compacted = "The program compacted the session before the fork's first call, so the fork answered from a summary of what the round held."
+compacted = "The program compacted the session before the fork's first call, so the fork went on from a summary of what the round held."
 shorter = "Its first request held {first} of the {held} tokens the round ended with, under half: the fork did not hold what the round held, and its answer may not be what the round would give."
 read = "Its first request read {share}% of the session from the cache."
 expired = "Its first request read only {share}% of the session from the cache: the session's cache had expired {minutes} minutes before."

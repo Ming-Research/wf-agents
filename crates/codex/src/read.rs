@@ -14,7 +14,7 @@
 //! service answered part of it, and Codex counts as billed only a request that completed or one with that usage.
 
 use flow::agents::{ProgramWords, fill};
-use program::{Begin, Begun, Call, Fields, Line, NoReturn, Reported, Said, Tokens, Usage};
+use program::{Begin, Begun, Call, Fields, Line, NoReturn, NoReturnKind, Reported, Said, Tokens, Usage};
 use serde_json::Value;
 
 use crate::{failure, strict};
@@ -114,12 +114,14 @@ impl program::Reader for Read {
     fn returned(&self, words: &ProgramWords) -> Result<Value, NoReturn> {
         if let Some(failed) = &self.failed {
             return Err(NoReturn {
+                kind: NoReturnKind::ProgramError,
                 why: fill(&words.error, &[("said", failed.as_str())]),
                 report: failed.clone(),
             });
         }
         let Some(said) = &self.said else {
             return Err(NoReturn {
+                kind: NoReturnKind::MissingReturn,
                 why: words.no_return.clone(),
                 report: String::new(),
             });
@@ -127,6 +129,7 @@ impl program::Reader for Read {
         match serde_json::from_str::<Value>(said) {
             Ok(value) => Ok(strict::from_strict(value)),
             Err(e) => Err(NoReturn {
+                kind: NoReturnKind::Unreadable,
                 why: fill(
                     &words.last_attempt,
                     &[

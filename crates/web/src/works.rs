@@ -12569,7 +12569,12 @@ pub(crate) mod tests {
         let forked = service::Forked {
             into: "found".to_string(),
             answer: None,
-            text: String::new(),
+            text: "The program's unstructured text.".to_string(),
+            diagnostic: service::ForkDiagnostic::started(service::ForkProgress {
+                end: service::ForkEnd::PlainText,
+                question_calls: None,
+                problem: None,
+            }),
             took: work::Took::NOTHING,
             read: Some(9_000),
             first_context: Some(9_100),
@@ -12590,6 +12595,8 @@ pub(crate) mod tests {
             (Some(9_000), Some(9_100), true)
         );
         let sent = serde_json::to_value(&page).expect("a page is data");
+        assert!(sent["answer"].is_null());
+        assert_eq!(sent["text"], "The program's unstructured text.");
         assert_eq!(sent["firstContext"], 9_100);
         assert_eq!(sent["compactedFirst"], true);
     }

@@ -93,3 +93,11 @@ for the stage and the reported reason, with any missing evidence called out. For
 usable text, check that the reply identifies what was missing or invalid. A usable answer checks only delivery
 of the requested text. A retry can diagnose its own result only. The original streams are unnecessary for
 checking whether the tool now preserves a reason the reader supplies.
+
+## Instruction count for the live path
+
+The existing account-limit retry test runs the carrier with both a failed start and a completed reply. Compare its
+user-space instruction count on the same fixture before and after the change using `test-instructions`. The twin
+of the base gives the noise of the comparison. A candidate reliably above the base by more than the declared 1%
+resolution would reject the expectation that using one stream reading avoids a runtime regression on this path.
+The measurement includes the test harness and its stand-in processes.

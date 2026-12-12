@@ -16,7 +16,7 @@
 //! second in the `errors` of a result with `is_error` set instead, which is the one line it prints, and exits with 1.
 
 use flow::agents::{ProgramWords, fill};
-use program::{Begin, Begun, Call, Fields, Line, NoReturn, Reported, Said, Tokens, Usage};
+use program::{Begin, Begun, Call, Fields, Line, NoReturn, NoReturnKind, Reported, Said, Tokens, Usage};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -253,16 +253,20 @@ impl program::Reader for Read {
     /// The return the command line took, or, where it gave up on the return or the agent stopped trying and the result
     /// holds none, its last attempt at it, rebuilt; or why there is no return to take, in these words.
     fn returned(&self, words: &ProgramWords) -> std::result::Result<Value, NoReturn> {
-        let no = |(why, report): (String, String)| NoReturn { why, report };
         let result = match (self.result.as_ref()).map(Result::deserialize) {
             Some(Ok(result)) => result,
             Some(Err(e)) => {
                 let report = e.to_string();
                 let why = fill(&words.unreadable_result, &[("why", &report)]);
-                return Err(NoReturn { why, report });
+                return Err(NoReturn {
+                    kind: NoReturnKind::Unreadable,
+                    why,
+                    report,
+                });
             }
             None => {
                 return Err(NoReturn {
+                    kind: NoReturnKind::MissingResult,
                     why: words.no_stream_result.clone(),
                     report: String::new(),
                 });
@@ -276,10 +280,13 @@ impl program::Reader for Read {
                 None => last_attempt(
                     self.attempts.clone(),
                     &self.refusals,
-                    (words.no_return.clone(), String::new()),
+                    NoReturn {
+                        kind: NoReturnKind::MissingReturn,
+                        why: words.no_return.clone(),
+                        report: String::new(),
+                    },
                     words,
-                )
-                .map_err(no),
+                ),
             };
         }
         // What it says goes back to the agent where the return is sent back: its quote of the attempt is left out.
@@ -293,10 +300,20 @@ impl program::Reader for Read {
         let report = kind.into_iter().chain([said.as_str()]).collect::<Vec<_>>().join(": ");
         // The command line gave up on the return, having refused every attempt at it: the last is read as any return
         // is, by the engine's own reading, which sends it back where it cannot be read.
-        if failure::gave_up(&report, &self.fields) {
-            return last_attempt(self.attempts.clone(), &self.refusals, (why, report), words).map_err(no);
+        let gave_up = failure::gave_up(&report, &self.fields);
+        let no = NoReturn {
+            kind: if gave_up {
+                NoReturnKind::Unreadable
+            } else {
+                NoReturnKind::ProgramError
+            },
+            why,
+            report,
+        };
+        if gave_up {
+            return last_attempt(self.attempts.clone(), &self.refusals, no, words);
         }
-        Err(NoReturn { why, report })
+        Err(no)
     }
 
     fn has_result(&self) -> bool {
@@ -578,12 +595,13 @@ impl Read {
 fn last_attempt(
     attempts: Attempts,
     refusals: &[(String, String)],
-    (why, report): (String, String),
+    no: NoReturn,
     words: &ProgramWords,
-) -> std::result::Result<Value, (String, String)> {
+) -> std::result::Result<Value, NoReturn> {
     let Some((id, raw)) = attempts.last() else {
-        return Err((why, report));
+        return Err(no);
     };
+    let NoReturn { why, report, .. } = no;
     serde_json::from_str::<Value>(&raw).map_err(|e| {
         let refused = (refusals.iter())
             .find(|(refused, _)| *refused == id)
@@ -606,7 +624,11 @@ fn last_attempt(
             .chain(refused)
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>();
-        (why, report.join("; "))
+        NoReturn {
+            kind: NoReturnKind::Unreadable,
+            why,
+            report: report.join("; "),
+        }
     })
 }
 

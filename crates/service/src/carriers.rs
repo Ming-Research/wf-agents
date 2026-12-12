@@ -295,17 +295,28 @@ pub struct ForkLeft {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ForkFailed {
     pub why: String,
+    pub diagnostic: ForkDiagnostic,
     pub took: Option<Took>,
     pub left: usize,
 }
 
-impl From<String> for ForkFailed {
-    fn from(why: String) -> Self {
-        ForkFailed {
-            why,
+impl ForkFailed {
+    pub fn before_start(why: impl Into<String>, problem: ForkPreparation) -> Self {
+        Self {
+            why: why.into(),
+            diagnostic: ForkDiagnostic {
+                attempt: ForkAttempt::NotStarted(problem),
+                earlier: None,
+            },
             took: None,
             left: 0,
         }
+    }
+}
+
+impl From<String> for ForkFailed {
+    fn from(why: String) -> Self {
+        Self::before_start(why, ForkPreparation::Unknown)
     }
 }
 
@@ -330,6 +341,74 @@ impl std::fmt::Display for ForkFailed {
     }
 }
 
+/// Facts the fork tool can give its caller without disclosing program output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForkDiagnostic {
+    pub attempt: ForkAttempt,
+    /// The first attempt, where the existing account retry ran a second.
+    pub earlier: Option<ForkAttempt>,
+}
+
+impl ForkDiagnostic {
+    pub fn started(progress: ForkProgress) -> Self {
+        Self {
+            attempt: ForkAttempt::Started(progress),
+            earlier: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkAttempt {
+    NotStarted(ForkPreparation),
+    Started(ForkProgress),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkPreparation {
+    Unknown,
+    EmptyQuestion,
+    MissingDestination,
+    InvalidDestination,
+    RoundUnavailable,
+    RoundUnderWay,
+    SessionUnavailable,
+    SessionBusy,
+    WorktreeUnavailable,
+    CredentialUnavailable,
+    GivenUp,
+    SpawnFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForkProgress {
+    pub end: ForkEnd,
+    /// Whether the stream reported a call for the question itself. None means the evidence is incomplete.
+    pub question_calls: Option<bool>,
+    /// A recognized problem reported by the program, not a cause inferred from the retry rule.
+    pub problem: Option<ForkProblem>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkProblem {
+    SessionUnavailable,
+    Reported(Failure),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkEnd {
+    Returned,
+    PlainText,
+    MissingReturn,
+    UnreadableReturn,
+    ProgramError,
+    Incomplete { ended: usize, expected: usize },
+    Stopped,
+    StoppedAsItBegan,
+    ProcessIo,
+    OutputIo,
+}
+
 /// What a fork answered: its return, as JSON, where it wrote one, and what its program said at its end; what the fork
 /// took, its cost and tokens, which are all of a round's spend that a fork keeps; what its first call read from the
 /// cache and its whole prompt, whether the program compacted the session before that call, and what the session held
@@ -345,6 +424,7 @@ pub struct Forked {
     pub into: String,
     pub answer: Option<String>,
     pub text: String,
+    pub diagnostic: ForkDiagnostic,
     pub took: Took,
     /// What the fork's first call read from the cache, and its whole prompt, in tokens, where the stream tells a call.
     pub read: Option<u64>,
