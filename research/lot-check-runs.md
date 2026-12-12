@@ -1,8 +1,50 @@
 # Which runs judged a lot and what main can read
 
-This is evidence for #1089 and for projects that read the result of a check on a push to main.
-Keep it while the host uses GitHub Actions to check the commit it lands. The readings below are from
-2026-12-12. The last section is a proposed trial. It has no results yet.
+This is evidence for the ordered manifest in #1089 and for the separate work that will publish the
+runs a check used. Keep it while the host uses GitHub Actions to check the commit it lands. The
+readings below are from 2026-12-12. The proposed GitHub trial has no results yet.
+
+## What a search step needs before dispatch
+
+At `835441009`, `host::lot_verdict` knows the position to check before it asks the host to judge a
+part. In `crates/carry/src/host/github/fast.rs`, both `search_named` and `search_workflows` copy
+the request, while `judge_part` uses the original request for a whole check when the part gave no
+answer. Give that original request the prefix, so every one of those paths gets the same boundary.
+A comparison on main makes a separate request and has no lot. The fast comparison can use
+`Runs::Own` just as the checked commit can, so that distinction alone cannot select the input.
+
+### A proposed input and independent examples
+
+Use one optional string input shared by the fast and full workflows. It holds a JSON object with
+`manifest` and `sha256`. The digest covers just the compact UTF-8 encoding of the inner object,
+in the field order below, without a newline. Numbers are decimal integers and Git IDs are full,
+lowercase hex. The first boundary starts at `base`, each later one at the previous `commit`.
+`head` is the branch tip given to the merge. A squash commit has no second parent to recover it from.
+
+These are synthetic inputs for implementers of both ends. The base is 40 copies of `a`.
+The ordered triples of work, item and head digit are (31, 71, b), (12, 52, c), (23, 63, d).
+The head digit and the position digit for the made commit each repeat 40 times. At position two
+the entire input value is the following single line.
+
+```json
+{"manifest":{"version":1,"base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","works":[{"work":31,"item":71,"head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","commit":"1111111111111111111111111111111111111111"},{"work":12,"item":52,"head":"cccccccccccccccccccccccccccccccccccccccc","commit":"2222222222222222222222222222222222222222"}],"tail":"2222222222222222222222222222222222222222"},"sha256":"99bc03033b2e830d5d43671290c759bdaed15e2566ebaf6d831de861d81f24ed"}
+```
+
+I calculated these examples with Python's `json.dumps` using compact separators in the order
+shown and `hashlib.sha256`, independently of the Rust writer.
+
+| Works in the input | Tail digit | SHA-256 of the manifest |
+| --- | --- | --- |
+| 31 | 1 | `02423083d2caa1ef950e12c558d4a3777034c1e811723b10e747291765b06aa7` |
+| 31, 12 | 2 | `99bc03033b2e830d5d43671290c759bdaed15e2566ebaf6d831de861d81f24ed` |
+| 31, 12, 23 | 3 | `d095542eccc90b508a3b4880afe89d2b49502b266adf322a73aab565cfca78f7` |
+
+The two-entry value applies equally to a named check, one selected workflow and a whole check
+of the second commit. Including the third work or retaining the original digest misstates what
+that checkout can contain. A project should add the optional input to its workflows on main
+before declaring its name. GitHub takes the [inputs the workflow defines](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+and [limits the whole input payload](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch).
+An oversized request must say why it cannot run. Cutting the list would change the check.
 
 ## Two ways a run number can mislead
 
