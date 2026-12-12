@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, what it measures each night, what the tests of several crates take from one crate, and how a test's instructions are counted.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, and how a test's instructions are counted.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -83,7 +83,7 @@ The checks of the four guards are non-test code of the crate `repo_rules`, a dev
 - rejected: an agent proposed keeping the guard files (`silent`, `names`, `third_party`, `test_programs`) in the test paths; the owner rejected it, because a change to a guard's logic would then be found only by its own tests and the merge check.
 
 ### decision the-python-test-steps-run-only-in-the-full-workflow
-Nine `_test.py` files run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
+Ten `_test.py` files run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
 - rejected: an agent proposed running these Python tests in the fast workflow too and naming them to `run_tests`; the owner rejected it, because the change touches the protected CI files and the test contract, and the fast workflow's extra time was not measured.
 
 ### decision the-whole-rebuild-of-each-commit-of-main-is-measured-each-night-under-the-gate
@@ -91,6 +91,11 @@ Each night this repository measures the whole rebuild at each commit main took s
 - rejected: an agent proposed measuring after each merge under the gate; the owner rejected it, because each merge would wait for the machine to empty, ten-odd to fifty-odd times a day, and would build from nothing or keep an 8 GB build directory, and need a report of its own for failed runs.
 - rejected: an agent proposed only the `rust-build` measurement an agent asks for; the owner rejected it, because the merge that makes the whole rebuild grow must be named without anyone watching.
 - rejected: an agent proposed measuring each commit twice under the gate and taking the smaller; the owner rejected it, because a unit that swings draws its own line from its own history, and twice would double the gate's hold (data: `research/whole-rebuild-per-merge-measured.md`).
+
+### decision the-cold-build-is-measured-on-the-nuc-and-under-the-gate-on-the-build-machine
+The tests' and the lint's cold build is the measurement `cold-build` on the NUC and `cold-build-ci` on the build machine, which times it under the machine's gate.
+- rejected: an agent proposed measuring the cold build on the NUC alone; the owner rejected it, because the build machine's clock would be worked out from each crate's seconds, and one such estimate gave 24 s where 31.8 s were measured (data: `research/cold-build-measured.md`).
+- rejected: an agent proposed measuring it on the build machine alone; the owner rejected it, because each try would hold the machine's other jobs 8 to 11 minutes, and the NUC's processor seconds, undisturbed by other jobs, would not be seen.
 
 ### decision tests-take-the-repositorys-deliver-flow-compiled-once-from-one-crate
 The tests take the repository's deliver flow, compiled once for a process, and the root flows derived from it from the crate `repo_flows`; its tests hold the derived flow equal to a compiled one.
