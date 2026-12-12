@@ -1,8 +1,9 @@
 # Where PR 699 made the tests that were there before it slower
 
 For: the work of item #948, which finds and fixes the parts of PR 699 (319d1f80e) that made the tests already on main
-retire more instructions, the works of the three items split from it (the flows the test harnesses compile, the store's
-cost per call, the scans of the sources), and their reviewers.
+retire more instructions, the works of the three items split from it (#974 the flows the test harnesses compile, #975
+the store's cost per call, #976 the scans of the sources) and of #988, which measures what #974 saved, and their
+reviewers.
 Kept: until the fixes of #948 and of the three items split from it are merged and measured; deleted then, git keeping
 it.
 Written: 2026-12-11.
@@ -75,8 +76,9 @@ the flows twice grew by 19.7 M from 19.0 M, and the codex tests that read them o
 
 ## The causes, read from the code against these counts
 
-Each is "read" where the code and the counts show it, and "inferred" where only the code does; no cause below is yet
-confirmed by removing it and measuring again, which the works that fix them do with `test-instructions`.
+Each is "read" where the code and the counts show it, and "inferred" where only the code does. Only the check of a
+tool's texts in cause 1 is yet confirmed by removing it and measuring again (last section); the works that fix the others
+confirm them with `test-instructions`.
 
 1. **One read of the files beside the flows doubled, from about 9.5 M to about 19.4 M** (read: the claude tests above).
    `flow::agents::read` reads and shapes every TOML file of `flow/agents/`. PR 699 added `tools/look.toml` and
@@ -84,7 +86,8 @@ confirmed by removing it and measuring again, which the works that fix them do w
    generic code compiled into `flow`, which CI builds unoptimised (`Cargo.toml`, `[profile.ci]`), so its cost follows
    the keys (inferred). Beside it, the check of a tool's texts against `TOOL_TEXTS` scans a list for each text
    (`crates/flow/src/agents.rs`, in `agents_of`): 267 texts of `look` against 267 names, about 35,000 comparisons a
-   read where there were about 110 (read). A test that reads the files once per process pays the doubling once:
+   read where there were about 110 (read); measured, it costs 0.25 to 0.30 M a read, about 1.5% of one (last section).
+   A test that reads the files once per process pays the doubling once:
    `beside()` in `carry/src/acts.rs`, `carry_base/src/lib.rs`, `context/tests/all/support/mod.rs`, and others. Most of
    carry's tests that read it use only the words for pull requests (`host/github/tests.rs`, `words()`).
 2. **`every_table::an_unknown_key_in_any_table_beside_the_flows_is_named_once`, 1.51 G to 4.93 G** (read). It reads the
@@ -97,7 +100,8 @@ confirmed by removing it and measuring again, which the works that fix them do w
 5. **The driver's tests compile the repository's deliver flow twice where they compiled it once** (read:
    `driver/tests/all/support/mod.rs`, `with_homes` compiles `deliver()` and `home_flow()`, both from `flow/deliver`;
    `319d1f80e^` had `deliver()` alone). Each harness built, each `install`, and each scenario a test replays pays it
-   again. web, service and carry's real tests compile both since later changes (inferred from the same reading).
+   again. web, service and carry's real tests compile both since later changes (inferred from the same reading). #974
+   changed this (PR 758, e5211006d): the tests take both flows from the crate `repo_flows`, compiled once a process.
 6. **The engine reads the files beside the flows once for each flow it starts with** (read: `has` in
    `wf-agents/src/main.rs` reads them whole only for the reserved names of the system prompt). The program carries 5
    flows at 3233db431, 3 before PR 699. The tests of `wf-agents::all` start the engine as a program, whose instructions
@@ -112,9 +116,26 @@ confirmed by removing it and measuring again, which the works that fix them do w
    character whether a comment or `#[cfg(test)]` starts there, building an iterator over the pattern each time
    (`repo_rules/src/names.rs`, `code`), about 1,060 instructions a byte.
 
-## Single readings of time, exploratory only
+## The check of a tool's texts by a set, measured
 
-The runs above give each test's user time as `getrusage` says it, one reading each. With the check of a tool's texts
-made by a set (run 48906469642 against 48906465708), the test of the emptied texts took 87.4 ms against 102.9 ms, and
-`every_table` beside the flows 443 ms against 461 ms. One reading of time per side tells nothing apart: the other tests
-moved by up to 40% both ways. They are kept only as what was seen.
+`test-instructions` on the NUC, run 48938706395 on 2026-12-11, six rounds: the candidate 4714361790 (never on the branch)
+builds a `BTreeSet` of the names `TOOL_TEXTS` gives a tool before it looks each text up, and changes nothing else; the
+base is main at 1c2b41e88. Every twin's interval held 1 within 0.01%. Medians, in millions of instructions:
+
+| Test | Reads | Base | Candidate | Change | A read |
+|---|---|---|---|---|---|
+| claude `permissions::tests::the_flows_words_are_turned_into_the_programs_tools_rules_and_directories` | 2 | 38.330 | 37.781 | -0.549 | 0.27 |
+| carry_base `returns::tests::adversarial::a_return_that_is_not_an_object_or_string_fails` | 1 | 31.408 | 31.131 | -0.277 | 0.28 |
+| carry `host::github::tests::agents::each_call_has_a_branch_of_its_own_that_is_not_the_works` | 1 | 32.306 | 32.058 | -0.248 | 0.25 |
+| flow `agents::a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refused_naming_its_file_and_key` | 55 | 1026.136 | 1009.644 | -16.492 | 0.30 |
+| flow `every_table::an_unknown_key_in_any_table_beside_the_flows_is_named_once` | 242 | 4944.240 | 4872.933 | -71.307 | 0.29 |
+| store `store::round_trip::a_write_said_to_a_cell_loads_back_said_to_it` | 0 | 43.730 | 43.731 | +0.001 | |
+
+The reads are those of the causes above: the claude test reads twice, as its growth of two reads' doubling says, and
+the store test reads none, which makes it the control. The check by a list costs 0.25 to 0.30 M a read, about 1.5% of
+a read of about 19 M: the rest of the doubling is in reading and shaping the keys (inferred, cause 1). The set is still the better check,
+linear and with the same messages, but what Part 1 saves comes from reading less.
+
+The NUC's counts of these tests are of the order of the probe's at the head of 2026-12-08, on other commits: 4,944 M
+against 4,927 M, 1,026 M against 1,052 M, 38.3 M against 38.7 M, 31.4 M against 33.4 M, 32.3 M against 31.4 M and 43.7 M
+against 40.9 M.
