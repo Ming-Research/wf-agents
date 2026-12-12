@@ -234,7 +234,7 @@ button {
   background: var(--red);
 }
 
-/* The view's line: what the view shows and its own controls, in one thin row under the bar. */
+/* The line under the bar holds what the view shows and its own controls. */
 .view-line {
   display: flex;
   flex: none;
@@ -498,20 +498,77 @@ textarea:disabled {
   color: var(--muted);
 }
 
-/* The buttons that filter a list by state: drawn as a switch's choices are, side by side, each its state's sign and a
-   count; but each is pressed on its own, so a button pressed, whose state the list shows, takes the fill of a choice
-   taken itself, and is pressed again to hide its state, as any button is. A state hidden is a button not filled. */
+/* A panel opens against its button and fades over the page's short time for pointer changes. When it starts closing,
+   it stops taking the pointer, and becomes invisible once it has faded. */
+.hover-panel {
+  position: relative;
+  display: flex;
+}
+
+.hover-panel-body {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow-y: auto;
+  padding: var(--space-8) var(--space-12);
+  border: var(--hairline) solid var(--line);
+  background: var(--card);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--hover-time),
+    visibility 0s linear var(--hover-time);
+}
+
+.hover-panel-body.shown {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transition:
+    opacity var(--hover-time),
+    visibility 0s;
+}
+
+/* The buttons that filter a list by state. A pressed button takes the fill of a switch choice and can be pressed
+   again to hide its state. */
 .state-choices {
-  display: inline-flex;
-  height: var(--control);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-4);
   isolation: isolate;
 }
 
 .state-choices .switch-choice {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-4);
+  height: var(--control);
+}
+
+.state-choice-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.state-choice-status {
+  display: grid;
+  margin-left: var(--space-4);
+}
+
+/* Reserve space for both status words so toggling a state keeps every button in place. */
+.state-choice-status > span,
+.state-choice-status::after {
+  grid-area: 1 / 1;
+}
+
+.state-choice-status::after {
+  content: attr(data-other-status);
+  visibility: hidden;
 }
 
 .state-choices .switch-choice[aria-pressed='true'] {

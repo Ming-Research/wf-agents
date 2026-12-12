@@ -139,59 +139,33 @@
    hairline frame. The legend is laid out across, each list in as many columns as its width holds, so that it fits in
    the window at every size: as wide as the window leaves beside the corner's room, up to a width of its own, and no
    higher than the window leaves under the bar and the view's line, past which it scrolls. */
-.console-help {
+.hover-panel.console-help {
   position: absolute;
   bottom: var(--space-12);
   left: var(--space-12);
   z-index: 3;
 }
 
-.console-help-mark {
+.console-help .hover-panel-mark {
   padding: 0 var(--space-4);
   color: var(--muted);
 }
 
-/* The panel fades in and out over the page's short time for what the pointer does (`--hover-time`). Fading out, it
-   takes the pointer no more from its first moment, and once faded it is hidden. As every animation of the page, it
-   plays whatever the system asks of motion. */
-.console-help-panel {
-  position: absolute;
+.console-help .hover-panel-body {
   bottom: 100%;
   left: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
   width: min(var(--help-width), calc(100vw - 2 * var(--space-12)));
   max-height: calc(100vh - var(--bar) - var(--view-line) - var(--control) - 2 * var(--space-12));
-  overflow-y: auto;
-  padding: var(--space-8) var(--space-12);
-  border: var(--hairline) solid var(--line);
-  background: var(--card);
-  visibility: hidden;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity var(--hover-time),
-    visibility 0s linear var(--hover-time);
 }
 
-.console-help-panel.shown {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-  transition:
-    opacity var(--hover-time),
-    visibility 0s;
-}
-
-.console-help-panel .legend {
+.console-help .legend {
   display: block;
   columns: var(--help-column);
   column-gap: var(--space-16);
   margin-bottom: var(--space-8);
 }
 
-.console-help-panel .legend li {
+.console-help .legend li {
   margin-bottom: var(--space-4);
   break-inside: avoid;
 }
