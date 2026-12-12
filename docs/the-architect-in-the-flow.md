@@ -176,7 +176,7 @@ talk, and change the items where the answer needs it."; for `architects`, "Anoth
 wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
 `policy`, "The
 policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."; for
-`answering`, "The switch of your answers changed. Where it is on, go through the questions waiting on the owner in the
+`answering`, "The switch of your answers changed. Where it is on, go through what waits on the owner in the
 project (`look` `owner`) and deal with each as the rules say." Two
 architects that each answered every word of the other would run each other's K1 without end, so an architect answers
 only where it was asked for something.
@@ -364,24 +364,27 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs | 16 KB |
 | `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
 
-The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
+The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
 `talk`, `observe`, `observations`, `tell`, `close_pull`.
 
 - `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may say what
   its pause waits for (`until`) and the items it waits for; an item is added paused, and a deliver item is let on by a
   `resume` in the same batch. `change` changes the title, background, level, tags, dependencies, the main dependency,
   what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
-  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `remark`
-  names the question and its version; `talk` names the item and the latest message read; `tell` names a project, or
-  `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is given twenty
-  such entries in a round; `answer` answers a version of a question, keeping the batch's reason as the answer's, and the
-  work keeps that the architect made it: any option of the engineer's question named `split`, whether or not the
-  owner's switch of the architects' answers is on; of any other question only the option its asker recommends, and
-  only while the switch is on, the engine refusing the act otherwise and saying why. The architect that would take
-  another option writes a remark and leaves the question to the owner. The engine also refuses the owner's own stop
-  before a merge (`owner_only` in the file of the engine's questions) and any question on the root, where the question
-  whether to follow the policy stands. A question about passwords or keys, or money, is the rules' to refuse, since it
-  is read from what the question says; `close_pull` closes a pull request with a comment, which GitHub can undo.
+  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `go_on`
+  names an item and keeps a reason too: it lets the work go on past the limit of a cell or of its run that it waits at,
+  and the engine refuses it where the work waits at no limit or the owner's switch of the architects' answers is off.
+  `remark` names the question and its version; `talk` names the item and the latest message read; `tell` names a
+  project, or `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is
+  given twenty such entries in a round; `answer` answers a version of a question, keeping the batch's reason as the
+  answer's, and the work keeps that the architect made it: any option of the engineer's question named `split`, whether
+  or not the owner's switch of the architects' answers is on; of any other question only the option its asker
+  recommends, and only while the switch is on, the engine refusing the act otherwise and saying why. The architect that
+  would take another option writes a remark and leaves the question to the owner. The engine also refuses the owner's
+  own stop before a merge (`owner_only` in the file of the engine's questions) and any question on the root, where the
+  question whether to follow the policy stands. A question about passwords or keys, or money, is the rules' to refuse,
+  since it is read from what the question says; `close_pull` closes a pull request with a comment, which GitHub can
+  undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
 - The acts of a batch share one reason, `why`, which is kept as the reason of each act that keeps one; a pause also has
@@ -407,10 +410,16 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   It adds no item on the flow `architect`.
 - It cannot merge, install, change the settings, answer a question to the owner other than `split` while the owner's
   switch of the architects' answers is off, or any question the switch does not reach (the question whether to follow
-  the policy, the hold before a merge, a question the rules keep from it), let on or reopen a work the engine held
-  (after a restart or at a limit, which are no questions), whatever pause it made over the engine's since, unfollow an
-  item or clear what is new. The engine's hold stays among what waits on the owner under such a pause. While the
-  switch is on, an answer to a question about protected files lets the change merge, as the owner's does.
+  the policy, the hold before a merge, a question the rules keep from it), unfollow an item or clear what is new.
+  While the switch is on, an answer to a question about protected files lets the change merge, as the owner's does.
+  While it is on, `resume` also lifts the engine's pause of a work (after a restart, a spent budget, a failed round)
+  and reopens one the engine held, whatever pause was made over the engine's since, and `go_on` lets a work go on past
+  the limit of a cell or of its run; with it off, `resume` of such a work and `go_on` are refused and the hold stays
+  among what waits on the owner. `resume` leaves a limit as it is and `go_on` lifts no pause, so that each act has one
+  meaning. These are let-ons, not answers: the batch's reason says what the architect saw of the work's progress, and
+  the engine tells K1, in `happened`, of each work that waits at a limit as it tells it of each it paused. The engine
+  puts no count on let-ons: the architect may let the same work on each time the engine stops it, and the reasons it
+  gives are what the owner reads afterwards to judge whether the spend was worth it.
 
 ### The switch of the architects' answers
 
@@ -418,10 +427,11 @@ The owner turns one switch for every project, in the bar at the top of the page,
 answering for you" while it is on; each turn is kept with who turned it and when, and it stands off until it is first
 turned on. The engine tells each project's architect how it stands in the datum `answering`, written into the work of
 the project's root as a new version at each change and for a root added later, and not before the switch is first
-turned on; K1 watches it, so a turn wakes K1, which goes through the questions waiting on the owner. The switch is not in
+turned on; K1 watches it, so a turn wakes K1, which goes through what waits on the owner. The switch is not in
 the system prompt, which a session cannot change midway. What stays the owner's, whatever the switch says: the question
-whether to follow the policy, the hold before a merge, passwords and keys, money, and the three things the engine stops
-for the owner (a cell at its limit, a spent budget, a work held after a restart), which are no questions. A question
+whether to follow the policy, the hold before a merge, passwords and keys, and money questions. The three things the
+engine stops for the owner (a cell at its limit, a spent budget, a work held after a restart) are no questions: while
+the switch is on they are the architect's to let on too, as above. A question
 answered by the architect shows on the page as the architect's, with its reason, and the owner may answer it again with
 another option, which runs the cell that asked as any such answer does. How the owner finds what the architect answered
 after returning is not built.

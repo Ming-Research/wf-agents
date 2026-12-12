@@ -453,6 +453,7 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/act.toml: request.properties.acts.items.properties.engine (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.flow (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.follow (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.go_on (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.level (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.main (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.merged_outside (0 lines name it)",

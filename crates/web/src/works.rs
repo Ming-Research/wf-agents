@@ -1991,13 +1991,16 @@ pub enum Step {
         #[serde(default)]
         why: Option<String>,
     },
-    /// The owner let the cell go on at its limit.
+    /// The cell was let go on at its limit, for this reason where whoever let it go on gave one. Which person did is
+    /// `actor`, where it was kept.
     LetGo {
         at: u64,
         time: u64,
         cell: String,
         #[serde(default)]
         actor: Option<work::Actor>,
+        #[serde(default)]
+        why: Option<String>,
     },
     /// The work was paused: by a person, or by the engine itself for this reason. Which person is `actor`, where it
     /// was kept.
@@ -5810,6 +5813,7 @@ fn step_of(
                 time: time(work, let_go.at)?,
                 cell: let_go.cell.to_string(),
                 actor: actor_of(work, let_go.at),
+                why: work.acted_for(let_go.at).and_then(|acted| acted.why.clone()),
             }
         }
         Entry::Pause(i) => {
@@ -9100,6 +9104,61 @@ pub(crate) mod tests {
             None,
         )
         .expect("the history is read")
+    }
+
+    // A cell let go on at its limit is a step of the history with who let it go on and the reason kept with it: one an
+    // architect let go on for the batch's reason says both, and one the work kept no reason for says none. Fails where
+    // the step leaves out the reason or the maker, or gives one thing's reason to another.
+    #[test]
+    fn a_cell_let_go_on_is_a_step_with_who_did_it_and_the_reason_kept() {
+        let mut grow = Grow::default();
+        grow.let_go();
+        let architect = work::Actor::Architect {
+            project: "one".to_string(),
+            work: 7,
+            run: RunId(3),
+            call: HaltId(5),
+        };
+        let reason = "The last round made progress, and the rest is small.";
+        grow.work.acted.insert(
+            Seq(grow.place),
+            work::Acted {
+                by: architect.clone(),
+                why: Some(reason.to_string()),
+            },
+        );
+        grow.let_go();
+        grow.work
+            .acted
+            .insert(Seq(grow.place), work::Acted::by(architect.clone()));
+        let flow = asking();
+        let stored = Stored::new("asking");
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &grow.work);
+        let view = decide::view(&flow.flow, &grow.work.records);
+        let part = history(
+            kept,
+            &tally_of(kept),
+            &written_among(kept, &view.blocks),
+            Cut::Whole,
+            &|_| Vec::new(),
+            &driver::judged::Judged::default(),
+            None,
+        )
+        .expect("the history is read");
+        let lets: Vec<(&Option<work::Actor>, &Option<String>)> = (part.steps.iter())
+            .filter_map(|step| match step {
+                Step::LetGo { actor, why, .. } => Some((actor, why)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            lets,
+            [
+                (&Some(architect.clone()), &Some(reason.to_string())),
+                (&Some(architect), &None)
+            ]
+        );
     }
 
     // A work's history is read a part at a time: the latest part holds the latest 50 runs and every other step from the

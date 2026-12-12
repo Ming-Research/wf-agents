@@ -702,8 +702,9 @@ export const ARCHITECT_ANSWERS_WORDS = {
   name: 'Architects answer',
   on: 'The architects are answering for you',
   onTitle:
-    'Each project\'s architect answers the questions put to you whose answer it agrees with: the option the one who asked recommends, and never one about the policy, a password or key, or money. What it answered is marked as its own, and you can answer again with another option.',
-  offTitle: 'The architects answer no question put to you, and write a remark on it as they always did.',
+    'Each project\'s architect answers the questions put to you whose answer it agrees with: the option the one who asked recommends, and never one about the policy, a password or key, or money. What it answered is marked as its own, and you can answer again with another option. It also lets on works the engine paused or stopped at a limit, and says in its reason what it saw of the work.',
+  offTitle:
+    'The architects answer no question put to you, let on no work the engine holds, and write a remark on a question as they always did.',
 } as const;
 
 /// What the switch that pauses a work is: the owner's own pause of it, which the engine's pause is not.
@@ -819,6 +820,7 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['change', 'Changed'],
   ['pause', 'Paused'],
   ['resume', 'Let on'],
+  ['go_on', 'Let go on past the limit of'],
   ['cancel', 'Cancelled'],
   ['reopen', 'Reopened'],
   ['follow', 'Followed'],

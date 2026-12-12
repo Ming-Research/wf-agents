@@ -32,8 +32,9 @@ The architect changes items without the owner's approval and says why with every
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
 
 ### decision what-waits-for-a-person-is-the-owners
-What the engine holds for a person (a cell at its limit, a spent budget, a work held after a restart) belongs to the owner: the architect tells him about it and decides none of it.
-- rejected: an agent proposed letting the architect give, in the owner's place, what the engine holds for a person, such as the resume of every work after a restart; the owner rejected it, because those things are his, not the architect's.
+What the engine holds for a person (a cell at its limit, a spent budget, a work held after a restart) is the owner's to let on, and the architect's, as often as needed, while the owner's switch is on.
+- replaced: The architect telling the owner of what the engine holds for a person and letting none of it on was on main; the owner changed it, because with the owner away the held works stayed stuck.
+- rejected: an agent proposed that the architect let a work on once for the same cause and wait for the owner after that; the owner rejected it, because it is a new engine mechanism, and a long work that makes progress would still stop at the owner.
 
 ### decision the-architect-answers-the-owners-questions-while-his-switch-is-on
 While the owner's switch is on, the architect answers a question with the option its asker recommends, for a reason it gives; it never answers the policy, a hold before a merge, passwords or money.

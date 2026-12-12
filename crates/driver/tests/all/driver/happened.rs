@@ -233,6 +233,31 @@ fn a_pause_over_tells_the_architect_once() {
     assert_eq!(told(&h, ours), wanted, "told once");
 }
 
+// A work of the project reaches the limit of its returns, where its run waits for the owner to let it go on: the
+// architect is told once, naming the item and the cell, and not again while the work waits or as it goes on. Fails
+// where the stop is not told, or is told again at another call.
+#[test]
+fn a_work_that_reaches_a_limit_tells_the_architect_once() {
+    let mut h = harness(SLOTS);
+    let (top, ours, by) = architect(&mut h);
+    let (a, wa) = h.add_by(under(top, "a", "plain"), &by);
+    h.on(wa, wrote("request", Outsider::Person, None));
+    h.on_by(wa, Event::Resumed, &by);
+    assert_eq!(told(&h, ours), Vec::<String>::new(), "nothing is at a limit yet");
+    let limit = h.at_limit(wa);
+    let stop = format!("{a} \"a\" waits at the limit of write.");
+    assert_eq!(told(&h, ours), std::slice::from_ref(&stop));
+    h.outside("main", "Main is at 2.");
+    assert_eq!(
+        told(&h, ours),
+        std::slice::from_ref(&stop),
+        "told once while the work waits"
+    );
+    // The run is let go on: the work is told nothing more of the stop it left.
+    h.answer(wa, limit);
+    assert_eq!(told(&h, ours), [stop], "nothing is told as the work goes on");
+}
+
 // A writer asks the owner a question, and asks how its work is to be split in the question its cell names: each is
 // one entry, the second of the kind that asks how to split, naming the cell, the question and its version. Fails
 // where a question is not told, or the split question is told as any other.

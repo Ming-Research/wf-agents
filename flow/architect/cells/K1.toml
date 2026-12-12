@@ -38,7 +38,7 @@ happened = """Deal with each new entry as the architect's rules say for it."""
 talks = """The owner wrote in an item's talk, which comes with the item whole: read the item and the items it names, then answer in the talk, and change the items where the answer needs it."""
 architects = """Another project's architect or the overseer wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."""
 policy = """The policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."""
-answering = """The switch of your answers changed. Where it is on, go through the questions waiting on the owner in the project (`look` `owner`) and deal with each as the rules say."""
+answering = """The switch of your answers changed. Where it is on, go through what waits on the owner in the project (`look` `owner`) and deal with each as the rules say."""
 
 # A record of entries is given as the entries new to the cell since it last worked from it, the earliest first, up to
 # a bound, so that none piles up unread while the cell does not run, as while the work is paused, and a work that never

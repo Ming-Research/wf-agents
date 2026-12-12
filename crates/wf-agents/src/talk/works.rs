@@ -891,8 +891,11 @@ fn history_entries(record: &RecordPart, fit: Fit) -> Vec<Vec<String>> {
                     let why = because(why.as_deref(), fit);
                     format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref()))
                 }
-                Step::LetGo { time, cell, actor, .. } => {
-                    format!("  {}: let {cell} go on, by {}", utc(*time), who(actor.as_ref()))
+                Step::LetGo {
+                    time, cell, actor, why, ..
+                } => {
+                    let why = because(why.as_deref(), fit);
+                    format!("  {}: let {cell} go on, by {}{why}", utc(*time), who(actor.as_ref()))
                 }
                 Step::Wrote {
                     time,
@@ -2064,8 +2067,9 @@ mod tests {
 
     // A text a person wrote, a letting on, a letting go and an end as merged outside the engine are each said in the
     // history with who did it, the architect of a project by the project's name, and with no one kept they say that it
-    // was not kept, never the owner; a letting on says why where a reason was kept with it. Fails where one of these
-    // lines leaves out who, gives another, or says the owner for none, or where a letting on leaves out its reason.
+    // was not kept, never the owner; a letting on and a letting go say why where a reason was kept with them. Fails
+    // where one of these lines leaves out who, gives another, or says the owner for none, or where a letting on or a
+    // letting go leaves out its reason.
     #[test]
     fn a_text_written_a_letting_on_a_letting_go_and_a_merge_outside_say_who_did_them() {
         let page = |actor: Option<service::Actor>| {
@@ -2092,6 +2096,7 @@ mod tests {
                     time: 30,
                     cell: "plan".to_string(),
                     actor: actor.clone(),
+                    why: Some("The round that followed it made progress.".to_string()),
                 },
                 Step::MergedOutside {
                     at: 4,
@@ -2110,7 +2115,10 @@ mod tests {
                     "  {}: let on, by {who}, because \"The review it waited for is done.\"",
                     utc(20)
                 ),
-                format!("  {}: let plan go on, by {who}", utc(30)),
+                format!(
+                    "  {}: let plan go on, by {who}, because \"The round that followed it made progress.\"",
+                    utc(30)
+                ),
                 format!(
                     "  {}: merged outside the engine, by {who}, because \"It went in by hand.\"",
                     utc(40)

@@ -1728,3 +1728,219 @@ fn close_pull_is_refused_for_a_pull_request_a_later_add_of_the_batch_continues()
     assert!(!batched.closing);
     assert_eq!(h.d().pull_closings().expect("the closes are read"), Vec::new());
 }
+
+/// The calls given, of those given.
+fn calls_given(todos: &[Todo]) -> Vec<HaltId> {
+    (todos.iter())
+        .filter_map(|todo| match &todo.effect {
+            Effect::Halt { halt, .. } => Some(*halt),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the work waits at a cell past its limit of send-backs or of calls.
+fn at_a_cell_limit(h: &H, work: WorkNumber) -> bool {
+    match h.decision(work) {
+        Decision::Wait { on, .. } => on
+            .iter()
+            .any(|w| matches!(w, Waited::Limit { .. } | Waited::Calls { .. })),
+        _ => false,
+    }
+}
+
+/// An item of the project, under its root, whose work is let on and has asked for a tool and dealt with nothing, run
+/// after run, until it waits at its writer's limit of calls.
+fn at_the_limit_of_calls(h: &mut H, root: ItemNumber) -> (ItemNumber, WorkNumber) {
+    let (own, work) = under(h, "Greet the user", root);
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    for name in ["a", "b", "c", "d", "e"] {
+        if at_a_cell_limit(h, work) {
+            break;
+        }
+        let todos = h.returns(work, Came::asks(vec![tool(name)]));
+        h.answer(work, calls_given(&todos)[0]);
+    }
+    assert!(at_a_cell_limit(h, work), "the writer never reached its limit of calls");
+    (own, work)
+}
+
+// With the owner's switch on, a work the engine paused, as it does each work going on as it starts again, is let on by
+// the architect for the batch's reason, and the work keeps that the architect of the project did it. Fails where the
+// letting on is refused whatever the switch says, keeps no reason, or is kept as the owner's.
+#[test]
+fn with_the_switch_on_resume_lets_on_a_work_the_engine_paused_for_the_batchs_reason_as_the_architects() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = under(&mut h, "Greet the user", root);
+    h.let_on(work);
+    let call = asks(&mut h, keeper);
+    h.reopen();
+    h.set_architect_answers(true);
+    let why = "The restart held it, and it lost nothing.";
+    let batched = h.act_batch(keeper, call, why, vec![BatchAct::Resume { item: Named::Item(own) }]);
+    assert!(batched.made(), "{batched:?}");
+    let kept = h.d().work(work).expect("the work");
+    assert!(!decide::paused(&kept.work.records), "the work is still paused");
+    let letting = kept.work.records.pauses.iter().last().expect("the letting on");
+    let acted = kept.work.acted_for(letting.at).expect("who let it on");
+    assert_eq!(acted.why.as_deref(), Some(why));
+    assert!(
+        matches!(&acted.by, Actor::Architect { work: by, .. } if *by == keeper.0),
+        "{acted:?}"
+    );
+}
+
+// With the switch on, `go_on` lets a work that waits at the limit of a cell go on, for the batch's reason, as the
+// architect: the cell is let go on, and the work keeps who did it and why. Fails where the act is refused, lets nothing
+// go on, or keeps it as another's or with no reason.
+#[test]
+fn with_the_switch_on_go_on_lets_a_cell_at_its_limit_go_on_as_the_architect() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = at_the_limit_of_calls(&mut h, root);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let why = "Its last round dealt with the tool it asked for, and the rest is small.";
+    let batched = h.act_batch(keeper, call, why, vec![BatchAct::GoOn { item: Named::Item(own) }]);
+    assert!(batched.made(), "{batched:?}");
+    assert!(!at_a_cell_limit(&h, work), "the cell still waits at its limit");
+    let kept = h.d().work(work).expect("the work");
+    assert_eq!(kept.work.records.let_go.len(), 1);
+    let at = kept.work.records.let_go.iter().next().expect("the letting go").at;
+    let acted = kept.work.acted_for(at).expect("who let it go on");
+    assert_eq!(acted.why.as_deref(), Some(why));
+    assert!(
+        matches!(&acted.by, Actor::Architect { work: by, .. } if *by == keeper.0),
+        "{acted:?}"
+    );
+}
+
+// With the switch on, `go_on` gives a run that rests at its limit of returns the result that lets it go on, as the
+// architect and for the batch's reason. Fails where the act is refused, the call gets another result or none, or it is
+// kept as another's or with no reason.
+#[test]
+fn with_the_switch_on_go_on_gives_a_run_at_its_limit_the_result_that_lets_it_go_on() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = under(&mut h, "Greet the user", root);
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    let limit = h.at_limit(work);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let why = "Each return was sent back for another reason, and the last one is close.";
+    let batched = h.act_batch(keeper, call, why, vec![BatchAct::GoOn { item: Named::Item(own) }]);
+    assert!(batched.made(), "{batched:?}");
+    let kept = h.d().work(work).expect("the work");
+    assert_eq!(
+        kept.work.results.get(&limit).map(|r| r.to_string()),
+        Some(engine::GO_ON.to_string()),
+        "the call at the limit has the result that lets it go on"
+    );
+    let done = (kept.work.records.done.iter().find(|done| done.halt == limit)).expect("the call at the limit is done");
+    let acted = kept.work.acted_for(done.at).expect("who gave the result");
+    assert_eq!(acted.why.as_deref(), Some(why));
+    assert!(
+        matches!(&acted.by, Actor::Architect { work: by, .. } if *by == keeper.0),
+        "{acted:?}"
+    );
+}
+
+// `go_on` and `resume` answer no question and write no block: with the switch on, a work that waits only for the
+// owner's answer is refused `go_on` as one at no limit and `resume` as one not paused, and the question stays
+// unanswered with nothing made of the work's records. Fails where either act makes an event of such a work, or the
+// refusal is another.
+#[test]
+fn go_on_and_resume_leave_a_work_that_waits_only_for_an_answer_as_it_is() {
+    let mut h = harness();
+    let (planned, work, keeper, _, _) = asking(&mut h);
+    h.set_architect_answers(true);
+    let kept = |h: &H| {
+        let records = &h.d().work(work).expect("the work").work.records;
+        (
+            records.answers.len(),
+            records.let_go.len(),
+            records.done.len(),
+            records.finished.len(),
+            records.pauses.len(),
+        )
+    };
+    let before = kept(&h);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(
+        keeper,
+        call,
+        "It waits for the owner.",
+        vec![BatchAct::GoOn {
+            item: Named::Item(planned),
+        }],
+    );
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::NotAtLimit(planned))]);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(
+        keeper,
+        call,
+        "It waits for the owner.",
+        vec![BatchAct::Resume {
+            item: Named::Item(planned),
+        }],
+    );
+    assert_eq!(batched.refused.len(), 1, "{batched:?}");
+    assert_eq!(kept(&h), before, "the work's records are as they were");
+}
+
+// With the switch off the owner alone lets a work go on past its limit, and with it on `go_on` of a work that waits at
+// none is refused: here a work at the limit of its calls, and one the owner has not let on. Fails where either is let
+// go on, or refused for another reason.
+#[test]
+fn go_on_is_refused_with_the_switch_off_and_where_the_work_waits_at_no_limit() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (limited, _) = at_the_limit_of_calls(&mut h, root);
+    let (idle, _) = under(&mut h, "Say goodbye", root);
+    let going = |item| {
+        vec![BatchAct::GoOn {
+            item: Named::Item(item),
+        }]
+    };
+    let first = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, first, "Go on.", going(limited));
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::GoOnOff(limited))]);
+    h.set_architect_answers(true);
+    let second = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, second, "Go on.", going(idle));
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::NotAtLimit(idle))]);
+}
+
+// With the switch on, `resume` of a work that is paused and waits at the limit of a cell lifts the pause and leaves the
+// limit as it was: each act has one meaning. Fails where the limit goes with the pause.
+#[test]
+fn resume_lifts_the_engines_pause_and_leaves_a_limit_the_work_waits_at() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = at_the_limit_of_calls(&mut h, root);
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Engine,
+            why: Some("A round failed.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    );
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(
+        keeper,
+        call,
+        "The failure was passing.",
+        vec![BatchAct::Resume { item: Named::Item(own) }],
+    );
+    assert!(batched.made(), "{batched:?}");
+    let kept = h.d().work(work).expect("the work");
+    assert!(!decide::paused(&kept.work.records), "the pause stands");
+    assert!(kept.work.records.let_go.is_empty(), "the cell was let go on");
+    assert!(at_a_cell_limit(&h, work), "the limit went with the pause");
+}

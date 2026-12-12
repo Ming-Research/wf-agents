@@ -99,9 +99,7 @@ pub use words::{crowded_words, record_fault_words, store_fault_words};
 /// everything may have changed.
 const CHANGES: usize = 256;
 
-/// The result the engine gives a run's call at its limit when the owner lets the run go on: the words the run's next
-/// round is told it had, which no person writes.
-pub const GO_ON: &str = "go on";
+pub use engine::GO_ON;
 
 /// The loop: the driver, and what carries out what it gives to be done.
 pub struct Service {

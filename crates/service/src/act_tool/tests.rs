@@ -169,12 +169,13 @@ fn a_change_reads_each_key_into_its_own_change_of_the_item_its_end_last() {
 }
 
 // The acts on one item each read into their own act of the batch, of the item they name: a pause with its words
-// (`until`) and the items it waits for, a resume, a cancel, a reopen and a follow. Fails where one is read as another.
+// (`until`) and the items it waits for, a resume, a go on, a cancel, a reopen and a follow. Fails where one is read as
+// another.
 #[test]
-fn a_pause_resume_cancel_reopen_and_follow_each_read_into_their_own_act() {
+fn a_pause_resume_go_on_cancel_reopen_and_follow_each_read_into_their_own_act() {
     let input = request(concat!(
         r##"{"pause": "#2", "until": "It waits for the design.", "waits_for": ["#3", "#4"]}, "##,
-        r##"{"resume": "#5"}, {"cancel": "#6"}, {"reopen": "#7"}, {"follow": "#8"}"##,
+        r##"{"resume": "#5"}, {"go_on": "#9"}, {"cancel": "#6"}, {"reopen": "#7"}, {"follow": "#8"}"##,
     ));
     assert_eq!(
         acts(&input),
@@ -185,6 +186,7 @@ fn a_pause_resume_cancel_reopen_and_follow_each_read_into_their_own_act() {
                 waits_for: vec![item(3), item(4)],
             },
             BatchAct::Resume { item: item(5) },
+            BatchAct::GoOn { item: item(9) },
             change(6, Changing::Cancel),
             change(7, Changing::Reopen),
             BatchAct::Follow { item: item(8) },

@@ -5,12 +5,13 @@
 //! of the project's other works and of what the engine read of the project's main ([`Watched`]): whether main is red on
 //! a test or a check of its checks; each nightly workflow of the project that failed on main, and each that has not run
 //! as it usually does or whose runs GitHub refused to give; the items whose work ended, and how; the pauses of a person
-//! each of whose items has ended; the works the engine paused, saying why; the works that are stuck; the questions to
-//! the owner that stand unanswered, at their versions, the question in which a cell asks how its work is to be split
-//! told apart by the cell's file; how many observations each work's runs kept from their returns; each observation of
-//! the project the engine added since the driver opened; each round that ended past a line the engine draws from the
-//! rounds before it ([`crate::judged`]); the items of other projects that an item of the project depends on and that
-//! were cancelled; and whether a slot of the project is free while an item of it could start.
+//! each of whose items has ended; the works the engine paused, saying why; the works that wait at a limit the owner
+//! lets them go on past; the works that are stuck; the questions to the owner that stand unanswered, at their versions,
+//! the question in which a cell asks how its work is to be split told apart by the cell's file; how many observations
+//! each work's runs kept from their returns; each observation of the project the engine added since the driver opened;
+//! each round that ended past a line the engine draws from the rounds before it ([`crate::judged`]); the items of other
+//! projects that an item of the project depends on and that were cancelled; and whether a slot of the project is free
+//! while an item of it could start.
 //!
 //! The driver keeps the set of each project in memory. Each call of the driver that keeps something works the sets out
 //! again as it ends ([`Driver::filled`]), adds one entry of [`HAPPENED`] to the project's architect for each thing that
@@ -80,6 +81,7 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 /// - `cancelled`: the item was cancelled by `{who}`.
 /// - `pause_over`: every item the pause of the item's work waited for, `{items}`, has merged or was cancelled.
 /// - `held`: the engine paused the item's work, saying `{why}`.
+/// - `at_limit`: the item's work waits at the limit of the cell `{cell}`, which the owner lets it go on past.
 /// - `stuck`: no cell of the item's work will write what it waits for; `at_fault`: its records cannot be a work's.
 /// - `asked`: the cell `{cell}` of the item's work asked the owner the question `{question}`, at version `{version}`;
 ///   `split`: the same, of the question in which the cell asks how its work is to be split.
@@ -94,7 +96,7 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 ///   words of the reason they gave, after the sentence, where they gave one; `between`, between two items or names.
 /// - `not_found`: what stands in place of a part of an entry the records do not give, the entry being written all the
 ///   same.
-pub const HAPPENED_WORDS: [&str; 29] = [
+pub const HAPPENED_WORDS: [&str; 30] = [
     "main_red",
     "main_green",
     "nightly_failed",
@@ -105,6 +107,7 @@ pub const HAPPENED_WORDS: [&str; 29] = [
     "cancelled",
     "pause_over",
     "held",
+    "at_limit",
     "stuck",
     "at_fault",
     "asked",
@@ -149,6 +152,9 @@ pub struct Watched {
     pub pauses_over: BTreeSet<(ItemNumber, Seq)>,
     /// Each item whose work the engine paused, saying why, with the place of the pause in the work's records.
     pub held: BTreeSet<(ItemNumber, Seq)>,
+    /// Each item whose work waits at a limit that the owner lets it go on past, by the cell it waits at and how many
+    /// times the work's cells were let go on, so that a stop after a letting go is another stop.
+    pub at_limit: BTreeSet<(ItemNumber, String, usize)>,
     /// Each item whose work is stuck, and whether it is so because its records cannot be a work's.
     pub stuck: BTreeMap<ItemNumber, bool>,
     /// Each question to the owner that stands unanswered.
@@ -197,6 +203,8 @@ pub enum Happened {
     PauseOver { item: ItemNumber },
     /// The engine paused the item's work, saying why.
     Held { item: ItemNumber },
+    /// The item's work waits at the limit of this cell, which the owner lets it go on past.
+    AtLimit { item: ItemNumber, cell: String },
     /// The item's work is stuck; `fault`, because its records cannot be a work's.
     Stuck { item: ItemNumber, fault: bool },
     /// A question to the owner was asked, or asked anew.
@@ -220,15 +228,15 @@ pub enum Happened {
     SlotFree,
 }
 
-/// What happened in a project between two sets of what its architect watches, in the order an entry of each is
-/// written: main and its nightly workflows, then what ended, then what waits, then what was asked and observed, then
-/// the rounds past their lines, then a slot that came free. A thing is new where `now` holds it and `before` does not:
-/// main red, or no longer red where `before` had it red, the one thing told as it goes; a nightly workflow failed or
-/// not run since a time `before` did not hold; an item ended, or ended otherwise than before; a pause over, a pause of
-/// the engine, a work stuck, a question at a version, an observation of the engine's, a round past its lines and an
-/// item of another project cancelled that `before` did not hold; each observation past those `before` counted; and a
-/// slot free where `before` had none. What else `before` holds and `now` does not, such as a question answered, an item
-/// reopened or a slot taken, is no entry.
+/// What happened in a project between two sets of what its architect watches, in the order an entry of each is written:
+/// main and its nightly workflows, then what ended, then what waits, then what was asked and observed, then the rounds
+/// past their lines, then a slot that came free. A thing is new where `now` holds it and `before` does not: main red,
+/// or no longer red where `before` had it red, the one thing told as it goes; a nightly workflow failed or not run
+/// since a time `before` did not hold; an item ended, or ended otherwise than before; a pause over, a pause of the
+/// engine, a work waiting at a limit, a work stuck, a question at a version, an observation of the engine's, a round
+/// past its lines and an item of another project cancelled that `before` did not hold; each observation past those
+/// `before` counted; and a slot free where `before` had none. What else `before` holds and `now` does not, such as a
+/// question answered, an item reopened or a slot taken, is no entry.
 pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
     let mut found = Vec::new();
     match (before.main_red, now.main_red) {
@@ -262,6 +270,12 @@ pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
     }
     for (item, _) in now.held.difference(&before.held) {
         found.push(Happened::Held { item: *item });
+    }
+    for (item, cell, _) in now.at_limit.difference(&before.at_limit) {
+        found.push(Happened::AtLimit {
+            item: *item,
+            cell: cell.clone(),
+        });
     }
     for (item, fault) in &now.stuck {
         if before.stuck.get(item) != Some(fault) {
@@ -339,6 +353,9 @@ pub(crate) struct OfWork {
     /// The pause that holds the work, where it is the work's own and not one of a batch: who paused it, its place in
     /// the records, and the items it waits for.
     pause: Option<(Pauser, Seq, Vec<ItemNumber>)>,
+    /// The cell at whose limit the work waits, where the owner lets it go on past that, and how many times a cell of
+    /// the work was let go on.
+    limited: Option<(String, usize)>,
     /// Whether the work is stuck, and whether it is so because its records cannot be a work's.
     stuck: Option<bool>,
     /// Each question of the work that stands unanswered: its name, the place of its latest version, and whether it is
@@ -351,8 +368,8 @@ pub(crate) struct OfWork {
     /// lets on a project's root, and it is none of the items the architect could start.
     root: bool,
     /// Whether a pause of the engine's holds the work, beneath a later pause of a person's where there is one
-    /// ([`decide::engine_hold`]): the owner alone lets such a work on, and it is none of the items the architect could
-    /// start.
+    /// ([`decide::engine_hold`]): such a work is let on by the owner, or by the architect where the owner has switched
+    /// on that the architects answer, and it is none of the items the architect could start.
     engine_held: bool,
     /// What whether main of the project is red is read from, of the work.
     main: MainKey,
@@ -405,6 +422,7 @@ impl OfWork {
             project: held.item.project.clone(),
             end,
             pause,
+            limited: (held.limited.as_ref()).map(|cell| (cell.to_string(), records.let_go.len())),
             stuck,
             questions,
             observed: held.work.observed.len(),
@@ -886,6 +904,9 @@ impl Driver {
                 }
                 None => {}
             }
+            if let Some((cell, let_go)) = &one.limited {
+                watched.at_limit.insert((one.item, cell.clone(), *let_go));
+            }
             if let Some(fault) = one.stuck {
                 watched.stuck.insert(one.item, fault);
             }
@@ -1102,6 +1123,9 @@ impl Driver {
                     words("held"),
                     &[("item", &self.named(*item)), ("why", &or_not_found(why))],
                 )
+            }
+            Happened::AtLimit { item, cell } => {
+                fill(words("at_limit"), &[("item", &self.named(*item)), ("cell", cell)])
             }
             Happened::Stuck { item, fault } => {
                 let key = if *fault { "at_fault" } else { "stuck" };

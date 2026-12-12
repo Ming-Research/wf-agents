@@ -1112,6 +1112,10 @@ struct Held {
     /// Whether no cell of the work will write what it waits for, as the walk decides ([`Decision::Stalled`]): worked
     /// out with how it stands, and read by what the architect of its project watches ([`watched`]).
     stalled: bool,
+    /// The cell at whose limit the work waits, where the walk says it waits at a limit that is the owner's to let it go
+    /// on past ([`owner::limit_ends`]): worked out with how it stands, and read by what the architect of its project
+    /// watches ([`watched`]).
+    limited: Option<CellId>,
     /// When the work's cell that gathers will have gathered long enough, as the walk decides the work
     /// ([`engine::gathered_until`]): worked out with how it stands, from its records, and read by the wake; none where
     /// the work waits for no such cell.
@@ -6954,6 +6958,7 @@ impl Held {
             work,
             standing: Standing::Going,
             stalled: false,
+            limited: None,
             gathered: None,
             tally: history::Tally::default(),
             words: news::Words::default(),
@@ -6992,6 +6997,7 @@ impl Held {
         self.tally_up(policy);
         self.standing = Standing::AtFault;
         self.stalled = false;
+        self.limited = None;
         self.gathered = None;
         self.turned.clear();
         let rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work, Some(&self.item));
@@ -7158,11 +7164,11 @@ impl Held {
             .end()
             .is_none()
             .then(|| decide(&self.flow.flow, &self.work.records));
-        (self.standing, self.stalled, self.gathered) = match (self.on.end(), &decision) {
-            (Some(end), _) => (Standing::Ended(end), false, None),
+        (self.standing, self.stalled, self.limited, self.gathered) = match (self.on.end(), &decision) {
+            (Some(end), _) => (Standing::Ended(end), false, None, None),
             (None, Some(decision)) => standing_by(&self.flow, &self.work, decision),
             // default: a work that has not ended is decided above.
-            (None, None) => (Standing::Going, false, None),
+            (None, None) => (Standing::Going, false, None, None),
         };
         self.tally_up(policy);
         // A round whose cell the version the work was on as it began cannot place is no history the engine can read: the
@@ -7767,21 +7773,25 @@ fn cell_now(flow: &Compiled, on: &On, cell: &CellId) -> Option<CellId> {
     }
 }
 
-/// How the work stands, whether no cell of it will write what it waits for ([`Decision::Stalled`]), and when its cell
-/// that gathers will have gathered long enough, where it waits for one ([`engine::gathered_until`]): all of one
-/// decision of the walk.
-fn standing_of(flow: &Compiled, work: &Work) -> (Standing, bool, Option<Time>) {
+/// How the work stands, whether no cell of it will write what it waits for ([`Decision::Stalled`]), the cell at whose
+/// limit it waits where the owner lets it go on past that ([`owner::limit_ends`]), and when its cell that gathers will
+/// have gathered long enough, where it waits for one ([`engine::gathered_until`]): all of one decision of the walk.
+fn standing_of(flow: &Compiled, work: &Work) -> (Standing, bool, Option<CellId>, Option<Time>) {
     standing_by(flow, work, &decide(&flow.flow, &work.records))
 }
 
 /// How a work stands where the walk of its records decides so ([`standing_of`]).
-fn standing_by(flow: &Compiled, work: &Work, decision: &Decision) -> (Standing, bool, Option<Time>) {
+fn standing_by(flow: &Compiled, work: &Work, decision: &Decision) -> (Standing, bool, Option<CellId>, Option<Time>) {
     let gathered = engine::gathered_until_of(flow, work, decision);
     match decision {
-        Decision::Ended(end) => (Standing::Ended(*end), false, None),
-        Decision::Fault(_) => (Standing::AtFault, false, None),
-        Decision::Stalled { .. } => (Standing::Going, true, None),
-        _ => (Standing::Going, false, gathered),
+        Decision::Ended(end) => (Standing::Ended(*end), false, None, None),
+        Decision::Fault(_) => (Standing::AtFault, false, None, None),
+        Decision::Stalled { .. } => (Standing::Going, true, None, None),
+        Decision::Wait { at, .. } => {
+            let limited = (!owner::limit_ends(work, decision).is_empty()).then(|| at.clone());
+            (Standing::Going, false, limited, gathered)
+        }
+        _ => (Standing::Going, false, None, gathered),
     }
 }
 

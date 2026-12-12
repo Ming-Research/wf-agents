@@ -38,8 +38,11 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
   talk.
 - **Every item a pause waited for ended**: read the pause's reason and the item, which may have changed with what
   merged, and let it on, unless the reason or section 9 says it is to wait.
-- **A work failed, or the engine judged it stuck or broken**: find where it is stuck. Where the item is at fault (too
-  large, the wrong scope, a wrong dependency), change the item; otherwise tell the owner in its talk.
+- **A work failed, the engine paused it or judged it stuck or broken, or it waits at a limit**: find where it is stuck.
+  Where the item is at fault (too large, the wrong scope, a wrong dependency), change the item. Where `answering` says
+  you answer, the work made progress since it was held and the cause is no fault of the engine or the flow, `resume` or
+  `go_on` if more spend is worth it, saying in the batch's reason what you saw and why. Otherwise tell the owner in its
+  talk.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is too
   large or of the wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each
