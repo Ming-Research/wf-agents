@@ -77,8 +77,8 @@ the flows twice grew by 19.7 M from 19.0 M, and the codex tests that read them o
 ## The causes, read from the code against these counts
 
 Each is "read" where the code and the counts show it, and "inferred" where only the code does. Only the check of a
-tool's texts in cause 1 is yet confirmed by removing it and measuring again (last section); the works that fix the others
-confirm them with `test-instructions`.
+tool's texts in cause 1 is yet confirmed by removing it and measuring again (the section on it, below); the works that fix
+the others confirm them with `test-instructions`.
 
 1. **One read of the files beside the flows doubled, from about 9.5 M to about 19.4 M** (read: the claude tests above).
    `flow::agents::read` reads and shapes every TOML file of `flow/agents/`. PR 699 added `tools/look.toml` and
@@ -139,3 +139,85 @@ linear and with the same messages, but what Part 1 saves comes from reading less
 The NUC's counts of these tests are of the order of the probe's at the head of 2026-12-08, on other commits: 4,944 M
 against 4,927 M, 1,026 M against 1,052 M, 38.3 M against 38.7 M, 31.4 M against 33.4 M, 32.3 M against 31.4 M and 43.7 M
 against 40.9 M.
+
+## Part 1 of #948: what is changed, and what is not yet measured
+
+Written on 2026-12-12 on the work's branch. Part 1 is the causes 1, 2, 3, 4 and 6; the causes 5, 7 and 8 are #974, #975 and
+#976. What is measured is said as measured; the rest is read from the code, or not yet known, and is said so.
+
+### The changes
+
+| Cause | Change | Commit |
+|---|---|---|
+| 1, check of a tool's texts | Each text is looked up in a set. The message is the same. Measured above: 0.25 to 0.30 M a read. | 424d695b5 |
+| 1, tests that read one file | `flow::agents::pull_request`, `asks` and `cost` read one file of `agents/` and make the checks the whole read makes of it. The tests that use only that file call them. Seen to fail against a reader that skips a check, drops the unknown keys or gives a default (below). | 424d695b5 |
+| 1, tests that read it whole | `repo_flows::beside()` reads `flow/agents/` once a process and gives a copy. The helpers of `carry`, `carry_base` and `context`, which each kept a copy of their own, take it from there, and no test code outside `flow` and `repo_flows` calls `flow::agents::read` on the repository's `flow` directory (`grep -rn "agents::read(" crates` gives only the engine's own read in `wf-agents/src/running.rs`). `claude`'s test, which read it anew at each call, takes the same copy. | 424d695b5, 00fb11e2e |
+| 6, the engine's start | `has`, `check`, `listed_as`, `situations::write` and the page's compiles take the reserved names of the system prompt from the files the source being compiled holds. The program's flows are parsed once at start, where they were parsed six times (five `has`, and `beside_of`). No test drives it; the tests of `running` and of the engine's start hold it. | 80a036690, 3fcb144a7 |
+| 2, 3, 4, the three tests of `flow` | They plant a key in every table at once and read again, in halves, only the tables whose read said something besides the planted keys. Their expected lists are not changed. The test of emptied texts empties every text of a file in one read and holds that exactly the emptied keys are named. | 424d695b5, 00fb11e2e, f12a39bde |
+
+### The three tests of flow, counted
+
+A probe commit that counts the reads (never merged; its runs 48946225545 and 48949732088) gives, with the unknown key
+planted as an integer and as a text:
+
+| Test | Tables | Reads before | Reads now (integer) | Failing alone (integer) | Reads now (text) | Failing alone (text) |
+|---|---|---|---|---|---|---|
+| `an_unknown_key_in_any_table_beside_the_flows_is_named_once` | 247 | 247 | 89 | 10 | 69 | 6 |
+| `an_unknown_key_in_any_table_of_the_flows_files_is_named_once` | 185 | 185 compiles | 17 | 64 | 11 | 18 |
+
+The reads before are one a table (cause 2 and 3 gave 242 and 182 at the earlier head; the tables since grew to 247 and
+185). A table fails alone where a shape takes the key in and then refuses it for another reason, as a tool's file refuses
+a text the engine does not say; such a read stops where it stands, and its tables are read again in halves. The text is
+what the tables of free-form texts take in as their own, so fewer fail. The expected lists did not change: the same
+tables are missed (142 and 81 in both). A read costs the same however many keys it holds, so the reads are the cost; the
+planting of the keys for the files a read holds adds a few reads' worth (inferred). The test of emptied texts makes 32
+reads, 3 of them each of a whole file emptied, where it made 55.
+
+### Where a test was seen to fail
+
+On commits that were never on the branch (each its parent's tree with one change), through `run_tests`:
+
+| Change | Test that fails | Run |
+|---|---|---|
+| `pull_request` skips the check that its texts are filled | `a_file_read_alone_is_refused_in_the_words_the_whole_read_refuses_it_in`, at `about` | https://github.com/Ming-Research/wf-agents/actions/runs/48949479011 |
+| the reader of one file does not say the keys its shape lacks | the same test, at `colour` | https://github.com/Ming-Research/wf-agents/actions/runs/48949466976 |
+| `cost` gives a default | `the_pull_request_the_questions_and_the_cost_are_each_read_alone_as_read_reads_them` | https://github.com/Ming-Research/wf-agents/actions/runs/48949472983 |
+| the check that `superseded` is filled is taken out | `a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refused_naming_its_file_and_key`, which says `superseded` is not named | https://github.com/Ming-Research/wf-agents/actions/runs/48949470110 |
+| three shapes (`flow.toml`, `cost.toml`'s `[ping]`, a file of the declaration) take unknown keys | the three `every_table` tests of the flow's files, of the files beside the flows and of the declaration, each listing the table (`flow.toml:`, `agents/cost.toml: ping`, `wf-agents.toml: files.guide`) | https://github.com/Ming-Research/wf-agents/actions/runs/48949482618 |
+
+The same tests passed on the branch's head: https://github.com/Ming-Research/wf-agents/actions/runs/48949476050. The test of
+the tables of a block's words for the page was not changed by this work.
+
+### Where the second read of the tests that paid two is
+
+The tests that grew by 19 to 24 M in `grown.tsv`, 181 of them, by program: web 67, carry `agents` 30, driver 21, flow 12,
+context 9, service 8, carry `system` 6, and a few in other programs.
+
+- context `engineer` (9): `compiled_as` took the support's one copy of the files beside the flows, and eight tests of
+  `engineer.rs` read the directory again for themselves: two reads in one process (read: the diff of 424d695b5). They
+  now take the one copy of `repo_flows`, so a process reads once. Not yet measured.
+- carry `agents::tests` (30) and carry `system::tests` (6): they took the crate's own copy of the files beside the flows
+  (`acts::beside()`), which read them whole. Where their second read was is not found by reading, so it is not said to
+  be gone. They now take the one copy of `repo_flows`; the measurement of the tests of these two groups says whether they
+  still pay two.
+- flow `agents` (12): the tests of the read itself. They read a copy of the files with a change, once or more, and that is
+  what they test; they stay.
+- web `routes` (67), driver (21), service `works` (8): no code in these paths reads the files beside the flows into
+  their shapes. The web page does it only in `web/src/given.rs`, once for each request of the page that asks it, and
+  none of these tests asks it (grep). What the 67 web tests, the 8 service tests and the 21 driver tests share is that
+  each opens the driver on three flows, of which the repository's `deliver` and `home` each hold every file under `flow/agents/`
+  (`Source` holds them since PR 699), and `driver::versions::keep` digests and stores every file of each flow it opens
+  (`crates/driver/src/versions.rs`, `work::version_of`, `store.keep_flow`). That is two flows with the bytes of the files
+  beside the flows, 244,185 bytes now, in place of the second read; it is a guess from the code, not a measurement. It is
+  confirmed or taken back by one measured probe, in which `keep` skips the files beside the flows; the work that does it
+  records the answer here, and changes `keep` only if the answer says so.
+
+### The measurement that was not run
+
+Three requests of `test-instructions` on 2026-12-12 07:45 UTC (the heads at the time: 00fb11e2e and 49244d8a2) were
+refused with "Nothing was run": since PR 775 (2e9de6684) the engine tells a measurement's workflow by `{gate}` whether to
+take the machine's gate, and refuses a measurement that may run on a machine the installation's settings do not name
+`engine_only` unless an input of it holds `{gate}`. This installation's settings name no engine-only machine (they have no
+`engine_only` in any version), so the NUC is a machine that takes the gate to the engine; the declaration of
+`test-instructions` is written, as PR 775 says, for the NUC to be engine-only. The measurements of the changes above
+wait for the settings to name the NUC engine-only.
