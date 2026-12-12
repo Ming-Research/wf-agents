@@ -3724,6 +3724,13 @@ pub struct Check {
     /// of its last `{checks}` merged checks with `unshared` (`{machine}`, `{checks}`), and the tests that said no machine
     /// with `unnamed` (`{count}`).
     pub slower: String,
+    /// Before the check fails by `slower`, it runs the full workflows again once, on the same commit and on the machine
+    /// that was past its history. Where the run again is within the history, `slower_passed_again` is said among the
+    /// notes: `{machine}` the machines that were past it, joined by commas, `{first}` the links of the first run and
+    /// `{again}` of the run again. Where the run again is past the line too, the failure opens with `slower_still`
+    /// (`{first}` as above), then `slower` of the run again.
+    pub slower_passed_again: String,
+    pub slower_still: String,
     pub slower_test: String,
     pub slower_between: String,
     pub not_judged: String,

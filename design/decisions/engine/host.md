@@ -33,7 +33,7 @@ On GitHub the check pushes each commit it judges, forced, to a branch only the e
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-The check runs the full workflows together on a lot's last commit, and each commit a search judges, each once or twice, judged by JUnit and jobs, the first checks beside them; one red cancels them.
+The check runs the full workflows together on a lot's last commit and each commit a search judges, again once for a red job or slow tests, by JUnit and jobs, first checks beside; one red cancels them.
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 - replaced: Running the full workflows alone was on main; the owner changed it, because 21 of Whitefoot's 242 merge checks were red in static or proof, which a run of those two finds in a median of 111 s against the full set's 448 s (data: `research/premerge-first-checks-measured.md`).
@@ -92,7 +92,7 @@ A measurement job keeps its scratch directory, with its build directories, in it
 - rejected: an agent proposed keeping it in memory, the NUC's memory disk raised to about 24 GiB; the owner rejected it, because on 32 GB a slice's builds already need over 16 beside the compilers, and the sources grew 39% in 8 days (data: `research/rust-build-scratch-measured.md`).
 
 ### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
-The engine places a run on the work's build machine, never GitHub's own, if known to have an idle runner, else on the first declared known to, else on the build's; no measurement where a step fails.
+The engine places a run on the work's build machine, never GitHub's, if it has an idle runner, else the first declared that has, else the build's; none where a step fails; a time rerun where slow.
 - rejected: an agent proposed one label that every machine's runners share, GitHub giving each job to any idle runner; the owner rejected it, because GitHub does not prefer the machine where the work's build is, and the engine could not know what runs on each machine.
 - rejected: an agent proposed the fast workflow on the 14900K, then the NUC where the 14900K has no idle runner; the owner rejected it, because a wait of 2 s at the median costs less than twice the run time and a first build from nothing (data: `research/nuc-fast-check-measured.md`).
 - replaced: A machine whose runners could not be listed was taken as having an idle runner, was on main; the owner changed it, because 14900K, whose runners could not be listed, stayed picked: all of the latest 200 fast requests of 12-07 went to it and none to github, 143 as build_here.
@@ -104,10 +104,10 @@ The engine reads the latest runs on main of each `[ci.nightly]` workflow its dec
 - rejected: an agent proposed dispatching the nightly workflow after every merge to main; the owner rejected it, because the checks the project moved to the night would then run on every merge, against why they were moved, at the highest cost.
 
 ### decision a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine
-The check before a merge sends a work back where its tests that main has took past 1.7 times the median of the same machine's last merged checks; a machine with fewer than 19 is not judged.
+The check sends a work back where its tests that main has took past 1.7 times the median of the machine's last merged checks, in a run again too; a machine with fewer than 19 is not judged.
 - replaced: Judging that a test got slower by the line twice its largest time minus its median was on main; the owner changed it, because an extreme value lifts that line: on the sum of the tests' times it is 3.1 times the median (data: `research/merge-check-time-by-machine.md`).
 - replaced: Only reporting the tests that got slower and the series of the CI's times that grew, holding no work, was on main; the owner changed it, because the tests main already has slower as a whole should hold the work that makes them so.
-- rejected: an agent proposed running the full workflows again where the first check is past the line, and holding the work only where both are; the owner rejected it, because a check judged once costs no further run (data: `research/merge-check-time-by-machine.md`).
+- replaced: Sending the work back on the first run past the line was on main; the owner changed it, because a machine busy for a moment sent works back that the code had not slowed, and each could only ask the owner whether to check again.
 - rejected: an agent proposed judging by processor time and instruction counts and by another run of the full workflows on main's head; the owner rejected it, because it is too complex, and the machine is stable: what is slow is the eight runners competing for the processor.
 
 ### decision the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit

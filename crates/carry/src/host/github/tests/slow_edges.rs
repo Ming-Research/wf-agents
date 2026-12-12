@@ -228,8 +228,10 @@ async fn a_commit_slower_than_its_machines_history_whose_new_test_is_not_too_slo
         asked(&hub),
         [
             run_of("ci.yml", &head, ""),
+            run_of("ci.yml", &head, ""),
             run_of("fast.yml", &head, &format!("{SLOW}\n"))
         ],
-        "the new test is read again though the commit fails already"
+        "the full workflows are run again for the time of their tests, and the new test is read again though the commit \
+         fails already"
     );
 }
