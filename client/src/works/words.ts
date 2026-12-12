@@ -2122,6 +2122,13 @@ export const SETTINGS_LEVEL_WORDS = {
   /// set in the row of the first level that has it.
   pricesAsLevel: (level: string): string => `as level ${level}`,
   pricesAbove: (level: string): string => `The prices are the model's: they are set in the row of level ${level}, which has it first`,
+  /// The tag of a program the file has no table of, which the engine's binary registers, and what it says on pointing: the
+  /// owner gives the table here and in the box of its command, and saves them together.
+  noTable: 'no table in the file',
+  noTableTitle: (program: string): string =>
+    `The file has no table of ${program}: give its command (in Others), the model and the context of each level, and the prices of each model, and save them together`,
+  /// What stands in a box of a table the file leaves out until the owner gives its value.
+  toGive: 'to give',
   /// The entry of a model's pick that opens a box to type another model in, and what takes the box away.
   otherModel: 'Other…',
   pickModel: 'Pick from the models the file names',
@@ -2155,9 +2162,19 @@ export const SETTINGS_ACCOUNT_WORDS = {
   moves: (n: number): string => `Moves in the last 7 days (${n})`,
   /// What the choices of moving on at a usage limit say on pointing.
   movingOn:
-    'When the account in use is at its usage limit, the engine checks the other accounts, takes the one whose usage ' +
-    'resets first of those that are well, and the agents go on under it, spending its usage and writing each session to its cache.',
+    'When the account in use is at its usage limit, the engine checks the other accounts that are open to moves, takes the ' +
+    'one whose usage resets first of those that are well, and the agents go on under it, spending its usage and writing each ' +
+    'session to its cache.',
   movingOff: 'The agents wait for the limit to reset, unless you take another account.',
+  /// What the head of the column of the mark that says whether the engine may take an account at a usage limit says on
+  /// pointing at it.
+  openTitle: 'Whether the engine may take the account when the account in use is at its usage limit',
+  /// What the choices of that mark say on pointing, for the account named.
+  open: (name: string): string => `The engine may take ${name} at a usage limit`,
+  closed: (name: string): string =>
+    `The engine takes ${name} at no usage limit; you may still take it, and items pinned to it still run under it`,
+  /// What the mark says besides, on pointing, while the engine is not to move at all.
+  openIdle: 'The engine moves to no account while Move on at the limit is Off, so this takes effect once it is On.',
   /// What the fold says where no account was taken in the span.
   noMoves: 'No account was taken in the last 7 days.',
   /// Why an account was taken, where the owner took it.

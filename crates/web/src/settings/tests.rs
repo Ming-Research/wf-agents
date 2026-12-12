@@ -144,6 +144,9 @@ fn read(text: &str) -> Result<JsonValue, String> {
             }
         }
     }
+    let first_level = (json["agents"]["levels"].as_object())
+        .and_then(|levels| levels.keys().next().cloned())
+        .unwrap_or_default();
     let programs = json["agents"]["programs"]
         .as_object_mut()
         .ok_or("agents.programs: no table")?;
@@ -154,6 +157,12 @@ fn read(text: &str) -> Result<JsonValue, String> {
         let program = program
             .as_object_mut()
             .ok_or(format!("agents.programs.{name}: no table"))?;
+        // The engine gives each level a model: a table with none refuses the first level's.
+        if !program.contains_key("models") {
+            return Err(format!(
+                "agents.programs.{name}.models: level {first_level:?} has no model"
+            ));
+        }
         program
             .entry("compact_at")
             .or_insert(serde_json::json!({ "1": 500000, "2": 500000 }));
@@ -214,20 +223,47 @@ fn keys() -> Vec<KeyFacts> {
         default,
         least: None,
         at_most: None,
+        listed: Vec::new(),
     };
     let later = |path: &str, change: Change, default: Fallback| facts(path, change, Takes::AtStart, default);
     vec![
         later("owner.language", Change::Name, Fallback::Required),
         later("agents.highest_level", Change::Level, Fallback::Unset),
         later("items.highest_level", Change::Level, Fallback::Unset),
-        later("agents.programs._.command", Change::Name, Fallback::Required),
-        later("agents.programs._.models._", Change::Name, Fallback::Required),
-        later("agents.programs._.compact_at._", Change::Count, Fallback::Required),
-        later("agents.programs._.prices._.input", Change::Price, Fallback::Required),
-        later("agents.programs._.prices._.cached", Change::Price, Fallback::Required),
-        later("agents.programs._.prices._.output", Change::Price, Fallback::Required),
+        listing(
+            later("agents.programs._.command", Change::Name, Fallback::Required),
+            &[Some(Listed::Programs)],
+        ),
+        listing(
+            later("agents.programs._.models._", Change::Name, Fallback::Required),
+            &[Some(Listed::Programs), Some(Listed::Levels)],
+        ),
+        listing(
+            later("agents.programs._.compact_at._", Change::Count, Fallback::Required),
+            &[Some(Listed::Programs), Some(Listed::Levels)],
+        ),
+        listing(
+            later("agents.programs._.prices._.input", Change::Price, Fallback::Required),
+            &[Some(Listed::Programs), None],
+        ),
+        listing(
+            later("agents.programs._.prices._.cached", Change::Price, Fallback::Required),
+            &[Some(Listed::Programs), None],
+        ),
+        listing(
+            later("agents.programs._.prices._.output", Change::Price, Fallback::Required),
+            &[Some(Listed::Programs), None],
+        ),
         facts("projects._.slots", Change::Count, Takes::AtOnce, Fallback::Required),
     ]
+}
+
+/// A key of the engine's table whose `_`s are listed over these names besides those the file gives.
+fn listing(facts: KeyFacts, listed: &[Option<Listed>]) -> KeyFacts {
+    KeyFacts {
+        listed: listed.to_vec(),
+        ..facts
+    }
 }
 
 /// A program as the page is given it: its name, whether it reports no cost, the range of the context it compacts at, and
@@ -363,8 +399,11 @@ fn the_file_is_shown_as_it_writes_the_settings_in_its_order() {
             "agents.programs.other.prices.small",
             "items",
             "agents.programs.claude.compact_at",
+            "agents.programs.third",
+            "agents.programs.third.models",
+            "agents.programs.third.compact_at",
         ],
-        "the file's tables in its order, then those it leaves out"
+        "the file's tables in its order, then those it leaves out, a registered program's among them"
     );
     let language = key(&page, "owner", "language");
     assert_eq!(
@@ -593,6 +632,167 @@ fn a_program_the_file_gives_no_table_of_is_written_with_its_tables_in_one_change
             .as_deref(),
         Some("1.5"),
         "the table of a model with a dot in its name is named with the name quoted"
+    );
+}
+
+// A program the engine's binary registers and the file gives no table of is listed with the keys of its table, each as a
+// key the file leaves out that the page changes: its command, and the model and the context of each level the file
+// names; its prices are the model's and come with a model. A program the file has a table of, whose table lacks a level
+// the file names, is listed with that level's model and context. A table the file has is listed no more than once, and
+// a key it writes is shown as it writes it. Fails where a registered program with no table gets no row, where a row
+// is listed twice, where a level the file names is left out for a program whose table lacks it, or where the written
+// keys change.
+#[test]
+fn a_registered_program_the_file_gives_no_table_of_and_a_level_its_table_lacks_are_listed_to_be_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = install(dir.path(), FILE);
+    let page = shown(&plain, &as_written()).map_err(|r| r.1).unwrap();
+    let row = |table: &str, name: &str| {
+        let key = key(&page, table, name);
+        (key.written.clone(), key.running.clone(), key.change)
+    };
+    assert!(
+        table(&page, "agents.programs.third").left_out,
+        "the file leaves the table out"
+    );
+    assert_eq!(
+        row("agents.programs.third", "command"),
+        (None, None, Some(Change::Name))
+    );
+    for level in ["1", "2"] {
+        assert_eq!(
+            row("agents.programs.third.models", level),
+            (None, None, Some(Change::Name))
+        );
+        assert_eq!(
+            row("agents.programs.third.compact_at", level),
+            (None, None, Some(Change::Count))
+        );
+    }
+    assert_eq!(
+        key(&page, "agents.programs.third", "command").default,
+        None,
+        "a command is required: the engine refuses the file without it"
+    );
+    assert!(
+        page.tables
+            .iter()
+            .all(|t| !t.name.starts_with("agents.programs.third.prices")),
+        "the prices are of a model, which the file does not name yet"
+    );
+    assert_eq!(
+        row("agents.programs.claude", "command").0.as_deref(),
+        Some("\"claude\""),
+        "a table the file has is shown as it writes it"
+    );
+    let rows: usize = (page
+        .tables
+        .iter()
+        .filter(|t| t.name.starts_with("agents.programs.claude")))
+    .map(|t| t.keys.len())
+    .sum();
+    assert_eq!(
+        rows,
+        1 + 2 + 2,
+        "the command, two models and two contexts of claude, each once"
+    );
+
+    // A level the file names that a program's table lacks a model and a context of.
+    let text = FILE.replace(
+        "[agents.levels.2]\ndesc = \"Ordinary work\"\n",
+        "[agents.levels.2]\ndesc = \"Ordinary work\"\n\n[agents.levels.3]\ndesc = \"Hard work\"\n",
+    );
+    let more = install(dir.path(), &text);
+    let page = shown(&more, &as_written()).map_err(|r| r.1).unwrap();
+    for program in ["claude", "other", "third"] {
+        let models = format!("agents.programs.{program}.models");
+        let given = |level: &str| {
+            (table(&page, &models).keys.iter())
+                .find(|k| k.key == level)
+                .map(|k| k.written.clone())
+        };
+        assert_eq!(
+            given("3"),
+            Some(None),
+            "level 3 is listed for {program}, to be given: no value written"
+        );
+        let contexts = format!("agents.programs.{program}.compact_at");
+        assert!(
+            table(&page, &contexts)
+                .keys
+                .iter()
+                .any(|k| k.key == "3" && k.written.is_none()),
+            "level 3's context is listed for {program}"
+        );
+    }
+}
+
+// What the page lists for a program with no table is what it may save: the command, the models and the contexts given in
+// one change are written as the program's tables, and the file then reads as settings. A change that gives the command
+// alone is refused with the engine's words and the file is left as it was. Fails where the listed keys are not
+// accepted, where the file written is not what was asked, or where a change that the engine would refuse is written.
+#[test]
+fn the_keys_listed_for_a_program_with_no_table_are_saved_together_and_a_table_with_no_models_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install(dir.path(), FILE);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    for (table_name, name) in [
+        ("agents.programs.third", "command"),
+        ("agents.programs.third.models", "1"),
+        ("agents.programs.third.models", "2"),
+        ("agents.programs.third.compact_at", "1"),
+        ("agents.programs.third.compact_at", "2"),
+    ] {
+        let listed = key(&page, table_name, name);
+        assert_eq!(
+            (listed.written.as_deref(), listed.change.is_some()),
+            (None, true),
+            "{table_name}.{name} is listed to be given"
+        );
+    }
+    let refused = changed(
+        &install,
+        &set(
+            &page.base,
+            &[("agents.programs.third.command", serde_json::json!("third"))],
+        ),
+    );
+    let (status, why) = refusal(refused);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
+    assert!(
+        why.contains("agents.programs.third.models: level \"1\" has no model"),
+        "{why}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&install.file).unwrap(),
+        FILE,
+        "the file is as it was"
+    );
+    let (saved, _) = changed(
+        &install,
+        &set(
+            &page.base,
+            &[
+                ("agents.programs.third.command", serde_json::json!("third")),
+                ("agents.programs.third.models.1", serde_json::json!("big-1")),
+                ("agents.programs.third.models.2", serde_json::json!("big-2")),
+                ("agents.programs.third.compact_at.1", serde_json::json!(100000)),
+                ("agents.programs.third.compact_at.2", serde_json::json!(200000)),
+            ],
+        ),
+    )
+    .map_err(|r| r.1)
+    .unwrap();
+    assert!(saved.said.contains("agents.programs.third.command"), "{}", saved.said);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    assert_eq!(page.unreadable, None);
+    assert_eq!(
+        key(&page, "agents.programs.third", "command").written.as_deref(),
+        Some("\"third\"")
+    );
+    assert!(
+        !table(&page, "agents.programs.third").left_out,
+        "the table is the file's once it is written"
     );
 }
 
@@ -988,6 +1188,7 @@ fn more_keys() -> Vec<KeyFacts> {
         default,
         least: None,
         at_most: None,
+        listed: Vec::new(),
     };
     let value = |text: &str| Fallback::Value {
         value: text.to_string(),

@@ -344,6 +344,44 @@ fn the_table_of_the_keys_the_page_may_change_is_the_settings_keys_and_no_others(
     );
 }
 
+// The keys the page lists over names the file does not give yet are those the table says so of: the program of every key
+// of a program's table is listed over the programs the engine registers, and the level of its model and its context
+// over the levels the file names, and no other `_` is. Fails where a key of a program's table is not listed over the
+// registered programs, so that a program the file leaves out gets no row for it; where a model's or a context's level is
+// not listed over the levels; where a list has more entries than the path has `_`; or where any other `_` is listed.
+#[test]
+fn the_table_lists_the_programs_and_the_levels_the_page_gives_a_table_over_and_nothing_else() {
+    use carry::settings::Listed;
+    let mut wrong = Vec::new();
+    for key in carry::settings::keys() {
+        let blanks: Vec<usize> = (key.path.split('.').enumerate())
+            .filter(|(_, part)| *part == "_")
+            .map(|(at, _)| at)
+            .collect();
+        if key.listed.len() > blanks.len() {
+            wrong.push(format!("{}: lists more names than it has `_`", key.path));
+            continue;
+        }
+        let parts: Vec<&str> = key.path.split('.').collect();
+        for (nth, at) in blanks.iter().enumerate() {
+            let wanted = match &parts[..*at] {
+                ["agents", "programs"] => Some(Listed::Programs),
+                ["agents", "programs", "_", "models" | "compact_at"] => Some(Listed::Levels),
+                _ => None,
+            };
+            let listed = key.listed.get(nth).copied().flatten();
+            if listed != wanted {
+                wrong.push(format!(
+                    "{}: its `_` number {} is listed {listed:?}, not {wanted:?}",
+                    key.path,
+                    nth + 1
+                ));
+            }
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
 /// Takes the value at the path out of the table, where the file has it.
 fn without(table: &mut toml::Table, path: &[String]) {
     let (last, parents) = path.split_last().expect("a path has a key");

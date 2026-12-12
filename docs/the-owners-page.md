@@ -139,8 +139,12 @@ and those of its look.
     page does not work out again: a window the service refuses, the service refusing the whole account, or a limit the
     engine's rounds met that the service has not contradicted since; a window the service only warns of is no limit.
     Then the row's name, its program, how much of its week is used (a bar and the share, in red at the limit), when the
-    week resets (a bar of how much of it is left, in the accent, how long, and when), and Remove, which the account in
-    use has none of and which asks in its own row, "Remove?" with Remove and Cancel. When the service last said the usage
+    week resets (a bar of how much of it is left, in the accent, how long, and when), whether the account is open to
+    moves, and Remove, which the account in use has none of and which asks in its own row, "Remove?" with Remove and
+    Cancel. Open to moves is a switch, On or Off, that acts as it is pressed: On says the engine may take the account at a
+    usage limit, as it may every account added; Off says the engine takes it at none, though the owner may still take it
+    and the items pinned to it still run under it. While Move on at the limit is Off, each choice says on pointing that it
+    takes effect once that is On. When the service last said the usage
     is not shown, since the owner chooses an account by how much is used and when it resets, and a look at it that failed
     is said in words on its row.
 
@@ -166,9 +170,12 @@ and those of its look.
     program's table, two side by side as in item 23, says whether the program is the one in use or has no account yet,
     whether it reports what a round costs, and for each level its model (picked among the models the file names, or typed
     after Other), its prices where it reports none, in the numbers the file writes, and the context its session is
-    compacted at, in steps of 50,000 within what the program takes. A model's prices belong to the model: a level that
-    has a model an earlier level has says in which row they are. A value that is wrong is said under the tables, by its
-    key.
+    compacted at, in steps of 50,000 within what the program takes. A program the engine runs that the file has no table
+    of has a table too, tagged "no table in the file", with its command in Others and, for each level, a model and a
+    context that say "to give" until they are given; the keys given are saved together, and the engine takes the table as
+    it starts again. The same holds for a level the file names that a program's table has no model and context of. A
+    model's prices belong to the model: a level that has a model an earlier level has says in which row they are. A value
+    that is wrong is said under the tables, by its key.
 
 27. The Running section is two blocks (item 23). The first is a table of the projects: the slots of each, a count (item
     21) whose least is the engine's, and how many of those slots rounds under way take now, drawn as a meter and "N of M"

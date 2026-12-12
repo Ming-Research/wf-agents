@@ -526,13 +526,15 @@ CREATE TABLE stops (
 );
 
 -- An account the agents' program may run under was added, removed, or taken by the owner as the one the agents run
--- under (`what`: `Added`, `Removed` or `Taken`), by the name the owner gave it, at `time`, `n` counting from one. Its
--- credential is kept outside the store, under the name: a token in the login keychain, or a login directory in the
--- data directory, which `kind` says of a row that adds the account (`Token` or `Login`) and of no other. `program` says
--- of a row that adds the account, and of no other, the agents' program it was added for, by the name the settings give
--- the program: a row that takes or removes the account belongs to the program of the latest row that added its name
--- before it, and only the accounts of the program the engine runs are used. The account in use is the latest taken
--- that was not removed since; with none, the agents run under no account and no round begins.
+-- under, or marked open or closed to moves (`what`: `Added`, `Removed`, `Taken`, `OpenedToMoves` or `ClosedToMoves`), by
+-- the name the owner gave it, at `time`, `n` counting from one. Its credential is kept outside the store, under the
+-- name: a token in the login keychain, or a login directory in the data directory, which `kind` says of a row that adds
+-- the account (`Token` or `Login`) and of no other. `program` says of a row that adds the account, and of no other, the
+-- agents' program it was added for, by the name the settings give the program: a row of any other kind belongs to the
+-- program of the latest row that added its name before it. The account in use is the latest taken that was not removed
+-- since; with none, the agents run under no account and no round begins. An account is open to moves, which is whether
+-- the engine may take it at a usage limit, as the latest of the rows that add it and mark it says: the row that adds it
+-- says it is open, so that an account added again starts open.
 -- It is the installation's, not a work's, and it is the engine's own state and no setting, so that a change takes
 -- effect at once. `taker` says who took the account, the owner or the engine, which takes one only at a usage limit
 -- where the owner has switched that on; `left_resets` is, for an account the engine took, when the usage limit of the
@@ -540,7 +542,7 @@ CREATE TABLE stops (
 CREATE TABLE accounts (
     n INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    what TEXT NOT NULL CHECK (what IN ('Added', 'Removed', 'Taken')),
+    what TEXT NOT NULL CHECK (what IN ('Added', 'Removed', 'Taken', 'OpenedToMoves', 'ClosedToMoves')),
     time INTEGER NOT NULL,
     taker TEXT NOT NULL DEFAULT 'Owner' CHECK (taker IN ('Owner', 'Engine')),
     left_resets INTEGER,

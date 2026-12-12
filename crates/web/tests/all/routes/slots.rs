@@ -75,6 +75,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
             default: web::settings::Fallback::Required,
             least: None,
             at_most: None,
+            listed: Vec::new(),
         }],
         // A file the engine would not start with, for the tests of a restart: one that says so in a comment.
         start: Box::new(|text| web::settings::StartReading {

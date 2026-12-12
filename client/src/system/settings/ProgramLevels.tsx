@@ -128,7 +128,7 @@ function ModelPick({ c, value, options, onChange }: {
       value={value}
       onChange={(e) => (e.target.value === OTHER ? setTyping(true) : onChange(e.target.value))}
     >
-      {!options.includes(value) && <option value={value}>{value === '' ? 'left out' : value}</option>}
+      {!options.includes(value) && <option value={value}>{value === '' ? WORDS.toGive : value}</option>}
       {options.map((o) => (
         <option key={o} value={o}>
           {o}
@@ -171,6 +171,9 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
   const p = program.name;
   const byKey = new Map(keys.map((c) => [c.key, c]));
   const roundsKey = byKey.get('agents.highest_level');
+  // The file has a table of the program where it writes its command.
+  const command = byKey.get(`agents.programs.${p}.command`);
+  const noTable = command !== undefined && command.leftOut;
   // default: no highest level for rounds among the keys is the top level, which no level is above.
   const roundsAt = roundsKey === undefined ? page.levels.length - 1 : highestAt(valueOf(roundsKey), page.levels);
   const models = modelsOf(p, page.levels, keys, valueOf);
@@ -193,6 +196,11 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
         <b className="mono">{p}</b>
         {standing === 'in use' && <span className="settings-tag strong">{WORDS.inUse}</span>}
         {standing === 'none' && <span className="settings-tag">{WORDS.noAccount}</span>}
+        {noTable && (
+          <span className="settings-tag" title={WORDS.noTableTitle(p)}>
+            {WORDS.noTable}
+          </span>
+        )}
         <span className="muted small">{program.priced ? WORDS.reportsNoCost : WORDS.reportsCost}</span>
       </div>
       <ViewTable heads={[WORDS.level, WORDS.model, WORDS.prices, WORDS.compactsAt]} shares={[8, 30, 40, 22]} label={`${p} levels`}>
@@ -245,7 +253,7 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
                     value={valueOf(compact)}
                     step={COMPACT_STEP}
                     range={range}
-                    drawn={(v) => (Number.isFinite(Number(v)) && v.trim() !== '' ? tokensShort(Number(v)) : v)}
+                    drawn={(v) => (v.trim() === '' ? WORDS.toGive : Number.isFinite(Number(v)) ? tokensShort(Number(v)) : v)}
                     onChange={(v) => set(compact.key, v)}
                   />
                 )}

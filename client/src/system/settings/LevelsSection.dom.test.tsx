@@ -4,7 +4,7 @@ import '../../dom-setup';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { fixtureSettings, fixtureSettingsWithCodex, fixtureSystem } from '../fixtures';
+import { fixtureSettings, fixtureSettingsWithCodex, fixtureSettingsWithUnwrittenCodex, fixtureSystem } from '../fixtures';
 import type { SettingsKey, SettingsPage, System } from '../api';
 import { OTHER } from './ProgramLevels';
 import { box, cleanUp, dock, dockButton, draw, part, save, settingsSource, settle, type, withCodex } from './harness';
@@ -574,6 +574,67 @@ describe("the Settings view's Levels section: a table for each agents' program",
       { key: `${sol}.cached`, value: 0.125 },
       { key: `${sol}.output`, value: 10 },
     ]);
+  });
+
+  // A program the engine registers and the file has no table of is drawn as the others are, its table to be given: its head says
+  // the file has none, and each box of its levels is empty and says it is still to be given, nothing being changed by it.
+  // Fails where the program has no table on the page, where the tag is missing or is on a program the file has a table of, or
+  // where an empty box says nothing.
+  it('draws the table of a program the file has none of, to be given', async () => {
+    const page = draw(settingsSource(fixtureSettingsWithUnwrittenCodex()).source);
+    await settle();
+    expect(programs(page).map((p) => p.getAttribute('aria-label'))).toEqual(['claude levels', 'codex levels']);
+    const [claude, codex] = programs(page);
+    expect(claude.querySelector('.program-head')?.textContent).not.toContain('no table in the file');
+    const tag = [...codex.querySelectorAll('.program-head .settings-tag')].find((t) => t.textContent === 'no table in the file');
+    expect(tag?.getAttribute('title')).toBe(
+      'The file has no table of codex: give its command (in Others), the model and the context of each level, and the prices of each model, and save them together',
+    );
+    for (const level of ['1', '2', '3']) {
+      const pick = box(codex, `agents.programs.codex.models.${level}`) as unknown as HTMLSelectElement;
+      expect(pick.selectedOptions[0].textContent).toBe('to give');
+      const context = codex.querySelector(`[aria-label="agents.programs.codex.compact_at.${level}"] .stepper-value`);
+      expect(context?.textContent).toBe('to give');
+    }
+    expect(box(page, 'agents.programs.codex.command').value).toBe('');
+    expect(dock(page)).toBeNull();
+  });
+
+  // What is given of such a program (its command in Others, a model and a context of a level, the prices of the model) is
+  // saved in one request, and the save is held back until the prices are given. Fails where a key given is not in the one
+  // request, or the save is not held back for the prices. One level and no project, so that the test draws no more than it must.
+  it('saves what is given of a program the file has none of in one request, held back until the prices of its model are given', async () => {
+    const one = fixtureSettingsWithUnwrittenCodex();
+    one.levels = ['1'];
+    one.projects = [];
+    const s = settingsSource(one);
+    const page = draw(s.source);
+    await settle();
+    const codex = programs(page)[1];
+    type(box(page, 'agents.programs.codex.command'), 'codex');
+    type(box(codex, 'agents.programs.codex.models.1'), OTHER);
+    type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6-luna');
+    const context = codex.querySelector('[aria-label="agents.programs.codex.compact_at.1"]') as HTMLElement;
+    act(() => (context.querySelector('button[aria-label="More"]') as HTMLButtonElement).click());
+    expect(context.querySelector('.stepper-value')?.textContent).toBe('100k');
+    const price = 'agents.programs.codex.prices.gpt-6-luna';
+    expect(save(page).disabled, 'the prices of the model are still to be given').toBe(true);
+    for (const [name, value] of [['input', '1.25'], ['cached', '0.125'], ['output', '10']]) type(box(codex, `${price}.${name}`), value);
+    expect(save(page).disabled).toBe(false);
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent).toHaveLength(1);
+    const sent = [...s.sent[0].set].sort((a, b) => a.key.localeCompare(b.key));
+    expect(sent).toEqual(
+      [
+        { key: 'agents.programs.codex.command', value: 'codex' },
+        { key: 'agents.programs.codex.compact_at.1', value: 100000 },
+        { key: 'agents.programs.codex.models.1', value: 'gpt-6-luna' },
+        { key: `${price}.cached`, value: 0.125 },
+        { key: `${price}.input`, value: 1.25 },
+        { key: `${price}.output`, value: 10 },
+      ].sort((a, b) => a.key.localeCompare(b.key)),
+    );
   });
 
   // A price typed that is no number is said in the section, by its key, and its box is marked; the bar holds the save back.

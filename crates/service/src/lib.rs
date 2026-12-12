@@ -196,12 +196,14 @@ fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
 pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
 
 /// What the owner does to an account: adds it, with what its credential is and the agents' program it is added for,
-/// removes it, or takes it as the one the agents run under.
+/// removes it, takes it as the one the agents run under, or marks it open to moves (the engine may take it at a usage
+/// limit) or closed to them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountChange {
     Add { kind: AccountKind, program: String },
     Remove,
     Take,
+    OpenToMoves { open: bool },
 }
 
 /// What the loop takes, one at a time, in the order it came.
@@ -1464,6 +1466,7 @@ impl Service {
                     } => (self.driver.add_account(now, &name, &program)).map(|()| Vec::new()),
                     AccountChange::Remove => self.driver.remove_account(now, &name).map(|()| Vec::new()),
                     AccountChange::Take => self.driver.take_account(now, &name),
+                    AccountChange::OpenToMoves { open } => self.driver.set_open_to_moves(now, &name, open),
                 };
                 match done {
                     Ok(todos) => {
@@ -3033,6 +3036,12 @@ impl Handle {
             return Err(Refusal::Closed(why));
         }
         self.account(name, AccountChange::Take).await
+    }
+
+    /// Marks the account of this name open to moves, which is that the engine may take it at a usage limit, or closed to
+    /// them: the engine's own state, which holds when it starts again. It is refused where there is no such account.
+    pub async fn set_account_open_to_moves(&self, name: String, open: bool) -> Result<(), Refusal> {
+        self.account(name, AccountChange::OpenToMoves { open }).await
     }
 
     /// Removes the account of this name, which is not the one in use, and then lets go of the token of every account

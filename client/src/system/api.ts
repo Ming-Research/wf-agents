@@ -14,7 +14,8 @@
 // - `GET  /api/v1/settings/accounts`: the accounts of every agents' program, as the engine holds them, and what each
 //   program an account may be added for says of its accounts (`AccountsPage`).
 // - `POST /api/v1/settings/accounts`: the owner adds, for the program they name (with a token, or with a login directory
-//   signed in), takes or removes one (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
+//   signed in), takes or removes one, marks one open to moves (the engine may take it at a usage limit) or closed to
+//   them (`AccountAsked`), answered with what came of it (`AccountDone`). A token is sent once, as an account is
 //   added, and no answer holds one.
 // - `POST /api/v1/settings/accounts/look`: the owner opens the accounts, and the engine looks under each whose usage it
 //   last heard of long enough ago, answering at once with their names (`Looking`); the stream of changes says the
@@ -758,6 +759,8 @@ export interface Account {
   added: number;
   /// Whether its credential is a login directory, which the program renews the sign-in of itself, and not a token.
   login: boolean;
+  /// Whether the account is open to moves: the engine may take it at a usage limit. An account added is open.
+  openToMoves: boolean;
   /// Until when its token lasts; none where a token has no end, and for an account of a login directory.
   lasts: number | null;
   /// Whether the account is at its usage limit now, by what the service last said of it and the limit the engine's rounds
@@ -841,6 +844,7 @@ export type AccountAsked =
   | { kind: 'addLogin'; program: string; name: string }
   | { kind: 'take'; name: string }
   | { kind: 'remove'; name: string }
+  | { kind: 'setOpenToMoves'; name: string; open: boolean }
   | { kind: 'setMovingOn'; on: boolean };
 
 /// What came of it: of an account added, whether its token is at its usage limit and when that resets; of one removed,

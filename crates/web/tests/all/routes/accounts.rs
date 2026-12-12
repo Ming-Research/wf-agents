@@ -929,6 +929,71 @@ async fn the_engine_does_not_move_between_accounts_until_the_owner_switches_it_o
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+// An account is open to moves when it is added, which the page says of each account; the owner marks one closed and open
+// again, the page reads each mark back and the accounts are said changed; a mark of an account that is not there is
+// refused, and one that says neither way is refused as unreadable. Fails where an account is listed closed as it is
+// added, a mark is not read back, a mark changes which account is in use or the moves listed, or a mark of no account
+// is taken.
+#[tokio::test(start_paused = true)]
+async fn an_account_is_open_to_moves_as_added_and_the_owner_marks_it_closed_and_open_again() {
+    let tokens = Arc::new(KeptTokens::new());
+    let (router, _dir) = serving(tokens);
+    for name in ["work", "home"] {
+        assert_eq!(
+            post(&router, PATH, &add(name, "sk-ant-oat01-good")).await.0,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        post(&router, PATH, &act("take", "work")).await,
+        (StatusCode::OK, nothing())
+    );
+    let open = |page: &Value| -> Vec<(String, Value)> {
+        (page["accounts"].as_array().expect("the accounts"))
+            .iter()
+            .map(|a| {
+                (
+                    a["name"].as_str().expect("a name").to_string(),
+                    a["openToMoves"].clone(),
+                )
+            })
+            .collect()
+    };
+    let page = get_json(&router, PATH).await;
+    assert_eq!(
+        open(&page),
+        [("work".to_string(), json!(true)), ("home".to_string(), json!(true))],
+        "an account added is open to moves"
+    );
+    let mark = |name: &str, open: bool| json!({ "kind": "setOpenToMoves", "name": name, "open": open });
+    assert_eq!(
+        post(&router, PATH, &mark("home", false)).await,
+        (StatusCode::OK, nothing())
+    );
+    let page = get_json(&router, PATH).await;
+    assert_eq!(
+        open(&page),
+        [("work".to_string(), json!(true)), ("home".to_string(), json!(false))]
+    );
+    assert_eq!(
+        (&page["inUse"], &page["moves"].as_array().map(Vec::len)),
+        (&json!("work"), &Some(1))
+    );
+    assert_eq!(
+        post(&router, PATH, &mark("home", true)).await,
+        (StatusCode::OK, nothing())
+    );
+    assert_eq!(
+        open(&get_json(&router, PATH).await),
+        [("work".to_string(), json!(true)), ("home".to_string(), json!(true))]
+    );
+    let (status, said) = post(&router, PATH, &mark("nobody", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(said["error"].as_str().is_some_and(|e| e.contains("nobody")), "{said}");
+    let (status, _) = post(&router, PATH, &json!({ "kind": "setOpenToMoves", "name": "home" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 // The page lists every account taken in the last seven days, the owner's takes as well as the engine's, newest first,
 // each with the account it left, who took it, and, of the engine's, when the limit of the account it left resets, where
 // that was said; one taken before the seven days is not listed.

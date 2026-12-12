@@ -38,14 +38,16 @@ pub enum Instead {
     AtLimit(String),
 }
 
-/// An account that has been added and not removed since: its name, when it was added, what its credential is, and the
-/// agents' program the owner added it for.
+/// An account that has been added and not removed since: its name, when it was added, what its credential is, the
+/// agents' program the owner added it for, and whether it is open to moves, which is whether the engine may take it at a
+/// usage limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
     pub name: String,
     pub added: Time,
     pub kind: AccountKind,
     pub program: String,
+    pub open_to_moves: bool,
 }
 
 /// An account whose latest record is a removal: its name, what its credential was and the program it was added for, which
@@ -87,10 +89,24 @@ fn in_use_of(records: &[AccountRecord]) -> Option<&str> {
                 removed.insert(&record.name);
             }
             AccountAct::Taken if !removed.contains(record.name.as_str()) => return Some(&record.name),
-            AccountAct::Taken | AccountAct::Added => {}
+            AccountAct::Taken | AccountAct::Added | AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {}
         }
     }
     None
+}
+
+/// Whether this act is one that adds or removes an account, which says whether the account of its name is held, and not
+/// one that takes it or marks it.
+fn holds(what: AccountAct) -> bool {
+    matches!(what, AccountAct::Added | AccountAct::Removed)
+}
+
+/// Whether this act is one that marks an account open or closed to moves, or adds it, which is open.
+fn marks(what: AccountAct) -> bool {
+    matches!(
+        what,
+        AccountAct::Added | AccountAct::OpenedToMoves | AccountAct::ClosedToMoves
+    )
 }
 
 /// Why a name is no account's name, in words; none where it is one: small letters, digits and dashes, beginning with a
@@ -161,7 +177,7 @@ impl Accounts {
     /// The program of the account of this name that is added and not removed, of whichever program: a name is one
     /// account's, since its credential is kept under the name alone. None where no account of the name is live.
     pub fn holder(&self, name: &str) -> Option<&str> {
-        let latest = (self.all.iter().rev()).find(|r| r.name == name && r.what != AccountAct::Taken)?;
+        let latest = (self.all.iter().rev()).find(|r| r.name == name && holds(r.what))?;
         match latest.what {
             AccountAct::Added => latest.program.as_deref(),
             _ => None,
@@ -211,21 +227,38 @@ impl Accounts {
                         added: record.at,
                         kind,
                         program,
+                        open_to_moves: true,
                     });
                 }
                 AccountAct::Removed => live.retain(|l| l.name != record.name),
+                AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {
+                    if let Some(held) = live.iter_mut().find(|l| l.name == record.name) {
+                        held.open_to_moves = record.what == AccountAct::OpenedToMoves;
+                    }
+                }
                 AccountAct::Taken => {}
             }
         }
         live
     }
 
-    /// The accounts added and not removed since for a program the engine can run, in the order they were added: the
-    /// ones the engine moves among at a usage limit, whichever program each is of.
+    /// The accounts added and not removed since for a program the engine can run, in the order they were added, whichever
+    /// program each is of, with whether each is open to moves: the engine moves among the ones that are, at a usage
+    /// limit.
     pub fn live_runnable(&self) -> Vec<Live> {
         (self.live().into_iter())
             .filter(|live| self.runs(&live.program))
             .collect()
+    }
+
+    /// Whether the engine may take the account of this name at a usage limit: the latest of the records that add it and
+    /// mark it open or closed to moves says, an account added being open. None where no account of the name is added
+    /// and not removed since.
+    pub fn open_to_moves(&self, name: &str) -> Option<bool> {
+        self.holder(name)?;
+        (self.all.iter().rev())
+            .find(|r| r.name == name && marks(r.what))
+            .map(|r| r.what != AccountAct::ClosedToMoves)
     }
 
     /// Whether an account of this name is added and not removed since, for whichever program.
@@ -335,7 +368,7 @@ impl Accounts {
     pub fn taken_at_of(&self, name: &str) -> Option<Time> {
         (self.all.iter().rev())
             .filter(|r| r.name == name)
-            .find(|r| r.what != AccountAct::Added)
+            .find(|r| !marks(r.what))
             .filter(|r| r.what == AccountAct::Taken)
             .map(|r| r.at)
     }
@@ -512,6 +545,7 @@ mod tests {
                     });
                     taken.push(&r.name);
                 }
+                AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {}
             }
         }
         moves.reverse();
@@ -926,6 +960,54 @@ mod tests {
             "the take was of the account removed"
         );
         assert_eq!(accounts.taken_at_of("gone"), None);
+    }
+
+    // An account is open to moves as the latest record that adds it or marks it says, one added being open, and none is
+    // said of a name not held. A mark is no addition, take or removal: it changes neither the account in use, nor when an
+    // account was taken, nor the moves, nor the accounts whose credentials are let go of, nor which program holds the
+    // name. Fails where a mark leaves an account's openness as it was, where one added again is closed, or where a mark
+    // is read as another act.
+    #[test]
+    fn an_account_is_open_to_moves_as_its_latest_mark_says_and_a_mark_is_no_other_act() {
+        let mut accounts = empty();
+        assert_eq!(accounts.open_to_moves("work"), None, "no account of the name");
+        accounts.push(record("work", AccountAct::Added, 1));
+        accounts.push(record("home", AccountAct::Added, 2));
+        accounts.push(record("work", AccountAct::Taken, 3));
+        assert_eq!(
+            (accounts.open_to_moves("work"), accounts.open_to_moves("home")),
+            (Some(true), Some(true)),
+            "an account added is open"
+        );
+        accounts.push(record("work", AccountAct::ClosedToMoves, 4));
+        accounts.push(record("home", AccountAct::ClosedToMoves, 5));
+        assert_eq!(
+            (accounts.open_to_moves("work"), accounts.open_to_moves("home")),
+            (Some(false), Some(false))
+        );
+        accounts.push(record("home", AccountAct::OpenedToMoves, 6));
+        let open: Vec<(String, bool)> = (accounts.live().into_iter())
+            .map(|l| (l.name, l.open_to_moves))
+            .collect();
+        assert_eq!(open, [("work".to_string(), false), ("home".to_string(), true)]);
+        assert_eq!(accounts.in_use(), Some("work"), "a mark is no take");
+        assert_eq!(
+            accounts.holder("work"),
+            Some("claude"),
+            "a mark is no removal, and says the program"
+        );
+        assert_eq!(accounts.taken_at_of("work"), Some(Time(3)));
+        assert_eq!(accounts.taken_at(), Some(Time(3)));
+        assert_eq!(accounts.moves_since(Time(0)).count(), 1);
+        assert_eq!(accounts.removed(), Vec::<Removed>::new());
+        accounts.push(record("work", AccountAct::Removed, 7));
+        assert_eq!(accounts.open_to_moves("work"), None, "removed");
+        accounts.push(record("work", AccountAct::Added, 8));
+        assert_eq!(
+            accounts.open_to_moves("work"),
+            Some(true),
+            "added again, it starts open"
+        );
     }
 
     // A name removed under one program and added under another is the account added last: a take made before it was

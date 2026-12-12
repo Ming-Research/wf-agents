@@ -5,7 +5,9 @@
 //! [`Settings`](super::Settings) without a row here is found.
 //!
 //! A path is the key within its tables, joined by dots; `_` stands for a name the file gives: a project's, an agents'
-//! program's, a level's, a model's.
+//! program's, a level's, a model's. Where a `_` also stands for names the file may not give yet, the key says so
+//! ([`Key::listed`]): an agents' program the engine's binary registers, whose table the file leaves out, and each level
+//! the file names, whose model and context a program's table must give.
 
 use serde_json::{Value, json};
 
@@ -53,6 +55,15 @@ pub enum Takes {
     AtStart,
 }
 
+/// Where names come from that a `_` of a path stands for, besides those the file gives at that place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    /// The agents' programs the engine's binary registers, each of which the file may leave without a table.
+    Programs,
+    /// The levels the file names, each of which a program's table gives a model and a context for.
+    Levels,
+}
+
 /// A key of the settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Key {
@@ -66,6 +77,9 @@ pub struct Key {
     /// The key whose value this key's may not pass, where the reader refuses it above that; none where it names none.
     /// Of a level, above is higher.
     pub at_most: Option<&'static str>,
+    /// For each `_` of the path, in order, where its names also come from; none for a `_` that stands for the names the
+    /// file gives alone (a model's, a project's). A key whose path has no `_` lists none.
+    pub listed: &'static [Option<Listed>],
     /// Whether the owner's page changes it. A key it does not is the file's alone: the page shows it as the file writes it
     /// and gives no way to change it.
     pub page: bool,
@@ -79,8 +93,14 @@ fn key(path: &'static str, kind: Kind, default: Default) -> Key {
         takes: Takes::AtStart,
         least: None,
         at_most: None,
+        listed: &[],
         page: true,
     }
+}
+
+/// A key whose `_`s are listed over these names besides those the file gives.
+fn listed(key: Key, listed: &'static [Option<Listed>]) -> Key {
+    Key { listed, ..key }
 }
 
 /// A key the file alone changes.
@@ -112,11 +132,19 @@ fn by_default(path: &'static str, kind: Kind, value: Value) -> Key {
     key(path, kind, Default::Value(value))
 }
 
-/// Every key of the settings, each with whether the page changes it. What the file writes beyond them, the levels and the
-/// programs it names and the models and prices they hold, is the file's own: a table of one is added or taken out in the
-/// file.
+/// Every key of the settings, each with whether the page changes it. What the file writes beyond them, the levels and
+/// the projects it names and the models whose prices it holds, is the file's own: a table of one is added or taken out in
+/// the file. A registered program whose table the file leaves out has the keys of its table listed all the same, and so
+/// has each level the file names that a program's table gives no model or context for ([`Key::listed`]), so that the
+/// page gives them.
 pub fn keys() -> Vec<Key> {
     use Kind::{Count, Dollars, Level, Name, Names, Price, Project};
+    /// A program's key: its program is any the engine's binary registers.
+    const PROGRAM: &[Option<Listed>] = &[Some(Listed::Programs)];
+    /// A key of a program's table by level: its program as above, its level any the file names.
+    const PROGRAM_LEVEL: &[Option<Listed>] = &[Some(Listed::Programs), Some(Listed::Levels)];
+    /// A key of a program's table by model: its program as above, its model what the file gives.
+    const PROGRAM_MODEL: &[Option<Listed>] = &[Some(Listed::Programs), None];
     let mut keys = vec![
         required("owner.language", Name),
         required("engine.project", Project),
@@ -147,10 +175,13 @@ pub fn keys() -> Vec<Key> {
         key("agents.work_budget_usd", Dollars, Default::Unset),
         by_default("agents.let_on_allowance_usd", Dollars, json!(let_on_allowance())),
         required("agents.levels._.desc", Name),
-        required("agents.programs._.command", Name),
-        required("agents.programs._.models._", Name),
-        required("agents.programs._.compact_at._", Count),
-        by_default("agents.programs._.warm_minutes", Count, json!(warm_minutes())),
+        listed(required("agents.programs._.command", Name), PROGRAM),
+        listed(required("agents.programs._.models._", Name), PROGRAM_LEVEL),
+        listed(required("agents.programs._.compact_at._", Count), PROGRAM_LEVEL),
+        listed(
+            by_default("agents.programs._.warm_minutes", Count, json!(warm_minutes())),
+            PROGRAM,
+        ),
         no_more_than(required("items.default_level", Level), "items.highest_level"),
         no_more_than(required("items.root_level", Level), "items.highest_level"),
         key("items.highest_level", Level, Default::Unset),
@@ -166,9 +197,9 @@ pub fn keys() -> Vec<Key> {
         by_default("backup.gh", Name, json!(gh())),
     ];
     keys.extend([
-        required("agents.programs._.prices._.input", Price),
-        required("agents.programs._.prices._.cached", Price),
-        required("agents.programs._.prices._.output", Price),
+        listed(required("agents.programs._.prices._.input", Price), PROGRAM_MODEL),
+        listed(required("agents.programs._.prices._.cached", Price), PROGRAM_MODEL),
+        listed(required("agents.programs._.prices._.output", Price), PROGRAM_MODEL),
     ]);
     keys
 }

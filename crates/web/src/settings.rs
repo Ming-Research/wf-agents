@@ -15,8 +15,9 @@
 //!   every account taken in the last seven days, and, for each program an account may be added for, how a token to add
 //!   is got or a login to add is made ([`AccountsPage`]). Reading spends nothing.
 //! - `POST /api/v1/settings/accounts`: the owner adds, for the agents' program they name (with a token, or with a login
-//!   directory signed in), takes or removes an account, or lets the engine move to another
-//!   account at a usage limit or does not ([`AccountAsked`]), through the engine's loop, answered with what came of it
+//!   directory signed in), takes or removes an account, marks one open to moves (the engine may take it at a usage
+//!   limit) or closed to them, or lets the engine move to another account at a usage limit or does not
+//!   ([`AccountAsked`]), through the engine's loop, answered with what came of it
 //!   ([`AccountDone`]).
 //! - `POST /api/v1/settings/accounts/look`: the owner opens the accounts: the engine looks under each whose usage it last
 //!   heard of long enough ago, off the loop, and answers at once with the names it looks under ([`Looking`]); the
@@ -117,6 +118,18 @@ pub struct KeyFacts {
     pub least: Option<u64>,
     /// The key whose value this key's is no more than; none where it has no such key.
     pub at_most: Option<String>,
+    /// For each `_` of the path, in order, where its names also come from besides those the file gives; none for a `_`
+    /// that stands for the file's names alone.
+    pub listed: Vec<Option<Listed>>,
+}
+
+/// Where the names a `_` of a key's path stands for come from besides those the file gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    /// The agents' programs the engine's binary registers, whether or not the file has a table of them.
+    Programs,
+    /// The levels the file names.
+    Levels,
 }
 
 /// When a key's new value takes effect.
@@ -416,6 +429,9 @@ pub struct Account {
     pub added: u64,
     /// Whether its credential is a login directory, which the program renews the sign-in of itself, and not a token.
     pub login: bool,
+    /// Whether the account is open to moves: the engine may take it at a usage limit, which the owner may take away
+    /// from it and give it again. An account added is open.
+    pub open_to_moves: bool,
     /// Until when its token lasts: the life the agents' program gives a token, from when it was added; none where a
     /// token has no end, and for an account of a login directory.
     pub lasts: Option<u64>,
@@ -470,8 +486,9 @@ pub struct Looking {
 }
 
 /// What the owner does to an account: adds one under a name, for the agents' program they name, with its token, or one
-/// whose login directory the owner has signed the program in in, takes one as the one the agents run under, or removes one; or lets the engine
-/// move to another account at a usage limit, or does not.
+/// whose login directory the owner has signed the program in in, takes one as the one the agents run under, or removes
+/// one; marks one open to moves, which is that the engine may take it at a usage limit, or closed to them; or lets the
+/// engine move to another account at a usage limit, or does not.
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AccountAsked {
@@ -489,6 +506,11 @@ pub enum AccountAsked {
     },
     Remove {
         name: String,
+    },
+    /// Marks the account open to moves, or closed to them.
+    SetOpenToMoves {
+        name: String,
+        open: bool,
     },
     /// Lets the engine move to another account at a usage limit, or does not.
     SetMovingOn {
@@ -726,6 +748,7 @@ async fn accounts(State(at): State<Accounted>) -> Response {
                 }),
                 added: live.added.0,
                 login: live.kind == store::AccountKind::Login,
+                open_to_moves: live.open_to_moves,
                 lasts: life
                     .filter(|_| live.kind == store::AccountKind::Token)
                     .map(|life| live.added.0.saturating_add(life)),
@@ -812,6 +835,9 @@ async fn account(State(at): State<Accounted>, body: Bytes) -> Response {
             })
         }
         AccountAsked::Take { name } => (at.handle.take_account(name).await).map(|()| AccountDone::default()),
+        AccountAsked::SetOpenToMoves { name, open } => {
+            (at.handle.set_account_open_to_moves(name, open).await).map(|()| AccountDone::default())
+        }
         AccountAsked::SetMovingOn { on } => (at.handle.set_moving_on(on).await).map(|()| AccountDone::default()),
         AccountAsked::Remove { name } => (at.handle.remove_account(name).await).map(|left| AccountDone {
             not_let_go: left,
@@ -913,6 +939,7 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         Err(_) => running.clone(),
     };
     let mut tables = written(&doc);
+    let registered: Vec<String> = install.programs.iter().map(|program| program.name.clone()).collect();
     // Each value written beside the engine's, where they differ as the engine reads them: `5` and `5.0` are one value
     // to it, and a table written in part is filled with what the engine takes for the rest. Where the file does not
     // read, its values are taken as TOML writes them.
@@ -934,7 +961,16 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         }
     }
     left_out(&running, &mut Vec::new(), &doc, &install.keys, &mut tables);
-    absent(&install.keys, &shape, &doc, &mut tables);
+    absent(
+        &install.keys,
+        &shape,
+        &Names {
+            registered,
+            levels: levels_of(&doc),
+        },
+        &doc,
+        &mut tables,
+    );
     for table in &mut tables {
         let base = path_of(&table.name);
         for key in &mut table.keys {
@@ -1229,9 +1265,27 @@ fn left_out(
     }
 }
 
+/// The names a key of the engine's table may be listed over besides those the file gives ([`Listed`]).
+struct Names {
+    /// The agents' programs the engine's binary registers.
+    registered: Vec<String>,
+    /// The levels the file gives, in the order the engine keeps them in.
+    levels: Vec<String>,
+}
+
+impl Names {
+    fn of(&self, listed: Listed) -> &[String] {
+        match listed {
+            Listed::Programs => &self.registered,
+            Listed::Levels => &self.levels,
+        }
+    }
+}
+
 /// Adds a row for each key of the engine's table that the file does not write and that has no row yet, over the names
-/// the file gives, so that the page lists every key it may change, those of a table the file leaves out as well.
-fn absent(keys: &[KeyFacts], shape: &JsonValue, doc: &DocumentMut, tables: &mut Vec<SettingsTable>) {
+/// the file gives and those the key lists besides, so that the page lists every key it may change, those of a table the
+/// file leaves out as well, and those a registered program's table or a level the file names lacks.
+fn absent(keys: &[KeyFacts], shape: &JsonValue, names: &Names, doc: &DocumentMut, tables: &mut Vec<SettingsTable>) {
     let mut present: BTreeSet<Vec<String>> = BTreeSet::new();
     for table in tables.iter() {
         let base = path_of(&table.name);
@@ -1240,7 +1294,7 @@ fn absent(keys: &[KeyFacts], shape: &JsonValue, doc: &DocumentMut, tables: &mut 
         }
     }
     for facts in keys {
-        for path in expanded(&facts.path, shape) {
+        for path in expanded(&facts.path, &facts.listed, shape, names) {
             let Some((last, parents)) = path.split_last() else {
                 continue;
             };
@@ -1270,17 +1324,31 @@ fn absent(keys: &[KeyFacts], shape: &JsonValue, doc: &DocumentMut, tables: &mut 
     }
 }
 
-/// The paths a pattern of the engine's table stands for, each `_` over the names the settings give at that place.
-fn expanded(pattern: &[String], shape: &JsonValue) -> Vec<Vec<String>> {
+/// The paths a pattern of the engine's table stands for, each `_` over the names the settings give at that place and
+/// those its key lists besides (`listed`, one for each `_` in order), each name once.
+fn expanded(pattern: &[String], listed: &[Option<Listed>], shape: &JsonValue, known: &Names) -> Vec<Vec<String>> {
     let mut paths: Vec<Vec<String>> = vec![Vec::new()];
+    let mut blanks = 0;
     for part in pattern {
+        let also: &[String] = if part == "_" {
+            blanks += 1;
+            // default: a `_` the key lists nothing for stands for the file's names alone.
+            (listed.get(blanks - 1).copied().flatten()).map_or(&[], |from| known.of(from))
+        } else {
+            &[]
+        };
         let mut next: Vec<Vec<String>> = Vec::new();
         for prefix in &paths {
-            let names: Vec<String> = match (part == "_", at(shape, prefix).and_then(JsonValue::as_object)) {
-                (false, _) => vec![part.clone()],
-                (true, Some(members)) => members.keys().cloned().collect(),
-                // Where the settings have no table to give names, `_` stands for none.
-                (true, None) => Vec::new(),
+            let names: Vec<String> = if part == "_" {
+                // Where the settings have no table to give names, `_` stands for those listed alone.
+                let mut names: Vec<String> = (at(shape, prefix).and_then(JsonValue::as_object))
+                    .map(|members| members.keys().cloned().collect())
+                    .unwrap_or_default(); // default: a place with no table has no names of the file's, only those listed
+                let missing: Vec<String> = also.iter().filter(|name| !names.contains(name)).cloned().collect();
+                names.extend(missing);
+                names
+            } else {
+                vec![part.clone()]
             };
             for name in names {
                 next.push(prefix.iter().cloned().chain([name]).collect());

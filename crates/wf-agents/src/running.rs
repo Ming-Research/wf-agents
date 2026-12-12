@@ -653,7 +653,7 @@ fn raised_lines(flows: &[Compiled]) -> Vec<web::settings::RaisedLine> {
 /// The keys of the settings the page changes, as the engine's table gives each: the shape of its value, what the engine
 /// takes where the file leaves it out, and when a change takes effect. The keys the file alone changes are not among them.
 fn key_facts() -> Vec<web::settings::KeyFacts> {
-    use carry::settings::{KeyDefault, Kind, Takes};
+    use carry::settings::{KeyDefault, Kind, Listed, Takes};
     use web::settings::{Change, Fallback};
     (carry::settings::page_keys().into_iter())
         .map(|key| web::settings::KeyFacts {
@@ -678,6 +678,14 @@ fn key_facts() -> Vec<web::settings::KeyFacts> {
             },
             least: key.least,
             at_most: key.at_most.map(String::from),
+            listed: (key.listed.iter())
+                .map(|from| {
+                    from.map(|from| match from {
+                        Listed::Programs => web::settings::Listed::Programs,
+                        Listed::Levels => web::settings::Listed::Levels,
+                    })
+                })
+                .collect(),
         })
         .collect()
 }

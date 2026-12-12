@@ -54,7 +54,7 @@ describe("the Settings view's accounts", () => {
     await settle();
     const rows = accountRows(page);
     const heads = [...page.querySelectorAll('table[aria-label="The accounts"] thead th')].map((h) => h.textContent);
-    expect(heads).toEqual(['', 'Account', 'Program', 'Used this week', 'Resets', '']);
+    expect(heads).toEqual(['', 'Account', 'Program', 'Used this week', 'Resets', 'Open to moves', '']);
     expect(rows.map((r) => cell(r, 1).querySelector('.mono')?.textContent)).toEqual(['work', 'home', 'old']);
     expect(rows.map((r) => cell(r, 2).textContent)).toEqual(['claude', 'claude', 'claude']);
     // The account in use is a button that says so and cannot be pressed; the others say Use.
@@ -96,8 +96,8 @@ describe("the Settings view's accounts", () => {
     expect(page.textContent).not.toContain('Said by the service');
     expect(page.textContent).not.toContain('No account is');
     // Remove: none on the row of the account in use.
-    expect(buttons(rows[0] as HTMLElement)).toEqual(['In use']);
-    expect(buttons(rows[1] as HTMLElement)).toEqual(['Use', 'Remove']);
+    expect(buttons(rows[0] as HTMLElement)).toEqual(['In use', 'On', 'Off']);
+    expect(buttons(rows[1] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
   });
 
   // An account at its limit, however the engine knows it, cannot be taken: its Use is off and says until when, and its
@@ -474,7 +474,7 @@ describe("the Settings view's accounts", () => {
     expect(cell(rows[3], 1).textContent).toBe('spare · login');
     expect(cell(rows[3], 2).textContent).toBe('codex');
     expect(cell(rows[3], 2).title).toBe('Added for codex.');
-    expect(buttons(rows[3] as HTMLElement)).toEqual(['Use', 'Remove']);
+    expect(buttons(rows[3] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
     expect(useOf(rows[3]).disabled).toBe(false);
     expect(useOf(rows[1]).disabled).toBe(true);
   });
@@ -565,6 +565,59 @@ describe("the Settings view's accounts", () => {
     const again = draw(refused.source);
     await settle();
     expect(again.querySelector('[role="alert"]')?.textContent).toBe('The usage was not looked at: The engine has stopped.');
+  });
+
+  // Each account has a switch that says whether the engine may take it at a usage limit: On as the engine holds it, saved as
+  // it is pressed, and what a choice does is said on pointing, with, while the engine is to move to no account, that
+  // the mark takes effect once it is. Fails where an account that is closed shows On, where pressing the choice already
+  // taken asks the engine anything, where the act names another account or another mark, where the answer is not read
+  // back, or where the words on pointing leave out that the engine moves nowhere while the switch for it is Off.
+  it('has a switch in each row that says whether the engine may take the account at a usage limit, saved as it is pressed', async () => {
+    const s = settingsSource();
+    const base = fixtureAccounts();
+    s.accounts = { ...base, accounts: [base.accounts[0], { ...base.accounts[1], openToMoves: false }, base.accounts[2]] };
+    const page = draw(s.source, s.works);
+    await settle();
+    const head = [...page.querySelectorAll('table[aria-label="The accounts"] thead th')].find((h) => h.textContent === 'Open to moves');
+    expect(head?.getAttribute('title')).toBe(
+      'Whether the engine may take the account when the account in use is at its usage limit',
+    );
+    const mark = (n: number) => {
+      const row = accountRows(page)[n];
+      const pressed = (text: string) => button(row, text).getAttribute('aria-pressed');
+      return [pressed('On'), pressed('Off')];
+    };
+    expect([mark(0), mark(1), mark(2)]).toEqual([['true', 'false'], ['false', 'true'], ['true', 'false']]);
+    const row = (n: number) => accountRows(page)[n];
+    // The engine moves to no account while the switch for it is Off: what each choice does is said, with that.
+    expect(button(row(0), 'On').title).toBe(
+      'The engine may take work at a usage limit. The engine moves to no account while Move on at the limit is Off, so this takes effect once it is On.',
+    );
+    expect(button(row(1), 'Off').title).toMatch(
+      /^The engine takes home at no usage limit; you may still take it, and items pinned to it still run under it\. The engine moves to no account/,
+    );
+    // Pressing the choice already taken asks nothing; the other choice is asked for, by the account's name.
+    act(() => button(row(1), 'Off').click());
+    expect(s.asked).toEqual([]);
+    act(() => button(row(1), 'On').click());
+    await settle();
+    expect(s.asked).toEqual([{ kind: 'setOpenToMoves', name: 'home', open: true }]);
+    expect(page.querySelector('.said')?.textContent).toBe('The engine may take home at a usage limit.');
+    act(() => button(row(0), 'Off').click());
+    await settle();
+    expect(s.asked[s.asked.length - 1]).toEqual({ kind: 'setOpenToMoves', name: 'work', open: false });
+    expect(page.querySelector('.said')?.textContent).toBe('The engine takes work at no usage limit.');
+    // What the engine answers is what the switch shows: the accounts are read again, with the engine's own marks.
+    s.accounts = {
+      ...base,
+      movingOn: true,
+      accounts: [{ ...base.accounts[0], openToMoves: false }, base.accounts[1], base.accounts[2]],
+    };
+    act(() => s.changed(changedAccounts));
+    await settle();
+    expect([mark(0), mark(1)]).toEqual([['false', 'true'], ['true', 'false']]);
+    // With the engine to move, a choice says what it does and no more.
+    expect(button(row(0), 'On').title).toBe('The engine may take work at a usage limit');
   });
 
   describe('the accounts taken in the last seven days', () => {

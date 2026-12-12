@@ -78,6 +78,8 @@ fn account(trial: &mut Trial, name: &str, what: AccountAct) {
         },
         AccountAct::Removed => AccountChange::Remove,
         AccountAct::Taken => AccountChange::Take,
+        AccountAct::OpenedToMoves => AccountChange::OpenToMoves { open: true },
+        AccountAct::ClosedToMoves => AccountChange::OpenToMoves { open: false },
     };
     trial.take(Message::Account {
         name: name.to_string(),

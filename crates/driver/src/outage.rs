@@ -338,11 +338,11 @@ impl Candidate {
     }
 }
 
-/// The accounts other than the one in use, in the order they were added, each with where it stands as to being moved to
-/// in the wait: none where the wait is not the agents' service's, does not hold, or is not at an account's usage limit,
-/// or none is in use. `checked` holds, by account, the checks taken in the waits, each with the `began` of the wait it
-/// was taken in; the checks under an account that is not the one in use are of the account's being moved to, and of
-/// this wait where that is the wait's `began`.
+/// The accounts other than the one in use that are open to moves, in the order they were added, each with where it
+/// stands as to being moved to in the wait: none where the wait is not the agents' service's, does not hold, or is not
+/// at an account's usage limit, or none is in use. `checked` holds, by account, the checks taken in the waits, each with
+/// the `began` of the wait it was taken in; the checks under an account that is not the one in use are of the account's
+/// being moved to, and of this wait where that is the wait's `began`.
 pub fn candidates(
     outage: &Outage,
     accounts: &Accounts,
@@ -365,7 +365,7 @@ pub fn candidates(
     // speaks of.
     let limits = std::cell::LazyCell::new(limits);
     (accounts.live_runnable().into_iter())
-        .filter(|live| live.name != in_use)
+        .filter(|live| live.name != in_use && live.open_to_moves)
         .map(|live| {
             let own = checked
                 .get(&Some(live.name.clone()))

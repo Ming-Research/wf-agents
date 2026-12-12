@@ -2932,6 +2932,18 @@ impl H {
         }
     }
 
+    /// The owner marks the account of this name open to moves, or closed to them, which the driver must take; gives what
+    /// is to be done.
+    pub fn set_open_to_moves(&mut self, name: &str, open: bool) -> Vec<Todo> {
+        let now = self.now();
+        let todos = (self.dm().set_open_to_moves(now, name, open)).expect("the account is marked");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
     /// The owner takes the account of this name as the one the agents run under, which the driver must take; gives
     /// what is to be done.
     pub fn take_account(&mut self, name: &str) -> Vec<Todo> {

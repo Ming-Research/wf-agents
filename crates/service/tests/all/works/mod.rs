@@ -394,6 +394,8 @@ impl Trial {
             },
             store::AccountAct::Removed => AccountChange::Remove,
             store::AccountAct::Taken => AccountChange::Take,
+            store::AccountAct::OpenedToMoves => AccountChange::OpenToMoves { open: true },
+            store::AccountAct::ClosedToMoves => AccountChange::OpenToMoves { open: false },
         };
         self.take(Message::Account {
             name: name.to_string(),

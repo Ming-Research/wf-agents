@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 mod keys;
 
-pub use keys::{Default as KeyDefault, Key, Kind, Takes, keys, page_keys};
+pub use keys::{Default as KeyDefault, Key, Kind, Listed, Takes, keys, page_keys};
 
 use driver::{Budget, Policy, Warm};
 use flow::CellSpec;

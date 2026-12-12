@@ -66,6 +66,7 @@ fn expected(records: &[AccountRecord]) -> Expected {
                 takes.push(r.name.clone());
                 out.taken_at = Some(r.at.0);
             }
+            AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {}
         }
     }
     out.moves.reverse();
@@ -95,7 +96,7 @@ fn held(records: &[AccountRecord]) -> BTreeMap<String, String> {
             AccountAct::Removed => {
                 held.remove(&r.name);
             }
-            AccountAct::Taken => {}
+            AccountAct::Taken | AccountAct::OpenedToMoves | AccountAct::ClosedToMoves => {}
         }
     }
     held

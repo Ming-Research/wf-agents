@@ -133,6 +133,26 @@ fn a_pinned_account_at_its_usage_limit_holds_the_rounds_of_its_items_and_no_othe
     );
 }
 
+// A mark that closes an account to moves says only where the engine may move at a limit: an item is pinned to such an
+// account as to any, and its rounds begin under it. Fails where a closed account is no account to pin an item to, or
+// its items wait.
+#[test]
+fn an_item_pinned_to_an_account_closed_to_moves_is_pinned_and_begins_its_rounds() {
+    let mut h = H::new();
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("first");
+    h.set_open_to_moves("second", false);
+    let (kept, work) = h.add(new_item("kept", &[], "plain"));
+    h.change(kept, pin("second"));
+    assert_eq!(pinned(&h, work).expect("the item is pinned").account, "second");
+    assert_eq!(
+        agents_rounds(&h.let_on(work)),
+        vec![(work, "write".to_string(), 1)],
+        "an item pinned to the account closed to moves goes on"
+    );
+}
+
 // The account in use at its limit holds the works of the items pinned to none, and an item pinned to another account
 // goes on under it. Fails where the limit of the account in use holds a pinned work.
 #[test]

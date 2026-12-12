@@ -25,6 +25,7 @@ import {
   fixtureProjects,
   fixtureSettings,
   fixtureSettingsWithCodex,
+  fixtureSettingsWithUnwrittenCodex,
   fixtureSystem,
   fixtureWorksSpent,
 } from '../fixtures';
@@ -139,6 +140,35 @@ describe('the Settings view', () => {
       'Projects',
       'Others',
     ]);
+  });
+
+  // The switch of each account that says whether the engine may take it at a usage limit stands whole in a cell of its own, the
+  // choice taken filled and the other not, and no row is taller for it than another. Only a browser lays out the cells and
+  // computes the fill, so only a browser tells that the switch fits where the columns are shared out.
+  it('holds the switch of each account that says whether the engine may take it inside its cell, the choice taken filled', async () => {
+    const page = await drawn(1280);
+    const rows = [...page.querySelectorAll<HTMLElement>('table[aria-label="The accounts"] tbody tr')];
+    expect(rows).toHaveLength(3);
+    const heights = rows.map((r) => r.getBoundingClientRect().height);
+    expect(Math.max(...heights) - Math.min(...heights), `row heights ${heights.join(', ')}`).toBeLessThanOrEqual(1);
+    for (const row of rows) {
+      const cell = row.children[5] as HTMLElement;
+      const mark = cell.querySelector<HTMLElement>('.switch')!;
+      const room = cell.getBoundingClientRect();
+      const at = mark.getBoundingClientRect();
+      expect(at.width).toBeGreaterThan(0);
+      expect(at.left).toBeGreaterThanOrEqual(room.left - 0.5);
+      expect(at.right).toBeLessThanOrEqual(room.right + 0.5);
+      const [on, off] = [...mark.querySelectorAll('button')];
+      expect([on.textContent, off.textContent, on.getAttribute('aria-pressed')]).toEqual(['On', 'Off', 'true']);
+      // The fill of the choice taken stands under it, as wide, and is not clear.
+      const fill = mark.querySelector<HTMLElement>('.switch-taken')!;
+      await expect.poll(() => fill.hidden).toBe(false);
+      expect(Math.abs(fill.getBoundingClientRect().left - on.getBoundingClientRect().left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(fill.getBoundingClientRect().width - on.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
+      expect(getComputedStyle(fill).backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+      expect(off.getAttribute('aria-pressed')).toBe('false');
+    }
   });
 
   it.each([1280, 1512, 1920])('stays inside a window %i wide with a long path, long names and twelve projects', async (width) => {
@@ -526,6 +556,29 @@ describe("the Settings view's Levels section", () => {
     for (const pick of section.querySelectorAll<HTMLElement>('select')) {
       expect(pick.getBoundingClientRect().width).toBeLessThanOrEqual(limit + 0.5);
     }
+  });
+
+  // The table of a program the file has none of stands whole: the tag in its head line inside the head, and the pick and the
+  // stepper of each level, which say they are still to be given, inside their cells. Only a browser lays the cells out.
+  it('draws the table of a program the file has none of whole, its tag in its head and its boxes inside their cells', async () => {
+    const { section } = await levelsAt(1280, fixtureSettingsWithUnwrittenCodex());
+    const codex = section.querySelectorAll<HTMLElement>('.program-levels')[1];
+    const head = codex.querySelector<HTMLElement>('.program-head')!;
+    const tag = [...head.querySelectorAll<HTMLElement>('.settings-tag')].find((t) => t.textContent === 'no table in the file')!;
+    expect(tag.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(tag.getBoundingClientRect().right).toBeLessThanOrEqual(head.getBoundingClientRect().right + 0.5);
+    const rows = [...codex.querySelectorAll('tbody tr')];
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      for (const box of [row.querySelector<HTMLElement>('select')!, row.querySelector<HTMLElement>('.stepper')!]) {
+        const room = box.closest('td')!.getBoundingClientRect();
+        expect(box.getBoundingClientRect().right).toBeLessThanOrEqual(room.right + 0.5);
+        expect(box.getBoundingClientRect().left).toBeGreaterThanOrEqual(room.left - 0.5);
+      }
+      expect(row.querySelector('.stepper-value')?.textContent).toBe('to give');
+      expect(row.querySelector('select')?.selectedOptions[0].textContent).toBe('to give');
+    }
+    expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
   });
 
   // A program that reports cost has a dash in the price cell of each row, and the rows have the same cells in both tables:

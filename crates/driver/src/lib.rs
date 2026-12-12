@@ -3707,6 +3707,45 @@ impl Driver {
         }
     }
 
+    /// Marks the account of this name open to moves, which is that the engine may take it at a usage limit, or closed to
+    /// them, at the time the caller's clock gives, and gives what is to be done. The account is kept as marked in the
+    /// store and holds when the driver is opened again; marking it as it stands changes nothing, and there being no such
+    /// account, it is refused. A closed account is no candidate to move to ([`outage::candidates`]), though the owner may
+    /// take it, and rounds of items pinned to it run under it. Where an account is opened that a check found well in the
+    /// wait that stands, and the engine may move, it is taken now.
+    pub fn set_open_to_moves(&mut self, now: Time, name: &str, open: bool) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(None)?;
+        let done = self.set_open_to_moves_in_scope(now, name, open);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::set_open_to_moves`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn set_open_to_moves_in_scope(&mut self, now: Time, name: &str, open: bool) -> Result<Vec<Todo>, Failed> {
+        self.going()?;
+        match self.accounts.open_to_moves(name) {
+            None => return Err(Failed::NoSuchAccount(name.to_string())),
+            Some(is) if is == open => return Ok(Vec::new()),
+            Some(_) => {}
+        }
+        let what = if open {
+            AccountAct::OpenedToMoves
+        } else {
+            AccountAct::ClosedToMoves
+        };
+        self.keep_account(now, name, what, None, None)?;
+        if !open {
+            return Ok(Vec::new());
+        }
+        match self.move_if_due(now) {
+            Ok(false) => Ok(Vec::new()),
+            Ok(true) => match self.look(now) {
+                Ok(todos) => self.filled_after(now, todos),
+                Err(fault) => Err(self.stop(fault, true)),
+            },
+            Err(fault) => Err(self.stop(fault, false)),
+        }
+    }
+
     /// Keeps what the owner did to the account, in the store and then here.
     fn keep_account(
         &mut self,

@@ -457,6 +457,34 @@ export function fixtureSettingsWithCodex(): SettingsPage {
   return page;
 }
 
+/// The page with Codex, an agents' program the engine registers that reports no cost, of which the file has no table: its
+/// command, and the model and the context of each level, are keys the file leaves out, which nothing gives a value.
+export function fixtureSettingsWithUnwrittenCodex(): SettingsPage {
+  const page = fixtureSettings();
+  const absent = (name: string, change: NonNullable<SettingsKey['change']>): SettingsKey => ({
+    key: name,
+    written: null,
+    running: null,
+    change,
+    takes: 'atStart',
+  });
+  page.programs.push({ name: 'codex', priced: true, compactRange: [50_000, 1_000_000], logins: false, cacheMinutes: null });
+  page.tables.push(
+    { name: 'agents.programs.codex', leftOut: true, keys: [absent('command', { kind: 'name' })] },
+    {
+      name: 'agents.programs.codex.models',
+      leftOut: true,
+      keys: page.levels.map((level) => absent(level, { kind: 'name' })),
+    },
+    {
+      name: 'agents.programs.codex.compact_at',
+      leftOut: true,
+      keys: page.levels.map((level) => absent(level, { kind: 'count' })),
+    },
+  );
+  return page;
+}
+
 /// The projects: `wf-agents`, hosted on GitHub, whose checkout has its main branch and which runs its checks on two
 /// machines; `site`, hosted in its own repository, which runs them on a third; `notes`, which the engine holds, its
 /// declaration not on its main, and whose checkout is not found; and `drafts`, added to the file after the engine
@@ -606,6 +634,7 @@ export function fixtureAccounts(): AccountsPage {
     program: 'claude',
     added: now - addedDaysAgo * day,
     login: false,
+    openToMoves: true,
     lasts: now - addedDaysAgo * day + 365 * day,
     limited,
     usage,

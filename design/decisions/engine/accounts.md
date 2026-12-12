@@ -46,8 +46,9 @@ An account the owner takes is checked at once by a short request, whatever its r
 - replaced: Holding the rounds of an account the owner took back to the reset its usage limit's record said was on main; the owner changed it, because the owner can reset an account before the reset its record says, and the engine then held every round to a reset that no longer stood.
 
 ### decision the-engine-moves-to-the-account-whose-usage-resets-first
-Where the engine moves at a usage limit, it checks every other account and takes, of those found able to run, the one whose usage resets first, since an unused quota lapses at its reset.
+Where the engine moves at a usage limit, it checks every other account open to moves and takes, of those found able to run, the one whose usage resets first, since an unused quota lapses at its reset.
 - replaced: Taking the first account added that a check found able to run was on main; the owner changed it, because an account's unused quota lapses at its reset, so the account that resets first is the one to use first.
+- replaced: Moving among every other account, with no word of the account's own, was on main; the owner changed it, because each account carries a mark, set on the page, that says whether the engine may move to it when usage runs out.
 - rejected: an agent proposed moving only among the accounts of the in-use account's program, leaving a change of program to the owner's Use; the owner rejected it, because works then wait while another program's account is free, and one rule needs no new switch.
 - rejected: an agent proposed an order of the accounts in the installation's settings, with an account kept for another use last; the owner rejected it, because an unused quota lapses at its reset, so the account that resets first is used first, and no new setting is to be added.
 

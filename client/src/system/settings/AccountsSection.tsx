@@ -43,8 +43,9 @@ const WEEK = 7 * DAY;
 /// From how long before its token ends a row says so.
 const ENDING = 30 * DAY;
 
-/// The room each column of the accounts takes: the button, the name, the program, what is used, when it resets, Remove.
-const SHARES = [8, 12, 9, 22, 30, 19];
+/// The room each column of the accounts takes: the button, the name, the program, what is used, when it resets, whether
+/// the engine may take it at a limit, Remove.
+const SHARES = [7, 12, 9, 20, 22, 13, 17];
 
 /// The room each column of the moves takes: when, from and to, why.
 const MOVE_SHARES = [22, 30, 48];
@@ -73,7 +74,8 @@ const warned = (w: UsageWindow): boolean => !w.allowed && !w.refused;
 
 /// The accounts the agents run under, as the engine holds them, of every program, in a table: the button at its left
 /// (the one in use is marked and cannot be pressed; another is taken at once, with no question, unless it is at its
-/// limit), its name, its program, how much of its week is used and when that resets, and Remove, asked once beside it.
+/// limit), its name, its program, how much of its week is used and when that resets, whether the engine may take it at a
+/// usage limit (a switch, On or Off, that acts as it is pressed), and Remove, asked once beside it.
 /// Under the table, Add account opens a row of its own in it: the account is added for the program the owner picks, by
 /// its name and its token, which the engine checks with that program before it keeps it; how to get a token is said in
 /// the words of the picked program, each command in them to copy; and where the program has accounts that are a login, the
@@ -220,7 +222,19 @@ export function Accounts() {
   });
   return (
     <div className="accounts">
-      <ViewTable heads={['', 'Account', 'Program', 'Used this week', 'Resets', '']} shares={SHARES} label="The accounts">
+      <ViewTable
+        heads={[
+          '',
+          'Account',
+          'Program',
+          'Used this week',
+          'Resets',
+          { head: 'Open to moves', title: WORDS.openTitle },
+          '',
+        ]}
+        shares={SHARES}
+        label="The accounts"
+      >
         {page.accounts.map((a) => (
           <AccountRow
             key={a.name}
@@ -230,6 +244,14 @@ export function Accounts() {
             asking={asking === a.name}
             busy={busy !== null}
             onUse={() => ask({ kind: 'take', name: a.name }, () => ({ ok: true, words: `The agents run under ${a.name}.` }))}
+            onOpen={(open) =>
+              ask({ kind: 'setOpenToMoves', name: a.name, open }, () => ({
+                ok: true,
+                words: open
+                  ? `The engine may take ${a.name} at a usage limit.`
+                  : `The engine takes ${a.name} at no usage limit.`,
+              }))
+            }
             onAsk={(yes) => setAsking(yes ? a.name : null)}
             onRemove={() =>
               ask({ kind: 'remove', name: a.name }, (answer) =>
@@ -274,7 +296,7 @@ export function Accounts() {
                 ))}
               </select>
             </td>
-            <td colSpan={2}>
+            <td colSpan={3}>
               <input
                 id="account-token"
                 className="field mono"
@@ -422,15 +444,18 @@ function MoveRow({ move: m }: { move: AccountMove }) {
 
 /// An account's row: the button, which marks the account in use and cannot be pressed, and takes another at once, unless
 /// that is at its limit, which the button says on pointing; its name, with when it was added and until when its token
-/// lasts on pointing, and in the look of a warning from a month before the token ends, that it does; its program; how
-/// much of its week is used and when that resets; and Remove, which the account in use has none of.
-function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemove }: {
+/// lasts on pointing, and in the look of a warning from a month before the token ends, that it does; its program;
+/// how much of its week is used and when that resets; whether it is open to moves, a switch that acts as it is pressed,
+/// and says on pointing, while the engine is to move to no account, that it takes effect once it is; and Remove, which
+/// the account in use has none of.
+function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk, onRemove }: {
   account: Account;
   page: AccountsPage;
   now: number;
   asking: boolean;
   busy: boolean;
   onUse: () => void;
+  onOpen: (open: boolean) => void;
   onAsk: (yes: boolean) => void;
   onRemove: () => void;
 }) {
@@ -485,6 +510,19 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
       </td>
       <UsedCell account={a} now={now} reported={reported} />
       <ResetsCell account={a} now={now} />
+      <td>
+        <Switch<'on' | 'off'>
+          label={`${a.name} open to moves`}
+          value={a.openToMoves ? 'on' : 'off'}
+          onChange={(v) => {
+            if (!busy && (v === 'on') !== a.openToMoves) onOpen(v === 'on');
+          }}
+          choices={[
+            { value: 'on', name: 'On', title: moveTitle(WORDS.open(a.name), page.movingOn) },
+            { value: 'off', name: 'Off', title: moveTitle(WORDS.closed(a.name), page.movingOn) },
+          ]}
+        />
+      </td>
       <td className="account-end">
         {mine ? null : asking ? (
           <span className="ask-line">
@@ -513,6 +551,12 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onAsk, onRemov
       </td>
     </tr>
   );
+}
+
+/// What a choice of an account's mark says on pointing: what it does, and, while the engine moves to no account, that it
+/// does so once the engine is to move.
+function moveTitle(says: string, moving: boolean): string {
+  return moving ? says : `${says}. ${WORDS.openIdle}`;
 }
 
 /// How much of the account's week is used: a bar and the share, in red where the account is at its limit; and where the

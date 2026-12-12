@@ -195,7 +195,7 @@ describe('the program an account is added for', () => {
     expect(
       [...row.querySelectorAll('button')].map((b) => b.textContent),
       'an account of a program other than the account in use is taken by Use too',
-    ).toEqual(['Use', 'Remove']);
+    ).toEqual(['Use', 'On', 'Off', 'Remove']);
     expect(page.scrollWidth, 'the window does not scroll sideways for it').toBeLessThanOrEqual(page.clientWidth);
   });
 });

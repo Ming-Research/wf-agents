@@ -176,8 +176,11 @@ A login's calls are counted in dollars at API prices, as an API key's are: a sub
 so the figure is a conversion and not what was spent. Codex says nothing of the usage of an account, so its row says so,
 and the engine moves at a usage limit by the words of the failure, as the Settings view's switch allows.
 
-Where the Settings view's switch lets the engine move at a usage limit, it checks every other account with a short
-request, in the order they were added, and takes none until each has been checked. Of those found able to run it takes
+Where the Settings view's switch lets the engine move at a usage limit, it checks every other account that is open to
+moves with a short request, in the order they were added, and takes none until each has been checked. An account is open
+to moves as it is added, and the owner marks it closed or open again in the Accounts section of the Settings view; the
+engine never takes a closed account at a usage limit, though the owner may take it and the items pinned to it still run
+under it. Of those found able to run it takes
 the one whose usage resets first, since what an account has left unused is lost at its reset. Accounts are compared by
 one window alone, the weekly one, which the agents' program says; an account whose reset is not known, as Codex's never
 is, comes after those whose reset is, and accounts that reset together go in the order they were added. The engine says
