@@ -1792,6 +1792,187 @@ fn at_the_limit_of_calls(h: &mut H, root: ItemNumber) -> (ItemNumber, WorkNumber
     (own, work)
 }
 
+/// A writer with questions and a review that can send it back. When its dependencies finish, an earlier cell runs.
+fn limited_flow() -> Compiled {
+    let flow = r#"
+        name = "limited"
+        order = ["prepare", "write", "review"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+    "#;
+    let files = [
+        ("lines/main.toml", ""),
+        ("blocks/preparation.toml", ""),
+        ("blocks/text.toml", ""),
+        ("blocks/opinions.toml", ""),
+        ("blocks/write_questions.toml", QUESTIONS),
+        START_BLOCK,
+        DEPENDENCIES_BLOCK,
+        READY_TEST,
+    ];
+    let prepare = r#"
+        title = "Prepare"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Prepare the greeting."
+        when = { test = "ready" }
+        watches = ["start"]
+        outputs = ["preparation"]
+
+        [kinds]
+        start = "last_and_latest"
+    "#;
+    let write = r#"
+        title = "Write"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Write the greeting."
+        watches = ["start", "opinions", "write_questions"]
+        reads = ["preparation"]
+        outputs = ["text", "write_questions"]
+
+        [kinds]
+        start = "last_and_latest"
+        opinions = "last_and_latest"
+        write_questions = "all"
+        preparation = "latest"
+    "#;
+    let review = r#"
+        title = "Review"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Review the greeting."
+        watches = ["text"]
+        outputs = ["opinions"]
+
+        [kinds]
+        text = "last_and_latest"
+    "#;
+    compiled(
+        flow,
+        &files,
+        &[("prepare", prepare), ("write", write), ("review", review)],
+    )
+}
+
+/// Lets on a writer whose dependencies are open, then sends it back twice to its limit.
+fn sent_back_to_limit(
+    h: &mut H,
+    root: ItemNumber,
+    waits_for: &[ItemNumber],
+    questions: Vec<Question>,
+) -> (ItemNumber, WorkNumber) {
+    let (item, work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Greet the user", waits_for, "limited")
+    });
+    h.let_on(work);
+    let mut first = hands_in(&[("text", None)]);
+    first.said.questions = questions;
+    h.returns(work, first);
+    h.hands_in(work, &[("opinions", None)]);
+    h.hands_in(work, &[("text", None)]);
+    h.hands_in(work, &[("opinions", None)]);
+    assert_eq!(
+        h.decision(work),
+        Decision::Wait {
+            at: "write".into(),
+            on: vec![Waited::Limit {
+                runs: 2,
+                by: "review".into()
+            }],
+        }
+    );
+    (item, work)
+}
+
+// Only an answer that changes meaning takes the writer past its send-back limit. An answer that confirms the
+// recommendation and a refused repeat are both earlier in the batch. None of the answers is kept.
+#[test]
+fn the_answer_that_removed_the_limit_is_named_in_the_go_on_refusal() {
+    let mut h = H::with(vec![plain(), keeper(), limited_flow()]);
+    let (root, keeper) = root(&mut h);
+    let (dependency, _) = under(&mut h, "Prepare a name", root);
+    let questions = ["first", "second"]
+        .into_iter()
+        .map(|name| {
+            let mut question = asked(name);
+            if let Question::Asked { waits, .. } = &mut question {
+                *waits = false;
+            }
+            question
+        })
+        .collect();
+    let (item, work) = sent_back_to_limit(&mut h, root, &[dependency], questions);
+    let kept = h.d().work(work).expect("the writer");
+    let version = |name| {
+        let asked = kept.work.records.latest_asked(name).expect("the question");
+        kept.question_version(&asked.cell, asked.at).expect("its version")
+    };
+    let (first, second) = (version("first"), version("second"));
+    let mut acts = answering(item, "first", first, 1);
+    acts.extend(answering(item, "first", first, 1));
+    acts.extend(answering(item, "second", second, 2));
+    acts.push(BatchAct::GoOn {
+        item: Named::Item(item),
+    });
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let batch = h.act_batch(keeper, call, "Answer the questions.", acts);
+    assert_eq!(batch.refused.len(), 2, "{batch:?}");
+    assert!(h.d().work(work).expect("the writer").work.records.answers.is_empty());
+    assert!(at_a_cell_limit(&h, work));
+    assert!(
+        !refusals(&batch).contains(&out(3, OutOfReach::NotAtLimit(item))),
+        "{batch:?}"
+    );
+}
+
+// Removing both dependencies makes the earlier cell apply. The follow writes the updated dependencies, and the
+// added dependency is removed again before that write. A refused batch keeps neither changes nor the follow.
+#[test]
+fn the_dependency_edits_that_removed_the_limit_are_named_in_the_go_on_refusal() {
+    let mut h = H::with(vec![plain(), keeper(), limited_flow()]);
+    let (root, keeper) = root(&mut h);
+    let (first, _) = under(&mut h, "Choose a name", root);
+    let (second, _) = under(&mut h, "Choose a greeting", root);
+    let (extra, _) = under(&mut h, "Choose an ending", root);
+    let (target, work) = sent_back_to_limit(&mut h, root, &[first, second], Vec::new());
+    let change = |change| BatchAct::Change {
+        item: Named::Item(target),
+        change,
+    };
+    let remove = |on| change(Changing::NoLongerDependsOn(Named::Item(on)));
+    let acts = vec![
+        change(Changing::DependsOn(Named::Item(extra))),
+        remove(first),
+        remove(extra),
+        remove(second),
+        BatchAct::Follow {
+            item: Named::Item(target),
+        },
+        BatchAct::GoOn {
+            item: Named::Item(target),
+        },
+    ];
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let batch = h.act_batch(keeper, call, "The greeting can go on.", acts);
+    assert_eq!(batch.refused.len(), 1, "{batch:?}");
+    assert_eq!(item(&h, target).depends_on, [first, second]);
+    assert!(h.d().work(work).expect("the writer").work.records.follows.is_empty());
+    assert!(at_a_cell_limit(&h, work));
+    assert!(
+        !refusals(&batch).contains(&out(5, OutOfReach::NotAtLimit(target))),
+        "{batch:?}"
+    );
+}
+
 // With the owner's switch on, a work the engine paused, as it does each work going on as it starts again, is let on by
 // the architect for the batch's reason, and the work keeps that the architect of the project did it. Fails where the
 // letting on is refused whatever the switch says, keeps no reason, or is kept as the owner's.
