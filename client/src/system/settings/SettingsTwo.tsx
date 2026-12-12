@@ -7,6 +7,7 @@ import { type CSSProperties, type ReactNode, useRef } from 'react';
 
 import { Edge } from '../../parts';
 import { useKeptWidth } from '../../sizes';
+import { SETTINGS_CONTROL_WORDS } from '../../works/words';
 
 /// The least and the most the first block is dragged to, in pixels.
 const FIRST = { least: 320, most: 1200 };
@@ -20,7 +21,7 @@ export function SettingsTwo({ first, second, widthKey }: { first: ReactNode; sec
         {first}
         <Edge
           side="right"
-          label="Drag the width of the first block"
+          label={SETTINGS_CONTROL_WORDS.dragWidth}
           // default: a drag starts from the least width where the block is not mounted.
           start={() => block.current?.getBoundingClientRect().width ?? FIRST.least}
           onDrag={setWidth}

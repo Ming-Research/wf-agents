@@ -247,19 +247,11 @@ pub(crate) fn blocking(purpose: Git, dir: &Path, args: &[&str]) -> std::io::Resu
 }
 
 /// Runs git in the directory as [`blocking`] does, for the settings page's keeping of the installation's file
-/// ([`Git::Settings`]), and gives its standard output as text; or says what git said where it failed. The page cannot
-/// take the engine's crates in, and is given it as a function.
-pub fn blocking_text(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = blocking(Git::Settings, dir, args).map_err(|e| format!("git cannot be run: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(format!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
+/// ([`Git::Settings`]) and its look at each project's checkout, and gives what git printed and how it ended. The page
+/// cannot take the engine's crates in, and is given it as a function; it reads the answer itself, since only it says
+/// what an exit code means for each of its questions.
+pub fn blocking_settings(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    blocking(Git::Settings, dir, args)
 }
 
 /// Runs git for the purpose in the directory and gives its standard output; or says what failed, with what git said.

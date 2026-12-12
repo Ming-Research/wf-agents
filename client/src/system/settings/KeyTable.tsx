@@ -1,7 +1,7 @@
 // The rows the sections that still list their keys as the file writes them draw them with: the key, the box its value is
 // typed or picked in, and what the engine runs with, in a table of their own, and what is wrong with the values typed.
 
-import { SETTINGS_PROGRAM_WORDS } from '../../works/words';
+import { SETTINGS_CONTROL_WORDS, SETTINGS_PROGRAM_WORDS } from '../../works/words';
 import type { ProgramFacts } from '../api';
 import { atOnce, type Changeable } from './model';
 
@@ -27,15 +27,11 @@ export function KeyRow({ c, value, choices, title, onChange }: {
       </td>
       <td
         className="mono muted"
-        title={
-          atOnce(c)
-            ? 'The engine runs with this now: a save here gives it at once'
-            : 'The engine reads the file as it starts, and runs with what it read until it starts again'
-        }
+        title={atOnce(c) ? SETTINGS_CONTROL_WORDS.runsNow : SETTINGS_CONTROL_WORDS.runsLater}
       >
         {/* default: a key the engine runs as the file says is blank in the column of what runs. */}
         {c.running ?? ''}
-        {c.opened === true ? 'written with the model' : c.leftOut && ' · left out of the file'}
+        {c.opened === true ? SETTINGS_CONTROL_WORDS.writtenWithModel : c.leftOut && SETTINGS_CONTROL_WORDS.leftOutOfFile}
       </td>
     </tr>
   );
@@ -60,7 +56,7 @@ export function ValueBox({ c, value, choices, title, onChange }: {
   if (choices !== null) {
     return (
       <select className={value === c.value ? 'select mono' : 'select mono unsaved'} aria-label={c.key} value={value} onChange={(e) => onChange(e.target.value)}>
-        {!choices.includes(value) && <option value={value}>{value === '' ? 'left out' : value}</option>}
+        {!choices.includes(value) && <option value={value}>{value === '' ? SETTINGS_CONTROL_WORDS.leftOut : value}</option>}
         {choices.map((l) => (
           <option key={l} value={l}>
             {l}

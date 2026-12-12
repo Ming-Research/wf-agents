@@ -256,7 +256,7 @@ fn serving_for(
         read: Box::new(|_| Ok(json!({}))),
         running: json!({ "agents": { "command": "claude" } }),
         declarations: Box::new(Default::default),
-        git: Box::new(|_, _| Err("git is not used here".to_string())),
+        git: Box::new(|_, _| Err(std::io::Error::other("git is not used here"))),
         programs: Vec::new(),
         raised: Vec::new(),
         keys: Vec::new(),

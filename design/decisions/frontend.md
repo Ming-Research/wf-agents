@@ -29,6 +29,18 @@ The Settings view offers four accent colours, Blue, Violet, Magenta and Cyan, an
 - replaced: Offering Blue, Indigo, Violet and Purple with a colour of the owner's own was on main; the owner changed it, because only four colours are kept, those whose hues stand 45 degrees or more from red, orange, yellow and green, as the page's rule for the accent asks.
 
 ### decision the-page-changes-every-key-but-four-of-a-projects
-The Settings view changes each key of the engine's table but four of a project's (allowed_config, github.remote, github.start_minutes, github.gh): only the file changes those; the page lists them.
+The Settings view changes each key of the engine's table but a project's allowed_config, github.remote, github.start_minutes, github.gh and, where its table is missing, its slots: only the file does.
 - replaced: Changing those four keys on the page, each in a box, was on main; the owner changed it, because the Projects section is then exactly the approved sample and stays small, at the cost of editing the file for four settings rarely touched.
 - rejected: an agent proposed keeping them in a row of boxes folded under each project in the Projects table; the owner rejected it, because the section would then have a fold for each project that the approved sample does not have.
+
+### decision the-page-leaves-the-slots-of-a-project-with-no-table-to-the-file
+The Settings view turns off the slots box of a project the engine runs whose file has no table of it, saying why on pointing: the file must hold the table first, and the page writes none for it.
+- rejected: an agent proposed that the box stay usable and a save write the project's whole table from the engine's own settings; the owner rejected it, because the page would guess the checkout, main branch and GitHub table and write what the owner has not seen.
+
+### decision the-page-adds-no-machine
+The Settings view adds no machine: a machine exists only in a project's list of check machines, and a new one is added by changing the file.
+- rejected: an agent proposed an Add machine control under the Projects table, a name box and a button that adds a column; the owner rejected it, because adding a machine almost never happens, and when it does an agent changes the file.
+
+### decision the-words-check-reads-the-whole-page-but-the-files-not-yet-moved
+The words check reads every source of the page but the files it leaves be, and a named list of other views' files not yet moved, which only shrinks.
+- rejected: an agent proposed that the check read only a growing list of the settings page's directories; the owner rejected it, because every new file and view outside the list would have no check, which is how this fault came.

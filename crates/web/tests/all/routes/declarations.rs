@@ -94,11 +94,17 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
         // Every checkout the file gives is the root of a work tree and has its main branch, but where the directory is
         // `/repos/drafts`: git's words are those of `rev-parse --is-inside-work-tree --show-prefix --verify`.
         git: Box::new(|dir, _| {
-            if dir.ends_with("drafts") {
-                Err("git: fatal: not a git repository".to_string())
+            use std::os::unix::process::ExitStatusExt;
+            let (code, stdout, stderr) = if dir.ends_with("drafts") {
+                (128, "", "fatal: not a git repository\n")
             } else {
-                Ok("true\n\n0123456789abcdef0123456789abcdef01234567\n".to_string())
-            }
+                (0, "true\n\n0123456789abcdef0123456789abcdef01234567\n", "")
+            };
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+            })
         }),
         programs: Vec::new(),
         raised: Vec::new(),
@@ -168,7 +174,7 @@ async fn each_project_is_shown_with_its_tables_of_the_file_its_checkout_and_why_
                     key("repo", Some(repo("drafts").as_str()), Some("none")),
                     key("main", Some("\"main\""), Some("none")),
                 ])],
-                "checkout": { "found": false, "why": "git: fatal: not a git repository" },
+                "checkout": { "found": false, "why": "git rev-parse --is-inside-work-tree --show-prefix --verify --quiet refs/heads/main^{commit}: fatal: not a git repository" },
             },
             {
                 "name": "old",

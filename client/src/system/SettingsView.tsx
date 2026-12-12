@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { PanelPart, ReadFailed } from '../parts';
 import { useReading } from '../works/source';
-import { readAgainWords } from '../works/words';
+import { readAgainWords, SETTINGS_VIEW_WORDS as words } from '../works/words';
 import { type OnRestart, type Saved, type SettingsPage, useSystemSource } from './api';
 import { Accounts } from './settings/AccountsSection';
 import { Dock } from './settings/Dock';
@@ -59,7 +59,7 @@ export function SettingsView() {
     // While the file is read, the look waits with the rest, so that it does not stand first and then move.
     return failed ? (
       <>
-        <p className="message">The page could not read the settings: {failed}</p>
+        <p className="message">{words.unread(failed)}</p>
         <main className="view-page">
           <div className="others">
             <Look />
@@ -67,7 +67,7 @@ export function SettingsView() {
         </main>
       </>
     ) : (
-      <p className="message muted">Reading the settings</p>
+      <p className="message muted">{words.reading}</p>
     );
   }
   return <SettingsForm page={page} failed={failed} said={said} onSaid={setSaid} reread={read} />;
@@ -126,11 +126,11 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const problems = [...problemsOf(keys, valueOf, named), ...addedWrong];
   const notCommitted = page.git !== null && !page.git.committed;
   const why = problems.length > 0
-    ? 'A value is not one the key may have'
+    ? words.wrongValue
     : pending.some((p) => p.missing !== undefined)
-      ? 'Something is still to be given'
+      ? words.stillToGive
       : notCommitted
-        ? `${page.file} has changes not committed in its directory: commit them or drop them first`
+        ? words.notCommittedWhy(page.file)
         : undefined;
   // Whether a change waits for a restart: without one, a restart is not asked for.
   const later = pending.some((p) => p.when === 'restart');
@@ -178,16 +178,16 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   return (
     <>
       <div className="view-line">
-        <span className="view-name">Settings</span>
+        <span className="view-name">{words.name}</span>
         <span className="view-facts mono" title={page.file}>
           {page.file}
         </span>
         {page.git !== null && (
           <span
             className={notCommitted ? 'warn-text small view-end' : 'muted small view-end'}
-            title="How the file's directory keeps it in git"
+            title={words.gitTitle}
           >
-            {page.git.committed ? 'committed in git' : 'changes not committed in git'}
+            {page.git.committed ? words.committedInGit : words.notCommittedInGit}
           </span>
         )}
       </div>
@@ -196,29 +196,29 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         <div className="view-sections">
           {page.unreadable !== null && (
             <p className="failed view-fault" role="alert">
-              The file does not read as settings: {page.unreadable}
+              {words.unreadable(page.unreadable)}
             </p>
           )}
           {said !== null && said.ok && <Told said={said} keys={keys} />}
           <PanelPart
             label={
               <>
-                Accounts <span className="muted">take effect at once, not saved with the page</span>
+                {words.accounts} <span className="muted">{words.accountsNote}</span>
               </>
             }
           >
             <Accounts />
           </PanelPart>
-          <PanelPart label="Levels">
+          <PanelPart label={words.levels}>
             <LevelsSection {...own} />
           </PanelPart>
-          <PanelPart label="Running">
+          <PanelPart label={words.running}>
             <RunningSection {...own} />
           </PanelPart>
-          <PanelPart label="Projects">
+          <PanelPart label={words.projects}>
             <ProjectsSection {...own} />
           </PanelPart>
-          <PanelPart label="Others" last>
+          <PanelPart label={words.others} last>
             <OthersSection {...own} />
           </PanelPart>
         </div>
@@ -258,23 +258,23 @@ function Told({ said, keys }: { said: Extract<Said, { ok: true }>; keys: Changea
   return (
     <div role="status">
       <p className="said">
-        Saved: <span className="mono">{saved.said}</span>
-        {saved.committed ? ', and committed' : ''}. {takes(said.keys, keys)}
+        {words.saved} <span className="mono">{saved.said}</span>
+        {saved.committed ? words.andCommitted : ''}. {takes(said.keys, keys)}
         {restart !== undefined && 'works' in restart && (
           <>
             {' '}
-            The engine was told to restart;{' '}
-            {restart.works === 'GoOn' ? 'the works running now go on' : 'the works running now wait for you to let them on'}.
+            {words.toldToRestart}{' '}
+            {restart.works === 'GoOn' ? words.worksGoOn : words.worksWait}.
           </>
         )}
       </p>
       {restart !== undefined && 'failed' in restart && (
         <p className="failed" role="alert">
-          The engine was not restarted: {restart.failed}. What was saved stands, and the engine takes it as it starts again.
+          {words.notRestarted(restart.failed)}
         </p>
       )}
       {held.length > 0 && (
-        <p className="warn-text small">The engine would hold these projects as it starts on what was written: {held.join('; ')}</p>
+        <p className="warn-text small">{words.wouldHold(held)}</p>
       )}
     </div>
   );

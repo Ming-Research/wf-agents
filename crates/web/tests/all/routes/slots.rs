@@ -65,7 +65,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         read: Box::new(read),
         running: read(FILE).unwrap(),
         declarations: Box::new(Default::default),
-        git: Box::new(|_, _| Err("git is not used here".to_string())),
+        git: Box::new(|_, _| Err(std::io::Error::other("git is not used here"))),
         programs: Vec::new(),
         raised: Vec::new(),
         keys: vec![web::settings::KeyFacts {

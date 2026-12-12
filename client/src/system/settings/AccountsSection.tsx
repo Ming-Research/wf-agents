@@ -54,13 +54,13 @@ const MOVE_SHARES = [22, 30, 48];
 /// command takes one (a placeholder until the name is one), each command between backticks to copy.
 function loginSaying(command: string, typed: string): string {
   const named = NAME.test(typed) ? typed : '<name>';
-  return `To add an account signed in as you sign in to the program, run \`${command.replaceAll('{name}', named)}\` in a terminal, sign in there, then add it by the same name.`;
+  return WORDS.loginSaying(command.replaceAll('{name}', named));
 }
 
 /// When a usage limit resets, from now: how long until it does and the time it does, `resets in 2d 5h (11-22 16:00)`;
 /// once the time has passed, the time it reset.
 function resetsWords(resets: number, now: number): string {
-  return resets > now ? `resets in ${duration(resets - now)} (${clock(resets)})` : `reset ${clock(resets)}`;
+  return resets > now ? WORDS.resetsIn(duration(resets - now), clock(resets)) : WORDS.resetAt(clock(resets));
 }
 
 /// What the last act on an account came to, in words: done, or not, as when the engine refused it, in its words.
@@ -120,9 +120,9 @@ export function Accounts() {
   if (answered.page !== page) setAnswered({ page, at: Date.now() });
   if (page === null) {
     return failed ? (
-      <p className="failed">The accounts could not be read: {failed}</p>
+      <p className="failed">{WORDS.unread(failed)}</p>
     ) : (
-      <p className="muted">Reading the accounts</p>
+      <p className="muted">{WORDS.reading}</p>
     );
   }
   const now = page.now + Math.max(0, ticking - answered.at);
@@ -154,7 +154,7 @@ export function Accounts() {
           setSaid(done(answer));
           if (asked.kind === 'add' || asked.kind === 'addLogin') closeForm();
         },
-        (e: unknown) => setSaid({ ok: false, words: `Refused: ${message(e)}` }),
+        (e: unknown) => setSaid({ ok: false, words: WORDS.refused(message(e)) }),
       )
       .finally(() => {
         setBusy(null);
@@ -173,17 +173,17 @@ export function Accounts() {
   const add = () => {
     if (program === undefined) return;
     ask({ kind: 'add', program: program.name, name: typed, token: token.trim() }, (answer) => {
-      if (!answer.atLimit) return { ok: true, words: `Added ${typed}.` };
-      const resets = answer.resets === null ? '' : `, which ${resetsWords(answer.resets, now)}`;
-      return { ok: true, words: `Added ${typed}: its token is at its usage limit${resets}.` };
+      if (!answer.atLimit) return { ok: true, words: WORDS.added(typed) };
+      const resets = answer.resets === null ? '' : WORDS.whichResets(resetsWords(answer.resets, now));
+      return { ok: true, words: WORDS.addedAtLimit(typed, 'token', resets) };
     });
   };
   const addLogin = () => {
     if (program === undefined) return;
     ask({ kind: 'addLogin', program: program.name, name: typed }, (answer) => {
-      if (!answer.atLimit) return { ok: true, words: `Added ${typed}.` };
-      const resets = answer.resets === null ? '' : `, which ${resetsWords(answer.resets, now)}`;
-      return { ok: true, words: `Added ${typed}: its login is at its usage limit${resets}.` };
+      if (!answer.atLimit) return { ok: true, words: WORDS.added(typed) };
+      const resets = answer.resets === null ? '' : WORDS.whichResets(resetsWords(answer.resets, now));
+      return { ok: true, words: WORDS.addedAtLimit(typed, 'login', resets) };
     });
   };
   // default: with no program offered the choice shows none picked, as an empty box does.
@@ -195,9 +195,9 @@ export function Accounts() {
       : program === undefined
         ? WORDS.noProgram
         : !NAME.test(typed)
-          ? 'A name is small letters, digits and dashes, beginning with a letter or a digit'
+          ? WORDS.nameRule
           : named
-            ? `An account named ${typed} is added already`
+            ? WORDS.nameTaken(typed)
             : undefined;
   const why =
     // default: a name with no fault is no reason to refuse; the token's own checks come next.
@@ -209,9 +209,7 @@ export function Accounts() {
   const setMoving = (on: boolean) =>
     ask({ kind: 'setMovingOn', on }, () => ({
       ok: true,
-      words: on
-        ? 'The engine moves to another account at a usage limit.'
-        : 'The engine no longer moves to another account at a usage limit.',
+      words: on ? WORDS.movesOnSaid : WORDS.movesOffSaid,
     }));
   // The accounts a new sign-in mends, each with the command, to copy.
   const signIns = page.accounts.flatMap((a) => {
@@ -225,15 +223,15 @@ export function Accounts() {
       <ViewTable
         heads={[
           '',
-          'Account',
-          'Program',
-          'Used this week',
-          'Resets',
-          { head: 'Open to moves', title: WORDS.openTitle },
+          WORDS.accountHead,
+          WORDS.programLabel,
+          WORDS.usedHead,
+          WORDS.resetsHead,
+          { head: WORDS.openHead, title: WORDS.openTitle },
           '',
         ]}
         shares={SHARES}
-        label="The accounts"
+        label={WORDS.tableLabel}
       >
         {page.accounts.map((a) => (
           <AccountRow
@@ -243,25 +241,21 @@ export function Accounts() {
             now={now}
             asking={asking === a.name}
             busy={busy !== null}
-            onUse={() => ask({ kind: 'take', name: a.name }, () => ({ ok: true, words: `The agents run under ${a.name}.` }))}
+            onUse={() => ask({ kind: 'take', name: a.name }, () => ({ ok: true, words: WORDS.takenSaid(a.name) }))}
             onOpen={(open) =>
               ask({ kind: 'setOpenToMoves', name: a.name, open }, () => ({
                 ok: true,
-                words: open
-                  ? `The engine may take ${a.name} at a usage limit.`
-                  : `The engine takes ${a.name} at no usage limit.`,
+                words: open ? WORDS.openSaid(a.name) : WORDS.closedSaid(a.name),
               }))
             }
             onAsk={(yes) => setAsking(yes ? a.name : null)}
             onRemove={() =>
               ask({ kind: 'remove', name: a.name }, (answer) =>
                 answer.notLetGo === null
-                  ? { ok: true, words: `Removed ${a.name}.` }
+                  ? { ok: true, words: WORDS.removed(a.name) }
                   : {
                       ok: false,
-                      words:
-                        `Removed ${a.name}, but ${a.login ? 'its sign-in is still in its login directory' : 'a token is still in the keychain'}, ` +
-                        `and is let go of again at the next removal and as the engine starts: ${answer.notLetGo}`,
+                      words: WORDS.removedButLeft(a.name, a.login, answer.notLetGo),
                     },
               )
             }
@@ -274,8 +268,8 @@ export function Accounts() {
               <input
                 id="account-name"
                 className="field mono"
-                aria-label="Name"
-                placeholder="name"
+                aria-label={WORDS.nameLabel}
+                placeholder={WORDS.namePlaceholder}
                 value={name}
                 onChange={(e) => typeName(e.target.value)}
               />
@@ -302,7 +296,7 @@ export function Accounts() {
                 className="field mono"
                 type="password"
                 autoComplete="off"
-                aria-label="Token"
+                aria-label={WORDS.tokenLabel}
                 placeholder={WORDS.tokenPlaceholder}
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
@@ -310,17 +304,17 @@ export function Accounts() {
             </td>
             <td className="account-form-end">
               {/* default: `why` is the hint of a button: with none, the button says what it does. */}
-              <Button disabled={why !== undefined} title={why ?? `Check the token and keep it for ${typed}`} onClick={add}>
-                Add
+              <Button disabled={why !== undefined} title={why ?? WORDS.checkToken(typed)} onClick={add}>
+                {WORDS.add}
               </Button>{' '}
-              <Button onClick={closeForm}>Cancel</Button>
+              <Button onClick={closeForm}>{WORDS.cancel}</Button>
             </td>
           </tr>
         )}
       </ViewTable>
       <div className="accounts-after">
         <Button disabled={adding} title={adding ? WORDS.formOpen : WORDS.addTitle} onClick={() => setAdding(true)}>
-          Add account
+          {WORDS.addAccount}
         </Button>
       </div>
       {adding && program !== undefined && (
@@ -336,39 +330,39 @@ export function Accounts() {
           <Button
             disabled={loginWhy !== undefined}
             // default: `loginWhy` is the hint of a button: with none, the button says what it does.
-            title={loginWhy ?? `Check the login signed in under ${typed} and add it`}
+            title={loginWhy ?? WORDS.checkLogin(typed)}
             onClick={addLogin}
           >
-            Add login
+            {WORDS.addLogin}
           </Button>
         </div>
       )}
       {page.inUse === null && (
-        <p className="warn-text small">No account is in use, and no agent's round runs until one is.</p>
+        <p className="warn-text small">{WORDS.noneInUse}</p>
       )}
       {signIns.map((s) => (
         <p key={s.name} className="small">
-          Sign {s.name} in again: <Coded text={`\`${s.command}\``} />
+          {WORDS.signInAgain(s.name)} <Coded text={`\`${s.command}\``} />
         </p>
       ))}
       {lookRefused !== null && (
         <p className="failed small" role="alert">
-          The usage was not looked at: {lookRefused}
+          {WORDS.lookRefused(lookRefused)}
         </p>
       )}
       {page.closed !== null && (
         <p className="failed small" role="alert">
-          No account can be added or taken, and no agent runs: {page.closed}
+          {WORDS.closedWhy(page.closed)}
         </p>
       )}
       {busy?.kind === 'add' && (
         <p className="muted small" role="status">
-          Checking the token: this may take up to two minutes.
+          {WORDS.checkingToken}
         </p>
       )}
       {busy?.kind === 'addLogin' && (
         <p className="muted small" role="status">
-          Checking the login: this may take up to two minutes.
+          {WORDS.checkingLogin}
         </p>
       )}
       {said !== null && (
@@ -388,16 +382,16 @@ export function Accounts() {
           {WORDS.moves(page.moves.length)}
         </button>
         <span className="moves-tail">
-          <span className="muted small">Move on at the limit</span>
+          <span className="muted small">{WORDS.moveOn}</span>
           <Switch<'on' | 'off'>
-            label="Move on at the limit"
+            label={WORDS.moveOn}
             value={moving ? 'on' : 'off'}
             onChange={(v) => {
               if (busy === null && (v === 'on') !== moving) setMoving(v === 'on');
             }}
             choices={[
-              { value: 'on', name: 'On', title: WORDS.movingOn },
-              { value: 'off', name: 'Off', title: WORDS.movingOff },
+              { value: 'on', name: WORDS.on, title: WORDS.movingOn },
+              { value: 'off', name: WORDS.off, title: WORDS.movingOff },
             ]}
           />
         </span>
@@ -407,7 +401,7 @@ export function Accounts() {
           <p className="muted small">{WORDS.noMoves}</p>
         ) : (
           <div className="moves-table">
-            <ViewTable heads={['At', 'From → to', 'Why']} shares={MOVE_SHARES} label="The accounts taken in the last 7 days">
+            <ViewTable heads={WORDS.moveHeads} shares={MOVE_SHARES} label={WORDS.movesTableLabel}>
               {page.moves.map((m) => (
                 <MoveRow key={`${m.at}-${m.to}`} move={m} />
               ))}
@@ -422,11 +416,11 @@ export function Accounts() {
 /// engine's, that the account it left was at its usage limit, with when that resets where it was said.
 function MoveRow({ move: m }: { move: AccountMove }) {
   // default: a move with no account it left from is said in words, `no account`.
-  const from = m.from ?? 'no account';
+  const from = m.from ?? WORDS.noAccount;
   const why =
     m.by === 'owner'
       ? WORDS.byHand
-      : `${from} at its limit${m.leftResets === null ? '' : `, usable again ${clock(m.leftResets)}`}`;
+      : WORDS.leftAtLimit(from, m.leftResets === null ? null : clock(m.leftResets));
   return (
     <tr>
       <td className="mono muted" title={fullTime(m.at)}>
@@ -467,15 +461,15 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
   const reported = facts?.usageReported ?? true;
   const busyWhy = busy ? WORDS.busy : undefined;
   const mine = page.inUse === a.name;
-  const useTitle = `Run the agents under ${a.name} from now on: each line's next round writes its session to ${a.name}'s cache`;
+  const useTitle = WORDS.useTitle(a.name);
   // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
   const useHint = busyWhy ?? page.closed ?? useTitle;
   return (
     <tr>
       <td>
         {mine ? (
-          <Button taken disabled title={`The agents run under ${a.name}`}>
-            In use
+          <Button taken disabled title={WORDS.runsUnder(a.name)}>
+            {WORDS.inUse}
           </Button>
         ) : (
           <Button
@@ -483,23 +477,23 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
             title={a.limited !== null ? WORDS.limitedUntil(a.limited.resets === null ? null : clock(a.limited.resets)) : useHint}
             onClick={onUse}
           >
-            Use
+            {WORDS.use}
           </Button>
         )}
       </td>
       <td
         title={
           a.login
-            ? `Added ${fullTime(a.added)}. ${WORDS.loginWords}`
+            ? `${WORDS.addedOn(fullTime(a.added))} ${WORDS.loginWords}`
             : a.lasts === null
-              ? `Added ${fullTime(a.added)}.`
-              : `Added ${fullTime(a.added)}; its token lasts until ${fullTime(a.lasts)}.`
+              ? WORDS.addedOn(fullTime(a.added))
+              : WORDS.addedLasts(fullTime(a.added), fullTime(a.lasts))
         }
       >
         <span className="mono">{a.name}</span>
-        {a.login && <span className="muted"> · login</span>}
+        {a.login && <span className="muted">{WORDS.loginTag}</span>}
         {ending && left !== null && (
-          <span className="warn-text">{left > 0 ? ` · its token ends in ${duration(left)}` : ' · its token ended'}</span>
+          <span className="warn-text">{left > 0 ? WORDS.tokenEnds(duration(left)) : WORDS.tokenEnded}</span>
         )}
       </td>
       <td
@@ -512,40 +506,40 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
       <ResetsCell account={a} now={now} />
       <td>
         <Switch<'on' | 'off'>
-          label={`${a.name} open to moves`}
+          label={WORDS.openLabel(a.name)}
           value={a.openToMoves ? 'on' : 'off'}
           onChange={(v) => {
             if (!busy && (v === 'on') !== a.openToMoves) onOpen(v === 'on');
           }}
           choices={[
-            { value: 'on', name: 'On', title: moveTitle(WORDS.open(a.name), page.movingOn) },
-            { value: 'off', name: 'Off', title: moveTitle(WORDS.closed(a.name), page.movingOn) },
+            { value: 'on', name: WORDS.on, title: moveTitle(WORDS.open(a.name), page.movingOn) },
+            { value: 'off', name: WORDS.off, title: moveTitle(WORDS.closed(a.name), page.movingOn) },
           ]}
         />
       </td>
       <td className="account-end">
         {mine ? null : asking ? (
           <span className="ask-line">
-            <span>Remove?</span>{' '}
+            <span>{WORDS.removeAsk}</span>{' '}
             <Button
               disabled={busy}
               title={
                 // default: `busyWhy` is the hint of a button: with none, the button says what it does.
                 busyWhy ??
                 (a.login
-                  ? `Remove ${a.name} and delete its login directory, which keeps the sign-in; its sessions stay`
-                  : `Remove ${a.name} and delete its token from the keychain`)
+                  ? WORDS.removeLoginTitle(a.name)
+                  : WORDS.removeTokenTitle(a.name))
               }
               onClick={onRemove}
             >
-              Remove
+              {WORDS.remove}
             </Button>{' '}
-            <Button onClick={() => onAsk(false)}>Cancel</Button>
+            <Button onClick={() => onAsk(false)}>{WORDS.cancel}</Button>
           </span>
         ) : (
           // default: `busyWhy` is the hint of a button: with none, the button says what it does.
-          <Button disabled={busy} title={busyWhy ?? `Remove ${a.name}`} onClick={() => onAsk(true)}>
-            Remove
+          <Button disabled={busy} title={busyWhy ?? WORDS.removeTitle(a.name)} onClick={() => onAsk(true)}>
+            {WORDS.remove}
           </Button>
         )}
       </td>
@@ -578,7 +572,7 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
   const title = [
     ...lines,
     a.usage.windows.some(warned) ? WORDS.warnedWindow : null,
-    a.usage.failed === null ? null : `The latest look under it failed: ${a.usage.failed}`,
+    a.usage.failed === null ? null : WORDS.lookFailed(a.usage.failed),
   ]
     .filter((line) => line !== null)
     .join('\n');
@@ -586,22 +580,22 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
     <td title={title === '' ? undefined : title}>
       {week !== undefined && percent !== null && used !== null ? (
         <>
-          <Meter share={used} tone={limited ? 'red' : 'neutral'} label={`${percent}% of the week's limit used`} />
+          <Meter share={used} tone={limited ? 'red' : 'neutral'} label={WORDS.weekUsed(percent)} />
           <span className={warned(week) ? 'mono num warn-text' : 'mono num'}>{percent}%</span>
         </>
       ) : limited ? (
         <>
-          <Meter share={1} tone="red" label="At its limit" />
-          <span className="warn-text">at its limit</span>
+          <Meter share={1} tone="red" label={WORDS.atLimit} />
+          <span className="warn-text">{WORDS.atLimitSaid}</span>
         </>
       ) : a.usage.looking ? (
-        <span className="muted">looking</span>
+        <span className="muted">{WORDS.looking}</span>
       ) : week !== undefined ? (
         <span className="muted">{WORDS.usedNotSaid}</span>
       ) : a.usage.failed === null ? (
-        <span className="muted">{reported ? 'not seen' : 'no usage reported'}</span>
+        <span className="muted">{reported ? WORDS.notSeen : WORDS.noUsageReported}</span>
       ) : null}
-      {a.usage.failed !== null && <span className="failed"> failed</span>}
+      {a.usage.failed !== null && <span className="failed">{WORDS.failed}</span>}
     </td>
   );
 }
@@ -615,16 +609,16 @@ function ResetsCell({ account: a, now }: { account: Account; now: number }) {
   if (resets !== null && resets > now) {
     const left = resets - now;
     return (
-      <td title={`Resets ${fullTime(resets)}`}>
-        <Meter share={left / WEEK} tone="accent" label={`${duration(left)} left of the week`} />
+      <td title={WORDS.resetsTitle(fullTime(resets))}>
+        <Meter share={left / WEEK} tone="accent" label={WORDS.weekLeft(duration(left))} />
         <span className="num">{duration(left)}</span> <span className="muted mono">{clock(resets)}</span>
       </td>
     );
   }
   if (resets !== null) {
     return (
-      <td className="muted" title={`Reset ${fullTime(resets)}`}>
-        reset {clock(resets)}
+      <td className="muted" title={WORDS.resetTitle(fullTime(resets))}>
+        {WORDS.resetAt(clock(resets))}
       </td>
     );
   }
@@ -632,7 +626,7 @@ function ResetsCell({ account: a, now }: { account: Account; now: number }) {
   const ends = a.limited?.resets ?? null;
   if (week === undefined && ends !== null) {
     return (
-      <td title={`The limit ends ${fullTime(ends)}`}>
+      <td title={WORDS.limitEnds(fullTime(ends))}>
         <span className="num">{duration(Math.max(0, ends - now))}</span> <span className="muted mono">{clock(ends)}</span>
       </td>
     );

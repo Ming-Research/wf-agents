@@ -26,6 +26,18 @@ pub(crate) struct Repo {
     pub data: PathBuf,
 }
 
+/// What `blocking_settings` printed where git succeeded; a git that failed or could not start stops the test with what it
+/// said.
+fn settings_git(dir: &Path, args: &[&str]) -> String {
+    let out = blocking_settings(dir, args).expect("git starts");
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 /// Runs git in the directory, which must pass, and gives its output.
 pub(crate) fn run(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
@@ -523,17 +535,17 @@ fn a_file_is_added_committed_and_put_back_through_the_git_the_engine_runs_for_th
     run(dir, &["config", "user.name", "Someone"]);
     run(dir, &["config", "user.email", "someone@example.invalid"]);
     std::fs::write(dir.join("install.toml"), "one\n").unwrap();
-    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
-    blocking_text(dir, &["commit", "-q", "-m", "The settings", "--", "install.toml"]).unwrap();
+    settings_git(dir, &["add", "--", "install.toml"]);
+    settings_git(dir, &["commit", "-q", "-m", "The settings", "--", "install.toml"]);
     assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
     assert_eq!(run(dir, &["status", "--porcelain", "--", "install.toml"]), "");
     std::fs::write(dir.join("install.toml"), "two\n").unwrap();
-    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
+    settings_git(dir, &["add", "--", "install.toml"]);
     assert_eq!(
         run(dir, &["status", "--porcelain", "--", "install.toml"]),
         "M  install.toml"
     );
-    blocking_text(dir, &["reset", "-q", "--", "install.toml"]).unwrap();
+    settings_git(dir, &["reset", "-q", "--", "install.toml"]);
     assert_eq!(
         run(dir, &["status", "--porcelain", "--", "install.toml"]),
         " M install.toml"
@@ -547,10 +559,37 @@ fn a_git_read_in_a_thread_is_given_safe_over_the_repositorys_configuration() {
     let repo = Repo::new("true");
     run(&repo.project.repo, &["config", "core.fsmonitor", "true"]);
     assert_eq!(run(&repo.project.repo, &["config", "--get", "core.fsmonitor"]), "true");
-    let read = blocking_text(&repo.project.repo, &["config", "--get", "core.fsmonitor"]).unwrap();
+    let read = settings_git(&repo.project.repo, &["config", "--get", "core.fsmonitor"]);
     assert_eq!(read.trim(), "false");
-    let missing = blocking_text(&repo.project.repo, &["rev-parse", "--verify", "refs/heads/none"]);
-    assert!(missing.is_err_and(|why| why.starts_with("git rev-parse --verify refs/heads/none: ")));
+    // The settings page tells a missing branch from a directory that is no repository by how git ended: the question it
+    // asks of each project's checkout ends with code 1 and says nothing where there is no such branch, and with code 128
+    // and git's words where the directory is no repository.
+    let question = |dir: &Path, branch: &str| {
+        let branch = format!("refs/heads/{branch}^{{commit}}");
+        blocking_settings(
+            dir,
+            &[
+                "rev-parse",
+                "--is-inside-work-tree",
+                "--show-prefix",
+                "--verify",
+                "--quiet",
+                &branch,
+            ],
+        )
+        .expect("git starts")
+    };
+    let missing = question(&repo.project.repo, "none");
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    assert!(
+        missing.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+    let elsewhere = tempfile::tempdir().unwrap();
+    let no_repository = question(elsewhere.path(), "none");
+    assert_eq!(no_repository.status.code(), Some(128), "{no_repository:?}");
+    assert!(String::from_utf8_lossy(&no_repository.stderr).contains("not a git repository"));
 }
 
 // A command run in a worktree may leave directories that do not let their owner take a file out, at any depth: the
@@ -1324,7 +1363,7 @@ fn assert_environment_is_only_what_is_kept(dump: &str) {
 #[test]
 fn a_git_waited_for_in_a_thread_is_given_none_of_the_engines_environment_but_what_is_kept() {
     let repo = Repo::new("true");
-    let dump = blocking_text(&repo.project.repo, &DUMP).unwrap();
+    let dump = settings_git(&repo.project.repo, &DUMP);
     assert_environment_is_only_what_is_kept(&dump);
 }
 
@@ -1348,8 +1387,8 @@ fn a_commit_the_settings_page_makes_runs_no_hook_of_the_repository() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(dir.join("install.toml"), "one\n").unwrap();
-    blocking_text(dir, &["add", "--", "install.toml"]).unwrap();
-    blocking_text(dir, &["commit", "-q", "-m", "The settings"]).expect("the hook is not run");
+    settings_git(dir, &["add", "--", "install.toml"]);
+    settings_git(dir, &["commit", "-q", "-m", "The settings"]);
     assert!(!dir.join("hook-ran").exists());
     assert_eq!(run(dir, &["log", "-1", "--format=%s"]), "The settings");
 }

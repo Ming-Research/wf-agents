@@ -120,6 +120,21 @@ fn a_file_that_is_no_toml_is_one_fault() {
     assert_eq!(reading.faults.len(), 1, "{:?}", reading.faults);
 }
 
+// A project's table that holds only its slots is no project the reader takes: its checkout and main branch are required
+// and named. This is why the settings page does not write a project's table from the engine's settings for a project
+// whose table the file lacks. Fails where the reader takes the table, or does not say which key is missing.
+#[test]
+fn a_project_table_with_only_slots_is_refused_naming_the_checkout() {
+    let text = format!("{SAMPLE}\n[projects.ghost]\nslots = 3\n");
+    let faults = faults_of(&text);
+    assert!(
+        faults
+            .iter()
+            .any(|fault| fault.contains("projects.ghost") && fault.contains("repo")),
+        "{faults:?}"
+    );
+}
+
 // A value fault and an unknown key in one file: both said, neither hides the other. The key is written before the first
 // table header, as a key at the top of the file: after the last header it would be a key of that table. Fails where one
 // is missing.

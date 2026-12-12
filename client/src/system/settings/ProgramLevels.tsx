@@ -5,7 +5,12 @@
 
 import { useState } from 'react';
 
-import { SETTINGS_LEVEL_WORDS as WORDS, SETTINGS_PROGRAM_WORDS } from '../../works/words';
+import {
+  SETTINGS_CONTROL_WORDS,
+  SETTINGS_KEY_WORDS,
+  SETTINGS_LEVEL_WORDS as WORDS,
+  SETTINGS_PROGRAM_WORDS,
+} from '../../works/words';
 import type { ProgramFacts } from '../api';
 import { ViewTable } from '../parts';
 import { Stepper } from './controls';
@@ -20,7 +25,7 @@ interface ProgramProps extends SectionProps {
   program: ProgramFacts;
   /// How the program stands among the accounts: it is the one the rounds run with, it has accounts but is not that,
   /// it has none; none while the accounts are not read.
-  standing: 'in use' | 'has accounts' | 'none' | null;
+  standing: 'using' | 'holds' | 'none' | null;
 }
 
 /// A context as the page says it, in thousands of tokens: `500k`, `1M`.
@@ -99,7 +104,7 @@ function ModelPick({ c, value, options, onChange }: {
 }) {
   const [typing, setTyping] = useState(false);
   const unsaved = value === c.value ? '' : ' unsaved';
-  const tip = value === c.value ? c.key : `In the file: ${c.value}. ${c.key}`;
+  const tip = value === c.value ? c.key : SETTINGS_CONTROL_WORDS.inTheFile(c.value, c.key);
   if (typing) {
     return (
       <span className="model-typing">
@@ -150,9 +155,9 @@ function PriceBox({ c, value, wrong, onChange }: {
   const given = c.opened === true && value.trim() === '';
   let title: string;
   if (wrong !== null) title = wrong;
-  else if (given) title = `Still to be given: ${c.key}`;
+  else if (given) title = SETTINGS_KEY_WORDS.givenTitle(c.key);
   else if (value === c.value) title = c.key;
-  else title = `In the file: ${c.value === '' ? 'nothing' : c.value}. ${c.key}`;
+  else title = SETTINGS_CONTROL_WORDS.inTheFile(c.value === '' ? SETTINGS_CONTROL_WORDS.nothing : c.value, c.key);
   return (
     <input
       className={`field mono price-box${unsaved}`}
@@ -160,7 +165,7 @@ function PriceBox({ c, value, wrong, onChange }: {
       aria-invalid={wrong !== null}
       title={title}
       inputMode="decimal"
-      placeholder={given ? 'to give' : undefined}
+      placeholder={given ? WORDS.toGive : undefined}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -191,10 +196,10 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
     maxFrom: SETTINGS_PROGRAM_WORDS.contextRange(p, ...program.compactRange),
   };
   return (
-    <div className="program-levels" aria-label={`${p} levels`} role="group">
+    <div className="program-levels" aria-label={WORDS.programLevels(p)} role="group">
       <div className="program-head">
         <b className="mono">{p}</b>
-        {standing === 'in use' && <span className="settings-tag strong">{WORDS.inUse}</span>}
+        {standing === 'using' && <span className="settings-tag strong">{WORDS.inUse}</span>}
         {standing === 'none' && <span className="settings-tag">{WORDS.noAccount}</span>}
         {noTable && (
           <span className="settings-tag" title={WORDS.noTableTitle(p)}>
