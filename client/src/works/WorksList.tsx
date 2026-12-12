@@ -309,9 +309,11 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
                 sign: <StateDot tone={LISTED_TONES[s]} />,
                 count: counts[s],
                 says: HIDDEN_WORDS.button(s, counts[s], hidden.has(s)),
+                pressed: !hidden.has(s),
               }))}
-              hidden={hidden}
-              onTurn={hide}
+              selected={HIDDEN_WORDS.shown}
+              unselected={HIDDEN_WORDS.hidden}
+              onTurn={(s, pressed) => hide(s, !pressed)}
             />
           </HoverPanel>
         </div>

@@ -1,6 +1,6 @@
 -- The store: the items, the works done for them, and everything kept of each work.
 --
--- Every table is only inserted into. An entry of a work's records is keyed by the work and by its place in the order
+-- Records are only inserted. An entry of a work's records is keyed by the work and by its place in the order
 -- of what happened to the work (`at`); every other entry by the work and by what makes it unique within the work.
 -- Times are milliseconds since the start of 1970, as the driver's clock gives them. A value that is an enum with data
 -- is JSON text in one column; a name of a person, a writer or who paused is the name of its variant (`Owner`, `Person`,
@@ -87,6 +87,9 @@ CREATE TABLE works (
     flow TEXT NOT NULL,
     added INTEGER NOT NULL
 );
+
+-- The work of the item named by a current observation.
+CREATE INDEX works_by_item ON works (item);
 
 -- A file of a version of a flow, kept once by the digest of its text, however many versions hold it. A version's files
 -- are the flow's own and those beside the flows that its engine says words from: every `.toml` and `.md` file under
@@ -1540,6 +1543,55 @@ CREATE TABLE observation_changes (
     why TEXT NOT NULL,
     PRIMARY KEY (observation, n)
 );
+
+-- The live observation keys for page reads, with the latest recorded title change and item that took it in.
+-- Rebuilt from the observations and their changes. Hidden from agents.
+CREATE TABLE current_observations (
+    observation INTEGER PRIMARY KEY REFERENCES observations (number),
+    title_change INTEGER,
+    taken_in_by INTEGER REFERENCES items (number),
+    FOREIGN KEY (observation, title_change) REFERENCES observation_changes (observation, n)
+);
+
+-- The tags a live observation carries, kept for selection by observation and for browsing by tag. Hidden from agents.
+CREATE TABLE current_observation_tags (
+    observation INTEGER NOT NULL REFERENCES current_observations (observation),
+    tag TEXT NOT NULL,
+    PRIMARY KEY (observation, tag)
+);
+
+CREATE INDEX current_observation_tags_by_tag ON current_observation_tags (tag, observation);
+
+CREATE TRIGGER index_added_observation AFTER INSERT ON observations
+BEGIN
+    INSERT INTO current_observations (observation) VALUES (NEW.number);
+END;
+
+CREATE TRIGGER index_added_observation_tag AFTER INSERT ON observation_tagged
+BEGIN
+    INSERT INTO current_observation_tags (observation, tag) VALUES (NEW.observation, NEW.tag);
+END;
+
+CREATE TRIGGER index_observation_change AFTER INSERT ON observation_changes
+BEGIN
+    UPDATE current_observations SET title_change = NEW.n
+    WHERE observation = NEW.observation AND json_type(NEW.change, '$.Titled') = 'text';
+
+    UPDATE current_observations SET taken_in_by = json_extract(NEW.change, '$.TakenIn')
+    WHERE observation = NEW.observation AND json_type(NEW.change, '$.TakenIn') = 'integer';
+
+    INSERT INTO current_observation_tags (observation, tag)
+    SELECT NEW.observation, json_extract(NEW.change, '$.Tagged')
+    WHERE json_type(NEW.change, '$.Tagged') = 'text';
+
+    DELETE FROM current_observation_tags
+    WHERE observation = NEW.observation
+      AND (NEW.change = '"Deleted"' OR tag = json_extract(NEW.change, '$.Untagged'));
+
+    DELETE FROM current_observations
+    WHERE observation = NEW.observation AND NEW.change = '"Deleted"';
+END;
+
 
 -- A message in the talk between the owner and the architect in an item, its nth counting from one within the item, said
 -- at `at` by `who`, who had read the item's talk up to the message numbered `after` (none, 0) when they said it: it

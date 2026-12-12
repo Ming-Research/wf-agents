@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use decide::HaltId;
 use driver::NewItem;
 use service::{Act, Message, PullClosed, Script, Scripted};
-use store::{ItemNumber, WorkNumber};
+use store::{ItemNumber, NewObservation, Observations, WorkNumber};
 use work::{Ask, Halt, Time, Work};
 
 use super::looking::HostAsked;
@@ -291,6 +291,69 @@ async fn a_request_whose_new_acts_cannot_be_read_says_each_fault_and_makes_nothi
              - act 5, `observe`: `observe` needs `text`."]
     );
     assert_eq!(works(&trial), before, "nothing was added");
+}
+
+// The page reads its tag list again when the loop says observations changed. Adding and deleting through `act`
+// change the tag list and send this notice. A refused batch and a batch that changes only items leave it alone.
+#[tokio::test(start_paused = true)]
+async fn an_architect_batch_tells_the_page_when_its_observations_change() {
+    let cases = [
+        (
+            r#"{"why":"Keep it.","acts":[{"observe":"A slow greeting","text":"It takes a second.","tags":["speed"]}]}"#,
+            false,
+            true,
+            true,
+        ),
+        (
+            r#"{"why":"It was fixed.","acts":[{"observations":["O1"],"delete":true}]}"#,
+            true,
+            true,
+            false,
+        ),
+        (
+            r##"{"why":"Tidy.","acts":[{"observations":["O1"],"delete":true},{"pause":"#1","until":"Wait."}]}"##,
+            true,
+            false,
+            true,
+        ),
+        (
+            r##"{"why":"A test is needed.","acts":[{"add":"Test the greeting","flow":"trial","under":["#1"]}]}"##,
+            false,
+            true,
+            false,
+        ),
+    ];
+    let mut told = Vec::new();
+    for (batch, tagged_before, made, tagged_after) in cases {
+        let mut trial = trial(script_asking(&act(batch)), None);
+        let work = root(&mut trial);
+        let observations = Observations::open(&trial.path).expect("the observations open");
+        if tagged_before {
+            let project = project_of(&trial, work);
+            let existing = NewObservation {
+                text: "It takes a second.".to_string(),
+                title: Some("A slow greeting".to_string()),
+                tags: vec!["speed".to_string()],
+                project: project.clone(),
+                reported_by: project,
+                engine_work: None,
+            };
+            assert_eq!(observations.add(&existing, Time(0)).expect("kept"), 1);
+        }
+        let mut changes = trial.service.handle().changes();
+        until_acted(&mut trial, work, 1).await;
+        assert_eq!(made_of(&trial, work), [Some(made)], "{batch}");
+        let tags = observations.tags().expect("the tag list");
+        let names: Vec<&str> = tags.iter().map(|tag| tag.tag.as_str()).collect();
+        let expected: &[&str] = if tagged_after { &["speed"] } else { &[] };
+        assert_eq!(names, expected, "{batch}");
+        let mut observed = false;
+        while let Ok(changed) = changes.try_recv() {
+            observed |= changed.observations;
+        }
+        told.push(observed);
+    }
+    assert_eq!(told, [true, true, false, false], "add, delete, refusal, item only");
 }
 
 /// The project of the work's item.

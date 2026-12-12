@@ -1,6 +1,60 @@
-/* The observations: one row each in the list view (works.css), the full width, a line between rows: its text cut to
-   three lines with where it came from under it, and at its right whether it is handled. Every value is a token
-   (tokens.css). */
+/* The Observations view's filters and rows. */
+
+.observations-line {
+  position: relative;
+}
+
+.observation-controls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+
+.observation-status-filter {
+  z-index: 2;
+}
+
+.observation-status-filter .hover-panel-body {
+  inset-block-start: 100%;
+  inset-inline-end: 0;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--space-12));
+}
+
+.observation-tag-options {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-4));
+  inset-inline-end: var(--space-12);
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  width: max-content;
+  max-width: min(calc(var(--control) * 8), calc(100% - 2 * var(--space-12)));
+  max-height: 40vh;
+  overflow: auto;
+  padding: var(--space-4);
+  border: var(--hairline) solid var(--line);
+  background: var(--card);
+  box-shadow: var(--window-shadow);
+}
+
+.observation-tag-options p {
+  white-space: normal;
+}
+
+.observation-tag-options .button {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+
+.observation-tag-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
 
 .observation {
   display: grid;
@@ -13,6 +67,14 @@
 
 .observation-body {
   min-width: 0;
+}
+
+.observation-title {
+  margin: 0 0 var(--space-2);
+  color: var(--text);
+  font-size: var(--size-body);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
 }
 
 /* The text as the agent wrote it, in the page's font, cut to three lines and whole on pointing at it. */

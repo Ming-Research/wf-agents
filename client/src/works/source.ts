@@ -491,9 +491,11 @@ interface Flight<T> {
 /// What a view shows, read at once and again on `read`. A read that fails keeps what was shown and says why. One read
 /// is under way at a time: a read asked for meanwhile is made once, after it, however many were asked; and once the
 /// view reads something else (another `load`), what comes of the reads before is dropped, so that the view never goes
-/// back to an older state.
-export function useReading<T>(load: () => Promise<T>): { value: T | null; failed: string | null; read: () => void } {
-  const [state, setState] = useState<{ value: T | null; failed: string | null }>({ value: null, failed: null });
+/// back to an older state. `keepPrevious` is false where a new load asks for a different selection of the data.
+export function useReading<T>(load: () => Promise<T>, keepPrevious = true): { value: T | null; failed: string | null; read: () => void } {
+  const [state, setState] = useState<{ load: (() => Promise<T>) | null; value: T | null; failed: string | null }>(
+    { load: null, value: null, failed: null },
+  );
   const flight = useRef<Flight<T> | null>(null);
   const read = useCallback(() => {
     if (flight.current === null || flight.current.load !== load) {
@@ -504,10 +506,14 @@ export function useReading<T>(load: () => Promise<T>): { value: T | null; failed
           // default: a failed read is kept as `failed` in the state and drawn.
           load().then(
             (value) => {
-              if (flight.current === mine) setState({ value, failed: null });
+              if (flight.current === mine) setState({ load, value, failed: null });
             },
             (e: unknown) => {
-              if (flight.current === mine) setState((s) => ({ value: s.value, failed: message(e) }));
+              if (flight.current === mine) setState((s) => ({
+                load,
+                value: keepPrevious || s.load === load ? s.value : null,
+                failed: message(e),
+              }));
             },
           ),
         ),
@@ -515,9 +521,10 @@ export function useReading<T>(load: () => Promise<T>): { value: T | null; failed
       flight.current = mine;
     }
     flight.current.reads.ask();
-  }, [load]);
+  }, [load, keepPrevious]);
   useEffect(read, [read]);
-  return { ...state, read };
+  return keepPrevious || state.load === load ? { value: state.value, failed: state.failed, read }
+    : { value: null, failed: null, read };
 }
 
 /// The parts before a work's latest part the owner asked for, of the work they were read of, each by the place it was

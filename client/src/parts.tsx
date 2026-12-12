@@ -9,6 +9,7 @@ import {
   type MouseEvent,
   type PointerEvent as Press,
   type ReactNode,
+  type Ref,
   type RefObject,
   useEffect,
   useId,
@@ -19,7 +20,7 @@ import {
 
 import { useKeptPlace } from './place';
 import { hashOf } from './route';
-import { HIDDEN_WORDS, NEW_WORD, NO_PROJECT, workName } from './works/words';
+import { NEW_WORD, NO_PROJECT, workName } from './works/words';
 
 /// The bar: the page's name, the views as text tabs (the one shown marked), and at its right what belongs to the page
 /// as a whole.
@@ -73,7 +74,7 @@ export function Bar({ name, views, current, end }: {
 
 /// A button: words in a box edged in the accent, the one look of what can be pressed. `submit` sends the form it is in;
 /// `disabled` while it cannot be pressed yet, or while what it sent is on its way.
-export function Button({ submit, disabled, taken, title, keys, onClick, children }: {
+export function Button({ submit, disabled, taken, title, keys, onClick, children, ref }: {
   submit?: boolean;
   disabled?: boolean;
   /// That what it names is the choice taken: filled as a switch's choice taken is, and not to be pressed.
@@ -83,9 +84,11 @@ export function Button({ submit, disabled, taken, title, keys, onClick, children
   keys?: string;
   onClick?: () => void;
   children: ReactNode;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <button
+      ref={ref}
       type={submit ? 'submit' : 'button'}
       className={taken === true ? 'button button-taken' : 'button'}
       disabled={disabled}
@@ -310,35 +313,36 @@ export function HoverPanel({ label, className, mark, role, children }: {
 }
 
 /// The buttons that filter a list by state, one for every state in the order given, so a choice stays in place.
-/// Each button shows the state's sign, name, count and visibility. Its title and spoken name also say what a press does.
-export function StateButtons<T extends string>({ label, states, hidden, onTurn }: {
+/// Each button shows the state's sign, name, count where given, and selection. Its title and spoken name say what a
+/// press does.
+export function StateButtons<T extends string>({ label, states, selected, unselected, onTurn }: {
   label: string;
-  states: { value: T; name: string; sign: ReactNode; count: number; says: string }[];
-  hidden: ReadonlySet<T>;
-  onTurn: (value: T, hide: boolean) => void;
+  states: { value: T; name: string; sign: ReactNode; count?: number; says: string; pressed: boolean }[];
+  selected: string;
+  unselected: string;
+  onTurn: (value: T, pressed: boolean) => void;
 }) {
   return (
     <div className="state-choices" role="group" aria-label={label}>
       {states.map((s) => {
-        const shown = !hidden.has(s.value);
         return (
           <button
             key={s.value}
             type="button"
             className="switch-choice"
-            aria-pressed={shown}
+            aria-pressed={s.pressed}
             aria-label={s.says}
             title={s.says}
-            onClick={() => onTurn(s.value, shown)}
+            onClick={() => onTurn(s.value, !s.pressed)}
           >
             {s.sign}
             <span className="state-choice-name">{s.name}</span>
-            <span className="mono">{s.count}</span>
+            {s.count !== undefined && <span className="mono">{s.count}</span>}
             <span
               className="state-choice-status muted"
-              data-other-status={shown ? HIDDEN_WORDS.hidden : HIDDEN_WORDS.shown}
+              data-other-status={s.pressed ? unselected : selected}
             >
-              <span>{shown ? HIDDEN_WORDS.shown : HIDDEN_WORDS.hidden}</span>
+              <span>{s.pressed ? selected : unselected}</span>
             </span>
           </button>
         );
