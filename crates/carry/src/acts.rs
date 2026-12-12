@@ -85,16 +85,31 @@ pub(crate) fn writes() -> flow::agents::Writes {
     read.clone()
 }
 
-/// What is written beside the flows of this repository, for the tests: read once in a test's process, as no test
-/// changes those files.
+/// The directory that holds the flows of this repository, for the tests.
 #[cfg(test)]
-pub(crate) fn beside() -> flow::agents::Agents {
-    static READ: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
-    let read = READ.get_or_init(|| {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&root).expect("what is written beside the flows is read")
-    });
-    read.clone()
+pub(crate) fn flows() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")
+}
+
+/// The questions the engine asks the owner, as the flows of this repository write them, for the tests: only their file
+/// is read, as the engine reads it.
+#[cfg(test)]
+pub(crate) fn asks() -> flow::agents::Asks {
+    flow::agents::asks(&flows()).expect("the questions the engine asks are read")
+}
+
+/// What the engine says of the agents' program and of its rounds' cost, as the flows of this repository write it, for
+/// the tests: only its file is read, as the engine reads it.
+#[cfg(test)]
+pub(crate) fn cost() -> flow::agents::Cost {
+    flow::agents::cost(&flows()).expect("what the engine says of the program's cost is read")
+}
+
+/// What the engine writes on a work's pull request, as the flows of this repository write it, for the tests: only its
+/// file is read, as the engine reads it.
+#[cfg(test)]
+pub(crate) fn pull_request() -> flow::agents::PullRequest {
+    flow::agents::pull_request(&flows()).expect("what the engine writes on a pull request is read")
 }
 
 /// The acts' words as the flows of this repository write them, for the tests.
@@ -2399,12 +2414,11 @@ pub(crate) mod tests {
     /// The paths the tests' project protects, and the question the engine asks of a change to them, as this
     /// repository's flows write it.
     fn protecting(paths: &[&str]) -> Protecting {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let asks = super::asks();
         Protecting {
             paths: paths.iter().map(|p| p.to_string()).collect(),
-            words: Some(beside.asks.protected),
-            hold: Some(beside.asks.hold),
+            words: Some(asks.protected),
+            hold: Some(asks.hold),
             tree: "design/".to_string(),
             judging: None,
         }

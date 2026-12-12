@@ -729,8 +729,7 @@ mod tests {
 
     #[test]
     fn what_a_request_that_cannot_be_read_is_told_is_what_the_repositorys_file_of_the_tool_says() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         let told = super::tools::Said::of(&beside)
             .expect("the file of run_tests says what it tells")
             .unreadable
@@ -744,7 +743,7 @@ mod tests {
     #[test]
     fn the_project_declares_its_two_workflows_how_it_merges_and_where_its_tests_are() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let beside = flow::agents::read(&root.join("flow")).expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
         let project = flow::agents::Declaration::read(&text, flow::agents::DECLARATION, &beside)
             .expect("the repository's own declaration is one");
@@ -772,7 +771,7 @@ mod tests {
     #[test]
     fn the_declared_test_paths_take_in_the_python_and_flow_tests_and_no_ci_script() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let beside = flow::agents::read(&root.join("flow")).expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
         let project = flow::agents::Declaration::read(&text, flow::agents::DECLARATION, &beside)
             .expect("the repository's own declaration is one");
@@ -829,7 +828,7 @@ mod tests {
         use crate::host::fake::Fake;
         let work = store::WorkNumber(1);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let beside = flow::agents::read(&root.join("flow")).expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
         let mut declaration = flow::agents::Declaration::read(&text, flow::agents::DECLARATION, &beside)
             .expect("the repository's own declaration is one");
@@ -885,8 +884,7 @@ mod tests {
 
     #[test]
     fn the_local_host_is_told_its_own_words_for_run_tests_and_github_the_others() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let mut beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let mut beside = repo_flows::beside();
         let github = beside.tools["run_tests"].words.clone();
         assert!(github.contains("the last commit of the work's branch"), "{github}");
         crate::projects::local_words(&mut beside);

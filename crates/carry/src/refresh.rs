@@ -440,8 +440,7 @@ impl Refresh {
 pub(crate) fn judging_for(project: &Project) -> Judging {
     let programs = crate::Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
     let settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
-    let beside = flow::agents::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
-        .expect("what is written beside the flows is read");
+    let beside = repo_flows::beside();
     Judging(Arc::new(Inputs {
         settings,
         programs,
@@ -572,8 +571,7 @@ mod tests {
         });
         settings.projects.clear();
         settings.projects.insert("example".to_string(), project.clone());
-        let beside = flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
-            .expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         let (mut declared, faults) = crate::projects::declared(&settings, &programs, &beside, &[]);
         assert_eq!(faults, Vec::<String>::new());
         let declared = declared.remove("example").unwrap().expect("the declaration is usable");
@@ -866,7 +864,7 @@ mod tests {
             .clone()
             .expect("the acts have a judge");
         assert!(project.cells.of.get().judging.is_some(), "the rounds have a judge");
-        let words = crate::acts::beside().asks.protected;
+        let words = crate::acts::asks().protected;
         let diff = b"@@ -1 +1 @@\n-old\n+new\n";
         let file = |path: &str| File::of(path, ("a", "b"), diff).expect("a change");
         let (declared, other) = (file(DECLARATION), file("AGENTS.md"));

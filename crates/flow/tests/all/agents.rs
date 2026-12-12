@@ -550,6 +550,78 @@ fn what_the_engine_writes_as_it_works_is_read_alone_as_read_reads_it() {
     assert_eq!(writes.acts.complete.text, read.acts.complete.text);
 }
 
+// The words of the pull request, the engine's questions and the program's cost are each read from their file alone,
+// and are what the whole read gives for that part. Fails where a reader of one file gives other than the whole read
+// does, as one that gives a default would.
+#[test]
+fn the_pull_request_the_questions_and_the_cost_are_each_read_alone_as_read_reads_them() {
+    let read = agents::read(&beside()).unwrap();
+    assert_eq!(agents::pull_request(&beside()).unwrap(), read.pull_request);
+    assert_eq!(agents::asks(&beside()).unwrap(), read.asks);
+    assert_eq!(agents::cost(&beside()).unwrap(), read.cost);
+}
+
+/// A file read alone, as a reader gives it, its shape dropped.
+type Alone = fn(&Path) -> Result<(), String>;
+
+/// Changes a copy of the files as `edit` says, and reads the file `file` of it alone and the files whole: the two refusals
+/// must be one, naming the file and holding `said`.
+fn refused_alone(dir: &Path, file: &str, alone: Alone, said: &str, edit: impl FnOnce(&Path)) {
+    let path = dir.join("agents").join(file);
+    let original = fs::read_to_string(&path).unwrap();
+    edit(dir);
+    let (alone, whole) = (alone(dir), agents::read(dir));
+    fs::write(&path, original).unwrap();
+    let (alone, whole) = (alone.expect_err(said), whole.expect_err(said));
+    assert_eq!(alone, whole);
+    assert!(alone.contains(&path.display().to_string()), "{said}: {alone}");
+    assert!(alone.contains(said), "{alone}");
+}
+
+// A file read alone is refused in the words the whole read refuses it in, naming its file: a text emptied and a key its
+// shape does not have, of each of the three files; and, of the questions, the number of the option that lets a change
+// merge which is none of the options', and the two questions with one name. Fails where a reader of one file leaves a
+// check of the whole read out, or does not say a key its shape does not have.
+#[test]
+fn a_file_read_alone_is_refused_in_the_words_the_whole_read_refuses_it_in() {
+    let dir = copy("alone-refused");
+    let pull_request: Alone = |dir| agents::pull_request(dir).map(|_| ());
+    let asks: Alone = |dir| agents::asks(dir).map(|_| ());
+    let cost: Alone = |dir| agents::cost(dir).map(|_| ());
+    refused_alone(&dir, "pull_request.toml", pull_request, "about", |dir| {
+        with_key(dir, "pull_request.toml", &[], "about", Some(" "));
+    });
+    refused_alone(&dir, "pull_request.toml", pull_request, "colour", |dir| {
+        change(
+            dir,
+            "agents/pull_request.toml",
+            "about = '''",
+            "colour = \"red\"\nabout = '''",
+        );
+    });
+    refused_alone(&dir, "cost.toml", cost, "check.request", |dir| {
+        with_key(dir, "cost.toml", &["check"], "request", Some(" "));
+    });
+    refused_alone(&dir, "cost.toml", cost, "colour", |dir| {
+        change(dir, "agents/cost.toml", "[check]\n", "[check]\ncolour = \"red\"\n");
+    });
+    refused_alone(&dir, "asks.toml", asks, "merges is 9", |dir| {
+        change(dir, "agents/asks.toml", "merges = 1", "merges = 9");
+    });
+    refused_alone(&dir, "asks.toml", asks, "both name the question", |dir| {
+        change(
+            dir,
+            "agents/asks.toml",
+            "name = \"hold_before_merge\"",
+            "name = \"protected_files\"",
+        );
+    });
+    refused_alone(&dir, "asks.toml", asks, "colour", |dir| {
+        change(dir, "agents/asks.toml", "[hold]\n", "[hold]\ncolour = \"red\"\n");
+    });
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_text_is_filled_by_the_names_it_is_given_and_keeps_those_it_is_not() {
     assert_eq!(
@@ -1869,7 +1941,9 @@ fn with_key(dir: &Path, file: &str, table: &[&str], key: &str, to: Option<&str>)
 
 // A start where the file of the words of the pull request, of the calls the engine ends, or of the program's results
 // lacks a text, or holds an empty one, is refused naming the file and the key: the engine would say nothing, or what
-// it has no words for, where it speaks. Each key is taken out and then emptied, in a copy of the files.
+// it has no words for, where it speaks. Each key is taken out alone, as the reader of a shape names only the first key
+// a file lacks; then every text of a file is emptied at once, which is said in one message that names each of them, the
+// emptied keys and no other: a key whose text is not checked for being empty is missing from it.
 #[test]
 fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refused_naming_its_file_and_key() {
     let dir = copy("every-word");
@@ -1897,6 +1971,7 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
                 "not_a_result",
                 "no_reason",
                 "unregistered",
+                "stopped",
             ],
         ),
         ("cost.toml", &["check"], &["request"]),
@@ -1905,14 +1980,36 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
     assert!(agents::read(&dir).is_ok(), "the copy reads before it is changed");
     for (file, table, keys) in cases {
         for key in *keys {
-            for to in [None, Some(" ")] {
-                let (path, original) = with_key(&dir, file, table, key, to);
-                let refused = agents::read(&dir).expect_err(&format!("{file} {key} {to:?}"));
-                fs::write(&path, original).unwrap();
-                assert!(refused.contains(&path.display().to_string()), "{file} {key}: {refused}");
-                assert!(refused.contains(key), "{file} {key} {to:?}: {refused}");
+            let (path, original) = with_key(&dir, file, table, key, None);
+            let refused = agents::read(&dir).expect_err(&format!("{file} {key}"));
+            fs::write(&path, original).unwrap();
+            assert!(refused.contains(&path.display().to_string()), "{file} {key}: {refused}");
+            assert!(refused.contains(key), "{file} {key}: {refused}");
+        }
+    }
+    let mut files: Vec<&str> = cases.iter().map(|(file, _, _)| *file).collect();
+    files.sort();
+    files.dedup();
+    for file in files {
+        let path = dir.join("agents").join(file);
+        let original = fs::read_to_string(&path).unwrap();
+        let mut emptied: Vec<String> = Vec::new();
+        for (_, table, keys) in cases.iter().filter(|(of, _, _)| *of == file) {
+            for key in *keys {
+                with_key(&dir, file, table, key, Some(" "));
+                emptied.push(table.iter().chain([key]).copied().collect::<Vec<_>>().join("."));
             }
         }
+        let refused = agents::read(&dir).expect_err(&format!("{file} with every text emptied"));
+        fs::write(&path, original).unwrap();
+        let before = format!("{}: ", path.display());
+        let said = (refused.strip_prefix(&before))
+            .and_then(|rest| rest.strip_suffix(" must not be empty"))
+            .unwrap_or_else(|| panic!("{file}: {refused}"));
+        let mut named: Vec<&str> = said.split(", ").collect();
+        named.sort();
+        emptied.sort();
+        assert_eq!(named, emptied, "{file}: {refused}");
     }
     fs::remove_dir_all(&dir).unwrap();
 }

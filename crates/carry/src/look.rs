@@ -511,8 +511,7 @@ mod tests {
         .unwrap();
         let programs = Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
         let settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
-        let beside = flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
-            .expect("what is beside the flows");
+        let beside = repo_flows::beside();
         let listing = |dir: &Path| -> Vec<(String, u64)> {
             let mut files: Vec<(String, u64)> = walk(dir);
             files.sort();
@@ -551,8 +550,7 @@ mod tests {
         std::fs::create_dir_all(crate::account::profile(&data)).unwrap();
         let programs = Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
         let settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
-        let beside = flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
-            .expect("what is beside the flows");
+        let beside = repo_flows::beside();
         let listing = |dir: &Path| -> Vec<(String, u64)> {
             let mut files = walk(dir);
             files.sort();
@@ -640,8 +638,7 @@ mod tests {
         account: Account,
         temp: &Path,
     ) -> Looked {
-        let beside =
-            flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")).expect("beside the flows");
+        let beside = repo_flows::beside();
         let under = Under {
             account,
             temp,
@@ -850,8 +847,7 @@ mod tests {
         )
         .unwrap();
         let before = walk(&data);
-        let beside =
-            flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")).expect("beside the flows");
+        let beside = repo_flows::beside();
         let temp = tempfile::tempdir().expect("a directory");
         let under = Under {
             account: Account::Named(service::Account {

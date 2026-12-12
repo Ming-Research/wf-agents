@@ -422,8 +422,7 @@ async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_
 #[tokio::test]
 async fn the_form_each_cell_is_shown_is_the_one_the_engine_gives_the_program_for_its_line() {
     let given = get_json(&beside_the_repository_s_flows(), "/api/v1/flows/shown/given").await;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+    let beside = repo_flows::beside();
     let compiled = flow::compile(&tiny(), &has(&tiny())).expect("the small flow compiles");
     for (cell, parts) in given["cells"].as_object().expect("the cells") {
         let line = (compiled.cells.iter())

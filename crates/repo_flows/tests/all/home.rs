@@ -39,3 +39,18 @@ fn the_deliver_flow_is_compiled_once_for_a_process() {
     drop(repo_flows::deliver());
     assert_eq!(repo_flows::compiles(), 1);
 }
+
+// What `beside` gives is what the engine's own read of the files beside the repository's flows gives, and a process reads
+// them once, however many copies it is given and however one of them is changed. Fails where it gives other than the
+// read gives, reads them again for a call, or gives a copy whose change reaches the next one.
+#[test]
+fn what_is_beside_the_flows_is_read_once_for_a_process_and_is_what_the_engine_reads() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let read = flow::agents::read(&root).expect("what is written beside the flows is read");
+    let mut first = repo_flows::beside();
+    assert_eq!(format!("{first:?}"), format!("{read:?}"));
+    first.halts.withdrawn = "changed".to_string();
+    let second = repo_flows::beside();
+    assert_eq!(second.halts.withdrawn, read.halts.withdrawn);
+    assert_eq!(repo_flows::reads(), 1);
+}

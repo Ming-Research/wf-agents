@@ -362,9 +362,8 @@ mod tests {
 
     /// The words beside the flows.
     fn words() -> ProgramWords {
-        flow::agents::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
-            .expect("the words beside the flows read")
-            .cost
+        flow::agents::cost(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
+            .expect("the words of the program's cost read")
             .program
     }
 

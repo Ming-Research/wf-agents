@@ -48,10 +48,13 @@ pub mod settings;
 /// changes those files.
 #[cfg(test)]
 pub(crate) fn beside() -> flow::agents::Agents {
-    static READ: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
-    let read = READ.get_or_init(|| {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&root).expect("what is written beside the flows is read")
-    });
-    read.clone()
+    repo_flows::beside()
+}
+
+/// What the engine says of the agents' program and of its rounds' cost, as the flows of this repository write it, for
+/// the tests: only its file is read, as the engine reads it.
+#[cfg(test)]
+pub(crate) fn cost() -> flow::agents::Cost {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    flow::agents::cost(&root).expect("what the engine says of the program's cost is read")
 }

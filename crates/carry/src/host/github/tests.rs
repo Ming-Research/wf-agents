@@ -183,7 +183,7 @@ pub(super) fn no_given() -> &'static Given {
 }
 
 fn words() -> flow::agents::PullRequest {
-    crate::acts::beside().pull_request
+    crate::acts::pull_request()
 }
 
 /// How the tests' host judges the CI: the checks `lint` and `test`, and a look at the runs every millisecond, as the

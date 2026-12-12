@@ -151,11 +151,11 @@ fn compiled(flow: &str) -> Compiled {
     flow::compile(&source, &has).expect("the small flow compiles")
 }
 
-/// What is written beside the repository's flows. No test changes those files, so a process reads them once, at its
-/// first use.
+/// What is written beside the repository's flows. No test changes those files, so a process keeps the one copy
+/// `repo_flows` reads, from its first use.
 pub fn beside() -> &'static Agents {
     static ONCE: std::sync::OnceLock<Agents> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| flow::agents::read(&root()).expect("the words beside the repository's flows are read"))
+    ONCE.get_or_init(repo_flows::beside)
 }
 
 /// A copy of what is written beside the repository's flows, to give a work.
@@ -283,7 +283,6 @@ pub fn defined(name: &str) -> Compiled {
 /// The flow of these files, named so, compiled against what the engine has for the repository's flows, as `wf-agents`
 /// compiles them.
 pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = Has {
         sources: names(&[
@@ -321,7 +320,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "place",
         ]),
         tools: names(&["act", "fork", "look", "query", "run_tests", "version"]),
-        system: flow::system::reserved(&beside).into_iter().collect(),
+        system: flow::system::reserved(beside()).into_iter().collect(),
         ..Default::default()
     };
     flow::compile(source, &has).unwrap_or_else(|e| panic!("the flow {name} compiles: {e:?}"))

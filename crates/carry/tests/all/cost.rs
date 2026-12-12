@@ -34,8 +34,9 @@ const SUBAGENT: &str = include_str!("../fixtures/subagent-cut.jsonl");
 /// The words beside the flows of this repository, which the sentences of a result are in.
 fn program() -> flow::agents::ProgramWords {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
-    beside.cost.program
+    flow::agents::cost(&root)
+        .expect("the words of the program's cost are read")
+        .program
 }
 
 fn lines(text: &str) -> Vec<String> {

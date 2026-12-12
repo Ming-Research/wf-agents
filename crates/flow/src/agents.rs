@@ -443,6 +443,10 @@ pub const ASKS_FILE: &str = "asks.toml";
 /// The file, in `agents/`, of what the engine writes on a work's pull request where the project's host is GitHub.
 pub const PULL_REQUEST_FILE: &str = "pull_request.toml";
 
+/// The file, in `agents/`, of what the engine says as it runs the agents' program, guards what its rounds cost and keeps
+/// their sessions' prompt caches.
+pub const COST_FILE: &str = "cost.toml";
+
 /// The file, in `agents/`, of the result a halt has where the engine ends it itself.
 pub const HALTS_FILE: &str = "halts.toml";
 
@@ -911,7 +915,7 @@ pub struct Halts {
 
 /// `agents/cost.toml`: what the engine says as it runs the agents' program, guards what its rounds cost and keeps their
 /// sessions' prompt caches.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Cost {
     pub program: ProgramWords,
     pub check: CheckWords,
@@ -923,7 +927,7 @@ pub struct Cost {
 
 /// Why a run of the agents' program failed where it ended with no result to read: a round's, a ping's or the check of
 /// the outside's.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct ProgramWords {
     /// It exited with a code.
     pub exited: String,
@@ -962,7 +966,7 @@ pub struct ProgramWords {
 }
 
 /// What the engine's check of the outside of the agents' rounds found down, where it says it itself.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct CheckWords {
     /// No account is in use, which the check is taken under: nothing is run.
     pub no_account: String,
@@ -973,7 +977,7 @@ pub struct CheckWords {
 }
 
 /// What a keep-warm ping sends, and why one failed.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct PingWords {
     /// The whole message it sends.
     pub message: String,
@@ -984,7 +988,7 @@ pub struct PingWords {
 }
 
 /// What a fork of a round's session is sent before and after its question.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct ForkWords {
     /// The whole message it is sent first.
     pub first: String,
@@ -993,7 +997,7 @@ pub struct ForkWords {
 }
 
 /// Where a line the run guard judges by comes from, by the scope of its history.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct ScopeWords {
     pub cell: String,
     pub flow: String,
@@ -1002,7 +1006,7 @@ pub struct ScopeWords {
 }
 
 /// Why the run guard stopped a round.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct GuardWords {
     /// That it stopped the round, a sentence before what it measured.
     pub stopped: String,
@@ -1020,7 +1024,7 @@ pub struct GuardWords {
 }
 
 /// Why the engine paused a work whose spend or time is past the line of the flow's other works.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct WorkWords {
     pub spent: String,
     pub time: String,
@@ -2326,7 +2330,7 @@ pub struct Return {
 }
 
 /// `agents/asks.toml`: the questions the engine itself asks the owner, by what it found of a work.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Asks {
     pub protected: AskProtected,
     pub hold: AskHold,
@@ -2335,7 +2339,7 @@ pub struct Asks {
 /// The question the engine asks where the check before the merge finds that the work's item holds before its merge
 /// (`holds_before_merge` of the item), once for the work: it waits for the owner, and the host is asked, the check going
 /// on, only once it is answered. It recommends the option `merges` names, which is the one that lets the check go on.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct AskHold {
     pub name: String,
     pub ask: String,
@@ -2356,7 +2360,7 @@ pub struct AskHold {
 /// what it asks, `{files}` those files, each as `file` says, a blank line between two: `{path}` its path, `{added}` and
 /// `{removed}` how many words the lines its change adds and those it removes hold, `{why}` why the work says the change
 /// is needed, or `no_reason` where it says nothing, and `{diff}` the file's change itself.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct AskProtected {
     pub name: String,
     pub ask: String,
@@ -4048,6 +4052,8 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
         let Some(tool) = tools.get(*name) else { continue };
         let file = at.join("tools").join(format!("{name}.toml"));
         let lacks: Vec<&str> = known.iter().copied().filter(|k| !tool.texts.contains_key(*k)).collect();
+        // A set, so that each text the file gives is looked up in the time of one name, not of all the names.
+        let known: BTreeSet<&str> = known.iter().copied().collect();
         let more: Vec<&str> = (tool.texts.keys().map(String::as_str))
             .filter(|k| !known.contains(k))
             .collect();
@@ -4147,9 +4153,9 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
         results: from.file(&at.join("message").join("results.toml"), unknown)?,
         acts: writes.acts,
         commits: writes.commits,
-        asks: asks(from, &at.join(ASKS_FILE), unknown)?,
-        cost: cost(from, &at.join("cost.toml"), unknown)?,
-        pull_request: pull_request(from, &at.join(PULL_REQUEST_FILE), unknown)?,
+        asks: asks_file(from, &at.join(ASKS_FILE), unknown)?,
+        cost: cost_file(from, &at.join(COST_FILE), unknown)?,
+        pull_request: pull_request_file(from, &at.join(PULL_REQUEST_FILE), unknown)?,
         halts: halts(from, &at.join(HALTS_FILE), unknown)?,
     })
 }
@@ -4168,7 +4174,7 @@ fn filled(path: &Path, texts: &[(&str, &str)]) -> Result<(), String> {
 }
 
 /// What the engine says of the agents' program, its rounds' cost and their sessions' caches, read from its file.
-fn cost(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Cost, String> {
+fn cost_file(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Cost, String> {
     let cost: Cost = from.file(path, unknown)?;
     let (program, check, work) = (&cost.program, &cost.check, &cost.work);
     filled(
@@ -4195,7 +4201,7 @@ fn cost(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Cost, 
 }
 
 /// What the engine writes on a work's pull request, read from its file.
-fn pull_request(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<PullRequest, String> {
+fn pull_request_file(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<PullRequest, String> {
     let words: PullRequest = from.file(path, unknown)?;
     filled(
         path,
@@ -4271,7 +4277,7 @@ fn allowed(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<All
 
 /// The questions the engine asks, read from their file, whose option that lets a change merge must be one of the
 /// question's options.
-fn asks(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Asks, String> {
+fn asks_file(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Asks, String> {
     let asks: Asks = from.file(path, unknown)?;
     let protected = &asks.protected;
     let count = protected.options.len() as u64;
@@ -4296,6 +4302,42 @@ fn asks(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Asks, 
         return Err(format!("{}: {what}", path.display()));
     }
     Ok(asks)
+}
+
+/// What the engine writes on a work's pull request, read from its file alone in the directory that holds the flows, as
+/// [`read`] reads that file: its texts must be filled, and a key it does not have is said.
+pub fn pull_request(root: &Path) -> Result<PullRequest, String> {
+    alone(root, PULL_REQUEST_FILE, pull_request_file)
+}
+
+/// The questions the engine itself asks the owner, read from their file alone in the directory that holds the flows, as
+/// [`read`] reads that file: the options that let a change merge are among the questions' options, and the two
+/// questions have names of their own.
+pub fn asks(root: &Path) -> Result<Asks, String> {
+    alone(root, ASKS_FILE, asks_file)
+}
+
+/// What the engine says as it runs the agents' program and guards its rounds' cost, read from its file alone in the
+/// directory that holds the flows, as [`read`] reads that file: its texts must be filled, and a key it does not have is
+/// said.
+pub fn cost(root: &Path) -> Result<Cost, String> {
+    alone(root, COST_FILE, cost_file)
+}
+
+/// One file of `agents/`, read by the reader of its part as [`read`] reads it, holding no other file: what a part reads
+/// of the one file is all it needs, and the other files are read for nothing.
+fn alone<T>(
+    root: &Path,
+    file: &str,
+    part: fn(&Reading, &Path, &mut Vec<String>) -> Result<T, String>,
+) -> Result<T, String> {
+    let path = root.join(AGENTS_DIR).join(file);
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let held = Held::from([(format!("{AGENTS_DIR}/{file}"), text)]);
+    let from = Reading { root, held: &held };
+    let mut unknown = Vec::new();
+    let read = part(&from, &path, &mut unknown);
+    said_with(unknown, read)
 }
 
 /// What the engine writes as it works, read from the directory that holds the flows, as [`read`] reads it.

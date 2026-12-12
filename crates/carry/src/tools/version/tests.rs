@@ -62,8 +62,7 @@ watches = ["verdict"]
 
 /// The words beside the repository's flows, the tool's own file among them.
 fn beside() -> Agents {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    flow::agents::read(&root).expect("the files beside the flows are read")
+    repo_flows::beside()
 }
 
 /// A work of the small flow, laid out one thing to a file: the plan run by the request and the verdict, given the

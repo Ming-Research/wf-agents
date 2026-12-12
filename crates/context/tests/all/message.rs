@@ -1293,8 +1293,7 @@ reasons! {
 // reason, a reason with none and a key of the file no reason has each fail.
 #[test]
 fn each_reason_for_sending_a_return_back_has_its_key_in_the_file_and_its_words_there() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let agents = flow::agents::read(&root).expect("what is written beside the flows is read");
+    let agents = support::beside();
     let mut listed: Vec<&str> = Vec::new();
     for unmet in &reasons() {
         let key = written(unmet);

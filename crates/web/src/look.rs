@@ -885,8 +885,7 @@ mod tests {
     // are new now. Fails where the time is said as gone, or a part is left out.
     #[test]
     fn a_gathering_cell_is_said_with_when_and_at_how_many_it_runs() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
+        let mut beside = repo_flows::beside();
         let tool = beside.tools.remove("look").expect("the tool `look` has a file");
         let bounds = tool.bounds.clone().expect("the file gives bounds");
         let said = Said {

@@ -1,6 +1,6 @@
 [package]
 name = "repo_flows"
-description = "The repository's own flows as the tests of the other crates use them, each read and compiled once for a process"
+description = "The repository's own flows and the files beside them as the tests of the other crates use them, each read and compiled once for a process"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

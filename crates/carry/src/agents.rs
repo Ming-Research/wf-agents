@@ -4282,7 +4282,7 @@ mod tests {
         };
         let source = flow::read(&root.join("engineer")).expect("the flow is read");
         let flow = flow::compile(&source, &has).expect("the flow compiles");
-        (flow, crate::acts::beside())
+        (flow, repo_flows::beside())
     }
 
     // What the CI found of the tests, which the flow's file says of the block `check`, is given to the cell that is given it

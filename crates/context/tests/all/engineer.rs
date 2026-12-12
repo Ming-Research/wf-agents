@@ -18,7 +18,7 @@ const ENTRIES: &str = "principle lean-agent-input";
 
 #[test]
 fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_holds_with_its_version() {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let beside = support::words();
     let mut sim = support::sim_of(engineer(), beside);
     sim.wrote("dependencies", "", Some("merged"), Outsider::Outside);
     sim.writes("background", "Greet the user by name.");
@@ -77,7 +77,7 @@ fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_
 // it is given nor among what ran it.
 #[test]
 fn the_first_message_of_an_agent_s_cell_names_no_guide() {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let beside = support::words();
     let mut sim = support::sim_of(engineer(), beside);
     sim.wrote("dependencies", "", Some("merged"), Outsider::Outside);
     sim.writes("background", "Greet the user by name.");
@@ -131,7 +131,7 @@ fn carried_until(id: &str, deep: bool) -> (Sim, support::Given) {
 /// version of it is given: gives the work and that round. The reading of the tree hands in the entries where its cell
 /// must write them, and nothing where it need not, as on a flow before the entries were handed in.
 fn carried_on(flow: Compiled, id: &str, deep: bool, tree: Option<&str>) -> (Sim, support::Given) {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let beside = support::words();
     let must = |cell: &str| (flow.cells.iter()).any(|c| c.id.as_str() == cell && !c.must_write.is_empty());
     let reading = match must("R0") {
         true => vec![("tree_entries", ENTRIES, None)],
@@ -1113,7 +1113,7 @@ fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdi
         entered.text
     );
 
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let beside = support::words();
     let settings = flow::system::Settings::default();
     let review = (sim.flow.cells.iter())
         .find(|c| c.id.as_str() == "P1")
@@ -1168,7 +1168,7 @@ fn a_round_whose_cell_waits_is_told_no_block_it_hands_in_every_time_and_no_verdi
 // such part for a cell held to none.
 #[test]
 fn the_page_shows_the_rules_of_a_return_for_a_cell_held_to_any() {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let beside = support::words();
     let flow = engineer();
     let of = |id: &str| {
         let cell = (flow.cells.iter()).find(|c| c.id.as_str() == id).expect("the cell");
@@ -1189,7 +1189,7 @@ fn the_page_shows_the_rules_of_a_return_for_a_cell_held_to_any() {
 // standing with nothing, and R1 is told that line in place of the one naming `found`.
 #[test]
 fn a_value_that_stands_with_nothing_beside_it_is_told_so() {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let beside = support::words();
     let mut source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
     let file = (source.files.get_mut("blocks/plan/deep_needed.toml")).expect("the choice's own file");
     let declared = r#"with_nothing_but = { yes = ["found"] }"#;
@@ -1224,7 +1224,7 @@ fn a_value_that_stands_with_nothing_beside_it_is_told_so() {
 // no other line.
 #[test]
 fn every_cell_of_every_flow_is_told_exactly_the_rules_its_return_is_checked_by() {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let beside = support::words();
     let settings = flow::system::Settings::default();
     let flows = support::flows();
     assert!(
@@ -2072,7 +2072,7 @@ fn an_answer_to_the_questions_of_a_cell_since_skipped_runs_the_cell_in_charge() 
 // review's lacks `needs_testing`; the next test enters the round.
 #[test]
 fn the_test_review_is_given_its_needs_testing_and_no_judge_is_given_its_verdict() {
-    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let beside = support::words();
     let flow = engineer();
     let given = |id: &str| -> Vec<(String, flow::InputKind)> {
         let cell = (flow.cells.iter()).find(|c| c.id.as_str() == id).expect("the cell");

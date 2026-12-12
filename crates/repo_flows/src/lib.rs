@@ -1,16 +1,18 @@
-//! The repository's flows as the tests of the other crates use them.
+//! The repository's flows, and the files beside them, as the tests of the other crates use them.
 //!
 //! [`deliver`] is the flow of a deliverable item as `flow/deliver` defines it, read and compiled once for a process: what
 //! a test is given is a copy of it, which it may change. [`home`] is that flow named [`HOME`] and as one whose items
 //! stand at a root of their project (`root = true`), the flow of the homes the items of a test stand under. A flow's
 //! name and its `root` are all that differ between the two as compiled, in the fields that hold them and in the text of
 //! the flow's own file that the flow is kept as, so [`home`] is a copy of the compiled flow with those set, which is
-//! what compiling the files under that name gives (a test of this crate holds it so).
+//! what compiling the files under that name gives (a test of this crate holds it so). [`beside`] is what is written
+//! beside the flows (`flow/agents/`), read once for a process, which a test is given a copy of as well.
 
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use flow::agents::Agents;
 use flow::{Compiled, FLOW_FILE, Has, compile, read};
 
 /// The name of the flow the homes of a test's items are on: the flow whose items stand at the root of a project.
@@ -24,6 +26,12 @@ static DELIVER: OnceLock<Compiled> = OnceLock::new();
 
 /// How many times the process has compiled the flow.
 static COMPILES: AtomicUsize = AtomicUsize::new(0);
+
+/// What is written beside the flows, once for the process.
+static BESIDE: OnceLock<Agents> = OnceLock::new();
+
+/// How many times the process has read what is written beside the flows.
+static READS: AtomicUsize = AtomicUsize::new(0);
 
 /// The flow of a deliverable item as the repository defines it (`flow/deliver`), compiled against what the engine has
 /// for it: the driver's source of the dependencies and the act `deliver`.
@@ -62,4 +70,21 @@ pub fn home() -> Compiled {
 /// How many times this process has compiled the deliver flow.
 pub fn compiles() -> usize {
     COMPILES.load(Ordering::SeqCst)
+}
+
+/// What is written beside the repository's flows (`flow/agents/`), as the engine reads it all: read once for the
+/// process, as no test changes those files, and given as a copy that a test may change.
+pub fn beside() -> Agents {
+    BESIDE
+        .get_or_init(|| {
+            READS.fetch_add(1, Ordering::SeqCst);
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+            flow::agents::read(&root).expect("what is written beside the repository's flows is read")
+        })
+        .clone()
+}
+
+/// How many times this process has read what is written beside the repository's flows.
+pub fn reads() -> usize {
+    READS.load(Ordering::SeqCst)
 }

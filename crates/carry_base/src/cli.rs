@@ -1046,7 +1046,7 @@ mod tests {
 
     /// The words beside the flows of this repository, which the sentences of a result are in.
     fn program() -> ProgramWords {
-        crate::beside().cost.program
+        crate::cost().program
     }
 
     /// A partial message of the agent's own.

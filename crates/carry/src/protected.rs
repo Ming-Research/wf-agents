@@ -354,7 +354,7 @@ pub(crate) mod tests {
 
     /// The question's words, as the repository's flow files write them.
     fn words() -> AskProtected {
-        crate::acts::beside().asks.protected
+        crate::acts::asks().protected
     }
 
     /// What the question says of a file before its change, by the words: the part of `file` up to `{diff}`, filled with
@@ -1185,7 +1185,7 @@ pub(crate) mod tests {
     /// The words of the real flow this repository runs, read from `flow/agents/asks.toml`, as `acts`'s tests
     /// read them: not the small flow's own words, kept apart in `tests::words` above.
     fn real_words() -> AskProtected {
-        crate::acts::beside().asks.protected
+        crate::acts::asks().protected
     }
 
     /// The question the engine asked of work 11's own change under the protected paths, rendered from the real

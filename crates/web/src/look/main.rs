@@ -360,8 +360,6 @@ fn failure_lines(said: &Said<'_>, failure: &Failure, lines: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use driver::main_line::Read;
     use driver::red_main::RedTest;
     use work::Time;
@@ -370,8 +368,7 @@ mod tests {
 
     /// The file of the tool as the engine reads it beside the repository's flows.
     fn tool() -> flow::agents::Tool {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
+        let mut beside = repo_flows::beside();
         beside.tools.remove("look").expect("the tool `look` has a file")
     }
 

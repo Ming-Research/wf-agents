@@ -1122,8 +1122,7 @@ pub(crate) mod tests {
     // has none, or an empty one, it is refused naming the file and the key.
     #[test]
     fn a_tool_file_without_the_words_for_a_check_that_could_not_be_run_is_refused_naming_its_file() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         for (what, words) in [("missing", None), ("empty", Some(" ".to_string()))] {
             let mut beside = beside.clone();
             beside.tools.get_mut(RUN_TESTS).unwrap().could_not_check = words;
@@ -1137,8 +1136,7 @@ pub(crate) mod tests {
     // none, it is refused naming the file and the table.
     #[test]
     fn a_tool_file_without_the_words_for_a_run_that_cannot_be_had_is_refused_naming_its_file() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let mut beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let mut beside = repo_flows::beside();
         beside.tools.get_mut(RUN_TESTS).unwrap().run = None;
         let refused = Said::of(&beside).expect_err("refused");
         assert!(refused.contains("run_tests.toml"), "{refused}");
@@ -1149,8 +1147,7 @@ pub(crate) mod tests {
     // the engine fills it with, and says nothing of the check where its reader is not the check.
     #[test]
     fn the_words_of_a_run_that_cannot_be_had_and_of_a_worktree_off_the_branch_hold_their_places() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         let tool = &beside.tools[RUN_TESTS];
         let run = tool.run.as_ref().expect("the file says it");
         let places = |text: &str| -> Vec<String> {
@@ -1222,8 +1219,7 @@ pub(crate) mod tests {
     // What the tools say comes from the files of this repository's flows.
     #[test]
     fn the_files_beside_the_flows_give_the_tools_every_sentence() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         let said = Said::of(&beside).expect("the tool's file says it");
         let (unreadable, could_not) = (said.unreadable.unwrap(), said.could_not);
         assert!(
@@ -1241,16 +1237,14 @@ pub(crate) mod tests {
     }
 
     fn said_of_files() -> Said {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let beside = repo_flows::beside();
         Said::of(&beside).expect("the tool's file says it")
     }
 
     // The tools say what the files hold whatever that is: words changed in the files are the words of the results.
     #[test]
     fn the_tools_say_the_words_of_the_files_whatever_they_are() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let mut beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+        let mut beside = repo_flows::beside();
         beside.halts.withdrawn = "word one".to_string();
         beside.halts.no_such_tool = "word two {name} {tools}".to_string();
         beside.tools.get_mut(RUN_TESTS).unwrap().could_not_check = Some("word three {why}".to_string());

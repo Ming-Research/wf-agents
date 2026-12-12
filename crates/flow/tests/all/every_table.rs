@@ -1,21 +1,32 @@
 //! A key that no shape has is named wherever it stands in a file the engine reads, not only where a test happened to
 //! plant one. Every table of every file of the repository's own flow (`flow/engineer`), of the files beside the flows
-//! (`flow/agents`) and of its own declaration (`wf-agents.toml`) is given one key that no file has, one table at a time,
-//! and each must be refused with that key named exactly once.
+//! (`flow/agents`) and of its own declaration (`wf-agents.toml`) is given one key that no file has, and each must be
+//! refused with that key named exactly once.
+//!
+//! The tables of the flow's files and of the files beside the flows are given a key of its own each and read together,
+//! not one read for each table: a read that says only the planted keys judges every table of it. A read that says
+//! anything else has a table that does not take an integer in, the shape of its file being a map of texts, which makes
+//! the file's read fail where it stands, so the tables of that read are read again in halves, each half with the keys
+//! of its tables alone, until every table is judged; a table read alone is judged as it would be if planted by itself.
+//! The declaration is read once for each table, as a read of it is the cost of a small file.
 //!
 //! Reference: before the one reader, every shape refused an unknown key by `deny_unknown_fields`, so the tables that
 //! took a planted key in were exactly the tables that hold free-form data; the list below was taken by running this on
 //! the code before the change (the same list there). A table that takes the key in now and did not then is a shape the
 //! change left without its refusal; one that took it then and does not now is a refusal the change added.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use flow::agents::{self, Declaration};
 use flow::{Has, Source};
 
 const PLANTED: &str = "zz_planted";
+
+/// The start of what is said of any planted key that no shape has, whichever of the keys of a read it is.
+const UNKNOWN: &str = "unknown field `zz_planted";
 
 /// A table of a file, by the keys and the numbers of array elements that lead to it.
 type Place = Vec<String>;
@@ -71,22 +82,29 @@ fn tables(value: &toml::Value, at: &mut Place, into: &mut Vec<Place>) {
     }
 }
 
+/// The text of the file with each key planted in the table at its place.
+fn planted_in(text: &str, planting: &[(&Place, String)]) -> String {
+    let mut value = toml::Value::Table(toml::from_str(text).expect("the file is TOML"));
+    for (place, key) in planting {
+        let mut table = &mut value;
+        for step in place.iter() {
+            table = match table {
+                toml::Value::Table(inner) => inner.get_mut(step).expect("the key is there"),
+                toml::Value::Array(items) => &mut items[step.parse::<usize>().expect("a number")],
+                _ => unreachable!("a place leads through tables and arrays"),
+            };
+        }
+        let toml::Value::Table(inner) = table else {
+            unreachable!("a place ends at a table")
+        };
+        inner.insert(key.clone(), toml::Value::Integer(1));
+    }
+    toml::to_string(&value).expect("the table is written")
+}
+
 /// The text of the file with the planted key in the table at this place.
 fn planted(text: &str, place: &Place) -> String {
-    let mut value = toml::Value::Table(toml::from_str(text).expect("the file is TOML"));
-    let mut table = &mut value;
-    for step in place {
-        table = match table {
-            toml::Value::Table(inner) => inner.get_mut(step).expect("the key is there"),
-            toml::Value::Array(items) => &mut items[step.parse::<usize>().expect("a number")],
-            _ => unreachable!("a place leads through tables and arrays"),
-        };
-    }
-    let toml::Value::Table(inner) = table else {
-        unreachable!("a place ends at a table")
-    };
-    inner.insert(PLANTED.to_string(), toml::Value::Integer(1));
-    toml::to_string(&value).expect("the table is written")
+    planted_in(text, &[(place, PLANTED.to_string())])
 }
 
 fn places_of(text: &str) -> Vec<Place> {
@@ -96,11 +114,22 @@ fn places_of(text: &str) -> Vec<Place> {
     into
 }
 
+/// What is said of a key: how many times it is named by a separate fault or line, or none.
+fn lines_naming(said: &[String], key: &str) -> usize {
+    said.iter()
+        .filter(|line| line.contains(&format!("unknown field `{key}`")))
+        .count()
+}
+
 /// What is said of the planted key: how many times it is named by a separate fault or line, or none.
 fn named(said: &[String]) -> usize {
-    said.iter()
-        .filter(|line| line.contains(&format!("unknown field `{PLANTED}`")))
-        .count()
+    lines_naming(said, PLANTED)
+}
+
+/// The key planted as the `n`th table of a read of many: no two tables of one read are given the same, so that what is
+/// said of a key is said of its table alone.
+fn key_of(n: usize) -> String {
+    format!("{PLANTED}_{n}")
 }
 
 /// The tables of a file that take the planted key in, or name it other than once, as `file: place`.
@@ -139,8 +168,8 @@ fn flow_files(source: &Source) -> Vec<(String, String)> {
     files
 }
 
-fn with_file(source: &Source, file: &str, text: String) -> Source {
-    let mut source = source.clone();
+/// The source with the text of this file in place of its own.
+fn set_file(source: &mut Source, file: &str, text: String) {
     if file == "flow.toml" {
         source.flow = text;
     } else if let Some(id) = file.strip_prefix("cells/").and_then(|f| f.strip_suffix(".toml")) {
@@ -148,86 +177,130 @@ fn with_file(source: &Source, file: &str, text: String) -> Source {
     } else {
         source.files.insert(file.to_string(), text);
     }
+}
+
+fn with_file(source: &Source, file: &str, text: String) -> Source {
+    let mut source = source.clone();
+    set_file(&mut source, file, text);
     source
 }
 
-/// What the compile says of the flow in the repository with the key planted in each table of each file of it.
+/// Every table of the files read, by its file's name and its place in the file. The tables of a file stand together, in
+/// the file's order, so that a range of them is a part of one file or of files beside each other.
+type Tables = Vec<(String, Place)>;
+
+/// What a read said where it was given tables to plant keys in.
+struct Said {
+    /// Every line it said.
+    lines: Vec<String>,
+    /// For each range of tables it was given: whether it said anything of that range's file that is not a planted key
+    /// no shape has, so that a table of the range did not take its key in as an unknown one.
+    others: Vec<bool>,
+}
+
+/// Whether a line says something but that a planted key is unknown.
+fn other(line: &str) -> bool {
+    !line.contains(UNKNOWN)
+}
+
+/// The tables whose planted key is not named exactly once, by reading with keys planted in the ranges of `first` at
+/// once. A range whose read said anything else is read again as its two halves, the halves of every such range of a
+/// read together, and a table read by itself is judged as it would be if planted by itself.
+fn judged(tables: &[(String, Place)], first: Vec<Range<usize>>, read: impl Fn(&[Range<usize>]) -> Said) -> Missed {
+    let mut missed = Missed::new();
+    let mut reads = vec![first];
+    while let Some(ranges) = reads.pop() {
+        let said = read(&ranges);
+        let (mut front, mut back) = (Vec::new(), Vec::new());
+        for (range, others) in ranges.into_iter().zip(said.others.iter()) {
+            if *others && range.len() > 1 {
+                let middle = range.start + range.len() / 2;
+                front.push(range.start..middle);
+                back.push(middle..range.end);
+                continue;
+            }
+            for n in range {
+                let count = lines_naming(&said.lines, &key_of(n));
+                if count != 1 {
+                    let (file, place) = &tables[n];
+                    missed.insert(format!("{} ({count} lines name it)", label(file, place)));
+                }
+            }
+        }
+        reads.extend([front, back].into_iter().filter(|half| !half.is_empty()));
+    }
+    missed
+}
+
+/// What the compile says of the flow in the repository with a key planted in each table of each file of it. The compile
+/// says the faults of every file at once, each with its file, so a read that failed in a file is repeated in halves of
+/// that file's tables alone, and the files that read are judged by the first read.
 fn missed_in_the_flow() -> Missed {
     let source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
     flow::compile(&source, &has()).expect("the engineer's flow compiles as it is");
-    let mut missed = Missed::new();
-    for (file, text) in flow_files(&source) {
-        for place in places_of(&text) {
-            let changed = with_file(&source, &file, planted(&text, &place));
-            let said: Vec<String> = match flow::compile(&changed, &has()) {
-                Ok(_) => Vec::new(),
-                Err(faults) => faults.iter().map(|f| format!("{f:?}")).collect(),
-            };
-            if named(&said) != 1 {
-                missed.insert(format!("{} ({} lines name it)", label(&file, &place), named(&said)));
-            }
-        }
+    let files = flow_files(&source);
+    let mut tables = Tables::new();
+    let mut first = Vec::new();
+    for (file, text) in &files {
+        let start = tables.len();
+        tables.extend(places_of(text).into_iter().map(|place| (file.clone(), place)));
+        first.push(start..tables.len());
     }
-    missed
+    let texts: BTreeMap<&str, &str> = files.iter().map(|(f, t)| (f.as_str(), t.as_str())).collect();
+    let read = |ranges: &[Range<usize>]| {
+        let mut changed = source.clone();
+        for range in ranges {
+            let file = tables[range.start].0.as_str();
+            let planting: Vec<(&Place, String)> = range.clone().map(|n| (&tables[n].1, key_of(n))).collect();
+            set_file(&mut changed, file, planted_in(texts[file], &planting));
+        }
+        let faults = match flow::compile(&changed, &has()) {
+            Ok(_) => Vec::new(),
+            Err(faults) => faults,
+        };
+        let lines: Vec<String> = faults.iter().map(|f| format!("{f:?}")).collect();
+        let others = (ranges.iter())
+            .map(|range| {
+                let file = &tables[range.start].0;
+                (faults.iter().zip(&lines)).any(|(fault, line)| fault.file == *file && other(line))
+            })
+            .collect();
+        Said { lines, others }
+    };
+    judged(&tables, first, read)
 }
 
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("a directory");
-    for entry in fs::read_dir(from).expect("the directory reads") {
-        let path = entry.expect("an entry").path();
-        let target = to.join(path.file_name().expect("a name"));
-        if path.is_dir() {
-            copy_tree(&path, &target);
-        } else {
-            fs::copy(&path, &target).expect("a file is copied");
-        }
-    }
-}
-
-fn tomls(dir: &Path, into: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).expect("the directory reads") {
-        let path = entry.expect("an entry").path();
-        if path.is_dir() {
-            tomls(&path, into);
-        } else if path.extension().is_some_and(|e| e == "toml") {
-            into.push(path);
-        }
-    }
-}
-
-/// What the read of the files beside the flows says with the key planted in each table of each file.
+/// What the read of the files beside the flows says with a key planted in each table of each file. The read stops at the
+/// first file it cannot read, so a read that said anything else is repeated in halves of the tables, in the order of
+/// the files' names.
 fn missed_beside_the_flows() -> Missed {
-    let scratch = std::env::temp_dir().join(format!("every-table-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&scratch);
-    copy_tree(&root().join("agents"), &scratch.join("agents"));
-    // The rules file sits beside `agents/`, named by the reader.
-    for entry in fs::read_dir(root()).expect("the flows read") {
-        let path = entry.expect("an entry").path();
-        if path.is_file() {
-            fs::copy(&path, scratch.join(path.file_name().expect("a name"))).expect("a file is copied");
-        }
+    let held = agents::read_files(&root()).expect("the files beside the flows are held");
+    agents::from_files(&root(), &held).expect("the files beside the flows read as they are");
+    let mut tables = Tables::new();
+    for (file, text) in held.iter().filter(|(file, _)| file.ends_with(".toml")) {
+        tables.extend(places_of(text).into_iter().map(|place| (file.clone(), place)));
     }
-    agents::read(&scratch).expect("the files beside the flows read as they are");
-    let mut files = Vec::new();
-    tomls(&scratch.join("agents"), &mut files);
-    let mut missed = Missed::new();
-    for file in files {
-        let original = fs::read_to_string(&file).expect("the file reads");
-        let name = file.strip_prefix(&scratch).expect("inside").display().to_string();
-        for place in places_of(&original) {
-            fs::write(&file, planted(&original, &place)).expect("the file is written");
-            let said = match agents::read(&scratch) {
-                Ok(_) => Vec::new(),
-                Err(text) => text.split("; ").map(str::to_string).collect(),
-            };
-            if named(&said) != 1 {
-                missed.insert(format!("{} ({} lines name it)", label(&name, &place), named(&said)));
-            }
+    let read = |ranges: &[Range<usize>]| {
+        let mut changed = held.clone();
+        let mut planting: BTreeMap<&str, Vec<(&Place, String)>> = BTreeMap::new();
+        for n in ranges.iter().flat_map(|range| range.clone()) {
+            planting
+                .entry(tables[n].0.as_str())
+                .or_default()
+                .push((&tables[n].1, key_of(n)));
         }
-        fs::write(&file, original).expect("the file is put back");
-    }
-    fs::remove_dir_all(&scratch).expect("the scratch directory goes");
-    missed
+        for (file, planting) in planting {
+            changed.insert(file.to_string(), planted_in(&held[file], &planting));
+        }
+        let lines: Vec<String> = match agents::from_files(&root(), &changed) {
+            Ok(_) => Vec::new(),
+            Err(text) => text.split("; ").map(str::to_string).collect(),
+        };
+        let others = vec![lines.iter().any(|line| other(line)); ranges.len()];
+        Said { lines, others }
+    };
+    let all = 0..tables.len();
+    judged(&tables, vec![all], read)
 }
 
 /// A table of the declaration, with the name of a measurement written as `<name>`: every measurement has the same

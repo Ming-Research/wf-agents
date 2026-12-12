@@ -496,7 +496,7 @@ mod tests {
 
     /// The words beside the flows of this repository, which what could not be read is told in.
     fn program() -> ProgramWords {
-        crate::acts::beside().cost.program
+        crate::acts::cost().program
     }
 
     fn told_at(dir: &tempfile::TempDir) -> Told {

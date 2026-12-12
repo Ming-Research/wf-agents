@@ -30,6 +30,8 @@ claude = { path = "../claude" }
 # The tests of the accounts, the streams and the variables of the rounds that `codex` runs, which the binary registers.
 codex = { path = "../codex" }
 # The look in the keychain's test whether a program that did not answer is still running, by the system's call itself.
+# What is written beside the repository's flows, read once for a process.
+repo_flows = { path = "../repo_flows" }
 rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true
 test_support = { path = "../test_support" }

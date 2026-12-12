@@ -2,8 +2,6 @@
 //! driver over a store of items added here, in the words of the repository's file of the tool, read as the engine reads
 //! the files beside the flows. The trial flow is given a card of its request, as the repository's flows have cards.
 
-use std::path::Path;
-
 use serde_json::Value;
 use service::{HostBranch, HostRead, OpenPull, Views};
 use store::{ItemNumber, Store, WorkNumber};
@@ -15,8 +13,7 @@ const S: u64 = 1000;
 
 /// The file of the tool as the engine reads it beside the repository's flows.
 pub(super) fn tool() -> flow::agents::Tool {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
+    let mut beside = repo_flows::beside();
     beside.tools.remove("look").expect("the tool `look` has a file")
 }
 

@@ -41,11 +41,7 @@ mod tests {
     use decide::{Questioned, RunId, Seq};
 
     fn words() -> AskHold {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&root)
-            .expect("the words beside the flows are read")
-            .asks
-            .hold
+        crate::acts::asks().hold
     }
 
     fn asked(name: &str) -> Work {

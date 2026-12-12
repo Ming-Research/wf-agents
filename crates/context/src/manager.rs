@@ -1230,8 +1230,6 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Hel
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use work::Why;
 
     use super::*;
@@ -1268,9 +1266,7 @@ mod tests {
             files,
         };
         let compiled = flow::compile(&source, &flow::Has::default()).expect("the flow compiles");
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        let words = flow::agents::read(&root).expect("the words beside the repository's flows are read");
-        Sim::of(compiled, words)
+        Sim::of(compiled, repo_flows::beside())
     }
 
     /// The round under way is carried out in its session as it stands, and hands these blocks in.

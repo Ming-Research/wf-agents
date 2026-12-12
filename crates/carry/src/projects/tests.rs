@@ -290,8 +290,7 @@ fn a_call_of_an_item_of_no_project_named_is_answered_in_the_words_beside_the_flo
 // The words beside the flows say both cases, and the project's name is the one place they fill.
 #[test]
 fn the_words_beside_the_flows_say_a_call_of_no_project_named() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let beside = flow::agents::read(&root).expect("what is written beside the flows is read");
+    let beside = repo_flows::beside();
     let said = &beside.installation.no_project;
     assert!(said.unnamed.contains("{project}"), "{}", said.unnamed);
     assert!(!said.none.contains('{'), "{}", said.none);
@@ -492,7 +491,7 @@ async fn the_open_pull_requests_are_asked_of_the_named_projects_host_and_one_not
 #[test]
 fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refused_and_one_on_github_is_not() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let beside = flow::agents::read(&root.join("flow")).expect("what is written beside the flows is read");
+    let beside = repo_flows::beside();
     let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
     let mut declaration = Declaration::read(&text, flow::agents::DECLARATION, &beside).expect("it is a declaration");
     declaration.local = Some(flow::agents::Local {

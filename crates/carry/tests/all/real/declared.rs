@@ -5,7 +5,7 @@
 //! path that ends in `/` is a directory and everything in it, any other is that file.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use carry::Settings;
 use carry::projects::{DeclarationText, Declared, declared};
@@ -24,11 +24,6 @@ fn git(dir: &Path, args: &[&str]) {
         "git {args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-/// The directory that holds the repository's flows.
-fn flows() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")
 }
 
 /// The repository's own declaration, less its table of nightly workflows, which a project hosted in its local
@@ -74,7 +69,7 @@ fn found(dir: &Path, projects: &[(&str, Vec<u8>)]) -> (BTreeMap<String, Result<D
         repository(&project.repo, Some(declaration));
         settings.projects.insert(name.to_string(), project);
     }
-    let beside = flow::agents::read(&flows()).expect("the files beside the flows");
+    let beside = repo_flows::beside();
     declared(&settings, &crate::real::programs(), &beside, &[])
 }
 
@@ -226,7 +221,7 @@ fn a_declaration_that_names_the_variable_the_flows_give_every_agents_program_hol
 #[test]
 fn the_repository_declares_a_command_for_each_of_its_lock_files_and_the_cargo_one_writes_the_lock() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let beside = flow::agents::read(&flows()).expect("what is written beside the flows is read");
+    let beside = repo_flows::beside();
     let text = std::fs::read_to_string(root.join("wf-agents.toml")).expect("the declaration is read");
     let declaration = flow::agents::Declaration::read(&text, "wf-agents.toml", &beside).expect("it is read");
     let files: Vec<&str> = (declaration.lock.iter())
