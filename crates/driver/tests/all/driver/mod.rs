@@ -36,6 +36,7 @@ mod loads;
 mod lots;
 mod machine_faults;
 mod moving_on;
+mod not_begun;
 mod opening;
 mod outage;
 mod outside;

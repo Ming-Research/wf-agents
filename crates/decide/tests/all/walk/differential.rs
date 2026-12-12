@@ -4,10 +4,13 @@
 //! of the versions that can change a block's meaning and of each cell's own writes, so a wrong bound of such a list
 //! shows only on a history that puts a write where the bound is wrong: a write over a version it did not see, an empty
 //! text, a value that comes back, a point of a judge the owner ruled on before and after the cell's own answers. The
-//! histories are made of every kind of write a block can have, and after each step the walk and the reading must agree
-//! on what is new to each cell, on what a run is started for and on whether anything runs.
+//! histories are made of every kind of write a block can have, and of questions asked, asked by the engine, asked anew,
+//! withdrawn and answered, which hold a cell until something reaches it from before it or from outside the work, and of
+//! calls a run asks for and their results, which a cell is owed whether a question holds it or not. After each step the
+//! walk and the reading must agree on what is new to each cell, on what a run is started for, entering it as the
+//! questions that hold it allow and giving it the results it is owed, and on whether anything runs.
 
-use decide::{Outsider, Verdict};
+use decide::{CellId, Outsider, Verdict};
 use reading::{Reading, Reason, Rest};
 
 use super::*;
@@ -72,12 +75,72 @@ fn person_writes_nothing(w: &mut World, block: &str) {
 
 const PROSE: [&str; 5] = ["request", "plan", "code", "opinions", "note"];
 
+/// The cells of the flow that have a run, in its order.
+fn cells_that_ran(w: &World) -> Vec<CellId> {
+    (w.flow.cells().iter())
+        .map(|c| c.id.clone())
+        .filter(|id| w.records.started.iter().any(|s| &s.cell == id))
+        .collect()
+}
+
+/// The name of a question of this cell, one of two, so that the cell asks the same question anew; the engine's
+/// questions are of names of their own.
+fn question_name(cell: &CellId, engine: bool, rng: &mut Rng) -> String {
+    format!("{cell}-{}{}", if engine { "engine-" } else { "" }, rng.below(2))
+}
+
+/// The cell's latest run asks a question of the cell, which the cell waits for most of the time.
+fn asks(w: &mut World, cell: &CellId, rng: &mut Rng) -> String {
+    let name = question_name(cell, false, rng);
+    let waits = rng.chance(80);
+    w.questions(cell.as_str(), &name, waits);
+    format!("{cell} asks {name}, waited for: {waits}")
+}
+
+/// A cell that ran, to ask as its latest run: more often one that something is new to, which a question it waits for
+/// then holds, some of it written by cells after it alone.
+fn asker(w: &World, rng: &mut Rng) -> Option<CellId> {
+    let ran = cells_that_ran(w);
+    if rng.chance(70) {
+        let pending: Vec<CellId> = (ran.iter())
+            .filter(|id| {
+                decide::applies(&w.flow, &w.records, id) && !decide::new_to(&w.flow, &w.records, id).is_empty()
+            })
+            .cloned()
+            .collect();
+        if !pending.is_empty() {
+            return pick_of(&pending, rng);
+        }
+    }
+    pick_of(&ran, rng)
+}
+
+/// One of these, as the number gives it, where there are any.
+fn pick_of<T: Clone>(from: &[T], rng: &mut Rng) -> Option<T> {
+    (!from.is_empty()).then(|| from[rng.below(from.len())].clone())
+}
+
+/// The reasons the walk gives for running a cell, as the independent reading words them.
+pub(super) fn as_reasons(because: &[Cause]) -> Vec<Reason> {
+    (because.iter())
+        .map(|cause| match cause {
+            Cause::Changed { block, was, worked, .. } => Reason::Changed {
+                block: block.clone(),
+                was: *was,
+                worked: *worked,
+            },
+            Cause::Results { halts } => Reason::Results { halts: halts.clone() },
+            other => panic!("an unexpected cause {other:?}"),
+        })
+        .collect()
+}
+
 /// One step of a history: something is written from outside, or the cell the walk runs runs and finishes with some of
 /// its outputs written, each as it may be written, having dealt with some of what ran it.
 fn step(w: &mut World, rng: &mut Rng) -> String {
     let block = PROSE[rng.below(PROSE.len())];
     let value = ["a", "b"][rng.below(2)];
-    match rng.below(16) {
+    match rng.below(24) {
         0 | 1 => {
             w.person_writes(block);
             format!("person writes {block}")
@@ -114,11 +177,101 @@ fn step(w: &mut World, rng: &mut Rng) -> String {
             w.person_writes("words");
             "person writes words".to_string()
         }
+        // A cell that ran asks a question after its run, or anew: its latest run's question.
+        10 => match asker(w, rng) {
+            Some(cell) => asks(w, &cell, rng),
+            None => "no question".to_string(),
+        },
+        // The engine asks a question of a cell, which may be one no run of which has finished or begun, with the round
+        // of a cell that ran.
+        11 => {
+            let Some(round_of) = pick_of(&cells_that_ran(w), rng) else {
+                return "no question".to_string();
+            };
+            let of = w.flow.cells()[rng.below(w.flow.cells().len())].id.clone();
+            let name = question_name(&of, true, rng);
+            let waits = rng.chance(80);
+            w.engine_asks(round_of.as_str(), of.as_str(), &name, waits);
+            format!("the engine asks {name} of {of} in a round of {round_of}, waited for: {waits}")
+        }
+        // A cell that ran withdraws a question of its that stands.
+        12 => {
+            let ran = cells_that_ran(w);
+            let standing: Vec<(String, CellId)> = (w.records.questions.iter())
+                .filter(|q| !q.withdrawn && ran.contains(&q.cell))
+                .map(|q| (q.name.clone(), q.cell.clone()))
+                .collect();
+            let Some((name, cell)) = pick_of(&standing, rng) else {
+                return "no withdrawal".to_string();
+            };
+            w.withdraws(cell.as_str(), &name);
+            format!("{cell} withdraws {name}")
+        }
+        // The owner answers a version of a question asked, which may not be its latest, nor any that stands.
+        13 | 14 => {
+            let answered = |name: &str, at| w.records.answers.iter().any(|a| a.question == name && a.version == at);
+            let open: Vec<(String, decide::Seq)> = (w.records.questions.iter())
+                .filter(|q| !q.withdrawn && !answered(&q.name, q.at))
+                .map(|q| (q.name.clone(), q.at))
+                .collect();
+            let Some((name, at)) = pick_of(&open, rng) else {
+                return "no answer".to_string();
+            };
+            w.answers(&name, at, 1);
+            format!("the owner answers {name}, asked at {at:?}")
+        }
+        // The result of a call a run asked for comes in, whether or not a question holds the cell that is owed it.
+        15 | 16 => {
+            let owed: Vec<decide::HaltId> = (w.records.halted.iter())
+                .map(|h| h.halt)
+                .filter(|call| !w.records.done.iter().any(|d| d.halt == *call))
+                .collect();
+            let Some(call) = pick_of(&owed, rng) else {
+                return "no result".to_string();
+            };
+            w.done(call);
+            "the result of a call comes in".to_string()
+        }
         _ => {
             let Decision::Run { cell, .. } = w.decide() else {
                 return "no run".to_string();
             };
             w.start(cell.as_str());
+            // The run asks for a call as it ends its round, and finishes having dealt with nothing: its cell is owed the
+            // result.
+            if rng.chance(25) {
+                let on = rng.chance(50).then_some(Who::Owner);
+                let call = w.asks(cell.as_str(), on.clone());
+                let mut said = format!("{cell} asks for a call, for {on:?}");
+                // In the same return it asks a question its cell waits for most of the time.
+                if rng.chance(70) {
+                    said += &format!(", {}", asks(w, &cell, rng));
+                }
+                // Something reaches the cell from outside the work after what the run was told, and the result comes in
+                // under the question the cell is held by.
+                let reads: Vec<String> = (w.flow.cells().iter())
+                    .find(|c| c.id == cell)
+                    .map(|c| c.runs_on.iter().map(|b| b.0.clone()).collect())
+                    .unwrap_or_default();
+                let reads: Vec<String> = (reads.into_iter())
+                    .filter(|b| PROSE.contains(&b.as_str()) || b == "words")
+                    .collect();
+                if let Some(block) = pick_of(&reads, rng).filter(|_| rng.chance(60)) {
+                    if rng.chance(50) {
+                        w.person_writes(&block);
+                    } else {
+                        w.outside_writes(&block);
+                    }
+                    said += &format!(", {block} is written after");
+                }
+                if rng.chance(70) {
+                    w.done(call);
+                    said += ", its result comes in";
+                }
+                return said;
+            }
+            // The run asks a question as it ends its round.
+            let asked = rng.chance(25).then(|| asks(w, &cell, rng));
             let outputs: Vec<String> = (w.flow.cells().iter())
                 .find(|c| c.id == cell)
                 .map(|c| c.outputs.iter().map(|b| b.0.clone()).collect())
@@ -179,13 +332,21 @@ fn step(w: &mut World, rng: &mut Rng) -> String {
                     format!("{block} ({how})")
                 })
                 .collect();
-            format!("{cell} runs, dealing with {dealt:?}, with {meanwhile:?} written meanwhile, writing {shown:?}")
+            // Then a cell that ran, one that something is new to more often, asks of its latest run.
+            let later = rng
+                .chance(20)
+                .then(|| asker(w, rng))
+                .flatten()
+                .map(|cell| asks(w, &cell, rng));
+            format!(
+                "{cell} runs, dealing with {dealt:?}, with {meanwhile:?} written meanwhile, writing {shown:?}, asking {asked:?} and then {later:?}"
+            )
         }
     }
 }
 
-/// What is new to each cell, why the cell the walk runs runs, and whether anything runs, as the walk and as the
-/// independent reading give them.
+/// What is new to each cell, why the cell the walk runs is entered, as the questions that hold it allow, and whether
+/// anything runs, as the walk and as the independent reading give them.
 fn agree(w: &mut World, trace: &[String]) {
     let place = w.tick();
     let reading = Reading::new(&w.flow, &w.records);
@@ -217,19 +378,9 @@ fn agree(w: &mut World, trace: &[String]) {
             let c = (w.flow.cells().iter())
                 .find(|c| &c.id == cell)
                 .expect("a cell of the flow");
-            let walked: Vec<Reason> = (because.iter())
-                .map(|cause| match cause {
-                    Cause::Changed { block, was, worked, .. } => Reason::Changed {
-                        block: block.clone(),
-                        was: *was,
-                        worked: *worked,
-                    },
-                    other => panic!("an unexpected cause {other:?}"),
-                })
-                .collect();
             assert_eq!(
-                walked,
-                changed(reading.reasons(c, place)),
+                as_reasons(because),
+                reading.entering(&w.flow, c, place),
                 "why {cell} runs after {trace:#?}"
             );
             assert_eq!(
@@ -238,21 +389,29 @@ fn agree(w: &mut World, trace: &[String]) {
                 "where the work stands after {trace:#?}"
             );
         }
-        other => assert!(
-            !matches!(reading.rest(&w.flow), Rest::Moving { .. }),
-            "the walk decides {other:?}, the reading finds the work moving, after {trace:#?}"
-        ),
+        // A wait only for calls the engine makes itself is no rest of the work: the engine gives their results, as the
+        // reading says, and the work moves; any other wait is one for a person or a source outside the work.
+        other => {
+            let for_the_engine = matches!(other, Decision::Wait { on, .. }
+                if !on.is_empty() && on.iter().all(|waited| matches!(waited, Waited::Halt { on: None, .. })));
+            assert_eq!(
+                matches!(reading.rest(&w.flow), Rest::Moving { .. }),
+                for_the_engine,
+                "the walk decides {other:?}, the reading says {:?}, after {trace:#?}",
+                reading.rest(&w.flow)
+            );
+        }
     }
 }
 
 #[test]
 fn what_is_new_to_each_cell_and_what_a_run_was_told_are_what_the_independent_reading_gives_on_random_histories() {
-    for seed in 0..40 {
+    for seed in 0..50 {
         let mut rng = Rng::new(seed);
         // Some histories have a cell that is sent back to its limit, whose way round is read from who wrote what is new.
         let mut w = work([2, 3, 5][rng.below(3)]);
         let mut trace = Vec::new();
-        for _ in 0..12 {
+        for _ in 0..16 {
             let done = step(&mut w, &mut rng);
             trace.push(done);
             agree(&mut w, &trace);

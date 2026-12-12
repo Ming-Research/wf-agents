@@ -28,7 +28,8 @@ The engine asks the question a test of an answer names, in the test's words, as 
 - rejected: an agent proposed that the cell that drafts the text ask the question itself; the owner rejected it, because the test then holds only where the agent names the question and orders and recommends its options exactly, and a slip goes unseen.
 
 ### decision a-question-says-whether-its-cell-waits
-A question says whether its cell waits for the answer, which holds the work at that cell; one that does not lets the work go on by the option it recommends; a cell has no other way to stop for him.
+A question says whether its cell waits: one that waits holds the work until answered or new input reaches the cell it asked; one that does not lets it go on by its option; no other way to stop.
+- replaced: A question the cell waits for holding the work at that cell whatever else became new to it was on main; the owner changed it, because a question asked on old input held the work and counted as waiting on the owner after the input changed, so only a stale question could be answered.
 - replaced: A confidence from one to five on each question, with four and five letting the work go on, was on main; the owner changed it, because four and five came down to stop or not anyway, and the agent can say itself whether to stop.
 - rejected: the owner proposed that a cell that cannot go on say so separately, as a message with a blocking mark or through its output, answered by words that let it go on; the owner rejected it, because a question that stands alone and waits says the same, so no other kind is set up.
 - rejected: an agent proposed a field on the question for why it waits, `why` and then `because`; the owner rejected it, because nobody reads it on its own: the reason goes into what the question asks.

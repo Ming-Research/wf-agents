@@ -1724,6 +1724,19 @@ fn the_files_of_the_real_flow_hold_every_text_the_engine_says_of_each_tool() {
 }
 
 #[test]
+fn the_text_of_a_wait_for_a_first_version_names_who_writes_it_and_the_block_as_the_look_tool_fills_them() {
+    // `look` fills `by` and `block` into the text of this wait (crates/web/src/look.rs, `Waited::First`); a text that
+    // lacks either, or has a place the engine fills no value for, is shown to the agent with the braces in it.
+    let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let read = agents::read(&real).expect("the real files beside the flows are read");
+    let text = &read.tools["look"].texts["waited_first"];
+    assert!(text.contains("{by}") && text.contains("{block}"), "{text}");
+    let braces = text.matches('{').count();
+    assert_eq!(braces, 2, "{text}");
+    assert!(text.contains("first version"), "{text}");
+}
+
+#[test]
 fn a_reason_is_a_sentence_ended_as_one_in_english_or_in_chinese_and_given_a_full_stop_where_it_has_none() {
     assert_eq!(
         agents::sentence("The agent could not start"),

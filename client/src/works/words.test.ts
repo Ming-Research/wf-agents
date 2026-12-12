@@ -471,6 +471,9 @@ describe('what a work does now, in words', () => {
     expect(waitedWords(outside)).toBe(
       'a new version of dependencies, which the outside (dependencies) can write',
     );
+    // A work that has not begun waits for the first version of what runs its first cell, by whom can write it.
+    const first: Waited = { kind: 'first', block: 'background', by: [{ kind: 'owner' }] };
+    expect(waitedWords(first)).toBe('the first version of background, which the owner can write');
     // A cell that gathers waits for the engine, which runs it at a time, or at once at a count of new versions.
     const gathering: Waited = {
       kind: 'gathering',

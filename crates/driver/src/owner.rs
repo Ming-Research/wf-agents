@@ -216,6 +216,7 @@ pub fn limit_end(work: &work::Work, at: &CellId, waited: &Waited) -> Option<Ends
         | Waited::Answer { .. }
         | Waited::Outside { .. }
         | Waited::New { .. }
+        | Waited::First { .. }
         | Waited::Gathering { .. } => None,
     }
 }
@@ -331,6 +332,7 @@ fn at_cell(
         }
         Waited::Precondition { .. }
         | Waited::New { .. }
+        | Waited::First { .. }
         | Waited::Slot
         | Waited::Turn(_)
         | Waited::Outside { .. }

@@ -225,6 +225,9 @@ export type Waited =
   | { kind: 'items'; items: number[] }
   /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one.
   | { kind: 'new'; block: string; by: Maker[] }
+  /// The work has not begun: the cell it stands at has never run and no block that runs it has a version. The first
+  /// version of this block is owed by whoever made the item: each who can write one. It waits on no one the owner is.
+  | { kind: 'first'; block: string; by: Maker[] }
   /// The cell gathers what runs it: the engine runs it at `until`, once the earliest version it gathered has waited as
   /// long as its file says, or at once when `versions` of the data it gathers are new; `gathered` are new now.
   | { kind: 'gathering'; until: number; gathered: number; versions: number; data: string[] };

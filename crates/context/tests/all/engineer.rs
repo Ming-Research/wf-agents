@@ -139,6 +139,9 @@ fn carried_on(flow: Compiled, id: &str, deep: bool, tree: Option<&str>) -> (Sim,
     };
     let mut sim = support::sim_of(flow, beside);
     sim.wrote("dependencies", "", Some("merged"), Outsider::Outside);
+    // The engine writes `start` as the owner lets the work on, and the first cell runs for it: a work whose later cells
+    // ran with that cell never run is none a flow can reach, and waits at that cell for the start.
+    sim.wrote("start", "The owner started the work.", None, Outsider::Outside);
     if let Some(tree) = tree {
         sim.wrote("tree", tree, None, Outsider::Outside);
     }

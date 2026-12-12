@@ -765,18 +765,36 @@ impl World {
         self.question(cell, name, false, true)
     }
 
+    /// The engine asks the owner the question of this name with the latest round of the run of `round_of`, as a question
+    /// of `cell`, which it waits for or not: a version of it, named by the place given.
+    pub fn engine_asks(&mut self, round_of: &str, cell: &str, name: &str, waits: bool) -> Seq {
+        self.question_of(round_of, cell, name, waits, false, true)
+    }
+
     fn question(&mut self, cell: &str, name: &str, waits: bool, withdrawn: bool) -> Seq {
-        let id: CellId = cell.into();
+        self.question_of(cell, cell, name, waits, withdrawn, false)
+    }
+
+    fn question_of(
+        &mut self,
+        round_of: &str,
+        cell: &str,
+        name: &str,
+        waits: bool,
+        withdrawn: bool,
+        engine: bool,
+    ) -> Seq {
+        let own: CellId = round_of.into();
         let run = (self.records.started.iter().rev())
-            .find(|s| s.cell == id)
+            .find(|s| s.cell == own)
             .expect("the cell has run")
             .run;
         let at = self.tick();
         self.records.push_questions(Questioned {
             name: name.to_string(),
-            cell: id,
+            cell: cell.into(),
             run,
-            engine: false,
+            engine,
             waits,
             withdrawn,
             at,

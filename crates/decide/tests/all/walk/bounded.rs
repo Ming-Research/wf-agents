@@ -547,3 +547,46 @@ fn a_paused_cell_that_ran_before_a_thousand_writes_of_an_ordinary_block_is_read_
         "{decision:?}"
     );
 }
+
+/// A plan that the owner's `request` and the opinions run, and a review after it that writes the opinions. The plan's
+/// run, told the request and the opinions, asks a question it waits for and deals with nothing; the opinions are written
+/// by a person this many times before that run and this many times after it.
+fn plan_held_by_its_question(before: usize, after: usize) -> World {
+    let mut w = World::with_gate(vec![
+        cell("plan", &["request", "opinions"], &["plan"]),
+        cell("review", &["plan"], &["opinions"]),
+    ]);
+    w.person_writes("request");
+    for _ in 0..before {
+        w.person_writes("opinions");
+    }
+    w.start("plan");
+    w.questions("plan", "scope", true);
+    w.finish_dealing("plan", &[], &[]);
+    for _ in 0..after {
+        w.person_writes("opinions");
+    }
+    w
+}
+
+// A cell its question holds is found held after a thousand versions it was told of as cheaply as after ten, with nothing
+// after what its run was told: no version is read to find that none came after.
+#[test]
+fn a_cell_held_by_its_question_is_found_held_after_a_thousand_versions_it_was_told_as_cheaply_as_after_ten() {
+    let decision = reads_alike_after_writes(|writes| plan_held_by_its_question(writes, 0));
+    assert!(
+        matches!(&decision, Decision::Wait { at, on } if at.as_str() == "plan" && matches!(on[..], [Waited::Answer { .. }])),
+        "{decision:?}"
+    );
+}
+
+// A cell its question holds is entered for what a person wrote after its run was told, as cheaply after a thousand such
+// versions as after ten: the newest of them is what says it came after.
+#[test]
+fn a_cell_held_by_its_question_is_entered_for_a_thousand_new_versions_as_cheaply_as_for_ten() {
+    let decision = reads_alike_after_writes(|writes| plan_held_by_its_question(1, writes));
+    assert!(
+        matches!(&decision, Decision::Run { cell, .. } if cell.as_str() == "plan"),
+        "{decision:?}"
+    );
+}

@@ -1,6 +1,8 @@
 //! A question a cell waits for holds the work at the cell (design document `data-and-context`, 33, 36): the cell is
 //! entered for nothing and no later cell runs while it stands with no answer to its latest version.
 
+use reading::{Reading, Reason};
+
 use super::*;
 
 /// A research that the brief and the owner's answers to it run, writing the plan, and an implementation of the plan;
@@ -34,9 +36,75 @@ fn a_question_the_cell_waits_for_holds_the_work_at_the_cell_and_no_later_cell_ru
 }
 
 #[test]
-fn the_cell_is_entered_for_nothing_new_while_its_question_stands_unanswered() {
+fn a_cell_held_by_its_question_is_entered_for_what_is_new_to_it_from_before_it_and_the_question_holds_again_after() {
     let (mut w, _) = asked(true);
+    // The brief the question was asked on is written anew: the question may be out of date, and the cell runs for it.
     w.person_writes("brief");
+    assert_eq!(
+        reasons(&w.decide()),
+        ("research".to_string(), vec![("brief".to_string(), false)])
+    );
+    w.start("research");
+    w.finish("research", &[]);
+    // The cell neither withdrew the question nor asked it again: it stands, and holds the work as before.
+    assert_eq!(w.decide(), waits_for("research", "which"));
+}
+
+#[test]
+fn a_cell_that_asked_and_dealt_with_nothing_stays_held_by_its_question_until_something_comes_after_what_it_was_told() {
+    let mut w = World::with_gate(vec![
+        cell("research", &["brief", "research answered"], &["plan"]),
+        cell("implement", &["plan"], &["code"]),
+    ]);
+    w.answering("research answered");
+    w.person_writes("brief");
+    w.start("research");
+    // The run asks and deals with nothing: the brief it was told is not consumed, yet the question stands on it.
+    w.finish_dealing("research", &[], &[]);
+    w.questions("research", "which", true);
+    assert_eq!(w.decide(), waits_for("research", "which"));
+    w.person_writes("brief");
+    assert_eq!(
+        reasons(&w.decide()),
+        ("research".to_string(), vec![("brief".to_string(), false)])
+    );
+}
+
+#[test]
+fn a_cell_no_run_of_which_has_finished_stays_held_by_a_question_the_engine_asked_of_it_though_its_input_is_new() {
+    let mut w = World::with_gate(vec![
+        cell("research", &["brief"], &["plan"]),
+        cell("implement", &["plan"], &["code"]),
+    ]);
+    w.person_writes("brief");
+    w.start("research");
+    // The engine asks as the research's round ends, of the implementation, which the plan written next is new to.
+    w.engine_asks("research", "implement", "protected_files", true);
+    w.finish("research", &[("plan", Matters)]);
+    assert_eq!(w.decide(), waits_for("implement", "protected_files"));
+}
+
+#[test]
+fn a_cell_held_by_its_question_is_entered_for_nothing_only_a_later_cell_wrote() {
+    let mut w = World::with_gate(vec![
+        cell("research", &["brief", "research answered", "opinion"], &["plan"]),
+        cell("judge", &["plan"], &["opinion"]),
+    ]);
+    w.answering("research answered");
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    w.run("judge", &[("opinion", Matters)]);
+    // The cell takes the first opinion, which its second run is told, and the judge writes a second after it.
+    w.run("research", &[("plan", Matters)]);
+    w.run("judge", &[("opinion", Matters)]);
+    // The judge's second opinion of what the cell wrote is new to it, as such an opinion is, and came after what its run
+    // was told: the cell would run for it, were it not held by the question it asked on the plan, since only a cell
+    // after it wrote it.
+    assert_eq!(
+        reasons(&w.decide()),
+        ("research".to_string(), vec![("opinion".to_string(), true)])
+    );
+    w.questions("research", "which", true);
     assert_eq!(w.decide(), waits_for("research", "which"));
 }
 
@@ -159,9 +227,6 @@ fn the_owner_speaking_to_a_cell_held_by_its_question_enters_it_and_it_goes_on_wa
     w.person_writes("brief");
     w.run("research", &[("plan", Matters)]);
     w.questions("research", "which", true);
-    // What is not the owner's turning to it enters it for nothing.
-    w.person_writes("brief");
-    assert_eq!(w.decide(), waits_for("research", "which"));
     w.outside_writes("spoken to research");
     let Decision::Run { cell, because, .. } = w.decide() else {
         panic!("nothing runs: {:?}", w.decide())
@@ -266,6 +331,71 @@ fn a_cell_held_by_its_question_that_asked_for_a_tool_answering_the_owner_is_ente
     assert_eq!(w.decide(), waits_for("research", "which"));
 }
 
+/// The walk's decision to run the research, as `reasons` shows it and whole, and the reasons the independent reading
+/// gives for entering it.
+fn run_and_reading(w: &mut World) -> (Vec<(String, bool)>, Vec<Cause>, Vec<Reason>) {
+    let place = w.tick();
+    let decision = w.decide();
+    let (cell, shown) = reasons(&decision);
+    assert_eq!(cell, "research");
+    let Decision::Run { because, .. } = decision else {
+        unreachable!("`reasons` gives only the reasons of a run")
+    };
+    let research = (w.flow.cells().iter())
+        .find(|c| c.id.as_str() == cell)
+        .expect("a cell of the flow");
+    let read = Reading::new(&w.flow, &w.records).entering(&w.flow, research, place);
+    (shown, because, read)
+}
+
+// Design document `data-and-context`, 32: input from before the cell enters it though its question stands, and the
+// results the cell is owed are in: it is entered for both, as it is where no question holds it, since a run begun
+// without them would leave them owed for one more round.
+#[test]
+fn a_cell_held_by_its_question_is_given_the_results_all_in_that_it_is_owed_when_input_from_before_it_enters_it() {
+    let (mut w, _, _) = spoken_to_while_held();
+    let call = w.asks("research", None);
+    w.done(call);
+    w.person_writes("brief");
+    let (shown, because, read) = run_and_reading(&mut w);
+    assert_eq!(
+        shown,
+        vec![
+            ("brief".to_string(), false),
+            ("spoken to research".to_string(), false),
+            ("results".to_string(), false)
+        ]
+    );
+    assert_eq!(because.last(), Some(&results(&[call])));
+    assert_eq!(read, differential::as_reasons(&because));
+}
+
+// A result still to come keeps the cell waiting for it and for the answer, whatever from before the cell is new.
+#[test]
+fn a_cell_held_by_its_question_and_owed_a_result_still_to_come_is_entered_for_nothing_from_before_it() {
+    let (mut w, _, _) = spoken_to_while_held();
+    let call = w.asks("research", None);
+    w.person_writes("brief");
+    let wait = Decision::Wait {
+        at: "research".into(),
+        on: vec![
+            Waited::Answer {
+                question: "which".to_string(),
+            },
+            Waited::Halt { halt: call, on: None },
+        ],
+    };
+    assert_eq!(w.decide(), wait);
+    let place = w.tick();
+    let research = (w.flow.cells().iter())
+        .find(|c| c.id.as_str() == "research")
+        .expect("a cell of the flow");
+    assert_eq!(
+        Reading::new(&w.flow, &w.records).entering(&w.flow, research, place),
+        vec![]
+    );
+}
+
 #[test]
 fn a_round_entered_for_the_owners_words_is_judged_as_its_cell_stood_when_it_began_though_its_question_is_answered_meanwhile()
  {
@@ -277,4 +407,141 @@ fn a_round_entered_for_the_owners_words_is_judged_as_its_cell_stood_when_it_bega
         told.waits,
         "held to nothing its cell must write, as it was entered for the words while it waited"
     );
+}
+
+// The tests below read the rule of the design document `data-and-context`, 32: a cell its question holds is entered for
+// what has come to it from before it or from outside the work after the latest version of that block a run of it was
+// told, and for nothing else but the owner's words or answer and the results of calls.
+
+#[test]
+fn a_cell_is_held_by_its_question_against_what_a_later_run_of_it_was_told_though_an_earlier_run_was_told_less() {
+    let mut w = World::with_gate(vec![
+        cell("research", &["brief", "research answered"], &["plan"]),
+        cell("implement", &["plan"], &["code"]),
+    ]);
+    w.answering("research answered");
+    w.person_writes("brief");
+    w.start("research");
+    w.finish_dealing("research", &[], &[]);
+    // The second brief is after what the first run was told, and is what the second run is told.
+    w.person_writes("brief");
+    w.start("research");
+    w.finish_dealing("research", &[], &[]);
+    w.questions("research", "which", true);
+    assert_eq!(w.decide(), waits_for("research", "which"));
+    // A third brief is after both.
+    w.person_writes("brief");
+    assert_eq!(reasons(&w.decide()).0, "research");
+}
+
+#[test]
+fn a_cell_held_by_its_question_is_entered_for_what_a_cell_before_it_wrote_after_it_was_told() {
+    let mut w = World::with_gate(vec![
+        cell("intake", &["request"], &["brief"]),
+        cell("research", &["brief", "research answered"], &["plan"]),
+        cell("implement", &["plan"], &["code"]),
+    ]);
+    w.answering("research answered");
+    w.person_writes("request");
+    w.run("intake", &[("brief", Matters)]);
+    w.run("research", &[("plan", Matters)]);
+    w.questions("research", "which", true);
+    assert_eq!(w.decide(), waits_for("research", "which"));
+    // The request changes, the intake writes a new brief the question was not asked on.
+    w.person_writes("request");
+    w.run("intake", &[("brief", Matters)]);
+    assert_eq!(
+        reasons(&w.decide()),
+        ("research".to_string(), vec![("brief".to_string(), false)])
+    );
+}
+
+#[test]
+fn a_cell_held_by_its_question_is_entered_for_a_version_from_outside_though_a_later_cell_wrote_an_older_one() {
+    // `opinion` is written by the judge, after the cell, and by a source outside the work: the version from outside came
+    // after what the run was told, and enters the cell though the judge's, which came after it too, is no reason to.
+    let mut w = World::with_gate(vec![
+        cell("research", &["brief", "research answered", "opinion"], &["plan"]),
+        cell("judge", &["plan"], &["opinion"]),
+    ]);
+    w.answering("research answered");
+    w.written_outside("opinion", "reviewers");
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    w.run("judge", &[("opinion", Matters)]);
+    w.run("research", &[("plan", Matters)]);
+    w.run("judge", &[("opinion", Matters)]);
+    w.outside_writes("opinion");
+    w.questions("research", "which", true);
+    assert_eq!(reasons(&w.decide()).0, "research");
+}
+
+#[test]
+fn a_cell_entered_past_its_question_that_withdraws_it_lets_the_work_go_on() {
+    let (mut w, _) = asked(true);
+    w.person_writes("brief");
+    w.start("research");
+    w.finish("research", &[("plan", Matters)]);
+    w.withdraws("research", "which");
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "implement"));
+}
+
+#[test]
+fn a_cell_entered_past_its_question_that_asks_it_again_holds_the_work_on_the_new_question_only() {
+    let (mut w, _) = asked(true);
+    w.person_writes("brief");
+    w.start("research");
+    w.finish("research", &[("plan", Matters)]);
+    let again = w.questions("research", "which", true);
+    assert_eq!(w.decide(), waits_for("research", "which"));
+    w.answers("which", again, 2);
+    assert!(!matches!(w.decide(), Decision::Wait { .. }));
+}
+
+#[test]
+fn a_run_abandoned_that_a_held_cell_was_entered_for_saw_nothing_and_the_cell_is_entered_again() {
+    let mut w = World::with_gate(vec![
+        when(
+            "deep",
+            "yes",
+            cell("research", &["brief", "research answered"], &["plan"]),
+        ),
+        cell("implement", &["plan"], &["code"]),
+    ]);
+    w.answering("research answered");
+    w.person_sets("deep", "yes");
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    w.questions("research", "which", true);
+    w.person_writes("brief");
+    // The cell is entered for the new brief; its round ends, and then the cell no longer applies: the run is abandoned.
+    w.start("research");
+    w.returns("research");
+    w.person_sets("deep", "no");
+    w.abandon();
+    w.person_sets("deep", "yes");
+    // The abandoned run saw no brief: the question holds the cell against none, and the brief enters it again.
+    assert_eq!(
+        reasons(&w.decide()),
+        ("research".to_string(), vec![("brief".to_string(), false)])
+    );
+}
+
+#[test]
+fn a_cell_that_does_not_apply_is_entered_for_nothing_new_though_its_question_stands() {
+    let mut w = World::with_gate(vec![
+        cell("research", &["brief"], &["plan"]),
+        when("deep", "yes", cell("design", &["plan"], &["design"])),
+        cell("implement", &["plan", "design"], &["code"]),
+    ]);
+    w.person_writes("brief");
+    w.person_sets("deep", "yes");
+    w.run("research", &[("plan", Matters)]);
+    w.run("design", &[("design", Matters)]);
+    w.questions("design", "how", true);
+    w.person_sets("deep", "no");
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    // The design is skipped: the plan new to it enters it no more than before.
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "implement"));
 }

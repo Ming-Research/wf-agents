@@ -408,22 +408,41 @@ impl<'a> Reading<'a> {
 
     /// Why the cell would be entered at this place: what is new to it, and the results it is owed once all are in.
     /// While one has no result, or a question of its that it waits for holds it, only the owner turning to it (a block
-    /// that interrupts: the owner's words or answer) enters it, by a version no run of the cell started before the
-    /// place and not abandoned before it was told; once every result is in, a cell its question holds is entered for
-    /// them with every version of the owner's turning to it new to it.
+    /// that interrupts: the owner's words or answer) and, of a question alone, a version new to it that no cell after
+    /// it alone wrote, of a block that is not the owner's turning to it, and later than what a run of the cell was told
+    /// of that block, enters it, by a version no run of the cell started before the place and not abandoned before it
+    /// was told, and then for the results it is owed, as a cell no question holds is; once every result is in, a cell
+    /// its question holds is entered for them with every version of the owner's turning to it new to it.
     pub fn entering(&self, flow: &Flow, cell: &Cell, place: Seq) -> Vec<Reason> {
         let mut reasons = self.reasons(cell, place);
         let owed = self.owed(&cell.id, place);
         let open = owed.iter().any(|c| !self.done(*c, place));
-        if open || self.held(&cell.id, place) {
+        let abandoned = |run: RunId| (self.records.abandoned.iter()).any(|a| a.run == run && a.at < place);
+        let seen = |block: &BlockId| {
+            (self.started.values())
+                .filter(|s| s.cell == cell.id && s.at < place && !abandoned(s.run))
+                .filter_map(|s| self.told_before(s.run, block, place))
+                .max()
+        };
+        // A question the cell waits for holds it only while nothing reaches it from before it or from outside the work
+        // after what a run of it was told: a version new to it that no cell after it alone wrote, of a block that is not
+        // the owner's turning to it, enters it as it would without the question (design document `data-and-context`,
+        // 32). Where no run of the cell was told the block, nothing is after.
+        let held = self.held(&cell.id, place);
+        let released = held
+            && reasons.iter().any(|r| match r {
+                Reason::Changed { block, .. } if !flow.interrupts(block) => {
+                    let (Some(i), Some(told)) = (flow.place(&cell.id), seen(block)) else {
+                        return false;
+                    };
+                    (self.new_to(&cell.id, block, place).into_iter()).any(|v| {
+                        v.at > told && !matches!(&v.by, Writer::Cell(c, _) if flow.place(c).is_some_and(|j| j > i))
+                    })
+                }
+                _ => false,
+            });
+        if open || (held && !released) {
             let results = !open && !owed.is_empty();
-            let abandoned = |run: RunId| (self.records.abandoned.iter()).any(|a| a.run == run && a.at < place);
-            let seen = |block: &BlockId| {
-                (self.started.values())
-                    .filter(|s| s.cell == cell.id && s.at < place && !abandoned(s.run))
-                    .filter_map(|s| self.told_before(s.run, block, place))
-                    .max()
-            };
             // The latest version before the place that the cell did not write itself: a dialogue the cell answers in
             // holds its own answer after what it was told, which is never new to it.
             let others = |block: &BlockId| {

@@ -247,7 +247,7 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 | Every item an item's pause waited for ended | Reads the pause's reason and the item, and lets it on unless it is built in the session |
 | A work failed, or the engine judged it Stuck or Broken | Finds where it is stuck; changes the item where the item is at fault, otherwise tells the owner in its talk |
 | An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question, whether or not the switch of the architects' answers is on |
-| A question to the owner was asked or asked anew | Reads the question and the work; where the switch is on and it agrees with the option the asker recommends, answers it, and otherwise writes a remark |
+| A question to the owner was asked or asked anew | Reads the question and the work; where the switch is on and it agrees with the option the asker recommends, answers it, and otherwise writes a remark whose first sentence says why it leaves the question to the owner |
 | An engineer or the engine added an observation | Takes it into an item, makes one, or leaves it, by the rules' section 7 |
 | Main went red; a nightly workflow failed or did not run | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |

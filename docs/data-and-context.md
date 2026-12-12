@@ -65,7 +65,11 @@ the owner's pauses, when a work is at its end.
    run yet, its precondition not holding, stays new, and the cell runs once the precondition holds. A precondition that
    only a source outside the work can make hold, such as the items the work depends on having merged, of a cell a run of
    which has finished, holds back the run the walk comes to after it, and the work waits at that cell for it as it does
-   for the others; before such a run has finished, it holds the work at its own cell. So a work that has started and
+   for the others; before such a run has finished, it holds the work at its own cell. Where, besides, none of the cells
+   that write what a precondition needs has ever run, the work has not begun: it waits, not at the precondition's cell,
+   but at the first cell before it that applies, no run of which has finished and which has no version of any block that
+   runs it, for the first version of those of its blocks that a person or a source outside the work writes, which no one is asked to
+   rule on. So a work that has started and
    comes to depend on an item finishes the round it has under way and waits where it stands, going on from there once
    the items have merged or were cancelled.
 
@@ -288,8 +292,14 @@ new session lacks it.
 
 32. A question the work waits for holds the work at the cell whose question it is, while the cell applies and no
     answer stands to the question as last asked: no later cell runs, and the cell is entered meanwhile only for the
-    owner's words or answer (35) and for the results of calls a round of it asked for. While the cell is skipped it
-    does not run to take the answer, so its question holds nothing: it stays, can be answered ahead, and says why its
+    owner's words or answer (35), for the results of calls a round of it asked for, and for what has come to it from
+    before it or from outside the work after the latest version of that block a run of it was told, since a question
+    asked on what the cell was given may be answered or undone by what came after: the cell runs for that as for any
+    input, is given the question and the results it is owed, where all are in, and withdraws or asks it again. What the
+    cell was told when it asked and did not deal with, what only a later cell wrote, a judge's opinion of what the cell
+    wrote, and anything while no run of the cell was told the block (a question the engine asked of it ahead of its
+    first run, with another cell's round, stands on no input of the cell's) do not enter it. While the cell is skipped
+    it does not run to take the answer, so its question holds nothing: it stays, can be answered ahead, and says why its
     cell does not run; once the cell applies again it holds the work again. A cell asks a question again, or withdraws
     it, by writing its datum anew. It does not withdraw one the owner has answered at its latest version: a return that
     does is sent back.

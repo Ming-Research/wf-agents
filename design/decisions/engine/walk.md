@@ -16,7 +16,9 @@ A work ends as merged when a cell whose act's file says the act ends a work has 
 - replaced: A work ending when its last cell had a run that finished was on main; the owner changed it, because the work of a project's root, the project's architect, stays for good, its last cell keeping the items as each new thing comes.
 
 ### decision conditions-and-preconditions
-A cell whose condition does not hold is passed, what it wrote still counting; a precondition holds the work at its cell, unless only a source outside the work makes it hold and the cell has run.
+A failed condition passes its cell; a precondition holds the work there unless only an outside source holds it and the cell ran; if its writers never ran, it waits at the first cell lacking input.
+- replaced: A precondition whose writers had never run holding the work at its own cell, waiting on the owner, was on main; the owner changed it, because a work with no background was said to wait on the owner at the plan's review, though it stood at its first cell with no round run.
+- rejected: an agent proposed folding it into the wait for a new version at the last cell, with no new kind of wait; the owner rejected it, because that wait means a work with nothing new to run, so a work with no background would be shown idle, and one name would carry two meanings.
 - rejected: an agent proposed that what a cell wrote no longer counts while the walk passes it; the owner rejected it, because a cell that is not run leaves what it wrote valid, and only a veto, such as his refused approval, voids something.
 
 ### decision meaning-told-by-the-writer
