@@ -304,6 +304,27 @@ on, runs what failed again on the commit and on main's head, and fails or holds 
 run again, each full run that was cancelled is asked for anew, a full run that had ended stands, and they judge the
 commit. A project that names none runs the full workflows alone.
 
+A project that checks a lot's works individually can name one workflow input with `lot_input` in `[ci]`. First add
+that name as an optional string input to `workflow_dispatch` in the fast and every full workflow on main. Then set
+`lot_input` in the declaration. Choose a name that none of those workflows' other engine inputs use. A lot of one
+uses the same contract. A project can adopt it before raising `lot_most`.
+
+The input is a JSON object with `manifest` and `sha256`. To verify `sha256`, encode `manifest` as compact UTF-8 JSON
+with no trailing newline, in the following order, and calculate the lowercase hexadecimal SHA-256 of those bytes.
+
+- `version` is the integer `1`.
+- `base` is the original main commit.
+- `works` is an array in landing order. Each object contains `work`, `item`, `head` and `commit`, in that order.
+  `work` and `item` are decimal integers, `head` is the original branch head, and `commit` is the synthetic commit
+  the engine made to land. Each synthetic commit's first parent is `base` or the preceding entry's `commit`.
+- `tail` is the last entry's `commit` and must match the checked out commit.
+
+Commit IDs are full lowercase hexadecimal strings. A search of an earlier commit gets only the entries through
+that commit, with their own `tail` and digest. The check uses one declaration for the tail and its searches. GitHub
+loads the workflow files from main at dispatch. Main comparisons, tool requests and measurements omit the input.
+Keep the complete [dispatch inputs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+within 25 keys and 65,535 characters in compact JSON.
+
 On each project's repository, a rule of main that only pull requests or passing checks may change it, kept by branch
 protection or by a ruleset, refuses that push: give the engine's GitHub App the right to bypass each such rule. A rule
 that main takes only signed commits refuses it whatever the bypass, as the engine signs no commit. GitHub's answer to a

@@ -137,3 +137,14 @@ their checkout before doing any work. Observe the full tail, the first two entri
 search, a search of a single workflow, and a whole check of that prefix after an inconclusive step.
 Reject an incorrect boundary, a digest of another prefix, any later entry, or a different first
 failing work. Keep the run links and observations here when the trial is made.
+
+## Cost of rechecking a lot
+
+Does identifying the effective selection on a retry add a material cost to projects that leave the manifest input
+out? Compare the base, its twin and the candidate with `test-instructions` on
+`host::github::tests::lots::a_search_tried_again_dispatches_nothing_new`, using the same three-work search and
+unchanged retry on both sides. Investigate a repeatable increase of more than 1% over the base outside the twin's
+spread before accepting the change. The test counts engine and fixture instructions. It does not time GitHub.
+For a project that opts in, inspect the dispatches and measure the instructions of the same fixture with the
+manifest enabled, keeping the commits, run selection and fake responses the same. A new dispatch on an identical
+retry would reject the change regardless of instruction count.
