@@ -172,6 +172,12 @@ export interface ModelSpent {
   spent: Spent;
 }
 
+/// What the rounds that ran at one level took.
+export interface LevelSpent {
+  level: string;
+  spent: Spent;
+}
+
 export interface WorkSpent {
   work: number;
   item: number;
@@ -242,6 +248,9 @@ export interface System {
   byProject: ProjectSpent[];
   byCell: CellSpent[];
   byModel: ModelSpent[];
+  /// By the level an agent's round ran at, the levels in the order the engine keeps them in: the engine's own acts and
+  /// rounds with no level recorded are in none.
+  byLevel: LevelSpent[];
   byWork: WorkSpent[];
   merged: Merged[];
   cancelled: Cancelled[];
@@ -659,6 +668,8 @@ export interface SettingsPage {
   /// The file's tables, but the projects', which are each project's own.
   tables: SettingsTable[];
   levels: string[];
+  /// The lines of the flows whose rounds run above their item's level, each by its name as the flow's file writes it.
+  raisedLines: RaisedLine[];
   /// The agents' programs the engine knows, with what the page says of the keys of each one's table.
   programs: ProgramFacts[];
   /// How the directory the file is in keeps it in git; none where it does not.
@@ -668,6 +679,14 @@ export interface SettingsPage {
   /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
   /// runs that it leaves out.
   projects: ProjectSettings[];
+}
+
+/// A line of a flow whose rounds run above their item's level.
+export interface RaisedLine {
+  line: string;
+  /// How many levels above its item's its rounds run at, as the line's file writes it (`levels_above`). Holding it
+  /// down to the highest level rounds may run at is the page's, from the settings it shows.
+  above: number;
 }
 
 /// An agents' program the engine knows, with what the page needs of the keys of its table.

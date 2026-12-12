@@ -176,6 +176,11 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
       { on: { kind: 'model', model: 'claude-opus-5-5' }, spent: part(spent, 0.2) },
       { on: { kind: 'act' }, spent: part(spent, 0) },
     ],
+    byLevel: [
+      { level: '1', spent: part(spent, 0.2) },
+      { level: '2', spent: part(spent, 0.6) },
+      { level: '3', spent: part(spent, 0.2) },
+    ],
     byWork: items
       .filter((i) => i.work.spent.rounds > 0)
       .map((i) => ({ work: i.work.number, item: i.number, spent: i.work.spent }))
@@ -307,6 +312,11 @@ export function fixtureSettings(): SettingsPage {
     base: 'fixture',
     unreadable: null,
     levels: ['1', '2', '3'],
+    raisedLines: [
+      { line: 'plan_reviewer', above: 1 },
+      { line: 'deep_researcher', above: 1 },
+      { line: 'study', above: 1 },
+    ],
     programs: [
       {
         name: 'claude',
@@ -404,6 +414,47 @@ export function fixtureSettings(): SettingsPage {
       },
     ],
   };
+}
+
+/// The settings with a second agents' program, `codex`, which reports no cost of its rounds: the file gives a model, the
+/// context to compact at and a model's prices for each level, and no account of it is among the fixture's accounts.
+export function fixtureSettingsWithCodex(): SettingsPage {
+  const page = fixtureSettings();
+  const name = { kind: 'name' } as const;
+  const count = { kind: 'count' } as const;
+  const price = { kind: 'price' } as const;
+  const models = ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol'];
+  const prices = [
+    ['0.10', '0.01', '0.50'],
+    ['1.00', '0.05', '5.00'],
+    ['2.0', '0.1', '10'],
+  ];
+  page.programs.push({
+    name: 'codex',
+    priced: true,
+    compactRange: [50_000, 1_000_000],
+    logins: false,
+    cacheMinutes: null,
+  });
+  page.tables.push(
+    { name: 'agents.programs.codex', leftOut: false, keys: [setting('command', '"codex"', name)] },
+    {
+      name: 'agents.programs.codex.models',
+      leftOut: false,
+      keys: models.map((m, i) => setting(String(i + 1), `"${m}"`, name)),
+    },
+    {
+      name: 'agents.programs.codex.compact_at',
+      leftOut: false,
+      keys: models.map((_, i) => setting(String(i + 1), '230000', count)),
+    },
+    ...models.map((m, i) => ({
+      name: `agents.programs.codex.prices.${/^[A-Za-z0-9_-]+$/.test(m) ? m : JSON.stringify(m)}`,
+      leftOut: false,
+      keys: ['input', 'cached', 'output'].map((p, n) => setting(p, prices[i][n], price)),
+    })),
+  );
+  return page;
 }
 
 /// The projects: `wf-agents`, hosted on GitHub, whose declaration the engine read from the remote's main; `site`,

@@ -69,6 +69,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err("git is not used here".to_string())),
         programs: Vec::new(),
+        raised: Vec::new(),
         keys: vec![web::settings::KeyFacts {
             path: ["projects", "_", "slots"].map(String::from).to_vec(),
             change: web::settings::Change::Count,

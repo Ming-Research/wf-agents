@@ -553,7 +553,9 @@ describe("the Settings view's accounts", () => {
     expect(s.accountReads).toBe(reads);
     act(() => s.changed(changedAccounts));
     await settle();
-    expect(s.accountReads).toBe(reads + 1);
+    // Two sections of the view show what the accounts say, the Accounts section and the Levels section (which program is
+    // in use, and which has no account), and each reads them once as the engine says they changed.
+    expect(s.accountReads).toBe(reads + 2);
     expect(cell(accountRows(page)[2], 3).textContent).toBe('25%');
     expect(s.looks, 'looked once, as it opened').toBe(1);
     const refused = settingsSource();

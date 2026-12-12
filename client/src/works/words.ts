@@ -150,6 +150,13 @@ export function dollars(usdMicros: number): string {
   return `$${(usdMicros / 1_000_000).toFixed(2)}`;
 }
 
+/// Millionths of a dollar a level's rounds took: in dollars and cents below a hundred dollars, in whole dollars from it.
+export function spentDollars(usdMicros: number): string {
+  if (usdMicros === 0) return '$0';
+  if (usdMicros < 100_000_000) return dollars(usdMicros);
+  return `$${Math.round(usdMicros / 1_000_000).toLocaleString('en')}`;
+}
+
 /// A count of tokens, short: `812`, `14.4k`, `1.2M`.
 export function tokens(n: number): string {
   if (n < 1000) return String(n);
@@ -1917,6 +1924,73 @@ export const SETTINGS_PROGRAM_WORDS = {
   /// What a box of the context at which a session is compacted says of what its program takes, on pointing at it.
   contextRange: (program: string, least: number, most: number): string =>
     `${program} compacts a session within ${least} and ${most} tokens`,
+};
+
+/// The words of the Settings view's Levels section: the heads of its tables, what its boxes say on pointing at them, and
+/// the tags beside them.
+export const SETTINGS_LEVEL_WORDS = {
+  level: 'Level',
+  itemsUpTo: 'Items up to',
+  roundsUpTo: 'Rounds up to',
+  runAt: 'run at',
+  lastWeek: 'Last 7 days',
+  whatFor: 'What it is for',
+  model: 'Model',
+  prices: 'Price in · cached · out ($ a million tokens)',
+  compactsAt: 'Compacts at (tokens)',
+  /// What the head of the column of items' highest level says on pointing at it.
+  itemsHead: 'items.highest_level: the highest level an item may be put at',
+  /// What the head of the column of rounds' highest level says on pointing at it.
+  roundsHead: 'agents.highest_level: the highest level one round may run at',
+  /// What the head of the column of the lines that run above their item says on pointing at it.
+  runAtHead: "These lines of an item's work run above the item's level, as far as rounds may go",
+  /// The tag that says the file leaves a highest level out and the engine takes the top level.
+  fileLeavesOut: 'default',
+  fileLeavesOutTitle: 'The file leaves this out: the engine runs with this value',
+  /// What a radio of the items' column says on pointing at it.
+  itemsAt: (from: string, to: string): string => `Items may be put at levels ${from} to ${to}`,
+  /// What a radio of the rounds' column says on pointing at it.
+  roundsAt: (from: string, to: string): string => `Rounds run at levels ${from} to ${to}`,
+  /// Why an items' radio above the highest level of rounds cannot be taken.
+  noItemAbove: (rounds: string, level: string): string => `Rounds go up to ${rounds}, so no item can be put at ${level}`,
+  /// Why an items' radio below the level a new item starts at cannot be taken.
+  noItemBelowDefault: (start: string): string => `A new item starts at ${start}, so items must go up to at least ${start}`,
+  /// Why a rounds' radio below the highest level of items cannot be taken.
+  noRoundsBelow: (items: string): string => `Items go up to ${items}, so rounds must reach ${items}`,
+  /// What stands in the column of the lines above the item at a level no item is put at.
+  noItemHere: 'No item is put at this level',
+  /// What stands in it at the top level, which has none above.
+  noLevelAbove: (level: string): string => `No level is above ${level}`,
+  /// What the tag of a line held down says: the level it was to run at.
+  heldDown: (want: string): string => `held down from ${want}`,
+  /// What it says on pointing at the tag.
+  heldDownTitle: (rounds: string): string => `Rounds go no higher than ${rounds}`,
+  /// What the old value, struck out, says on pointing at it, where a change not saved moves it.
+  before: 'Before this change',
+  /// What the number of a level no round runs at says on pointing at it.
+  noRoundHere: (level: string, rounds: string): string =>
+    `No round runs at ${level} while rounds go no higher than ${rounds}`,
+  /// What stands where the last week's spend is being read.
+  reading: 'Reading the last 7 days',
+  /// What stands beside the head of the column where it could not be read.
+  notRead: (why: string): string => `The last 7 days could not be read: ${why}`,
+  /// A level's spend in the last 7 days.
+  spent: (usdMicros: number, rounds: number): string =>
+    `${spentDollars(usdMicros)} · ${count(rounds)} ${rounds === 1 ? 'round' : 'rounds'}`,
+  /// What the line of a program's table says of whether the program reports its rounds' cost.
+  reportsCost: 'reports what each round costs, so no prices are set',
+  reportsNoCost: 'reports no cost, so the engine works it out from these prices',
+  inUse: 'in use',
+  noAccount: 'no account yet',
+  /// What the price cell of a program that reports cost says on pointing at it.
+  priceReported: (program: string): string => `${program} reports what each round costs, so no prices are set`,
+  /// What the price cell of a level says where the level's model is one an earlier level has: the prices are the model's, and are
+  /// set in the row of the first level that has it.
+  pricesAsLevel: (level: string): string => `as level ${level}`,
+  pricesAbove: (level: string): string => `The prices are the model's: they are set in the row of level ${level}, which has it first`,
+  /// The entry of a model's pick that opens a box to type another model in, and what takes the box away.
+  otherModel: 'Other…',
+  pickModel: 'Pick from the models the file names',
 };
 
 /// The words of the accounts on the Settings view that say which agents' program an account is for.

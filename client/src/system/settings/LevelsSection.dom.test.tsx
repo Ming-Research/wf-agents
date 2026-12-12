@@ -4,180 +4,615 @@ import '../../dom-setup';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { fixtureSettings } from '../fixtures';
-import { box, cleanUp, dock, draw, known, part, save, settingsSource, settle, type } from './harness';
+import { fixtureSettings, fixtureSettingsWithCodex, fixtureSystem } from '../fixtures';
+import type { SettingsKey, SettingsPage, System } from '../api';
+import { OTHER } from './ProgramLevels';
+import { box, cleanUp, dock, dockButton, draw, part, save, settingsSource, settle, type, withCodex } from './harness';
 
 afterEach(cleanUp);
 
-/// The prices of the model `gpt-6.2-sol`, a model the file gives none of.
-const SOL = 'agents.programs.codex.prices."gpt-6.2-sol"';
+const name = { kind: 'name' } as const;
+const count = { kind: 'count' } as const;
 
-/// The page with Codex, a program that reports no cost, the file giving its first level a model and that model's prices.
-function withPricedCodex() {
-  const page0 = fixtureSettings();
-  page0.programs = [known('claude'), known('codex', { priced: true })];
-  const price = (written: string) => ({ written, running: null, change: { kind: 'price' as const } });
-  page0.tables.push(
-    {
-      name: 'agents.programs.codex.models',
-      leftOut: false,
-      keys: [{ key: '1', written: '"gpt-6-luna"', running: null, change: { kind: 'name' } }],
-    },
-    {
-      name: 'agents.programs.codex.compact_at',
-      leftOut: false,
-      keys: [{ key: '1', written: '230000', running: null, change: { kind: 'count' } }],
-    },
-    {
-      name: 'agents.programs.codex.prices.gpt-6-luna',
-      leftOut: false,
-      keys: [
-        { key: 'input', ...price('0.25') },
-        { key: 'cached', ...price('0.025') },
-        { key: 'output', ...price('2.0') },
-      ],
-    },
-  );
-  return page0;
+/// The fixture's page with a fourth level, as the owner's installation has: items up to 3, rounds up to the top, which the file
+/// leaves out.
+function withFourLevels(page: SettingsPage = fixtureSettings()): SettingsPage {
+  page.levels = ['1', '2', '3', '4'];
+  const key = (k: string, written: string, change: SettingsKey['change']): SettingsKey => ({
+    key: k,
+    written,
+    running: null,
+    change,
+    takes: 'atStart',
+  });
+  page.tables.push({ name: 'agents.levels.4', leftOut: false, keys: [key('desc', '"The hardest studies"', name)] });
+  page.tables.find((t) => t.name === 'agents.programs.claude.models')?.keys.push(key('4', '"claude-fable-5-2"', name));
+  page.tables.find((t) => t.name === 'agents.programs.claude.compact_at')?.keys.push(key('4', '500000', count));
+  return page;
 }
 
-describe("the Settings view's Levels section", () => {
-  // Each key of the section is a box with what the engine runs with beside it: the highest level one round may run at is
-  // one too though the file leaves it out, each level's context at which a session is compacted is a box of its own, and
-  // a program's command is one. Fails where a key of the section has no box, or a key left out is shown as written.
-  it('shows each key of the levels in a box, the highest level a round may run at though the file leaves it out, and each level\'s context and each program\'s command as boxes of their own', async () => {
-    const page = draw(settingsSource().source);
+/// The page with the file's highest level of rounds written.
+function roundsUpTo(page: SettingsPage, level: string): SettingsPage {
+  const agents = page.tables.find((t) => t.name === 'agents')!;
+  const highest = agents.keys.find((k) => k.key === 'highest_level')!;
+  highest.written = `"${level}"`;
+  highest.default = undefined;
+  return page;
+}
+
+const levels = (page: ParentNode) => part(page as HTMLElement, 'Levels');
+const table = (page: ParentNode) => levels(page).querySelector('table[aria-label="The levels"]')!;
+const rows = (page: ParentNode) => [...table(page).querySelectorAll('tbody tr')];
+const cells = (row: Element) => [...row.querySelectorAll('td')];
+const radio = (page: ParentNode, column: 'Items up to' | 'Rounds up to', level: string) =>
+  box(page, `${column} ${level}`);
+const take = (input: HTMLInputElement) => act(() => input.click());
+/// The bar's list of what is not saved, opened; each line as it reads.
+const listed = (page: ParentNode) => {
+  act(() => dockButton(page, 'Show changes').click());
+  return [...dock(page)!.querySelectorAll('.dock-list tr')].map((r) => r.textContent);
+};
+const heads = (page: ParentNode) => [...table(page).querySelectorAll('th')].map((h) => h.textContent);
+
+/// A system read whose levels spent what the fixture of the test says.
+function spending(byLevel: System['byLevel']) {
+  const s = settingsSource(withFourLevels());
+  s.source.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), byLevel });
+  return s;
+}
+
+const took = (usd: number, rounds: number) => ({
+  ...fixtureSystem([]).spent,
+  usdMicros: usd * 1_000_000,
+  rounds,
+});
+
+describe("the Settings view's Levels section: the table of the levels", () => {
+  // The levels are a table with the heads the owner's page has: the heading of the column of the lines that run above their item
+  // is made of the names the engine gives, as the files write them, in monospace. Fails where the section lists the file's keys, or
+  // names the lines in words of its own.
+  it('is a table of the levels, a row for each, with the heads of the columns and the names of the lines above their item in the head of one', async () => {
+    const page = draw(settingsSource(withFourLevels()).source);
     await settle();
-    const levels = part(page, 'Levels');
-    expect(box(levels, 'items.highest_level').value).toBe('3');
-    expect(box(levels, 'agents.highest_level').value).toBe('');
-    expect(box(levels, 'agents.highest_level').querySelector('option')?.textContent).toBe('left out');
-    expect(box(levels, 'agents.highest_level').closest('tr')?.lastElementChild?.textContent).toBe(' · left out of the file');
-    expect(['1', '2', '3'].map((level) => box(levels, `agents.programs.claude.compact_at.${level}`).value)).toEqual([
-      '500000',
-      '500000',
-      '500000',
+    expect(heads(page)).toEqual([
+      'Level',
+      'Items up to',
+      'Rounds up to',
+      'plan_reviewer, deep_researcher, study run at',
+      'Last 7 days',
+      'What it is for',
     ]);
-    expect(box(levels, 'agents.programs.claude.compact_at.2').getAttribute('inputmode')).toBe('numeric');
-    expect(box(levels, 'agents.programs.claude.command').value).toBe('claude');
-    // A project's slots are the Running section's, not this one's.
-    expect(box(levels, 'projects.wf-agents.slots')).toBeNull();
-    expect(dock(page)).toBeNull();
+    expect(table(page).querySelector('th .mono')?.textContent).toBe('plan_reviewer, deep_researcher, study');
+    expect(rows(page).map((r) => cells(r)[0].textContent)).toEqual(['1', '2', '3', '4']);
+    expect(box(page, 'agents.levels.2.desc').value).toBe('Work of ordinary difficulty');
+    expect(box(page, 'agents.levels.2.desc').title).toBe('Work of ordinary difficulty');
   });
 
-  // The program a round runs with is the one its account was added for, so no box of the file names one: the keys the page
-  // changes are each program's own tables, and a program's context range is said on pointing at its boxes. Fails where a
-  // box for the program the rounds run with comes back, or a program's boxes stop saying what it takes of the context.
-  it('has no box for the program the rounds run with, and says what each program takes of the context on pointing at its boxes', async () => {
-    const page0 = fixtureSettings();
-    page0.programs = [known('claude', { compactRange: [100_000, 1_000_000] }), known('other')];
-    const page = draw(settingsSource(page0).source);
+  // With no line that runs above its item given, the column is not drawn, with its head: nothing would stand in it.
+  it('draws no column of the lines above their item where the engine gives none, and names the lines the engine gives', async () => {
+    const none = fixtureSettings();
+    none.raisedLines = [];
+    const without = draw(settingsSource(none).source);
     await settle();
-    expect(box(page, 'agents.program')).toBeNull();
-    expect(page.querySelector('.program-note')).toBeNull();
-    expect(box(page, 'agents.programs.claude.compact_at.1').title).toBe(
-      'claude compacts a session within 100000 and 1000000 tokens',
+    expect(heads(without)).toEqual(['Level', 'Items up to', 'Rounds up to', 'Last 7 days', 'What it is for']);
+    cleanUp();
+    const one = fixtureSettings();
+    one.raisedLines = [{ line: 'study', above: 1 }];
+    const page = draw(settingsSource(one).source);
+    await settle();
+    expect(heads(page)[3]).toBe('study run at');
+  });
+
+  // The engine's order is the page's: the rows follow the levels as they are given and the page sorts none.
+  it('draws the levels in the order the engine gives them', async () => {
+    const given = fixtureSettings();
+    given.levels = ['3', '1', '2'];
+    const page = draw(settingsSource(given).source);
+    await settle();
+    expect(rows(page).map((r) => cells(r)[0].textContent)).toEqual(['3', '1', '2']);
+  });
+
+  // Each column of radios has one taken, the levels the file writes. A highest level the file leaves out is the top level,
+  // taken, with the tag that says the file leaves it out; one it writes has none.
+  it('takes in each column the level the file writes, the top level with a tag where the file leaves it out', async () => {
+    const page = draw(settingsSource(withFourLevels()).source);
+    await settle();
+    const taken = (column: 'Items up to' | 'Rounds up to') =>
+      ['1', '2', '3', '4'].map((l) => radio(page, column, l).checked);
+    expect(taken('Items up to')).toEqual([false, false, true, false]);
+    expect(taken('Rounds up to')).toEqual([false, false, false, true]);
+    const tags = (n: number) => rows(page).map((r) => cells(r)[n].querySelector('.settings-tag')?.textContent ?? null);
+    expect(tags(1)).toEqual([null, null, null, null]);
+    expect(tags(2)).toEqual([null, null, null, 'default']);
+    expect(rows(page)[3].querySelector('.settings-tag')?.getAttribute('title')).toBe(
+      'The file leaves this out: the engine runs with this value',
+    );
+    cleanUp();
+    const written = draw(settingsSource(roundsUpTo(withFourLevels(), '3')).source);
+    await settle();
+    expect(radio(written, 'Rounds up to', '3').checked).toBe(true);
+    expect(rows(written).map((r) => [1, 2].map((n) => cells(r)[n].querySelector('.settings-tag')))).toEqual(
+      rows(written).map(() => [null, null]),
     );
   });
 
-  it('opens the three prices of a model the file gives none of beside its level, holds the save back until they are given, and closes them where the model is given back', async () => {
-    const page = draw(settingsSource(withPricedCodex()).source);
+  // The line of range is each column's own, from the first level to the one taken; the rows above it have none.
+  it('marks each column with a line of range from the first level to the one taken', async () => {
+    const page = draw(settingsSource(withFourLevels()).source);
     await settle();
-    // The prices the file gives of the level's model are boxes beside it; none is opened while the model has them.
-    expect(box(page, 'agents.programs.codex.prices.gpt-6-luna.output').value).toBe('2.0');
-    expect(box(page, `${SOL}.input`)).toBeNull();
-    type(box(page, 'agents.programs.codex.models.1'), 'gpt-6.2-sol');
-    // The model has no prices: its three are opened right after its level, to be written with it.
-    const rows = [...page.querySelectorAll('table[aria-label="The settings the page changes"] tbody tr')];
-    const at = rows.findIndex((r) => r.querySelector('[aria-label="agents.programs.codex.models.1"]') !== null);
-    expect(rows.slice(at + 1, at + 4).map((r) => r.querySelector('input')?.getAttribute('aria-label'))).toEqual([
-      `${SOL}.input`,
-      `${SOL}.cached`,
-      `${SOL}.output`,
+    const ranges = (n: number) => rows(page).map((r) => /range-(\w+)/.exec(cells(r)[n].className)?.[1] ?? null);
+    expect(ranges(1)).toEqual(['first', 'mid', 'last', null]);
+    expect(ranges(2)).toEqual(['first', 'mid', 'mid', 'last']);
+    take(radio(page, 'Rounds up to', '3'));
+    expect(ranges(2)).toEqual(['first', 'mid', 'last', null]);
+  });
+
+  // What the engine refuses is not offered: an item at a level above the rounds' highest, rounds that stop below the items'
+  // highest, and items that stop below the level a new item starts at, each said on pointing at the radio.
+  it('does not offer a radio the engine would refuse, and says why on pointing at it', async () => {
+    const page = draw(settingsSource(withFourLevels()).source);
+    await settle();
+    const off = (column: 'Items up to' | 'Rounds up to') =>
+      ['1', '2', '3', '4'].map((l) => radio(page, column, l).disabled);
+    // Rounds up to the top, items up to 3, a new item starting at 2.
+    expect(off('Items up to')).toEqual([true, false, false, false]);
+    expect(radio(page, 'Items up to', '1').title).toBe('A new item starts at 2, so items must go up to at least 2');
+    expect(off('Rounds up to')).toEqual([true, true, false, false]);
+    expect(radio(page, 'Rounds up to', '2').title).toBe('Items go up to 3, so rounds must reach 3');
+    take(radio(page, 'Rounds up to', '3'));
+    expect(off('Items up to')).toEqual([true, false, false, true]);
+    expect(radio(page, 'Items up to', '4').title).toBe('Rounds go up to 3, so no item can be put at 4');
+    expect(radio(page, 'Items up to', '3').title).toBe('Items may be put at levels 1 to 3');
+    expect(radio(page, 'Rounds up to', '4').title).toBe('Rounds run at levels 1 to 4');
+  });
+
+  // The page does not let a refused pair be saved: radios the engine would refuse are taken as well as those it would not,
+  // in an order that meets each refusal (items below the level a new item starts at, rounds below the items', items above
+  // the rounds'), and no radio taken leaves a pair the engine refuses.
+  it('never reaches a pair of highest levels the engine refuses, whichever the order the radios are taken in', async () => {
+    const s = settingsSource(withFourLevels());
+    const page = draw(s.source);
+    await settle();
+    const at = (column: 'Items up to' | 'Rounds up to') =>
+      Number(['1', '2', '3', '4'].find((l) => radio(page, column, l).checked));
+    // A new item starts at 2 in the fixture.
+    const taken: ['Items up to' | 'Rounds up to', string][] = [
+      ['Items up to', '1'],
+      ['Items up to', '2'],
+      ['Rounds up to', '1'],
+      ['Rounds up to', '2'],
+      ['Items up to', '3'],
+      ['Items up to', '4'],
+      ['Rounds up to', '3'],
+      ['Items up to', '3'],
+      ['Rounds up to', '2'],
+      ['Rounds up to', '1'],
+    ];
+    for (const [column, level] of taken) {
+      take(radio(page, column, level));
+      expect(at('Items up to'), `after ${column} ${level}: items from the level new items start at`).toBeGreaterThanOrEqual(2);
+      expect(at('Items up to'), `after ${column} ${level}: items no higher than the rounds'`).toBeLessThanOrEqual(
+        at('Rounds up to'),
+      );
+    }
+    expect(radio(page, 'Items up to', '3').checked).toBe(true);
+    expect(radio(page, 'Rounds up to', '3').checked).toBe(true);
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent[0].set).toEqual([
+      { key: 'agents.highest_level', value: '3' },
     ]);
-    expect(rows[at + 1].lastElementChild?.textContent).toBe('written with the model');
-    expect(box(page, `${SOL}.input`).getAttribute('inputmode')).toBe('decimal');
+  });
+
+  // A change not saved is marked on the radio, on the level's number and in the bar, which names it.
+  it('marks a highest level not saved on its radio and its row, and puts it in the bar under its name', async () => {
+    const page = draw(settingsSource(withFourLevels()).source);
+    await settle();
+    expect(dock(page)).toBeNull();
+    take(radio(page, 'Items up to', '2'));
+    expect(radio(page, 'Items up to', '2').closest('.radio-ground')?.classList.contains('unsaved')).toBe(true);
+    expect(cells(rows(page)[1])[0].classList.contains('unsaved-row')).toBe(true);
+    expect(cells(rows(page)[0])[0].classList.contains('unsaved-row')).toBe(false);
+    expect(listed(page)).toEqual([expect.stringContaining('Items go up to level')]);
+  });
+
+  // The column of what the lines above their item run at: the level, for an item at each level, and the top level and the
+  // levels no item is put at have none.
+  it('says what the lines above their item run at for an item at each level, and none for the top and the levels no item is at', async () => {
+    const page = draw(settingsSource(withFourLevels()).source);
+    await settle();
+    const runAt = () => rows(page).map((r) => cells(r)[3].textContent);
+    expect(runAt()).toEqual(['2', '3', '4', '—']);
+    expect(cells(rows(page)[3])[3].querySelector('[title]')?.getAttribute('title')).toBe('No item is put at this level');
+    take(radio(page, 'Items up to', '3'));
+    // Items up to the top level: the top row says that no level is above it.
+    cleanUp();
+    const topItems = withFourLevels();
+    topItems.tables.find((t) => t.name === 'items')!.keys.find((k) => k.key === 'highest_level')!.written = '"4"';
+    const top = draw(settingsSource(topItems).source);
+    await settle();
+    expect(rows(top).map((r) => cells(r)[3].textContent)).toEqual(['2', '3', '4', '—']);
+    expect(cells(rows(top)[3])[3].querySelector('[title]')?.getAttribute('title')).toBe('No level is above 4');
+  });
+
+  // Rounds that stop lower hold a line down: unsaved, the new level and the old struck out; saved, the tag that says from where.
+  it('shows a line held down by the rounds’ highest as the new level and the old struck out, and once saved as held down from', async () => {
+    const page = draw(settingsSource(withFourLevels()).source);
+    await settle();
+    take(radio(page, 'Rounds up to', '3'));
+    const third = cells(rows(page)[2])[3];
+    expect(third.querySelector('.mono')?.textContent).toBe('3');
+    expect(third.querySelector('.old')?.textContent).toBe('4');
+    expect(third.querySelector('.old')?.getAttribute('title')).toBe('Before this change');
+    expect(third.querySelector('.settings-tag')).toBeNull();
+    // Levels below are not moved by it.
+    expect(cells(rows(page)[0])[3].querySelector('.old')).toBeNull();
+    cleanUp();
+    const saved = draw(settingsSource(roundsUpTo(withFourLevels(), '3')).source);
+    await settle();
+    const held = cells(rows(saved)[2])[3];
+    expect(held.querySelector('.mono')?.textContent).toBe('3');
+    expect(held.querySelector('.old')).toBeNull();
+    expect(held.querySelector('.settings-tag')?.textContent).toBe('held down from 4');
+    expect(held.querySelector('.settings-tag')?.getAttribute('title')).toBe('Rounds go no higher than 3');
+    expect(cells(rows(saved)[1])[3].querySelector('.settings-tag')).toBeNull();
+  });
+
+  // The levels above what rounds go up to have their number and words faint, and nothing more of the row.
+  it('draws the levels no round runs at with their number and description faint, and the number says why', async () => {
+    const page = draw(settingsSource(roundsUpTo(withFourLevels(), '3')).source);
+    await settle();
+    const [, , , fourth] = rows(page);
+    expect(fourth.className).toBe('above-rounds');
+    expect(cells(fourth)[0].className).toContain('dimmable');
+    expect(cells(fourth)[5].className).toContain('dimmable');
+    expect(cells(fourth)[0].title).toBe('No round runs at 4 while rounds go no higher than 3');
+    expect(cells(fourth)[1].className).not.toContain('dimmable');
+    expect(cells(fourth)[4].className).not.toContain('dimmable');
+    expect(rows(page)[2].className).toBe('');
+  });
+
+  // What each level's rounds took in the last 7 days is read from the engine's records of the span that begins seven days
+  // before now: the dollars and the rounds, a level with no round at nothing.
+  it('says what each level’s rounds took in the last 7 days, of a read of the engine that begins seven days before', async () => {
+    const s = spending([
+      { level: '1', spent: took(125, 916) },
+      { level: '2', spent: took(953, 3879) },
+      { level: '3', spent: took(6161, 1) },
+    ]);
+    const asked: number[][] = [];
+    const load = s.source.loadSystem;
+    s.source.loadSystem = async (weeks) => {
+      asked.push(weeks);
+      return load(weeks);
+    };
+    const before = Date.now();
+    const page = draw(s.source);
+    await settle();
+    expect(rows(page).map((r) => cells(r)[4].textContent)).toEqual([
+      '$125 · 916 rounds',
+      '$953 · 3,879 rounds',
+      '$6,161 · 1 round',
+      '$0 · 0 rounds',
+    ]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toHaveLength(1);
+    expect(Math.abs(asked[0][0] - (before - 7 * 24 * 60 * 60 * 1000))).toBeLessThan(60_000);
+  });
+
+  // A read that fails does not say nothing was spent: the head says it was not read, and each level says so too.
+  it('says that the last 7 days could not be read, and shows no spend of nothing, where the read fails', async () => {
+    const s = settingsSource(withFourLevels());
+    s.source.loadSystem = async () => {
+      throw new Error('the engine is away');
+    };
+    const page = draw(s.source);
+    await settle();
+    const head = table(page).querySelectorAll('th')[4];
+    expect(head.textContent).toBe('Last 7 days not read');
+    expect(head.querySelector('[role="alert"]')?.getAttribute('title')).toBe('The last 7 days could not be read: the engine is away');
+    expect(rows(page).map((r) => cells(r)[4].textContent)).toEqual(['—', '—', '—', '—']);
+    expect(table(page).textContent).not.toContain('$0');
+  });
+
+  // While the read is under way, the column stands at its place with a mark that holds it.
+  it('stands each level’s spend as an ellipsis while the last 7 days are read', async () => {
+    const s = settingsSource(withFourLevels());
+    let release: () => void = () => undefined;
+    s.source.loadSystem = (weeks) =>
+      new Promise((resolve) => {
+        release = () => resolve({ ...fixtureSystem(weeks), byLevel: [] });
+      });
+    const page = draw(s.source);
+    await settle();
+    expect(rows(page).map((r) => cells(r)[4].textContent)).toEqual(['…', '…', '…', '…']);
+    expect(cells(rows(page)[0])[4].querySelector('[title]')?.getAttribute('title')).toBe('Reading the last 7 days');
+    release();
+    await settle();
+    expect(cells(rows(page)[0])[4].textContent).toBe('$0 · 0 rounds');
+  });
+
+  // A level's words are a box the page shows as words: typing in it is a change, named in the bar.
+  it('lets a level’s description be changed in its box, and names it in the bar', async () => {
+    const s = settingsSource(withFourLevels());
+    const page = draw(s.source);
+    await settle();
+    type(box(page, 'agents.levels.1.desc'), 'Small work');
+    expect(box(page, 'agents.levels.1.desc').className).toContain('unsaved');
+    expect(listed(page)).toEqual([expect.stringContaining('Level 1 is for')]);
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent[0].set).toEqual([{ key: 'agents.levels.1.desc', value: 'Small work' }]);
+  });
+});
+
+describe("the Settings view's Levels section: a table for each agents' program", () => {
+  const programs = (page: ParentNode) => [...levels(page).querySelectorAll<HTMLElement>('.program-levels')];
+  const programRows = (program: Element) => [...program.querySelectorAll('tbody tr')];
+
+  // Each program has its own table with its name, the tag that says whether it runs the rounds, and the words that say
+  // whether it reports their cost. The tag is the account's, so none is said before the accounts are read.
+  it('has a table for each program, with the tag of whether it is the one in use or has no account, and what it says of cost', async () => {
+    const s = settingsSource(fixtureSettingsWithCodex());
+    const page = draw(s.source);
+    await settle();
+    const [claude, codex] = programs(page);
+    expect(programs(page).map((p) => p.querySelector('.program-head b')?.textContent)).toEqual(['claude', 'codex']);
+    expect(claude.querySelector('.program-head')?.textContent).toBe(
+      'claudein usereports what each round costs, so no prices are set',
+    );
+    expect(codex.querySelector('.program-head')?.textContent).toBe(
+      'codexno account yetreports no cost, so the engine works it out from these prices',
+    );
+    expect([...codex.querySelectorAll('th')].map((h) => h.textContent)).toEqual([
+      'Level',
+      'Model',
+      'Price in · cached · out ($ a million tokens)',
+      'Compacts at (tokens)',
+    ]);
+  });
+
+  it('says of a program with an account that is not in use neither tag, and none before the accounts are read', async () => {
+    const s = settingsSource(fixtureSettingsWithCodex());
+    s.accounts = withCodex();
+    const page = draw(s.source);
+    await settle();
+    const [claude, codex] = programs(page);
+    expect(claude.querySelector('.settings-tag')?.textContent).toBe('in use');
+    expect(codex.querySelector('.settings-tag')).toBeNull();
+    cleanUp();
+    const late = settingsSource(fixtureSettingsWithCodex());
+    late.source.loadAccounts = () => new Promise(() => undefined);
+    const waiting = draw(late.source);
+    await settle();
+    expect(programs(waiting).map((p) => p.querySelector('.settings-tag'))).toEqual([null, null]);
+  });
+
+  // The account is read as the engine says accounts changed: pressing Use on an account of another program moves the tag.
+  it('moves the tag of the program in use as the accounts change', async () => {
+    const s = settingsSource(fixtureSettingsWithCodex());
+    s.accounts = withCodex();
+    const page = draw(s.source, s.works);
+    await settle();
+    s.accounts = { ...withCodex(), inUse: 'spare' };
+    act(() => s.changed({ works: [], items: false, copies: false, accounts: true, observations: false }));
+    await settle();
+    const [claude, codex] = programs(page);
+    expect(claude.querySelector('.settings-tag')).toBeNull();
+    expect(codex.querySelector('.settings-tag')?.textContent).toBe('in use');
+  });
+
+  // A program that reports cost sets no prices: each row says so in the price column, none of them one cell standing over
+  // the rows; one that does not has three boxes, with the numbers as the file writes them.
+  it('shows a dash in the price column of every row of a program that reports cost, and three boxes of the prices as the file writes them for one that does not', async () => {
+    const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
+    await settle();
+    const [claude, codex] = programs(page);
+    for (const row of programRows(claude)) {
+      expect(cells(row)).toHaveLength(4);
+      expect(cells(row)[2].textContent).toBe('—');
+      expect(cells(row)[2].hasAttribute('rowspan')).toBe(false);
+      expect(cells(row)[2].title).toBe('claude reports what each round costs, so no prices are set');
+    }
+    const boxes = (n: number) => [...cells(programRows(codex)[n])[2].querySelectorAll('input')].map((i) => i.value);
+    expect(boxes(0)).toEqual(['0.10', '0.01', '0.50']);
+    expect(boxes(2)).toEqual(['2.0', '0.1', '10']);
+    expect(box(codex, 'agents.programs.codex.prices."gpt-6.2-sol".input').getAttribute('inputmode')).toBe('decimal');
+  });
+
+  it('gives a level its model as a pick of the models the file names, whose width is cut, and the context as a stepper of 50,000 in thousands', async () => {
+    const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
+    await settle();
+    const [claude, codex] = programs(page);
+    const pick = box(claude, 'agents.programs.claude.models.2') as unknown as HTMLSelectElement;
+    expect([...pick.options].map((o) => o.textContent)).toEqual([
+      'claude-haiku-5-5',
+      'claude-sonnet-5-5',
+      'claude-opus-5-5',
+      'Other…',
+    ]);
+    expect(pick.value).toBe('claude-sonnet-5-5');
+    expect([...(box(codex, 'agents.programs.codex.models.1') as unknown as HTMLSelectElement).options].map((o) => o.textContent)).toEqual([
+      'gpt-6-luna',
+      'gpt-6.1-terra',
+      'gpt-6.2-sol',
+      'Other…',
+    ]);
+    const stepper = codex.querySelector('[aria-label="agents.programs.codex.compact_at.1"]')!;
+    expect(stepper.querySelector('.stepper-value')?.textContent).toBe('230k');
+    act(() => (stepper.querySelector('[aria-label="More"]') as HTMLButtonElement).click());
+    expect(stepper.querySelector('.stepper-value')?.textContent).toBe('280k');
+    expect(stepper.className).toContain('unsaved');
+    expect(listed(page)).toEqual([expect.stringMatching(/codex, level 1 compacts at.*230000.*280000/)]);
+  });
+
+  it('stops the stepper at the program’s range and says on pointing at the end what the program takes', async () => {
+    const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
+    await settle();
+    const [claude] = programs(page);
+    // Claude's context at 500,000 within 100,000 and 1,000,000: ten steps up, eight down.
+    const stepper = claude.querySelector('[aria-label="agents.programs.claude.compact_at.1"]')!;
+    const press = (label: string) => act(() => (stepper.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement).click());
+    for (let i = 0; i < 10; i += 1) press('More');
+    expect(stepper.querySelector('.stepper-value')?.textContent).toBe('1M');
+    const more = stepper.querySelector('[aria-label="More"]') as HTMLButtonElement;
+    expect(more.disabled).toBe(true);
+    expect(more.title).toBe(
+      'No higher than 1000000: claude compacts a session within 100000 and 1000000 tokens',
+    );
+  });
+
+  // A level no round runs at is dimmed in each program's table: its number only, as in the table of levels.
+  it('dims the number of a level no round runs at in each program’s table, saying why', async () => {
+    const page = draw(settingsSource(roundsUpTo(fixtureSettingsWithCodex(), '2')).source);
+    await settle();
+    for (const program of programs(page)) {
+      const rows3 = programRows(program);
+      expect(rows3[2].className).toBe('above-rounds');
+      expect(cells(rows3[2])[0].title).toBe('No round runs at 3 while rounds go no higher than 2');
+      expect(rows3[1].className).toBe('');
+    }
+  });
+
+  // Where the page is wide the two tables stand side by side in the two blocks that can be dragged; one program has none.
+  it('puts two programs in the two blocks of a section, and one program in a table of its own', async () => {
+    const two = draw(settingsSource(fixtureSettingsWithCodex()).source);
+    await settle();
+    expect(levels(two).querySelectorAll('.settings-two-first .program-levels, .settings-two-second .program-levels')).toHaveLength(2);
+    cleanUp();
+    const one = draw(settingsSource().source);
+    await settle();
+    expect(levels(one).querySelector('.settings-two')).toBeNull();
+    expect(programs(one)).toHaveLength(1);
+  });
+
+  // A model is picked among those the file names, or another is typed where the pick says Other: the box that opens has a
+  // cross that goes back to the pick, and what was typed is a change like any other.
+  it('lets a model the file does not name be typed, where the pick says Other, and goes back to the pick', async () => {
+    const s = settingsSource(fixtureSettingsWithCodex());
+    const page = draw(s.source);
+    await settle();
+    const claude = programs(page)[0];
+    const pick = () => box(claude, 'agents.programs.claude.models.1') as unknown as HTMLSelectElement;
+    type(pick(), OTHER);
+    expect(pick().tagName).toBe('INPUT');
+    expect(pick().value).toBe('claude-haiku-5-5');
+    type(pick(), 'claude-sonnet-5-6');
+    expect(listed(page)).toEqual([expect.stringContaining('claude, level 1 model')]);
+    act(() => (claude.querySelector('button[aria-label="Pick from the models the file names"]') as HTMLButtonElement).click());
+    expect(pick().tagName).toBe('SELECT');
+    expect(pick().value).toBe('claude-sonnet-5-6');
+    expect([...pick().options].map((o) => o.value)).toContain('claude-sonnet-5-6');
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent[0].set).toEqual([{ key: 'agents.programs.claude.models.1', value: 'claude-sonnet-5-6' }]);
+  });
+
+  // The prices are the model's: levels that run one model draw its three boxes once, in the first of them, and each later
+  // level says where they are, so that no price has two boxes.
+  it('draws the prices of a model once where several levels have it, and the later levels say in which row', async () => {
+    const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
+    await settle();
+    const codex = programs(page)[1];
+    type(box(codex, 'agents.programs.codex.models.2'), 'gpt-6-luna');
+    type(box(codex, 'agents.programs.codex.models.3'), 'gpt-6-luna');
+    const second = cells(programRows(codex)[1])[2];
+    expect(second.querySelectorAll('input')).toHaveLength(0);
+    expect(second.textContent).toBe('as level 1');
+    expect(second.querySelector('[title]')?.getAttribute('title')).toBe(
+      "The prices are the model's: they are set in the row of level 1, which has it first",
+    );
+    expect(codex.querySelectorAll('[aria-label="agents.programs.codex.prices.gpt-6-luna.input"]')).toHaveLength(1);
+    // The model the first level has is changed: the later levels' prices are the boxes of the first now.
+    type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6.2-sol');
+    expect(cells(programRows(codex)[0])[2].querySelectorAll('input')).toHaveLength(3);
+  });
+
+  // A level given a model the file gives no prices of opens its three prices beside it, to be written with it, and the bar
+  // holds the save back until they are given.
+  it('opens the three prices of a model the file gives none of, holds the save back until they are given, and closes them where the model is given back', async () => {
+    const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
+    await settle();
+    const codex = programs(page)[1];
+    const sol = 'agents.programs.codex.prices."gpt-6.9-new"';
+    type(box(codex, 'agents.programs.codex.models.1'), OTHER);
+    type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6.9-new');
+    expect(
+      [...cells(programRows(codex)[0])[2].querySelectorAll('input')].map((i) => [i.getAttribute('aria-label'), i.value, i.placeholder]),
+    ).toEqual([
+      [`${sol}.input`, '', 'to give'],
+      [`${sol}.cached`, '', 'to give'],
+      [`${sol}.output`, '', 'to give'],
+    ]);
     expect(save(page).disabled).toBe(true);
-    // The prices still to be given are said in the bar, which they hold back from saving, by their keys.
     expect([...dock(page)!.querySelectorAll('.failed')].map((l) => l.textContent)).toEqual(
-      ['input', 'cached', 'output'].map((p) => `${SOL}.${p}: still to be given`),
+      ['in', 'cached', 'out'].map((p) => `gpt-6.9-new price, ${p}: still to be given`),
     );
     // Given back a model the file gives prices of, the level opens none, and nothing is changed.
-    type(box(page, `${SOL}.input`), '9');
-    type(box(page, 'agents.programs.codex.models.1'), 'gpt-6-luna');
-    expect(box(page, `${SOL}.input`)).toBeNull();
+    type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6-luna');
+    expect(box(codex, `${sol}.input`)).toBeNull();
     expect(dock(page)).toBeNull();
   });
 
   it('saves a level changed to a model the file gives no prices of together with its three prices, in one request', async () => {
-    const s = settingsSource(withPricedCodex());
+    const s = settingsSource(fixtureSettingsWithCodex());
     const page = draw(s.source);
     await settle();
-    type(box(page, 'agents.programs.codex.models.1'), 'gpt-6.2-sol');
-    type(box(page, `${SOL}.input`), '1.25');
-    type(box(page, `${SOL}.cached`), '0.125');
-    type(box(page, `${SOL}.output`), '10');
+    const codex = programs(page)[1];
+    const sol = 'agents.programs.codex.prices."gpt-6.9-new"';
+    type(box(codex, 'agents.programs.codex.models.1'), OTHER);
+    type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6.9-new');
+    type(box(codex, `${sol}.input`), '1.25');
+    type(box(codex, `${sol}.cached`), '0.125');
+    type(box(codex, `${sol}.output`), '10');
     expect(save(page).disabled).toBe(false);
     act(() => save(page).click());
     await settle();
-    expect(s.sent).toEqual([
-      {
-        base: 'fixture',
-        set: [
-          { key: 'agents.programs.codex.models.1', value: 'gpt-6.2-sol' },
-          { key: `${SOL}.input`, value: 1.25 },
-          { key: `${SOL}.cached`, value: 0.125 },
-          { key: `${SOL}.output`, value: 10 },
-        ],
-      },
+    expect(s.sent[0].set).toEqual([
+      { key: 'agents.programs.codex.models.1', value: 'gpt-6.9-new' },
+      { key: `${sol}.input`, value: 1.25 },
+      { key: `${sol}.cached`, value: 0.125 },
+      { key: `${sol}.output`, value: 10 },
     ]);
   });
-});
 
-describe("the Settings view's keys of a program that reports no cost, for model names the owner may type", () => {
-  // What the engine reads of a saved file is the prices of the model by the name its models key gives, so a model typed
-  // with spaces round it must reach the engine as one name in both the model's key and its prices' keys. The reference is
-  // the TOML quoting of a key (a key is bare only of letters, digits, dashes and underscores) and the engine's reader,
-  // which looks a model's prices up by the exact name. Fails where the name sent as the model is not the name the prices
-  // are sent under.
+  // A price typed that is no number is said in the section, by its key, and its box is marked; the bar holds the save back.
+  it('says in the section which price is wrong and marks its box, and holds the save back', async () => {
+    const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
+    await settle();
+    const codex = programs(page)[1];
+    const key = 'agents.programs.codex.prices.gpt-6-luna.input';
+    expect(levels(page).querySelector('[role="alert"]')).toBeNull();
+    type(box(codex, key), 'abc');
+    expect(box(codex, key).getAttribute('aria-invalid')).toBe('true');
+    expect(box(codex, key).title).toBe(`${key} is a number of dollars a million tokens, none below nothing`);
+    expect([...levels(page).querySelectorAll('ul[role="alert"] li')].map((l) => l.textContent)).toEqual([
+      `${key} is a number of dollars a million tokens, none below nothing`,
+    ]);
+    expect(save(page).disabled).toBe(true);
+    type(box(codex, key), '0.2');
+    expect(box(codex, key).getAttribute('aria-invalid')).toBe('false');
+    expect(levels(page).querySelector('[role="alert"]')).toBeNull();
+  });
+
+  // Each program's box sends its key as the file writes it, the model typed with spaces round it under the same name in its
+  // key and in its prices.
   it('sends a model typed with spaces round it under the same name in its key and in its prices', async () => {
-    const page0 = fixtureSettings();
-    page0.programs = [known('claude'), known('codex', { priced: true })];
-    page0.tables.push({
-      name: 'agents.programs.codex.models',
-      keys: ['1', '2', '3'].map((level) => ({ key: level, written: '"gpt-6-luna"', running: null, change: { kind: 'name' } })),
-      leftOut: false,
-    });
-    const s = settingsSource(page0);
+    const s = settingsSource(fixtureSettingsWithCodex());
     const page = draw(s.source);
     await settle();
-    type(box(page, 'agents.programs.codex.models.1'), '  big  ');
-    type(box(page, 'agents.programs.codex.models.2'), 'big');
-    type(box(page, 'agents.programs.codex.models.3'), 'big');
-    const priced = [...page.querySelectorAll('[aria-label]')]
-      .map((e) => e.getAttribute('aria-label') ?? '')
-      .filter((label) => label.startsWith('agents.programs.codex.prices.'));
-    for (const label of priced) type(box(page, label), '1');
+    const codex = programs(page)[1];
+    type(box(codex, 'agents.programs.codex.models.1'), OTHER);
+    type(box(codex, 'agents.programs.codex.models.1'), '  big  ');
+    for (const price of ['input', 'cached', 'output']) type(box(codex, `agents.programs.codex.prices.big.${price}`), '1');
     act(() => save(page).click());
     await settle();
-    const set = s.sent[0].set;
-    const model = set.find((x) => x.key === 'agents.programs.codex.models.1')?.value;
-    expect(typeof model).toBe('string');
-    const quoted = /^[A-Za-z0-9_-]+$/.test(model as string) ? (model as string) : JSON.stringify(model);
-    const prices = set.filter((x) => x.key.startsWith('agents.programs.codex.prices.')).map((x) => x.key);
-    expect(prices.length).toBeGreaterThan(0);
-    for (const key of prices) {
-      expect(
-        key.startsWith(`agents.programs.codex.prices.${quoted}.`) ||
-          // The three levels name `big` too, whose prices are the ones typed once.
-          key.startsWith('agents.programs.codex.prices.big.'),
-        `${key} for the model ${JSON.stringify(model)}`,
-      ).toBe(true);
-    }
-    // The model of level 1 has prices under its own name, whichever name that is.
-    expect(
-      prices.some((key) => key.startsWith(`agents.programs.codex.prices.${quoted}.`)),
-      `no price is sent under the model ${JSON.stringify(model)}: ${prices.join(', ')}`,
-    ).toBe(true);
+    expect(s.sent[0].set.map((x) => x.key)).toEqual([
+      'agents.programs.codex.models.1',
+      'agents.programs.codex.prices.big.input',
+      'agents.programs.codex.prices.big.cached',
+      'agents.programs.codex.prices.big.output',
+    ]);
+    expect(s.sent[0].set[0].value).toBe('big');
   });
 });

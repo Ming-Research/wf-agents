@@ -152,3 +152,20 @@ and those of its look.
     at the move, when it is usable again: what the engine recorded at the move, never a time that had already passed. At
     the right of the line is the switch Move on at the limit, On or Off, a switch and not a box because it acts as it is
     pressed.
+
+26. Levels is a table of the levels over a table for each agents' program. The table of the levels has a row for each
+    level, lowest first as the engine orders them, with the highest level of items and of rounds as two columns of radios,
+    each with a line from the first level to the one taken; what the lines of the flows that run above their item run at
+    for an item at the level, under a head that names those lines as the flow's files write them; what the level's rounds
+    took in the last 7 days; and what the level is for, a box that reads as words. A radio the engine would refuse is grey
+    and says why on pointing (an item above what rounds reach, rounds below what items reach, items below the level a new
+    item starts at); a highest level the file leaves out is the top level, with the tag "default". A line held down by the
+    rounds' highest says the level it runs at, with the level it was struck out while that is not saved, and "held down
+    from N" once it is; the levels no round runs at have their number and words faint. The last 7 days are read from the
+    engine's own records, and where they cannot be read the head says so and no level says nothing was spent. Each
+    program's table, two side by side as in item 23, says whether the program is the one in use or has no account yet,
+    whether it reports what a round costs, and for each level its model (picked among the models the file names, or typed
+    after Other), its prices where it reports none, in the numbers the file writes, and the context its session is
+    compacted at, in steps of 50,000 within what the program takes. A model's prices belong to the model: a level that
+    has a model an earlier level has says in which row they are. A value that is wrong is said under the tables, by its
+    key.

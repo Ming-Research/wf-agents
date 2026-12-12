@@ -93,6 +93,10 @@ pub struct System {
     /// By the model a round ran on, the costliest first: an agent's round's model, the engine's own acts, which run on
     /// none, and an agent's round whose model was not recorded.
     pub by_model: Vec<ModelSpent>,
+    /// By the level an agent's round ran at, as its last try recorded, the levels in the order the engine keeps them in:
+    /// what the span's rounds took, the engine's own acts and rounds with no level recorded left out.
+    #[serde(default)]
+    pub by_level: Vec<LevelSpent>,
     /// By work, the costliest first: each work a round or a keep-warm ping of which ended in the span.
     pub by_work: Vec<WorkSpent>,
     /// The works merged in the span, the latest first.
@@ -939,6 +943,14 @@ pub struct ModelSpent {
     pub spent: Spent,
 }
 
+/// What the rounds that ran at one level took.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelSpent {
+    pub level: String,
+    pub spent: Spent,
+}
+
 /// What a round ran on.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -1317,6 +1329,7 @@ mod tests {
             by_project: Vec::new(),
             by_cell: Vec::new(),
             by_model: Vec::new(),
+            by_level: Vec::new(),
             by_work: Vec::new(),
             merged,
             cancelled: Vec::new(),

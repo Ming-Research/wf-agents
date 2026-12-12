@@ -95,7 +95,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const changed = keys.filter((c) => isChanged(c, valueOf));
   // The names the list of what is not saved gives the keys, in the order the sections stand in.
   const ordered = [
-    ...levelsLabels(keys),
+    ...levelsLabels(page, keys, valueOf),
     ...runningLabels(keys),
     ...projectsLabels(keys),
     ...othersLabels(page, keys),

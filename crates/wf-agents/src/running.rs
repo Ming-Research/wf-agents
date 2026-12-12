@@ -273,7 +273,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                             (flows.clone(), (*beside).clone(), data.to_path_buf());
                         let start: web::settings::StartCheck =
                             Box::new(move |text| started_on(text, &kept_flows, &kept_beside, &kept_data));
-                        match installed(file, &settings, start) {
+                        match installed(file, &settings, raised_lines(&flows), start) {
                             Ok(made) => install = Some(made),
                             Err(why) => {
                                 engine_log::say!("{why}");
@@ -605,6 +605,7 @@ async fn end_on_signals(mut signals: Signals, first: impl FnOnce(&'static str), 
 fn installed(
     file: PathBuf,
     settings: &carry::Settings,
+    raised: Vec<web::settings::RaisedLine>,
     start: web::settings::StartCheck,
 ) -> Result<web::settings::Install, String> {
     let running = serde_json::to_value(settings).map_err(|e| format!("the settings cannot be shown: {e}"))?;
@@ -627,9 +628,26 @@ fn installed(
                 cache_minutes: program.cache_ms().map(|ms| ms / 60_000),
             })
             .collect(),
+        raised,
         keys: key_facts(),
         start,
     })
+}
+
+/// The lines of the flows whose rounds run above their item's level, each once by its name, in the order the flows are
+/// given and their cells walk: the page names them where it says what runs a level above the item.
+fn raised_lines(flows: &[Compiled]) -> Vec<web::settings::RaisedLine> {
+    let mut raised: Vec<web::settings::RaisedLine> = Vec::new();
+    for spec in flows.iter().flat_map(|flow| &flow.cells) {
+        let Some(line) = &spec.line else { continue };
+        if spec.levels_above > 0 && !raised.iter().any(|r| &r.line == line) {
+            raised.push(web::settings::RaisedLine {
+                line: line.clone(),
+                above: spec.levels_above,
+            });
+        }
+    }
+    raised
 }
 
 /// The keys of the settings the page may change, as the engine's table of them gives each: the shape of its value, what
@@ -1471,6 +1489,29 @@ mod tests {
         assert_eq!(dirs, [flows.join("alpha")]);
         assert_eq!(std::fs::read_to_string(flows.join("alpha/flow.toml")).unwrap(), "new");
         assert!(!flows.join("alpha/kept.toml").exists());
+    }
+
+    // The lines the page says run above their item's level are those of the flows the program carries: each line that
+    // asks for levels above, once, by its name as its file writes it. Fails where a line is missing, named otherwise or
+    // given twice.
+    #[test]
+    fn the_lines_that_run_above_their_item_are_those_of_the_flows_the_program_carries() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = carried::take(temp.path(), carried::FLOWS).unwrap();
+        let flows: Vec<Compiled> = dirs
+            .iter()
+            .map(|dir| flow::compile(&flow::read(dir).unwrap(), &has(dir)).unwrap())
+            .collect();
+        let mut raised: Vec<(String, u32)> = raised_lines(&flows).into_iter().map(|r| (r.line, r.above)).collect();
+        raised.sort();
+        assert_eq!(
+            raised,
+            [
+                ("deep_researcher".to_string(), 1),
+                ("plan_reviewer".to_string(), 1),
+                ("study".to_string(), 1),
+            ]
+        );
     }
 
     #[test]
@@ -2677,7 +2718,8 @@ mod tests {
     fn the_page_reads_the_settings_as_the_engine_reads_them() {
         let sample = include_str!("../../carry/install.sample.toml");
         let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
-        let install = installed(PathBuf::from("install.toml"), &settings, no_start_check()).expect("it is made");
+        let install =
+            installed(PathBuf::from("install.toml"), &settings, Vec::new(), no_start_check()).expect("it is made");
         assert_eq!((install.read)(sample), Ok(install.running.clone()));
         assert_eq!(install.running["projects"]["example"]["slots"], 2);
         assert_eq!(
@@ -2709,7 +2751,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, sample).unwrap();
-        let install = installed(file, &settings, no_start_check()).expect("it is made");
+        let install = installed(file, &settings, Vec::new(), no_start_check()).expect("it is made");
         let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
         let known = crate::programs();
         let facts: Vec<Facts> = (page.programs.iter())
@@ -2807,7 +2849,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, &sample).unwrap();
-        let install = installed(file.clone(), &settings, no_start_check()).expect("it is made");
+        let install = installed(file.clone(), &settings, Vec::new(), no_start_check()).expect("it is made");
         let differ = |page: &web::settings::SettingsPage| -> Vec<String> {
             let projects = page.projects.iter().flat_map(|p| p.tables.iter());
             (page.tables.iter().chain(projects))

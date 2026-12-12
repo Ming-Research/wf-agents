@@ -329,6 +329,152 @@ td.unsaved-row,
   }
 }
 
+/* The Levels section. A column of radios, one for each level, with a line of range from the first level to the one taken
+   running behind them: the line is the cell's own mark, upright through the middle of the radio, and the radio sits on a
+   round ground of the card's colour, which hides the line behind it. The ground is the fill of what is not saved while the
+   taken level is not saved, as a stepper's number is. */
+.view-table .range {
+  position: relative;
+  vertical-align: middle;
+}
+
+.range::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--space-8) + var(--radio) / 2 + var(--space-4) - var(--range-line) / 2);
+  width: var(--range-line);
+  background: var(--button-edge);
+}
+
+.range-first::before {
+  top: 50%;
+  bottom: calc(-1 * var(--hairline));
+}
+
+.range-mid::before {
+  top: 0;
+  bottom: calc(-1 * var(--hairline));
+}
+
+.range-last::before {
+  top: 0;
+  bottom: 50%;
+}
+
+.radio-ground {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  margin: calc(-1 * var(--space-4)) var(--space-4) calc(-1 * var(--space-4)) var(--space-8);
+  padding: var(--space-4);
+  border-radius: 50%;
+  background: var(--card);
+  vertical-align: middle;
+}
+
+.radio-ground.unsaved {
+  background: var(--unsaved);
+}
+
+.radio-ground input {
+  width: var(--radio);
+  height: var(--radio);
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.radio-ground input:disabled {
+  opacity: var(--dim);
+  cursor: not-allowed;
+}
+
+/* A level no round runs at: its number and its words are faint, and nothing else of its row. */
+.above-rounds .dimmable {
+  opacity: var(--dim);
+}
+
+/* What the lines above their item run at: the level, and the one it was before struck through, or the tag that says it was
+   held down. */
+.run-at {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.old {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+/* The tables of the agents' programs: a model's pick as wide as its column up to a limit, a model typed in the same room,
+   the three prices side by side, each box as wide as a price needs. */
+.program-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--control);
+}
+
+.program-tables {
+  margin-top: var(--space-16);
+}
+
+.program-table-one + .program-table-one {
+  margin-top: var(--space-12);
+  padding-top: var(--space-12);
+  border-top: var(--hairline) solid var(--line);
+}
+
+.program-levels .select,
+.model-typing {
+  max-width: var(--model-pick);
+}
+
+.model-typing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.price-boxes {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.price-box {
+  flex: 0 1 var(--price-box);
+  min-width: 0;
+}
+
+.field[aria-invalid='true'] {
+  border-color: var(--red);
+}
+
+/* A level's description is a box that reads as the words it holds until it is pointed at, typed in or changed: the table
+   shows it as prose, cut at the column's edge, and the whole of it on the pointer's tip. */
+.field.desc-box {
+  width: 100%;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font);
+  text-overflow: ellipsis;
+}
+
+.field.desc-box:hover,
+.field.desc-box:focus {
+  border-color: var(--line);
+  background: var(--card);
+}
+
+.field.desc-box.unsaved {
+  border-color: var(--line);
+  background: var(--unsaved);
+}
+
 /* The Accounts section. The button of each account stands at the left of its row, as wide as its column, so that "In use"
    and "Use" are one size; Remove, or the question before it, stands at the right. */
 .accounts .view-table-shared td:first-child .button {

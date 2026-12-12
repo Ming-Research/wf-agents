@@ -16,6 +16,7 @@ import { type SystemSource, SystemSourceContext } from './api';
 import { fixtureAccounts, fixtureSettings, fixtureSystem } from './fixtures';
 import type { AccountsPage, SettingsPage } from './api';
 import { SettingsView } from './SettingsView';
+import { OTHER } from './settings/ProgramLevels';
 
 let host: HTMLDivElement | undefined;
 let root: Root | undefined;
@@ -202,7 +203,13 @@ describe('the keys of a program that reports no cost', () => {
     });
     const page = await drawn(420, 'codex login', settings, withLogin('codex login'), false);
     const view = page.querySelector<HTMLElement>('.view-page')!;
-    const model = () => page.querySelector<HTMLInputElement>('[aria-label="agents.programs.codex.models.1"]');
+    const pick = () => page.querySelector<HTMLSelectElement>('select[aria-label="agents.programs.codex.models.1"]');
+    const model = () => page.querySelector<HTMLInputElement>('input[aria-label="agents.programs.codex.models.1"]');
+    await expect.poll(pick).not.toBeNull();
+    // A model the file does not name is typed where the pick says Other.
+    const chosen = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
+    chosen.call(pick()!, OTHER);
+    pick()!.dispatchEvent(new Event('change', { bubbles: true }));
     await expect.poll(model).not.toBeNull();
     const typed = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     typed.call(model()!, 'gpt-6.2-a-model-with-a-rather-long-name');

@@ -86,6 +86,8 @@ pub struct Install {
     pub git: RunGit,
     /// The agents' programs the engine's binary registers, in the order of their names.
     pub programs: Vec<Registered>,
+    /// The lines of the flows the engine runs whose rounds run above their item's level.
+    pub raised: Vec<RaisedLine>,
     /// What the engine knows of each key of the file that the page may change.
     pub keys: Vec<KeyFacts>,
     /// What the engine would find wrong as it starts with a text as its settings, and which projects it would hold.
@@ -166,6 +168,17 @@ pub struct Registered {
     pub cache_minutes: Option<u64>,
 }
 
+/// A line of a flow whose rounds run above their item's level.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RaisedLine {
+    /// The line's name, as the flow's files write it.
+    pub line: String,
+    /// How many levels above its item's its rounds run at, as the line's file writes it (`levels_above`). Holding it
+    /// down to the highest level rounds may run at is the page's, from the settings it shows.
+    pub above: u32,
+}
+
 /// What the engine goes on with of each project's declaration, as it has it when the page asks.
 pub type ShownDeclarations = Box<dyn Fn() -> BTreeMap<String, Result<DeclarationText, String>> + Send + Sync>;
 
@@ -189,9 +202,13 @@ pub struct SettingsPage {
     /// The file's tables in the order it writes them, the keys of its own first where it has any; then the tables it
     /// leaves out of which the engine runs with values. A project's tables are its own ([`ProjectSettings`]).
     pub tables: Vec<SettingsTable>,
-    /// The names of the levels the file gives, for the highest level an item may be at and the highest one round may
-    /// run at.
+    /// The names of the levels the file gives, lowest first as the engine orders its levels, for the highest level an
+    /// item may be at and the highest one round may run at.
     pub levels: Vec<String>,
+    /// The lines of the flows whose rounds run above their item's level, each with how many levels above, the lines in
+    /// the order the flows list them.
+    #[serde(default)]
+    pub raised_lines: Vec<RaisedLine>,
     /// The agents' programs the engine's binary registers, each with what the page says of the keys of its table: the
     /// context its sessions may be compacted at, and whether it reports no cost of its rounds.
     pub programs: Vec<Registered>,
@@ -503,6 +520,11 @@ fn facts_of<'a>(keys: &'a [KeyFacts], path: &[String]) -> Option<&'a KeyFacts> {
     keys.iter().find(|facts| {
         facts.path.len() == path.len() && facts.path.iter().zip(path).all(|(own, part)| own == "_" || own == part)
     })
+}
+
+/// The names of the levels the file gives, in the order the engine keeps its levels in.
+fn levels_of(doc: &DocumentMut) -> Vec<String> {
+    service::ordered_levels(named_under(doc, "levels"))
 }
 
 /// The names of the tables the file gives under `[agents.<table>]`, in the order it writes them.
@@ -933,7 +955,8 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         base: digest(&text),
         unreadable: read.err(),
         tables,
-        levels: named_under(&doc, "levels"),
+        levels: levels_of(&doc),
+        raised_lines: install.raised.clone(),
         programs: install.programs.clone(),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
         declaration_file: flow::agents::DECLARATION.to_string(),
@@ -1332,7 +1355,7 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
     let mut doc: DocumentMut = text
         .parse()
         .map_err(|e| refused(format!("the file is not TOML: {e}")))?;
-    let levels = named_under(&doc, "levels");
+    let levels = levels_of(&doc);
     let mut sets = Vec::new();
     for set in &change.set {
         let path = path_of(&set.key);

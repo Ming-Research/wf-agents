@@ -63,6 +63,22 @@ pub struct RoundLevel {
     pub asks: u32,
 }
 
+/// The key the levels are put in order by: by number where a name is a number, by name otherwise.
+fn order_key(name: &str) -> (Option<u64>, String) {
+    // default: the `.ok()` only builds a sort key (numeric names by number), and no level is made from a name that is
+    // no number.
+    (name.parse::<u64>().ok(), name.to_string())
+}
+
+/// The names of levels in the order the engine keeps its levels in, lowest first: by number where they are numbers, by
+/// name otherwise, each name once. The owner's page lists the levels of the settings in this order.
+pub fn ordered(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = names.into_iter().collect();
+    names.sort_by_key(|name| order_key(name));
+    names.dedup();
+    names
+}
+
 impl Levels {
     /// The settings' levels, with the one an item is added at where it is given none, the highest an item may be at and
     /// the highest one round may run at: the top level where none is named.
@@ -73,9 +89,7 @@ impl Levels {
         rounds_highest: Option<&str>,
     ) -> Result<Levels, LevelsFault> {
         let mut levels: Vec<Level> = levels.into_iter().collect();
-        // default: the `.ok()` only builds a sort key (numeric names by number), and no level is made from a name that
-        // is no number.
-        levels.sort_by_key(|level| (level.name.parse::<u64>().ok(), level.name.clone()));
+        levels.sort_by_key(|level| order_key(&level.name));
         levels.dedup_by(|a, b| a.name == b.name);
         if levels.is_empty() {
             return Err(LevelsFault::None);
@@ -252,6 +266,14 @@ mod tests {
             ("10".to_string(), 2, 5),
             "the top level, where none is named"
         );
+    }
+
+    #[test]
+    fn the_names_of_levels_are_put_in_the_order_the_levels_keep() {
+        let given = ["10", "b", "2", "a", "1", "2"].map(String::from);
+        assert_eq!(ordered(given.clone()), ["a", "b", "1", "2", "10"]);
+        let levels = made(&["10", "b", "2", "a", "1", "2"], "1", None, None).unwrap();
+        assert_eq!(names(&levels), ordered(given));
     }
 
     #[test]

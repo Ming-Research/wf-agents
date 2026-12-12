@@ -65,7 +65,7 @@ function owners(lists: Record<string, Label[]>, key: string): string[] {
 }
 
 const listsOf = (page: SettingsPage, keys: Changeable[]) => ({
-  levels: levelsLabels(keys),
+  levels: levelsLabels(page, keys, (c) => c.value),
   running: runningLabels(keys),
   projects: projectsLabels(keys),
   others: othersLabels(page, keys),
@@ -110,9 +110,15 @@ describe("the keys of the engine's table and the sections of the Settings view",
     const page0 = completePage();
     const page = draw(settingsSource(page0).source);
     await settle();
+    // The highest level of items and of rounds is a radio for each level, each named by the column and the level; every
+    // other key is one control named by its key.
+    const radios: Record<string, string> = { 'items.highest_level': 'Items up to', 'agents.highest_level': 'Rounds up to' };
     for (const c of changeables(page0)) {
-      expect(box(page, c.key), `no control for ${c.key}`).not.toBeNull();
-      expect(page.querySelectorAll(`[aria-label="${c.key}"]`).length, `${c.key} drawn once`).toBe(1);
+      const names = c.key in radios ? page0.levels.map((l) => `${radios[c.key]} ${l}`) : [c.key];
+      for (const name of names) {
+        expect(box(page, name), `no control for ${c.key}: ${name}`).not.toBeNull();
+        expect(page.querySelectorAll(`[aria-label="${name}"]`).length, `${name} drawn once`).toBe(1);
+      }
     }
   });
 });

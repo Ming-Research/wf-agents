@@ -3,7 +3,9 @@
 // path, the project's name or the number of projects; the groups of the Others section no narrower than the room a label and
 // its control need; the bar at the foot of the page, which covers none of the page and is drawn apart from it; the marks of
 // what is not saved, which only a browser's computed styles show; and the two blocks of a section that stand side by side
-// from 1200 pixels and above one another below it, whose edge is dragged.
+// from 1200 pixels and above one another below it, whose edge is dragged; and the Levels section's table, whose line of range
+// runs through the radios of a column and is hidden behind each, whose rows hold the same cells in each program's table, and
+// whose words and boxes stay within their cells.
 
 import '../../styles/tokens.css';
 import '../../styles/parts.css';
@@ -17,7 +19,7 @@ import { page as browserPage } from 'vitest/browser';
 
 import { type Source, SourceContext, sourceOf } from '../../works/source';
 import { type ProjectSettings, type SettingsPage, type SystemSource, SystemSourceContext } from '../api';
-import { fixtureAccounts, fixtureProjects, fixtureSettings, fixtureSystem } from '../fixtures';
+import { fixtureAccounts, fixtureProjects, fixtureSettings, fixtureSettingsWithCodex, fixtureSystem } from '../fixtures';
 import { SettingsView } from '../SettingsView';
 import { SettingsTwo } from './SettingsTwo';
 
@@ -295,3 +297,136 @@ describe('the two blocks of a section', () => {
     expect(localStorage.getItem(KEY)).toBeNull();
   });
 });
+
+describe("the Settings view's Levels section", () => {
+  /// The table of the levels and the tables of the programs of a page drawn in a window `width` wide.
+  async function levelsAt(width: number, settings: SettingsPage = fixtureSettingsWithCodex()) {
+    const page = await drawn(width, settings);
+    await expect.poll(() => page.querySelectorAll('.program-levels').length).toBeGreaterThan(0);
+    const section = [...page.querySelectorAll<HTMLElement>('section.panel-part')].find(
+      (p) => p.querySelector('h3')?.textContent === 'Levels',
+    )!;
+    return { page, section, table: section.querySelector<HTMLTableElement>('table[aria-label="The levels"]')! };
+  }
+
+  // The line of range is the cell's own mark: upright through the middle of the radio, from the middle of the first level's
+  // row to the bottom of its cell, whole through the rows between, to the middle of the one taken, and in the colour of a
+  // button's edge; the radio stands on a round ground of the card's colour, which hides the line behind it. Only the browser
+  // places a mark of a cell, so only a browser tells that the line goes where the radio is.
+  it('draws the line of range through the middle of each radio of a column, whole between the rows and ending in the middle of the one taken', async () => {
+    const { table } = await levelsAt(1280);
+    const rows = [...table.querySelectorAll('tbody tr')];
+    // Rounds up to the top level, which the file leaves out: its line runs from the first row to the last.
+    const column = 2;
+    const wanted = ['first', 'mid', 'last'];
+    for (const [i, row] of rows.entries()) {
+      const cell = row.querySelectorAll('td')[column];
+      expect(cell.className).toContain(`range-${wanted[i]}`);
+      const mark = getComputedStyle(cell, '::before');
+      expect(mark.backgroundColor, 'the line is in the colour of a button’s edge').toBe(computed('background-color', 'var(--button-edge)'));
+      const width = Number.parseFloat(mark.width);
+      expect(width).toBe(Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--range-line')));
+      const radio = cell.querySelector<HTMLElement>('input')!.getBoundingClientRect();
+      const cellBox = cell.getBoundingClientRect();
+      const x = cellBox.left + Number.parseFloat(mark.left) + width / 2;
+      expect(Math.abs(x - (radio.left + radio.width / 2)), `row ${i + 1}: the line is through the radio`).toBeLessThan(1);
+      // Vertically: from the cell's top (or its middle in the first row) to its bottom (or its middle in the last), over the
+      // hairline between rows.
+      const top = cellBox.top + Number.parseFloat(mark.top);
+      const bottom = cellBox.top + Number.parseFloat(mark.top) + Number.parseFloat(mark.height);
+      const middle = radio.top + radio.height / 2;
+      if (wanted[i] === 'first') expect(Math.abs(top - middle)).toBeLessThan(2);
+      else expect(Math.abs(top - cellBox.top)).toBeLessThan(3);
+      if (wanted[i] === 'last') expect(Math.abs(bottom - middle)).toBeLessThan(2);
+      else expect(bottom).toBeGreaterThanOrEqual(cellBox.bottom - 1);
+      // The ground of the radio is round and of the card's colour, so that the line is hidden behind it.
+      const ground = getComputedStyle(cell.querySelector('.radio-ground')!);
+      expect(ground.backgroundColor).toBe(computed('background-color', 'var(--card)'));
+      expect(ground.borderRadius).toBe('50%');
+    }
+  });
+
+  it('fills the ground of the radio taken and not saved with the fill of what is not saved', async () => {
+    const { table } = await levelsAt(1280);
+    const ground = (n: number) => table.querySelectorAll('tbody tr')[n].querySelectorAll('td')[1].querySelector('.radio-ground')!;
+    expect(getComputedStyle(ground(1)).backgroundColor).toBe(computed('background-color', 'var(--card)'));
+    table.querySelectorAll('tbody tr')[1].querySelectorAll('td')[1].querySelector<HTMLInputElement>('input')!.click();
+    await expect.poll(() => getComputedStyle(ground(1)).backgroundColor).toBe(computed('background-color', 'var(--unsaved)'));
+  });
+
+  // The levels no round runs at have their number and words faint, as the look names; the rest of their rows is as any other.
+  it('makes faint only the number and the words of a level no round runs at', async () => {
+    const settings = fixtureSettingsWithCodex();
+    settings.tables.find((t) => t.name === 'items')!.keys.find((k) => k.key === 'highest_level')!.written = '"2"';
+    settings.tables.find((t) => t.name === 'agents')!.keys.find((k) => k.key === 'highest_level')!.written = '"2"';
+    const { table } = await levelsAt(1280, settings);
+    const faint = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dim'));
+    expect(faint).toBeGreaterThan(0);
+    const [, , third] = [...table.querySelectorAll('tbody tr')];
+    const cells = [...third.querySelectorAll('td')];
+    expect(cells.map((c) => Number.parseFloat(getComputedStyle(c).opacity))).toEqual([faint, 1, 1, 1, 1, faint]);
+  });
+
+  // Two programs stand side by side from 1200 pixels and one above the other below it, and the page stays in the window.
+  it('puts the two programs’ tables side by side from 1200 pixels and one above the other below, a line between them', async () => {
+    for (const [width, side] of [[1200, true], [1199, false]] as const) {
+      const { section } = await levelsAt(width);
+      const [first, second] = [...section.querySelectorAll<HTMLElement>('.program-levels')].map((p) => p.getBoundingClientRect());
+      if (side) {
+        expect(first.right).toBeLessThanOrEqual(second.left + 0.5);
+        expect(Math.abs(first.top - second.top)).toBeLessThan(1);
+      } else {
+        expect(first.bottom).toBeLessThanOrEqual(second.top + 0.5);
+        expect(Math.abs(first.left - second.left)).toBeLessThan(1);
+      }
+      cleanUpHost();
+    }
+  });
+
+  it.each([1280, 1512, 1920])('stays inside a window %i wide with a long description, a long model and long prices', async (width) => {
+    const settings = fixtureSettingsWithCodex();
+    settings.tables.find((t) => t.name === 'agents.levels.2')!.keys[0].written = `"${'A description that goes on and on '.repeat(12)}"`;
+    settings.tables.find((t) => t.name === 'agents.programs.codex.models')!.keys[0].written = `"${'a-model-with-a-long-name-'.repeat(8)}"`;
+    const { page, section, table } = await levelsAt(width, settings);
+    const view = page.querySelector<HTMLElement>('.view-page')!;
+    expect(view.scrollWidth, 'the page does not scroll sideways').toBeLessThanOrEqual(view.clientWidth);
+    // Each box of the section stays within the cell it stands in.
+    for (const input of section.querySelectorAll<HTMLElement>('td input, td select')) {
+      const cell = input.closest('td')!.getBoundingClientRect();
+      expect(input.getBoundingClientRect().right, `${input.getAttribute('aria-label')} is within its cell`).toBeLessThanOrEqual(cell.right + 0.5);
+    }
+    // The description is cut at the cell's edge, and is whole on the pointer's tip.
+    const description = table.querySelector<HTMLInputElement>('[aria-label="agents.levels.2.desc"]')!;
+    expect(description.scrollWidth).toBeGreaterThan(description.clientWidth);
+    expect(getComputedStyle(description).textOverflow).toBe('ellipsis');
+    expect(description.title).toBe(description.value);
+    // The model's pick is no wider than the named limit.
+    const limit = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--model-pick'));
+    for (const pick of section.querySelectorAll<HTMLElement>('select')) {
+      expect(pick.getBoundingClientRect().width).toBeLessThanOrEqual(limit + 0.5);
+    }
+  });
+
+  // A program that reports cost has a dash in the price cell of each row, and the rows have the same cells in both tables:
+  // no cell stands over its neighbours.
+  it('gives every row of both programs’ tables four cells of the same widths, the dash of a program that reports cost one in each', async () => {
+    const { section } = await levelsAt(1280);
+    for (const program of section.querySelectorAll<HTMLElement>('.program-levels')) {
+      const rows = [...program.querySelectorAll('tbody tr')];
+      const widths = rows.map((r) => [...r.querySelectorAll('td')].map((c) => Math.round(c.getBoundingClientRect().width)));
+      expect(widths.every((w) => w.length === 4)).toBe(true);
+      expect(new Set(widths.map((w) => w.join(','))).size).toBe(1);
+      expect(rows.every((r) => r.querySelectorAll('td')[2].rowSpan === 1)).toBe(true);
+    }
+    const claude = section.querySelector('.program-levels')!;
+    expect([...claude.querySelectorAll('tbody tr')].map((r) => r.querySelectorAll('td')[2].textContent)).toEqual(['—', '—', '—']);
+  });
+});
+
+/// Takes down what a test drew, to draw another in the same test.
+function cleanUpHost() {
+  root?.unmount();
+  host?.remove();
+  host = undefined;
+  root = undefined;
+}

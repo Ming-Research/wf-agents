@@ -35,8 +35,9 @@ describe('the Settings view', () => {
     ]);
     const boxes = (label: string) =>
       [...part(page, label).querySelectorAll('input, select')].map((b) => b.getAttribute('aria-label'));
-    expect(boxes('Levels')).toContain('agents.highest_level');
-    expect(boxes('Levels')).toContain('items.highest_level');
+    expect(boxes('Levels')).toContain('Items up to 3');
+    expect(boxes('Levels')).toContain('Rounds up to 3');
+    expect(boxes('Levels')).toContain('agents.programs.claude.models.1');
     expect(boxes('Running')).toEqual([
       'agents.work_budget_usd',
       'agents.let_on_allowance_usd',

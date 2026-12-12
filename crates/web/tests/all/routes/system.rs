@@ -107,6 +107,13 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         .find(|m| m["on"]["kind"] == "act")
         .expect("the merge's round");
     assert_eq!(acts["spent"]["rounds"], 1, "{system}");
+    // The rounds the trial's script runs record no try, and the merge's act has no level: no round is at any level, so
+    // the page is told of none, whichever way a round with no level could be counted wrongly.
+    assert_eq!(
+        system["byLevel"],
+        json!([]),
+        "no round of this work is at a level: {system}"
+    );
     assert_eq!(system["weeks"], json!([]), "all time is not cut into weeks");
     // 2026-11-10 is a Tuesday: everything happened in the week that began on the Monday before, and nothing in the
     // week before it.
@@ -582,6 +589,18 @@ fn planned(driver: &mut driver::Driver, at: u64, ms: u64, usd: u64) -> store::Wo
 
 /// A work as [`planned`] adds it, of an item of the project of this name.
 fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd: u64) -> store::WorkNumber {
+    planned_on(driver, project, Some(opus()), at, ms, usd)
+}
+
+/// A work as [`planned_in`] adds it, whose rounds run on `on`; where there is none, no try of a round is recorded.
+fn planned_on(
+    driver: &mut driver::Driver,
+    project: &str,
+    on: Option<work::RanOn>,
+    at: u64,
+    ms: u64,
+    usd: u64,
+) -> store::WorkNumber {
     let new = driver::NewItem {
         title: "Plan".to_string(),
         level: "2".to_string(),
@@ -604,23 +623,25 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
     let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
     let run = round_of(driver, work);
-    let ran = engine::Event::Ran {
-        run,
-        attempt: 1,
-        on: opus(),
-    };
-    happened(driver, at, work, ran);
-    let measures = work::Measures {
-        model_calls: 3,
-        added: 100,
-        ..work::Measures::default()
-    };
-    let measured = engine::Event::Measured {
-        run,
-        attempt: 1,
-        measures,
-    };
-    happened(driver, at, work, measured);
+    if let Some(on) = &on {
+        let ran = engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: on.clone(),
+        };
+        happened(driver, at, work, ran);
+        let measures = work::Measures {
+            model_calls: 3,
+            added: 100,
+            ..work::Measures::default()
+        };
+        let measured = engine::Event::Measured {
+            run,
+            attempt: 1,
+            measures,
+        };
+        happened(driver, at, work, measured);
+    }
     let plan = engine::Handed {
         block: decide::BlockId("plan".to_string()),
         content: "The plan.".to_string(),
@@ -640,12 +661,14 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
         spent,
     };
     happened(driver, at + ms, work, returned);
-    let build = engine::Event::Ran {
-        run: round_of(driver, work),
-        attempt: 1,
-        on: opus(),
-    };
-    happened(driver, at + ms, work, build);
+    if let Some(on) = on {
+        let build = engine::Event::Ran {
+            run: round_of(driver, work),
+            attempt: 1,
+            on,
+        };
+        happened(driver, at + ms, work, build);
+    }
     work
 }
 
@@ -957,6 +980,86 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
     let late = serde_json::to_value(web::system::System::of(&driver, now, &span).unwrap()).unwrap();
     assert_eq!(by_project(&late), [(json!("trial"), 7_000, 0)], "{late}");
     assert_eq!(summed(&late), late["spent"], "{late}");
+}
+
+// What the System view is given by the level a round ran at: what the rounds of the span that ran at each level took, the
+// levels in the order the engine keeps them in (`10` after `2`), and nothing of a round that recorded no level. Three
+// plans, at levels 2, 1 and 10, costing 1,000, 50,000 and 400 millionths of a dollar, and a fourth whose round recorded no
+// try, costing 70,000; over all time, and over the span that begins after the first plan ended. Milliseconds.
+#[test]
+fn what_the_span_spent_is_given_by_the_level_its_rounds_ran_at_in_the_engines_order() {
+    const S: u64 = 1000;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::routes::trial_dir().join("flow")).unwrap(),
+        &crate::routes::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: Some("claude".to_string()),
+        model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some(opus().model)),
+        changed: None,
+        warm: Default::default(),
+    };
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(crate::routes::with_account_in_use(store, "claude")),
+        vec![flow, crate::routes::home_flow(), crate::routes::deliver_flow()],
+        crate::routes::project_slots(10),
+        Some(policy),
+        driver::ToolWords::default(),
+        work::Time(START),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    let at_level = |level: &str| work::RanOn {
+        level: level.to_string(),
+        ..opus()
+    };
+    planned_on(&mut driver, "trial", Some(at_level("2")), START, 10 * S, 1_000);
+    planned_on(
+        &mut driver,
+        "trial",
+        Some(at_level("1")),
+        START + 60 * S,
+        10 * S,
+        50_000,
+    );
+    planned_on(&mut driver, "trial", Some(at_level("10")), START + 120 * S, 10 * S, 400);
+    // A round no try of which was recorded took 70,000, and is at no level.
+    planned_on(&mut driver, "trial", None, START + 180 * S, 10 * S, 70_000);
+    let now = work::Time(START + 600 * S);
+    let by_level = |system: &Value| -> Vec<(String, u64, u64)> {
+        (system["byLevel"].as_array().unwrap().iter())
+            .map(|l| {
+                (
+                    l["level"].as_str().unwrap().to_string(),
+                    l["spent"]["usdMicros"].as_u64().unwrap(),
+                    l["spent"]["rounds"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let all = serde_json::to_value(web::system::System::of(&driver, now, &[]).unwrap()).unwrap();
+    assert_eq!(
+        by_level(&all),
+        [
+            ("1".to_string(), 50_000, 1),
+            ("2".to_string(), 1_000, 1),
+            ("10".to_string(), 400, 1)
+        ],
+        "{all}"
+    );
+    let span = [START + 30 * S];
+    let late = serde_json::to_value(web::system::System::of(&driver, now, &span).unwrap()).unwrap();
+    assert_eq!(
+        by_level(&late),
+        [("1".to_string(), 50_000, 1), ("10".to_string(), 400, 1)],
+        "{late}"
+    );
 }
 
 /// A work of the trial flow added and let on at `at`, whose plan asks for a tool at once and has the result, of this

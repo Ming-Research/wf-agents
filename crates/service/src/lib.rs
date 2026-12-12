@@ -88,7 +88,7 @@ pub use carriers::{
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
 pub use fork_tool::written as fork_written;
-pub use levels::{Level, Levels, LevelsFault};
+pub use levels::{Level, Levels, LevelsFault, ordered as ordered_levels};
 pub use projects::Projects;
 pub use script::Script;
 pub use scripted::Scripted;

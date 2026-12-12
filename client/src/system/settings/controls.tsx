@@ -28,11 +28,13 @@ function Stroke({ d }: { d: string }) {
 /// A number with a button at each end, the number alone inside it, its unit beside it as the caller draws that. An end it
 /// has reached is grey, and says on pointing why it goes no further; a value the file holds beyond an end is shown as it is,
 /// and goes back within it.
-export function Stepper({ c, value, step, range, onChange }: {
+export function Stepper({ c, value, step, range, drawn, onChange }: {
   c: Changeable;
   value: string;
   step: number;
   range: Range;
+  /// How the number is written inside the stepper, where it is not as it is typed in the file; the title says it as the file has it.
+  drawn?: (value: string) => string;
   onChange: (value: string) => void;
 }) {
   const n = Number(value);
@@ -48,7 +50,7 @@ export function Stepper({ c, value, step, range, onChange }: {
       <button type="button" className="stepper-end" aria-label="Less" disabled={low} title={low ? lowWhy : undefined} onClick={() => to(-step)}>
         <Stroke d={MINUS} />
       </button>
-      <span className="stepper-value mono">{value}</span>
+      <span className="stepper-value mono">{drawn === undefined ? value : drawn(value)}</span>
       <button type="button" className="stepper-end" aria-label="More" disabled={high} title={high ? highWhy : undefined} onClick={() => to(step)}>
         <Stroke d={PLUS} />
       </button>

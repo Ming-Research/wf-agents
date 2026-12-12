@@ -4,6 +4,7 @@ import '../../dom-setup';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { OTHER } from './ProgramLevels';
 import { box, cleanUp, dock, dockButton, draw, known, save, settingsSource, settle, type } from './harness';
 
 afterEach(cleanUp);
@@ -221,10 +222,11 @@ describe('the bar at the foot of the Settings view', () => {
     const page = draw(s.source);
     await settle();
     // A level given a model the file gives no prices of opens its three prices, to be written with it.
+    type(box(page, 'agents.programs.codex.models.1'), OTHER);
     type(box(page, 'agents.programs.codex.models.1'), 'gpt-6.2-sol');
-    const sol = 'agents.programs.codex.prices."gpt-6.2-sol"';
+    // The bar names a key as the section that draws it does: the Levels section names a price by its model.
     const red = [...dock(page)!.querySelectorAll('.failed')].map((e) => e.textContent);
-    expect(red).toEqual(['input', 'cached', 'output'].map((p) => `${sol}.${p}: still to be given`));
+    expect(red).toEqual(['in', 'cached', 'out'].map((p) => `gpt-6.2-sol price, ${p}: still to be given`));
     expect(save(page).disabled).toBe(true);
     expect(save(page).title).toBe('Something is still to be given');
     expect(dockButton(page, 'Save and restart').disabled).toBe(true);

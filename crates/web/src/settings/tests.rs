@@ -187,6 +187,16 @@ fn install(dir: &Path, text: &str) -> Install {
             registered("other", true, (50_000, 1_000_000), false),
             registered("third", true, (50_000, 500_000), true),
         ],
+        raised: vec![
+            RaisedLine {
+                line: "plan_reviewer".to_string(),
+                above: 1,
+            },
+            RaisedLine {
+                line: "study".to_string(),
+                above: 1,
+            },
+        ],
         keys: keys(),
         start: Box::new(|_| StartReading::default()),
     }
@@ -1003,6 +1013,25 @@ fn install_with_more(dir: &Path, text: &str) -> Install {
     let mut install = install(dir, text);
     install.keys.extend(more_keys());
     install
+}
+
+// The levels the page is given are in the order the engine keeps its levels in, whatever order the file writes them in, and
+// the lines whose rounds run above their item's level are the engine's, each by its name. Fails where the levels come in
+// the file's order (`10` and `2` the wrong way round) or the lines are not given.
+#[test]
+fn the_levels_come_in_the_engines_order_and_with_the_lines_that_run_above_their_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = FILE
+        .replace(
+            "[agents.levels.1]\ndesc = \"Easy work\"\n\n[agents.levels.2]\ndesc = \"Ordinary work\"\n",
+            "[agents.levels.10]\ndesc = \"Hard work\"\n\n[agents.levels.2]\ndesc = \"Ordinary work\"\n\n[agents.levels.1]\ndesc = \"Easy work\"\n",
+        );
+    assert_ne!(text, FILE, "the file's levels are written out of order");
+    let install = install(dir.path(), &text);
+    let page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    assert_eq!(page.levels, ["1", "2", "10"]);
+    let raised: Vec<(&str, u32)> = page.raised_lines.iter().map(|l| (l.line.as_str(), l.above)).collect();
+    assert_eq!(raised, [("plan_reviewer", 1), ("study", 1)]);
 }
 
 // Every key of the engine's table is listed, each with what the engine takes for it where the file leaves it out: a key

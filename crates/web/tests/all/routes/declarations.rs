@@ -127,6 +127,7 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
         declarations: shown,
         git: Box::new(|_, _| Err("git is not used here".to_string())),
         programs: Vec::new(),
+        raised: Vec::new(),
         keys: Vec::new(),
         start: Box::new(|_| web::settings::StartReading::default()),
     };

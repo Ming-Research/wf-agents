@@ -226,7 +226,7 @@ export function takes(keys: string[], all: Changeable[]): string {
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /// The sections of the page that hold keys, and the one each key is in: the Levels section the highest levels, the
-/// levels and each program's command, models, contexts and prices; the Running section the slots of each project and
+/// levels and each program's models, contexts and prices; the Running section the slots of each project and
 /// the two amounts of money; the Projects section the rest of what a project's tables hold; every other key is in Others.
 export type SectionId = 'levels' | 'running' | 'projects' | 'others';
 
@@ -239,7 +239,7 @@ export function sectionOf(key: string): SectionId {
     key === 'agents.highest_level' ||
     key === 'items.highest_level' ||
     key.startsWith('agents.levels.') ||
-    /^agents\.programs\.[^.]+\.(command|models\.|compact_at\.|prices\.)/.test(key)
+    /^agents\.programs\.[^.]+\.(models\.|compact_at\.|prices\.)/.test(key)
   ) {
     return 'levels';
   }

@@ -86,6 +86,13 @@
   --box-short: 14ch;
   --accent-bar: 3px;
   --stroke: 16px;
+  /* The Levels section: the radio of a level and the round ground it sits on, the line of range that runs behind a column
+     of them, how faint what no round runs at is drawn, and how wide at most a model's pick and a price's box are. */
+  --radio: 14px;
+  --range-line: 2px;
+  --dim: 0.45;
+  --model-pick: 220px;
+  --price-box: 80px;
   /* The shadow of the bar at the foot of the Settings view, which falls upward over the page. */
   --shadow-up: 0 -6px 12px -3px #25292e14;
 
