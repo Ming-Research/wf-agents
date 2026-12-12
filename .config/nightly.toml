@@ -87,12 +87,14 @@ paths = [
   "crates/engine/",
   "crates/flow/",
   "crates/reading/",
+  "crates/repo_flows/",
   "crates/store/",
   "crates/test_support/",
   "crates/third-party/",
   "crates/work/",
   "db/",
   "flow/agents/",
+  "flow/deliver/",
 ]
 rust = ["package(driver) and test(/^driver::stops::/)"]
 
@@ -128,6 +130,7 @@ paths = [
   "crates/flow/",
   "crates/program/",
   "crates/reading/",
+  "crates/repo_flows/",
   "crates/service/",
   "crates/store/",
   "crates/test_support/",

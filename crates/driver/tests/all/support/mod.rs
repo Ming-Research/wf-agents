@@ -407,20 +407,6 @@ pub fn renumbered_flows() -> Vec<Compiled> {
     ]
 }
 
-/// The flow of a deliverable item as the repository defines it (`flow/deliver`), compiled against what the engine has
-/// for it: the driver's source and the act `deliver`.
-pub fn deliver() -> Compiled {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-    let source = flow::read(&dir).expect("the deliver flow is read");
-    let has = Has {
-        sources: [DEPENDENCIES.to_string()].into(),
-        texts: driver::texts(),
-        acts: ["deliver".to_string()].into(),
-        ..Default::default()
-    };
-    compile(&source, &has).expect("the deliver flow compiles")
-}
-
 /// The outside flow as the repository defines it, compiled against what the engine has for it: the driver's source of
 /// the dependencies, the overseer's, and the act `complete`.
 pub fn outside() -> Compiled {
@@ -435,29 +421,9 @@ pub fn outside() -> Compiled {
     flow::compile(&source, &has).expect("the outside flow compiles")
 }
 
-/// The name of the flow the homes of the tests' items are on ([`home_flow`]).
-pub const HOME: &str = "home";
-
-/// The flow of the homes the items of a test stand under: the deliver flow of the repository, named [`HOME`], whose
-/// items stand at a root (`root = true`). A home only delivers what stands under it, as a project's deliver items do,
-/// where the repository's flow whose items stand at a root, the architect's, runs agents and never ends; and it is
-/// added with `--root`, as only an item of such a flow may be.
-pub fn home_flow() -> Compiled {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-    let mut source = flow::read(&dir).expect("the deliver flow is read");
-    let named = "name = \"deliver\"";
-    assert!(source.flow.contains(named), "the deliver flow names itself so");
-    source.flow = source
-        .flow
-        .replacen(named, &format!("name = \"{HOME}\"\nroot = true"), 1);
-    let has = Has {
-        sources: [DEPENDENCIES.to_string()].into(),
-        texts: driver::texts(),
-        acts: ["deliver".to_string()].into(),
-        ..Default::default()
-    };
-    compile(&source, &has).expect("the flow of the homes compiles")
-}
+/// The flow of a deliverable item and the name of the flow of the homes the items of a test stand under, as the
+/// repository defines them, each compiled once for the process (crate `repo_flows`).
+pub use repo_flows::{HOME, deliver};
 
 /// These flows, with the flows of the homes and of deliverable items where they are not among them: every item a test
 /// adds with no place stands under a home, and a test adds deliverable items as it does any other.
@@ -466,7 +432,7 @@ pub fn with_homes(mut flows: Vec<Compiled>) -> Vec<Compiled> {
         flows.push(deliver());
     }
     if !flows.iter().any(|flow| flow.name == HOME) {
-        flows.push(home_flow());
+        flows.push(repo_flows::home());
     }
     flows
 }

@@ -32,6 +32,7 @@ work = { path = "../work" }
 
 [dev-dependencies]
 http-body-util.workspace = true
+repo_flows = { path = "../repo_flows" }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }

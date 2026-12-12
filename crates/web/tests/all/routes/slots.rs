@@ -15,9 +15,7 @@ use web::Flows;
 use web::settings::Install;
 
 use crate::routes::engine::add_let_on;
-use crate::routes::{
-    START, deliver_flow, get_json, home_flow, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script,
-};
+use crate::routes::{START, get_json, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script};
 
 /// The route of the settings.
 const PATH: &str = "/api/v1/settings";
@@ -52,7 +50,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
     let carriers = Scripted::new(script).carriers(&projects());
     let (service, inbox) = Service::open(
         Box::new(store),
-        vec![flow, home_flow(), deliver_flow()],
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
         carriers,
         clock,
         driver::Launch::new("test", &["claude"]),

@@ -7717,38 +7717,6 @@ mod tests {
 
     use super::*;
 
-    /// The flow the root of the tree the works of a test stand under runs on: the flow of a deliverable item as the
-    /// repository defines it, named `home`, as one whose items stand at a root (`root = true`), which no flow of the
-    /// repository says yet.
-    fn deliver() -> Compiled {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-        let mut source = flow::read(&dir).expect("the deliver flow is read");
-        source.flow = source
-            .flow
-            .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
-        let has = Has {
-            sources: [DEPENDENCIES.to_string()].into(),
-            texts: texts(),
-            acts: ["deliver".to_string()].into(),
-            ..Has::default()
-        };
-        compile(&source, &has).expect("the deliver flow compiles")
-    }
-
-    /// The flow of the homes under the root, the flow of a deliverable item as the repository defines it: its items
-    /// stand under an item, as a project has one root.
-    fn delivering() -> Compiled {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-        let source = flow::read(&dir).expect("the deliver flow is read");
-        let has = Has {
-            sources: [DEPENDENCIES.to_string()].into(),
-            texts: texts(),
-            acts: ["deliver".to_string()].into(),
-            ..Has::default()
-        };
-        compile(&source, &has).expect("the deliver flow compiles")
-    }
-
     /// A home, paused for good with a reason, for the works of a test to stand under: an item of its own under the root of
     /// the project, which is added first where the project has none, since a project has one root and the works of a
     /// test depend on one another, which no one home stands over.
@@ -7834,7 +7802,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver(), delivering()],
+            vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 1)].into(),
             None,
             ToolWords::default(),
@@ -8033,7 +8001,7 @@ mod tests {
         };
         let (mut driver, _) = Driver::open(
             Box::new(crate::accounts::with_account_in_use(store, "claude")),
-            vec![flow(), deliver(), delivering()],
+            vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
@@ -8096,7 +8064,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver(), delivering()],
+            vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             None,
             ToolWords::default(),
@@ -8176,7 +8144,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![waiting(), deliver(), delivering()],
+            vec![waiting(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             None,
             ToolWords::default(),
@@ -8296,7 +8264,7 @@ mod tests {
         };
         let (mut driver, _) = Driver::open(
             Box::new(crate::accounts::with_account_in_use(store, "claude")),
-            vec![flow(), deliver(), delivering()],
+            vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
@@ -8345,7 +8313,7 @@ mod tests {
         };
         let (mut driver, _) = Driver::open(
             Box::new(crate::accounts::with_account_in_use(store, "claude")),
-            vec![flow(), deliver(), delivering()],
+            vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
@@ -8913,7 +8881,7 @@ mod tests {
         let mut now = Time(1_800_000_000_000);
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow(), deliver(), delivering()],
+            vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 1)].into(),
             None,
             ToolWords::default(),
@@ -9278,7 +9246,7 @@ mod tests {
         };
         let (mut driver, _) = Driver::open(
             Box::new(crate::accounts::with_account_in_use(store, "claude")),
-            vec![flow(), deliver(), delivering()],
+            vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),

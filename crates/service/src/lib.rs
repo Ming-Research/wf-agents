@@ -3754,19 +3754,6 @@ mod tests {
         );
     }
 
-    /// The flow of a deliverable item as the repository defines it (`flow/deliver`), whose one cell, `V1`, is the
-    /// engine's.
-    fn deliver() -> Compiled {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-        let source = flow::read(&dir).expect("the deliver flow is read");
-        let has = Has {
-            sources: [driver::DEPENDENCIES.to_string()].into(),
-            acts: ["deliver".to_string()].into(),
-            ..Has::default()
-        };
-        flow::compile(&source, &has).expect("the deliver flow compiles")
-    }
-
     /// The item of one work on the deliver flow and the work's head, as the store keeps them, with an earlier version
     /// of the flow, on which `V1` is an agent's and `W1` the engine's, where the flow installed has `V1` as the engine's
     /// and no `W1`.
@@ -3780,7 +3767,7 @@ mod tests {
 
     impl Stored {
         fn new() -> Stored {
-            let installed = deliver();
+            let installed = repo_flows::deliver();
             let mut outline = flow::Outline::of(&installed);
             let v1 = (outline.cells.iter_mut())
                 .find(|c| c.id.as_str() == "V1")
@@ -3956,21 +3943,7 @@ mod tests {
             let trial = flow::compile(&source, &has).expect("the trial flow compiles");
             let carriers = Scripted::new(Script::default()).carriers(&Projects::one("trial"));
             let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
-            // The home the work stands under is on the deliver flow of the repository, named `home`, as one whose items
-            // stand at a root (`root = true`): it only delivers, where the repository's flow whose items stand at a
-            // root, the architect's, runs agents.
-            let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
-                .expect("the deliver flow is read");
-            source.flow = source
-                .flow
-                .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
-            let has = Has {
-                sources: [driver::DEPENDENCIES.to_string()].into(),
-                texts: driver::texts(),
-                acts: ["deliver".to_string()].into(),
-                ..Has::default()
-            };
-            let deliver = flow::compile(&source, &has).expect("the flow of the home compiles");
+            let deliver = repo_flows::home();
             let (mut service, inbox) = Service::open(
                 Box::new(store),
                 vec![trial, deliver],

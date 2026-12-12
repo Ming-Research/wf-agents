@@ -10,9 +10,7 @@ use service::{Act, Acted, Carriers, Message, Round, RoundReply, Rounds, Script, 
 use store::Store;
 use work::{Back, Halt, Handed, Spent, Time, Work};
 
-use crate::works::{
-    START, Trial, act_on, add_to, as_kept_by_time, deliver_flow, home_flow, new_item, trial_flow, trial_script_text,
-};
+use crate::works::{START, Trial, act_on, add_to, as_kept_by_time, new_item, trial_flow, trial_script_text};
 
 const WHY: &str = "The agent's program could not start.";
 
@@ -330,7 +328,7 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(
         Box::new(store),
-        vec![trial_flow(), home_flow(), deliver_flow()],
+        vec![trial_flow(), repo_flows::home(), repo_flows::deliver()],
         carriers,
         clock,
         driver::Launch::new("test", &["claude"]),

@@ -165,6 +165,11 @@ of each part.
    crate test_support;`, and `clippy.toml` forbids the standard library's, so a root without the line fails the lint.
    A message that prints a whole value another way goes through `test_support::short`.
 
+   A test that needs the repository's deliver flow, or the flow of the homes the items of a test stand under, takes it
+   from the crate `repo_flows`, which reads and compiles `flow/deliver` once for a process and gives the home flow as a
+   copy of it under another name with its items at a root; a test of the crate holds that copy equal to compiling the
+   files under that name (decision tests-take-the-repositorys-deliver-flow-compiled-once-from-one-crate).
+
 5. **The flows as the repository defines them.** The flow's routing is kept right by tests in the suite, which run at
    every change, not by trying the flow once; a cell's words are tried apart (10), not its routing. A trial goes
    one way through the flow; the next change then meets a way no one ever ran.

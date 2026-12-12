@@ -46,6 +46,7 @@ claude = { path = "../claude" }
 # The tests of the streams of the rounds that `codex` runs, which the binary registers, and of a program that reports
 # no cost of its own.
 codex = { path = "../codex" }
+repo_flows = { path = "../repo_flows" }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
