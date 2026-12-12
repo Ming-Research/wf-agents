@@ -184,10 +184,11 @@ pub struct Outage {
 }
 
 /// The usage limit of an account, while it stands: since the first round under the account that met it after the last
-/// round under it that came back, and when it resets, where the latest of those rounds said so.
+/// round under it that came back, when the latest of those rounds met it, and when it resets, where that round said so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
     pub since: Time,
+    pub met: Time,
     pub resets: Option<Time>,
 }
 
@@ -1039,7 +1040,7 @@ pub fn limits<'a>(
 ) -> BTreeMap<String, Limit> {
     let cleared =
         |m: &Met| (m.round.account.as_deref()).is_some_and(|account| well.get(account).is_some_and(|at| *at >= m.time));
-    let mut limits: BTreeMap<String, (Limit, Time)> = BTreeMap::new();
+    let mut limits: BTreeMap<String, Limit> = BTreeMap::new();
     for m in standing(Service::Agents, works, answered, &cleared)
         .into_iter()
         .filter(|m| !m.cleared)
@@ -1047,19 +1048,17 @@ pub fn limits<'a>(
         let Some(account) = m.round.account.clone().filter(|_| m.failure == Failure::UsageLimit) else {
             continue;
         };
-        let limit = limits.entry(account).or_insert((
-            Limit {
-                since: m.time,
-                resets: m.resets,
-            },
-            m.time,
-        ));
-        limit.0.since = limit.0.since.min(m.time);
-        if m.time >= limit.1 {
-            (limit.0.resets, limit.1) = (m.resets, m.time);
+        let limit = limits.entry(account).or_insert(Limit {
+            since: m.time,
+            met: m.time,
+            resets: m.resets,
+        });
+        limit.since = limit.since.min(m.time);
+        if m.time >= limit.met {
+            (limit.resets, limit.met) = (m.resets, m.time);
         }
     }
-    (limits.into_iter()).map(|(name, (limit, _))| (name, limit)).collect()
+    limits
 }
 
 /// A stretch in which a cause every work shares held every round a service serves, whichever it was: a usage limit, a
@@ -1536,6 +1535,7 @@ mod tests {
             "limit".to_string(),
             Limit {
                 since: Time(0),
+                met: Time(0),
                 resets: Some(Time(now.0 + HOUR)),
             },
         );
@@ -1543,6 +1543,7 @@ mod tests {
             "over".to_string(),
             Limit {
                 since: Time(0),
+                met: Time(0),
                 resets: Some(Time(now.0 - 1)),
             },
         );
@@ -2317,7 +2318,7 @@ mod tests {
         well: &BTreeMap<String, Time>,
     ) -> BTreeMap<String, Limit> {
         let rounds = plain(Service::Agents, works);
-        let mut limits: BTreeMap<String, (Limit, Time)> = BTreeMap::new();
+        let mut limits: BTreeMap<String, Limit> = BTreeMap::new();
         for m in plain_standing(&rounds, answered) {
             let Some(account) = m.round.account.clone().filter(|_| m.failure == Failure::UsageLimit) else {
                 continue;
@@ -2325,19 +2326,17 @@ mod tests {
             if well.get(&account).is_some_and(|at| *at >= m.time) {
                 continue;
             }
-            let limit = limits.entry(account).or_insert((
-                Limit {
-                    since: m.time,
-                    resets: m.resets,
-                },
-                m.time,
-            ));
-            limit.0.since = limit.0.since.min(m.time);
-            if m.time >= limit.1 {
-                (limit.0.resets, limit.1) = (m.resets, m.time);
+            let limit = limits.entry(account).or_insert(Limit {
+                since: m.time,
+                met: m.time,
+                resets: m.resets,
+            });
+            limit.since = limit.since.min(m.time);
+            if m.time >= limit.met {
+                (limit.resets, limit.met) = (m.resets, m.time);
             }
         }
-        (limits.into_iter()).map(|(name, (limit, _))| (name, limit)).collect()
+        limits
     }
 
     /// The stretches in which a cause every work shares held the rounds of a service, those that stand included, as they

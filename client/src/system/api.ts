@@ -731,41 +731,44 @@ export interface Account {
   login: boolean;
   /// Until when its token lasts; none where a token has no end, and for an account of a login directory.
   lasts: number | null;
-  /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
-  /// the reset it waits for, where one was said.
-  limit: { since: number; resets: number | null } | null;
+  /// Whether the account is at its usage limit now, by what the service last said of it and the limit the engine's rounds
+  /// met, and until when, where a reset still to come was said; none where it is not.
+  limited: { resets: number | null } | null;
   /// What the agents' service last said of its usage.
   usage: AccountUsage;
 }
 
-/// What the agents' service last said of an account's usage, and when: each window it named, or, where it refused the
-/// account's calls naming none, that the account is at its limit, with its reset where it said; whether a look under
-/// it is under way; and why the latest look under it failed, where it did, and whether that was the program that could
-/// not run under the account (what a new sign-in of a login mends, which a network that is down is not).
+/// What the agents' service last said of an account's usage: each window it named; whether a look under it is under
+/// way; and why the latest look under it failed, where it did, and whether that was the program that could not run under
+/// the account (what a new sign-in of a login mends, which a network that is down is not).
 export interface AccountUsage {
-  seen: number | null;
   windows: UsageWindow[];
-  atLimit: { resets: number | null } | null;
   looking: boolean;
   failed: string | null;
   cannotRun: boolean;
 }
 
 /// A window of an account's usage, by the name the service gives it: how much of it is used, from 0 to 1, and when it
-/// resets, where the service says; and whether the service lets the account's calls through in it without a warning.
+/// resets, where the service says; whether the service lets the account's calls through in it without a warning, and
+/// whether it refuses them (one neither allowed nor refused lets them through with a warning); and whether it is the
+/// window an unused quota is lost at, the account's week.
 export interface UsageWindow {
   name: string;
   utilization: number | null;
   resets: number | null;
   allowed: boolean;
+  refused: boolean;
+  lapses: boolean;
 }
 
-/// A move the engine made: at this time it took the account `to`, which the agents ran under in place of the account
-/// `from`, whose usage limit it left; `leftResets` is when that limit resets, where it was said.
+/// A change of the account the agents run under: at this time the account `to` was taken, which the agents ran under in
+/// place of the account `from`, by the owner or by the engine at a usage limit; of one the engine took, `leftResets` is
+/// when the usage limit of the account it left resets, where it was said and was still to come.
 export interface AccountMove {
   at: number;
   from: string | null;
   to: string;
+  by: 'owner' | 'engine';
   leftResets: number | null;
 }
 
@@ -778,7 +781,7 @@ export interface AccountsPage {
   inUse: string | null;
   /// Whether the owner has let the engine move to another account at the usage limit of the one in use.
   movingOn: boolean;
-  /// The latest moves the engine made at a usage limit, newest first.
+  /// Every account taken in the last seven days, by the owner or by the engine, newest first.
   moves: AccountMove[];
   /// The agents' programs an account may be added for, in the order of their names.
   programs: AccountProgram[];

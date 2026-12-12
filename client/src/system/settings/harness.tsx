@@ -199,7 +199,9 @@ export function box(root: ParentNode, key: string): HTMLInputElement {
   // default: a key with no box on the page is null, which a test that looks for no box asserts.
   return (found ?? null) as HTMLInputElement;
 }
-export const accountRows = (root: ParentNode) => [...root.querySelectorAll('table[aria-label="The accounts"] tbody tr')];
+/// The rows of the accounts, not the row that adds one.
+export const accountRows = (root: ParentNode) =>
+  [...root.querySelectorAll('table[aria-label="The accounts"] tbody tr:not(.account-form)')];
 export const buttons = (root: ParentNode) => [...root.querySelectorAll('button')].map((b) => b.textContent);
 export const button = (root: ParentNode, text: string) =>
   [...root.querySelectorAll('button')].find((b) => b.textContent === text) as HTMLButtonElement;

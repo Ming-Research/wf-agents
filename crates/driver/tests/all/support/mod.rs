@@ -1367,9 +1367,11 @@ impl H {
         self.driver.as_ref().expect("the driver is open")
     }
 
-    /// Every move the engine made at a usage limit, newest first.
-    pub fn moves(&self) -> Vec<driver::Moved> {
-        self.d().moves_since(Time(0)).collect()
+    /// The accounts the engine took at a usage limit, newest first, each with the account it left.
+    pub fn engine_moves(&self) -> Vec<driver::Moved> {
+        (self.d().moves_since(Time(0)))
+            .filter(|moved| moved.by == store::AccountTaker::Engine)
+            .collect()
     }
 
     pub fn dm(&mut self) -> &mut Driver {

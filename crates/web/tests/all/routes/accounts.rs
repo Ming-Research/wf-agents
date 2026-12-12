@@ -34,6 +34,7 @@ fn week(utilization: f64, allowed: bool) -> Said {
         resets: Some(work::Time(START + 7 * 24 * 3_600_000)),
         allowed,
         lapses: true,
+        refused: !allowed,
     }])
 }
 
@@ -383,7 +384,7 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
     assert_eq!(names(&page), ["work", "max"]);
     let work = &page["accounts"][0];
     assert_eq!(work["lasts"].as_u64(), work["added"].as_u64().map(|at| at + YEAR_MS));
-    assert_eq!(work["limit"], Value::Null);
+    assert_eq!(work["limited"], Value::Null);
     assert_eq!(
         work["program"], "claude",
         "the page says which program the account was added for"
@@ -762,7 +763,14 @@ fn usage_of(page: &Value, name: &str) -> Value {
 
 /// The week's window as the page is given it.
 fn week_shown(utilization: f64, allowed: bool) -> Value {
-    json!([{ "name": "seven_day", "utilization": utilization, "resets": START + 7 * 24 * 3_600_000, "allowed": allowed }])
+    json!([{
+        "name": "seven_day",
+        "utilization": utilization,
+        "resets": START + 7 * 24 * 3_600_000,
+        "allowed": allowed,
+        "refused": !allowed,
+        "lapses": true,
+    }])
 }
 
 // Each account shows what the service last said of its usage: the check of its token says it as it is added, at its
@@ -791,30 +799,28 @@ async fn each_account_shows_the_services_latest_word_on_its_usage_and_an_opening
     assert_eq!(work["windows"], week_shown(0.1, true));
     assert_eq!(
         (
-            work["atLimit"].clone(),
             work["looking"].clone(),
             work["failed"].clone(),
             work["cannotRun"].clone()
         ),
-        (Value::Null, json!(false), Value::Null, json!(false))
+        (json!(false), Value::Null, json!(false))
     );
-    assert!(work["seen"].is_u64(), "{work}");
     assert_eq!(
         usage_of(&page, "max")["windows"],
         week_shown(1.0, false),
-        "at its limit"
+        "a window the service refuses"
     );
     let spent = usage_of(&page, "spent");
-    assert_eq!(
-        (spent["windows"].clone(), spent["atLimit"].clone()),
-        (json!([]), json!({ "resets": START + 3_600_000 })),
-        "at its limit, naming no window"
-    );
-    assert_eq!(
-        page["accounts"][1]["limit"],
-        Value::Null,
-        "no round of the engine met it"
-    );
+    assert_eq!(spent["windows"], json!([]), "refused naming no window");
+    // What says an account is at its limit is one answer: the week it names, or the refusal of the whole account, until
+    // when it resets; none for an account the service lets run.
+    let limited = |name: &str| {
+        let accounts = page["accounts"].as_array().expect("the accounts");
+        accounts.iter().find(|a| a["name"] == name).expect("the account")["limited"].clone()
+    };
+    assert_eq!(limited("work"), Value::Null);
+    assert_eq!(limited("max"), json!({ "resets": START + 7 * 24 * 3_600_000 }));
+    assert_eq!(limited("spent"), json!({ "resets": START + 3_600_000 }));
     // All were heard of just now: no look.
     assert_eq!(
         post(&router, LOOK, &json!({})).await,
@@ -844,6 +850,17 @@ async fn each_account_shows_the_services_latest_word_on_its_usage_and_an_opening
             usage_of(&page, name)["windows"],
             week_shown(0.3, true),
             "{name} looked under"
+        );
+        let account = page["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap();
+        assert_eq!(
+            account["limited"],
+            Value::Null,
+            "{name} was found able to run by the look"
         );
     }
 }
@@ -911,62 +928,57 @@ async fn the_engine_does_not_move_between_accounts_until_the_owner_switches_it_o
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
-// The page lists the engine's latest moves, at most five, newest first, each with the account it left and when that
-// account's limit resets, where that was said; the owner's own takes are no moves.
+// The page lists every account taken in the last seven days, the owner's takes as well as the engine's, newest first,
+// each with the account it left, who took it, and, of the engine's, when the limit of the account it left resets, where
+// that was said; one taken before the seven days is not listed.
 #[tokio::test(start_paused = true)]
-async fn the_page_lists_the_latest_five_moves_of_the_engine_newest_first_each_with_the_account_it_left() {
+async fn the_page_lists_every_account_taken_in_the_last_seven_days_newest_first_with_who_took_it() {
     let hour = 3_600_000;
+    let day = 24 * hour;
     let record = |name: &str, what, taker, left_resets: Option<u64>, at: u64| AccountRecord {
         name: name.to_string(),
         what,
         kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
         program: (what == AccountAct::Added).then(|| "claude".to_string()),
-        at: work::Time(START + at),
+        at: work::Time(at),
         taker,
-        left_resets: left_resets.map(|t| work::Time(START + t)),
+        left_resets: left_resets.map(work::Time),
     };
-    let mut records = vec![
-        record("work", AccountAct::Added, AccountTaker::Owner, None, 0),
-        record("home", AccountAct::Added, AccountTaker::Owner, None, 1),
-        record("work", AccountAct::Taken, AccountTaker::Owner, None, 2),
-    ];
-    for i in 0..7u64 {
-        let to = if i % 2 == 0 { "home" } else { "work" };
-        let left = (i % 3 != 0).then_some((i + 1) * hour);
-        records.push(record(
-            to,
+    let long_ago = START - 9 * day;
+    let records = vec![
+        record("work", AccountAct::Added, AccountTaker::Owner, None, long_ago),
+        record("home", AccountAct::Added, AccountTaker::Owner, None, long_ago + 1),
+        record("work", AccountAct::Taken, AccountTaker::Owner, None, long_ago + 2),
+        // Eight days old: out of the span.
+        record(
+            "home",
             AccountAct::Taken,
             AccountTaker::Engine,
-            left,
-            1_000 * (i + 10),
-        ));
-    }
+            Some(START - 8 * day + hour),
+            START - 8 * day,
+        ),
+        record("work", AccountAct::Taken, AccountTaker::Owner, None, START - 3 * day),
+        record(
+            "home",
+            AccountAct::Taken,
+            AccountTaker::Engine,
+            Some(START - 2 * day + hour),
+            START - 2 * day,
+        ),
+        record("work", AccountAct::Taken, AccountTaker::Engine, None, START - day),
+        record("home", AccountAct::Taken, AccountTaker::Owner, None, START - hour),
+    ];
     let (router, _dir, _) = serving_holding(Arc::new(KeptTokens::new()), &records);
     let page = get_json(&router, PATH).await;
-    let moves = page["moves"].as_array().expect("the moves");
-    assert_eq!(moves.len(), 5, "{page}");
-    let shown: Vec<(String, Option<String>, Value)> = moves
-        .iter()
-        .map(|m| {
-            (
-                m["to"].as_str().unwrap().to_string(),
-                m["from"].as_str().map(str::to_string),
-                m["leftResets"].clone(),
-            )
-        })
-        .collect();
-    // The newest, the seventh, took the home from the work, whose reset the check did not say; the one before took the
-    // work from the home, whose reset was said.
-    assert_eq!(shown[0], ("home".to_string(), Some("work".to_string()), json!(null)));
+    let shown: Vec<Value> = page["moves"].as_array().expect("the moves").clone();
     assert_eq!(
-        shown[1],
-        ("work".to_string(), Some("home".to_string()), json!(START + 6 * hour))
-    );
-    assert_eq!(moves[0]["at"], json!(START + 16_000));
-    assert_eq!(
-        moves[4]["at"],
-        json!(START + 12_000),
-        "the fifth newest, the third taken"
+        shown,
+        vec![
+            json!({ "at": START - hour, "from": "work", "to": "home", "by": "owner", "leftResets": null }),
+            json!({ "at": START - day, "from": "home", "to": "work", "by": "engine", "leftResets": null }),
+            json!({ "at": START - 2 * day, "from": "work", "to": "home", "by": "engine", "leftResets": START - 2 * day + hour }),
+            json!({ "at": START - 3 * day, "from": "home", "to": "work", "by": "owner", "leftResets": null }),
+        ]
     );
     assert_eq!(page["inUse"], "home");
 }

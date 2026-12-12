@@ -130,40 +130,6 @@
   color: var(--green-text);
 }
 
-/* The account the agents run under. */
-.account-in-use {
-  background: var(--accent);
-}
-
-/* The question asked before an account is removed, beside the account. */
-.ask-line {
-  white-space: normal;
-}
-
-/* The switch that lets the engine move to another account at a usage limit, above the accounts. */
-.account-moving {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  margin: var(--space-8) 0;
-}
-
-.account-add {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-  margin: var(--space-8) 0;
-}
-
-/* The sentence that gives the command to sign an account in, which holds the path of the data directory twice: it takes
-   the room beside its button and breaks where the window ends, however long the path. */
-.account-login {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .command {
   padding: 0 var(--space-4);
   border-radius: var(--corner);

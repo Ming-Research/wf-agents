@@ -5401,6 +5401,7 @@ mod tests {
                 resets: Some(work::Time(1_795_129_200_000)),
                 allowed: true,
                 lapses: true,
+                refused: false,
             }]))
         );
         let mut kept = (*fork.kept).clone();
@@ -5427,6 +5428,7 @@ mod tests {
                 "home".to_string(),
                 driver::Limit {
                     since: work::Time(9_000_000),
+                    met: work::Time(9_000_000),
                     resets: Some(work::Time(resets)),
                 },
             )]),

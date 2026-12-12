@@ -1926,10 +1926,11 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
 }
 
 // The engine's move of the agents to another account at a usage limit is no line for the planner: it is a move, since the
-// time it took the account, with the account it left and when its limit resets, and one for each move; the owner's takes
-// are none. The interface tells it once, reading the moves from the time it has told up to.
+// time it took the account, with the account it left and when its limit resets, and one for each move; an account the
+// owner took is a move too, said by the owner, and none of the engine's. The interface tells the engine's once, reading
+// the moves from the time it has told up to.
 #[test]
-fn an_account_the_engine_moved_to_is_a_move_and_no_line_and_one_the_owner_took_is_no_move() {
+fn an_account_the_engine_moved_to_is_a_move_and_no_line_and_one_the_owner_took_is_no_move_of_the_engines() {
     let (mut h, a, _) = super::outage::two();
     for name in ["first", "second"] {
         h.add_account(name);
@@ -1939,16 +1940,26 @@ fn an_account_the_engine_moved_to_is_a_move_and_no_line_and_one_the_owner_took_i
     h.set_moving_on(true);
     let resets = Time(h.clock + 3_600_000);
     super::outage::fails(&mut h, a, decide::run::Failure::UsageLimit, Some(resets));
-    assert_eq!(h.moves(), vec![], "an account the owner took is no move");
+    assert_eq!(
+        h.engine_moves(),
+        vec![],
+        "an account the owner took is no move of the engine's"
+    );
+    assert_eq!(
+        h.d().moves_since(Time(0)).count(),
+        1,
+        "it is a move, said to be the owner's"
+    );
     let wake = h.d().wake().expect("a check is asked for");
     h.tick_candidate(wake.at, "second", driver::Found::Well);
     let moved = driver::Moved {
         at: wake.at,
         from: Some("first".to_string()),
         to: "second".to_string(),
+        by: store::AccountTaker::Engine,
         left_resets: Some(resets),
     };
-    assert_eq!(h.moves(), vec![moved.clone()]);
+    assert_eq!(h.engine_moves(), vec![moved.clone()]);
     assert_eq!(
         h.d().moves_since(Time(wake.at.0 + 1)).count(),
         0,
@@ -1960,5 +1971,9 @@ fn an_account_the_engine_moved_to_is_a_move_and_no_line_and_one_the_owner_took_i
         "from its own time it gives it"
     );
     h.take_account("first");
-    assert_eq!(h.moves().len(), 1, "the owner's take adds none, and takes none away");
+    assert_eq!(
+        h.engine_moves().len(),
+        1,
+        "the owner's take adds no move of the engine's, and takes none away"
+    );
 }

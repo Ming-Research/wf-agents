@@ -22,10 +22,15 @@ A round runs with the program of the account it runs under, its item's pinned ac
 - rejected: an agent proposed that `agents.program` stay in the settings for one version, accepted and ignored, so that the install which drops it passes by itself; the owner rejected it, because the engine would keep a transitional key in its code.
 
 ### decision the-settings-view-lists-the-accounts-of-every-program
-The Settings view lists the accounts of every program, each marked with its program, looks under and removes each, and offers Use on every one.
+The Settings view lists the accounts of every program, each marked with its program, looks under and removes each, and offers Use on every one that is not at its usage limit.
+- replaced: Use offered on every account, one at its usage limit as well, was on main; the owner changed it, because an account at its usage limit cannot run the rounds, so its Use is turned off and says on pointing until when the limit ends.
 - replaced: Use offered only on an account of the program the installation names was on main; the owner changed it, because taking an account is how the program the rounds run with is chosen, so no account of another program could be taken.
 - replaced: The Settings view listing only the accounts of the program the engine runs was on main; the owner changed it, because an account added for another program could then be neither seen nor removed on the page, and looked as if the adding had failed.
 - rejected: an agent proposed listing every program's accounts but looking under none of another program's, showing only what rounds last learned; the owner rejected it, because a login gone stale or an account at its limit would then be known only once an item pinned to it failed.
+
+### decision the-settings-view-lists-every-account-taken-in-the-last-seven-days
+The Settings view lists every account taken in the last seven days, by the owner or the engine, and, of the engine's, when the account it left resets, if that was still to come at the move.
+- replaced: Listing only the moves the engine made, the latest five, with the reset the check last said, was on main; the owner changed it, because the list did not match what happened: an account the owner took back was missing, and a reset that had already passed was shown as the one waited for.
 
 ### decision no-default-credential
 The agents' program runs under no credential except the owner's accounts: with none in use, a round fails as a command line that cannot run, and nothing falls back to another sign-in.

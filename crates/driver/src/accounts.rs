@@ -52,13 +52,15 @@ pub struct Live {
 /// is what its credential is let go of by.
 pub type Removed = (String, AccountKind, String);
 
-/// A move the engine made at a usage limit: when it took an account, which account it was running the agents under
-/// before, which it took, and when the usage limit of the account it left resets, where that was said.
+/// A change of the account the agents run under: when an account was taken, which account the agents ran under before,
+/// which was taken, who took it, and, of one the engine took at a usage limit, when the usage limit of the account it
+/// left resets, where that was said and is still to come.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     pub at: Time,
     pub from: Option<String>,
     pub to: String,
+    pub by: AccountTaker,
     pub left_resets: Option<Time>,
 }
 
@@ -178,19 +180,20 @@ impl Accounts {
         self.in_use().and_then(|name| self.holder(name))
     }
 
-    /// The accounts the engine took at this time or after, newest first, each with the account that was in use before
-    /// it was taken. The records are read back from the end and left at the first made before the time, so what is read
-    /// grows with the moves from that time on, not with the records before it; the account in use before the oldest
-    /// move read is found by one pass further back, to where it was taken.
+    /// The accounts taken at this time or after, newest first, each with the account that was in use before it was
+    /// taken and who took it. The records are read back from the end and left at the first made before the time, so
+    /// what is read grows with the moves from that time on, not with the records before it; the account in use before
+    /// the oldest move read is found by one pass further back, to where it was taken.
     pub fn moves_since(&self, from: Time) -> impl Iterator<Item = Moved> + '_ {
         (self.all.iter().enumerate().rev())
             .inspect(|_| visited())
             .take_while(move |(_, r)| r.at >= from)
-            .filter(|(_, r)| r.what == AccountAct::Taken && r.taker == AccountTaker::Engine)
+            .filter(|(_, r)| r.what == AccountAct::Taken)
             .map(|(i, r)| Moved {
                 at: r.at,
                 from: in_use_of(&self.all[..i]).map(str::to_string),
                 to: r.name.clone(),
+                by: r.taker,
                 left_resets: r.left_resets,
             })
     }
@@ -449,9 +452,9 @@ mod tests {
     }
 
     #[test]
-    fn the_moves_are_the_accounts_the_engine_took_newest_first_each_with_the_account_it_left() {
+    fn every_account_taken_is_a_move_newest_first_with_the_account_it_left_and_who_took_it() {
         let mut accounts = empty();
-        let by_engine = |name: &str, at: u64, left_resets: Option<u64>| AccountRecord {
+        let engine_take = |name: &str, at: u64, left_resets: Option<u64>| AccountRecord {
             name: name.to_string(),
             what: AccountAct::Taken,
             kind: None,
@@ -463,26 +466,26 @@ mod tests {
         accounts.push(record("work", AccountAct::Added, 1));
         accounts.push(record("home", AccountAct::Added, 2));
         accounts.push(record("work", AccountAct::Taken, 3));
-        assert_eq!(moves(&accounts), vec![], "the owner's takes are no moves");
-        accounts.push(by_engine("home", 4, Some(40)));
+        accounts.push(engine_take("home", 4, Some(40)));
         accounts.push(record("work", AccountAct::Taken, 5));
-        accounts.push(by_engine("home", 6, None));
+        accounts.push(engine_take("home", 6, None));
+        let moved = |at: u64, from: Option<&str>, to: &str, by: AccountTaker, left_resets: Option<u64>| Moved {
+            at: Time(at),
+            from: from.map(str::to_string),
+            to: to.to_string(),
+            by,
+            left_resets: left_resets.map(Time),
+        };
+        let all = vec![
+            moved(6, Some("work"), "home", AccountTaker::Engine, None),
+            moved(5, Some("home"), "work", AccountTaker::Owner, None),
+            moved(4, Some("work"), "home", AccountTaker::Engine, Some(40)),
+            moved(3, None, "work", AccountTaker::Owner, None),
+        ];
         assert_eq!(
             moves(&accounts),
-            vec![
-                Moved {
-                    at: Time(6),
-                    from: Some("work".to_string()),
-                    to: "home".to_string(),
-                    left_resets: None,
-                },
-                Moved {
-                    at: Time(4),
-                    from: Some("work".to_string()),
-                    to: "home".to_string(),
-                    left_resets: Some(Time(40)),
-                },
-            ]
+            all,
+            "the owner's takes are moves too, and each says who took it"
         );
         // An account left that was removed since is still the one the move left.
         accounts.push(record("work", AccountAct::Removed, 7));
@@ -490,8 +493,8 @@ mod tests {
     }
 
     // What the moves made from a time on are, as a forward reading of the records says them: the oracle of the tests of
-    // the moves. Each take keeps the names taken so far, a removal drops the name's takes, and an engine take's account
-    // left is the latest name kept.
+    // the moves. Each take keeps the names taken so far, a removal drops the name's takes, and a take's account left is
+    // the latest name kept.
     fn forward_moves(records: &[AccountRecord]) -> Vec<Moved> {
         let mut taken: Vec<&str> = Vec::new();
         let mut moves = Vec::new();
@@ -500,14 +503,13 @@ mod tests {
                 AccountAct::Added => {}
                 AccountAct::Removed => taken.retain(|name| *name != r.name),
                 AccountAct::Taken => {
-                    if r.taker == AccountTaker::Engine {
-                        moves.push(Moved {
-                            at: r.at,
-                            from: taken.last().map(|name| name.to_string()),
-                            to: r.name.clone(),
-                            left_resets: r.left_resets,
-                        });
-                    }
+                    moves.push(Moved {
+                        at: r.at,
+                        from: taken.last().map(|name| name.to_string()),
+                        to: r.name.clone(),
+                        by: r.taker,
+                        left_resets: r.left_resets,
+                    });
                     taken.push(&r.name);
                 }
             }
@@ -619,7 +621,7 @@ mod tests {
                 .filter(|moved| moved.at >= Time(FROM))
                 .collect();
             assert_eq!(moves, expected);
-            assert_eq!(moves.len(), 3);
+            assert_eq!(moves.len(), 4);
             (looked_at, moves)
         };
         for kind in 0..3 {
@@ -683,6 +685,7 @@ mod tests {
         let limit = |resets: Option<u64>| {
             let limit = Limit {
                 since: Time(50),
+                met: Time(50),
                 resets: resets.map(Time),
             };
             BTreeMap::from([("work".to_string(), limit)])
@@ -746,6 +749,7 @@ mod tests {
             "gpt".to_string(),
             Limit {
                 since: Time(50),
+                met: Time(50),
                 resets: Some(Time(200)),
             },
         )]);
@@ -785,6 +789,7 @@ mod tests {
             "gpt".to_string(),
             Limit {
                 since: Time(50),
+                met: Time(50),
                 resets: Some(Time(200)),
             },
         )]);
@@ -837,7 +842,11 @@ mod tests {
         );
         accounts.push(engine("api", "codex", 6));
         assert_eq!(accounts.in_use(), Some("api"), "the engine's take is the latest");
-        assert_eq!(moves(&accounts).len(), 1);
+        assert_eq!(
+            moves(&accounts).len(),
+            3,
+            "the takes of the owner and of the engine are moves"
+        );
         accounts.push(made_for("api", AccountAct::Removed, "codex", 7));
         assert_eq!(
             (accounts.in_use(), accounts.in_use_program()),

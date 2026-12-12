@@ -568,36 +568,32 @@ export function fixtureAccounts(): AccountsPage {
   const now = Date.UTC(2026, 10, 19, 12);
   const day = 24 * 60 * 60 * 1000;
   const hour = 60 * 60 * 1000;
-  const unknown: AccountUsage = { seen: null, windows: [], atLimit: null, looking: false, failed: null, cannotRun: false };
+  const unknown: AccountUsage = { windows: [], looking: false, failed: null, cannotRun: false };
   const account = (
     name: string,
     addedDaysAgo: number,
     usage: AccountUsage = unknown,
-    limit: AccountsPage['accounts'][number]['limit'] = null,
+    limited: AccountsPage['accounts'][number]['limited'] = null,
   ) => ({
     name,
     program: 'claude',
     added: now - addedDaysAgo * day,
     login: false,
     lasts: now - addedDaysAgo * day + 365 * day,
-    limit,
+    limited,
     usage,
   });
   const work: AccountUsage = {
-    seen: now - 3 * 60 * 1000,
     windows: [
-      { name: 'five_hour', utilization: 0.2, resets: now + 2 * hour, allowed: true },
-      { name: 'seven_day', utilization: 0.67, resets: now + 4 * day, allowed: true },
+      { name: 'five_hour', utilization: 0.2, resets: now + 2 * hour, allowed: true, refused: false, lapses: false },
+      { name: 'seven_day', utilization: 0.67, resets: now + 4 * day, allowed: true, refused: false, lapses: true },
     ],
-    atLimit: null,
     looking: false,
     failed: null,
     cannotRun: false,
   };
   const home: AccountUsage = {
-    seen: now - 2 * hour,
-    windows: [{ name: 'seven_day', utilization: 1, resets: now + 3 * hour, allowed: false }],
-    atLimit: null,
+    windows: [{ name: 'seven_day', utilization: 1, resets: now + 3 * hour, allowed: false, refused: true, lapses: true }],
     looking: false,
     failed: null,
     cannotRun: false,
@@ -606,7 +602,7 @@ export function fixtureAccounts(): AccountsPage {
     now,
     accounts: [
       account('work', 40, work),
-      account('home', 20, home, { since: now - 2 * hour, resets: now + 3 * hour }),
+      account('home', 20, home, { resets: now + 3 * hour }),
       account('old', 350),
     ],
     inUse: 'work',

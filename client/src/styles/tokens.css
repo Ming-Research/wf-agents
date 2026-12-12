@@ -116,6 +116,11 @@
   --run-effort: 4em;
   /* The track of where a work's time went, in the console's window. */
   --track-width: 140px;
+  /* A meter, a share of a whole drawn as a bar: how high, and how wide at most. */
+  --meter-high: 8px;
+  --meter-wide: 140px;
+  /* The table of the accounts taken, no wider than this, which its three short columns do not need more than. */
+  --moves-wide: 720px;
   /* The question the page asks before a command: how wide. */
   --dialog-width: 480px;
 
@@ -317,6 +322,9 @@
   --choice-hover: color-mix(in srgb, var(--accent) 12%, var(--card));
   --choice-press: color-mix(in srgb, var(--accent) 24%, var(--card));
   --taken: color-mix(in srgb, var(--accent) 52%, var(--card));
+  /* A meter's track, and the fill of what is used: the muted grey mixed into the card. */
+  --meter-track: color-mix(in srgb, var(--muted) 22%, var(--card));
+  --meter-fill: color-mix(in srgb, var(--muted) 70%, var(--card));
   --turn-line: color-mix(in srgb, currentColor 45%, transparent);
   /* The fill of what the owner typed and did not save: the accent mixed into the card, lighter than a choice taken. */
   --unsaved: color-mix(in srgb, var(--accent) 30%, var(--card));

@@ -434,6 +434,7 @@ mod tests {
             resets: Some(Time(NOW.0 + 7_200_000)),
             allowed: true,
             lapses: true,
+            refused: false,
         };
         let warned = Window {
             name: "five_hour".to_string(),
@@ -441,6 +442,7 @@ mod tests {
             resets: None,
             allowed: false,
             lapses: false,
+            refused: false,
         };
         let well = Heard {
             found: Found::Well,

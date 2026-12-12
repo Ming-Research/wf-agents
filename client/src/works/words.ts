@@ -1926,4 +1926,37 @@ export const SETTINGS_ACCOUNT_WORDS = {
     `Added for ${program}, which the settings give no table of: the engine runs no round under it until they do`,
   /// What stands where the settings give no program a table, so that no account can be added.
   noProgram: "The settings give no agents' program a table, so no account can be added.",
+  /// Why a button of an account is off while an act on an account is on its way.
+  busy: 'An act on an account is on its way',
+  /// Why Add is off until the token is pasted.
+  pasteToken: "Paste the account's token",
+  /// What the box of the token or key to add holds before it is typed in.
+  tokenPlaceholder: 'token or API key',
+  /// What Add account says on pointing, and why it is off while the form it opens is open.
+  addTitle: 'Add an account: its name, the program it is for and its token',
+  formOpen: 'The form to add an account is open below the table',
+  /// What the fold of the accounts taken says on pointing at it, and its words with how many there are.
+  movesTitle: 'Every account taken in the last 7 days, by the owner or by the engine at a usage limit',
+  moves: (n: number): string => `Moves in the last 7 days (${n})`,
+  /// What the choices of moving on at a usage limit say on pointing.
+  movingOn:
+    'When the account in use is at its usage limit, the engine checks the other accounts, takes the one whose usage ' +
+    'resets first of those that are well, and the agents go on under it, spending its usage and writing each session to its cache.',
+  movingOff: 'The agents wait for the limit to reset, unless you take another account.',
+  /// What the fold says where no account was taken in the span.
+  noMoves: 'No account was taken in the last 7 days.',
+  /// Why an account was taken, where the owner took it.
+  byHand: 'by hand',
+  /// What the button of an account at its usage limit says on pointing, with when the limit ends where that was said.
+  limitedUntil: (until: string | null): string => (until === null ? 'At its limit' : `At its limit until ${until}`),
+  /// What the row of an account of a login says of what it costs and how it stays signed in, on pointing.
+  loginWords:
+    "A login: the program keeps its own sign-in, which it renews itself. What its calls cost is counted at API prices, as for a token, not at what the subscription takes.",
+  /// What a window the service lets calls through in with a warning means, which its look says.
+  warnedWindow:
+    'In the look of a warning: a window the service lets the account\'s calls through in only with a warning. It is no limit yet.',
+  /// What the used cell says where the service named the week and no share of it.
+  usedNotSaid: 'share not said',
+  /// What the resets cell says, on pointing, where no reset is known.
+  resetsNotSaid: 'The service has not said when the account\'s week resets',
 };

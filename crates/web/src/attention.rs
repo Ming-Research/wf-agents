@@ -854,7 +854,9 @@ pub(crate) fn gather(
     let mut owner_since: BTreeMap<u64, Time> = BTreeMap::new();
     let mut ended: BTreeMap<u64, Time> = BTreeMap::new();
     let thing = |line: Line, rank: u8, work: u64| Thing { line, rank, work };
-    for moved in mark.into_iter().flat_map(|mark| driver.moves_since(mark.moved_from())) {
+    // The engine's moves alone are told: an account the owner took is the owner's own act, and no news to the owner.
+    let moves = mark.into_iter().flat_map(|mark| driver.moves_since(mark.moved_from()));
+    for moved in moves.filter(|moved| moved.by == store::AccountTaker::Engine) {
         told.push(Told {
             line: Line::Moved {
                 since: moved.at.0,

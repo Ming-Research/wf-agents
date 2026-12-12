@@ -72,9 +72,11 @@ export function Bar({ name, views, current, end }: {
 
 /// A button: words in a box edged in the accent, the one look of what can be pressed. `submit` sends the form it is in;
 /// `disabled` while it cannot be pressed yet, or while what it sent is on its way.
-export function Button({ submit, disabled, title, keys, onClick, children }: {
+export function Button({ submit, disabled, taken, title, keys, onClick, children }: {
   submit?: boolean;
   disabled?: boolean;
+  /// That what it names is the choice taken: filled as a switch's choice taken is, and not to be pressed.
+  taken?: boolean;
   title?: string;
   /// The keys that press it, drawn in brackets after its words.
   keys?: string;
@@ -84,7 +86,7 @@ export function Button({ submit, disabled, title, keys, onClick, children }: {
   return (
     <button
       type={submit ? 'submit' : 'button'}
-      className="button"
+      className={taken === true ? 'button button-taken' : 'button'}
       disabled={disabled}
       title={title}
       data-keys={keys}
@@ -92,6 +94,27 @@ export function Button({ submit, disabled, title, keys, onClick, children }: {
     >
       {children}
     </button>
+  );
+}
+
+/// A share of a whole as a bar: the fill is `share` of the track, from none at 0 to all at 1, in the tone's colour: grey
+/// for how much is used, red where it is used up, the accent for how much time is left. What it counts is `label`, which
+/// the bar says on pointing and to a screen reader.
+export function Meter({ share, tone, label }: { share: number; tone: 'neutral' | 'red' | 'accent'; label: string }) {
+  // default: a share outside the track is drawn at the nearest end of it.
+  const held = Math.min(1, Math.max(0, share));
+  return (
+    <span
+      className={`meter meter-${tone}`}
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(held * 100)}
+      title={label}
+    >
+      <i className="meter-fill" style={{ width: `${held * 100}%` }} />
+    </span>
   );
 }
 

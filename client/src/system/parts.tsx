@@ -69,14 +69,14 @@ export function ViewTable({ heads, numbers = [], shares, children, label }: {
       {shares !== undefined && (
         <colgroup>
           {shares.map((share, i) => (
-            <col key={heads[i]} style={{ width: `${(100 * share) / whole}%` }} />
+            <col key={`${i}-${heads[i]}`} style={{ width: `${(100 * share) / whole}%` }} />
           ))}
         </colgroup>
       )}
       <thead>
         <tr>
           {heads.map((h, i) => (
-            <th key={h} scope="col" className={numbers.includes(i) ? 'label num' : 'label'}>
+            <th key={`${i}-${h}`} scope="col" className={numbers.includes(i) ? 'label num' : 'label'}>
               {h}
             </th>
           ))}

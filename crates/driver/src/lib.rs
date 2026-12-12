@@ -201,7 +201,7 @@ pub use held_all::{HeldAll, HeldChanged};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, SESSION, SESSION_WORDS, Warm};
 pub use store::Detour;
-pub use usage::{LOOK_AFTER_MS, Said, Usage, Usages, Window};
+pub use usage::{LOOK_AFTER_MS, Limited, Said, Usage, Usages, Window};
 
 /// The source of the blocks the driver writes: whether the items the work's item depends on have merged or were
 /// cancelled. Such a block is a choice of [`WAITING`] and [`MERGED`].
@@ -3673,6 +3673,9 @@ impl Driver {
         let Move::Take { name, left_resets } = moved else {
             return Ok(false);
         };
+        // A reset that is not after the move is no reason for it: the limit of the account left is said to end at a
+        // time that has passed, which says nothing of when it may be used again.
+        let left_resets = left_resets.filter(|resets| *resets > now);
         self.record_account(AccountRecord {
             name,
             what: AccountAct::Taken,
@@ -3686,8 +3689,8 @@ impl Driver {
         Ok(true)
     }
 
-    /// The accounts the engine took at a usage limit at this time or after, newest first, each with the account it
-    /// left: read from the newest back, only as far as the time.
+    /// The accounts taken at this time or after, newest first, each with the account it left and who took it: read
+    /// from the newest back, only as far as the time ([`Accounts::moves_since`]).
     pub fn moves_since(&self, from: Time) -> impl Iterator<Item = Moved> + '_ {
         self.accounts.moves_since(from)
     }

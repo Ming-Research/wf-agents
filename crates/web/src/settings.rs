@@ -10,9 +10,10 @@
 //! - `POST /api/v1/settings/restart`: the owner's restart ([`Restart`]): the engine stops as an install stops it, once
 //!   the rounds under way have ended, for the system to start it again, with the owner's choice for the works going on
 //!   kept with the stop; refused, and the engine not stopped, where the file as it stands would not start.
-//! - `GET /api/v1/settings/accounts`: the accounts of every agents' program, each with the program it was added for and
-//!   what the service last said of its usage, the one in use, and, for each program an account may be added for, how a
-//!   token to add is got or a login to add is made ([`AccountsPage`]). Reading spends nothing.
+//! - `GET /api/v1/settings/accounts`: the accounts of every agents' program, each with the program it was added for,
+//!   whether it is at its usage limit now and until when, and what the service last said of its usage; the one in use,
+//!   every account taken in the last seven days, and, for each program an account may be added for, how a token to add
+//!   is got or a login to add is made ([`AccountsPage`]). Reading spends nothing.
 //! - `POST /api/v1/settings/accounts`: the owner adds, for the agents' program they name (with a token, or with a login
 //!   directory signed in), takes or removes an account, or lets the engine move to another
 //!   account at a usage limit or does not ([`AccountAsked`]), through the engine's loop, answered with what came of it
@@ -346,7 +347,7 @@ pub struct AccountsPage {
     pub in_use: Option<String>,
     /// Whether the owner has let the engine move to another account at the usage limit of the one in use.
     pub moving_on: bool,
-    /// The latest moves the engine made at a usage limit, newest first, at most [`MOVES_SHOWN`].
+    /// Every account taken in the last [`MOVES_SPAN_MS`], by the owner or by the engine at a usage limit, newest first.
     pub moves: Vec<AccountMove>,
     /// The agents' programs an account may be added for, in the order of their names, each with what it says of its
     /// accounts.
@@ -370,17 +371,28 @@ pub struct AccountProgramPage {
     pub usage_reported: bool,
 }
 
-/// How many of the engine's latest moves the accounts show: a bound on what the owner reads, chosen by judgment.
-pub const MOVES_SHOWN: usize = 5;
+/// How far back the accounts show the accounts taken: seven days, the span the owner reads the agents' week by (judgment).
+pub const MOVES_SPAN_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-/// A move the engine made: at this time it took the account `to`, which the agents ran under in place of the account
-/// `from`, whose usage limit it left; `left_resets` is when that limit resets, where it was said.
+/// Who took an account as the one the agents run under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccountMoveBy {
+    Owner,
+    Engine,
+}
+
+/// A change of the account the agents run under: at this time the account `to` was taken, which the agents ran under in
+/// place of the account `from` (none where none was in use), by the owner or by the engine at a usage limit; where the
+/// engine took it, `left_resets` is when the usage limit of the account it left resets, where it was said and was still
+/// to come.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountMove {
     pub at: u64,
     pub from: Option<String>,
     pub to: String,
+    pub by: AccountMoveBy,
     pub left_resets: Option<u64>,
 }
 
@@ -398,22 +410,20 @@ pub struct Account {
     /// Until when its token lasts: the life the agents' program gives a token, from when it was added; none where a
     /// token has no end, and for an account of a login directory.
     pub lasts: Option<u64>,
-    /// The usage limit the engine holds the account's rounds at, as its records say, where it stands: since when, and
-    /// the reset it waits for, where one was said.
-    pub limit: Option<AccountLimit>,
+    /// Whether the account is at its usage limit now, by what the service last said of it and the limit the engine's
+    /// rounds met, and until when; none where it is not ([`driver::usage::limited`]).
+    pub limited: Option<AccountLimited>,
     /// What the agents' service last said of its usage.
     pub usage: AccountUsage,
 }
 
-/// What the agents' service last said of an account's usage, and when: each window it named, or, where it refused the
-/// account's calls naming none, that the account is at its limit; whether a look under it is under way; and why the
-/// latest look under it failed, where it did, and whether that was the program that could not run under the account.
+/// What the agents' service last said of an account's usage: each window it named; whether a look under it is
+/// under way; and why the latest look under it failed, where it did, and whether that was the program that could not run
+/// under the account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsage {
-    pub seen: Option<u64>,
     pub windows: Vec<UsageWindow>,
-    pub at_limit: Option<AtLimit>,
     pub looking: bool,
     pub failed: Option<String>,
     /// Whether the latest look failed because the agents' program could not run under the account: the failure a new
@@ -421,16 +431,17 @@ pub struct AccountUsage {
     pub cannot_run: bool,
 }
 
-/// That the service refused the account's calls and named no window: the account is at its limit, which resets then,
-/// where it said.
+/// That an account is at its usage limit now, until when: the latest reset still to come, where one was said.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AtLimit {
+pub struct AccountLimited {
     pub resets: Option<u64>,
 }
 
 /// A window of an account's usage, by the name the service gives it: how much of it is used, from 0 to 1, and when it
-/// resets, where the service says; and whether the service lets the account's calls through in it without a warning.
+/// resets, where the service says; whether the service lets the account's calls through in it without a warning, and
+/// whether it refuses them (a window neither allowed nor refused lets them through with a warning); and whether it is
+/// the window an unused quota is lost at, the week the accounts are compared by.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageWindow {
@@ -438,6 +449,8 @@ pub struct UsageWindow {
     pub utilization: Option<f64>,
     pub resets: Option<u64>,
     pub allowed: bool,
+    pub refused: bool,
+    pub lapses: bool,
 }
 
 /// What the owner's opening of the accounts looks under: the accounts whose usage the engine looks at now.
@@ -445,13 +458,6 @@ pub struct UsageWindow {
 #[serde(rename_all = "camelCase")]
 pub struct Looking {
     pub looking: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountLimit {
-    pub since: u64,
-    pub resets: Option<u64>,
 }
 
 /// What the owner does to an account: adds one under a name, for the agents' program they name, with its token, or one
@@ -646,20 +652,24 @@ async fn restart(State(at): State<Installed>, body: Bytes) -> Response {
 }
 
 /// The accounts of every program as the engine holds them, each with the program it was added for, when its token lasts
-/// until, the usage limit the engine holds its rounds at where one stands, and what the service last said of its usage.
-/// Reading spends nothing: a look is the owner's act ([`look`]).
+/// until, whether it is at its usage limit now and until when, and what the service last said of its usage; and every
+/// account taken in the last [`MOVES_SPAN_MS`]. Reading spends nothing: a look is the owner's act ([`look`]).
 async fn accounts(State(at): State<Accounted>) -> Response {
     let read = at.handle.read_at(|driver, now| {
         let accounts = driver.accounts();
         let in_use = accounts.in_use().map(str::to_string);
         let usage = driver.usage().clone();
+        let since = work::Time(now.0.saturating_sub(MOVES_SPAN_MS));
         let moves: Vec<AccountMove> = driver
-            .moves_since(work::Time(0))
-            .take(MOVES_SHOWN)
+            .moves_since(since)
             .map(|moved| AccountMove {
                 at: moved.at.0,
                 from: moved.from,
                 to: moved.to,
+                by: match moved.by {
+                    store::AccountTaker::Owner => AccountMoveBy::Owner,
+                    store::AccountTaker::Engine => AccountMoveBy::Engine,
+                },
                 left_resets: moved.left_resets.map(|at| at.0),
             })
             .collect();
@@ -694,9 +704,10 @@ async fn accounts(State(at): State<Accounted>) -> Response {
                 .find(|program| program.name == live.program)
                 .and_then(|program| program.life_ms);
             Account {
-                limit: limits.get(&live.name).map(|limit| AccountLimit {
-                    since: limit.since.0,
-                    resets: limit.resets.map(|at| at.0),
+                limited: driver::usage::limited(limits.get(&live.name), usage.of(&live.name), now).map(|limited| {
+                    AccountLimited {
+                        resets: limited.resets.map(|at| at.0),
+                    }
                 }),
                 added: live.added.0,
                 login: live.kind == store::AccountKind::Login,
@@ -723,31 +734,26 @@ async fn accounts(State(at): State<Accounted>) -> Response {
 
 /// What the service last said of an account's usage, as the page is given it; nothing where nothing is known.
 fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
-    // default: an account the service has said nothing of is given with no `seen`, no windows and no limit, which the
-    // page reads as nothing known.
+    // default: an account the service has said nothing of is given with no windows, which the page reads as nothing
+    // known.
     let usage = usage.cloned().unwrap_or_default();
-    let (seen, said) = usage.seen.unzip();
-    let (windows, at_limit) = match said {
-        Some(driver::Said::Windows(windows)) => (windows, None),
-        Some(driver::Said::Limit { resets }) => (
-            Vec::new(),
-            Some(AtLimit {
-                resets: resets.map(|at| at.0),
-            }),
-        ),
-        None => (Vec::new(), None),
+    let windows = match usage.seen {
+        Some((_, driver::Said::Windows(windows))) => windows,
+        // default: an account the service refused with no window named has none to say; `limited` says it is at its
+        // limit.
+        Some((_, driver::Said::Limit { .. })) | None => Vec::new(),
     };
     AccountUsage {
-        seen: seen.map(|at| at.0),
         windows: (windows.into_iter())
             .map(|window| UsageWindow {
                 name: window.name,
                 utilization: window.utilization,
                 resets: window.resets.map(|at| at.0),
                 allowed: window.allowed,
+                refused: window.refused,
+                lapses: window.lapses,
             })
             .collect(),
-        at_limit,
         looking: usage.looking,
         failed: usage.failed,
         cannot_run: usage.failure == Some(decide::run::Failure::CannotRun),

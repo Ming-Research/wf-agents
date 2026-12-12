@@ -328,3 +328,103 @@ td.unsaved-row,
     display: block;
   }
 }
+
+/* The Accounts section. The button of each account stands at the left of its row, as wide as its column, so that "In use"
+   and "Use" are one size; Remove, or the question before it, stands at the right. */
+.accounts .view-table-shared td:first-child .button {
+  width: 100%;
+  justify-content: center;
+}
+
+.account-end {
+  text-align: right;
+}
+
+.ask-line {
+  white-space: nowrap;
+}
+
+/* The row that adds an account, in the table, under the accounts; its sentences stand under the table. */
+.account-form td {
+  vertical-align: middle;
+}
+
+.account-form-end {
+  text-align: right;
+}
+
+.accounts-after {
+  padding: var(--space-8) 0 0 var(--space-8);
+}
+
+.account-words {
+  margin: var(--space-4) 0 0 var(--space-8);
+}
+
+/* The sentence that gives the command to sign an account in, which holds the path of the data directory twice: it takes
+   the room beside its button and breaks where the window ends, however long the path. */
+.account-login-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-4) 0 0 var(--space-8);
+}
+
+.account-login {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The accounts taken, folded under the accounts: the fold at the left, and at the right the switch of moving on. */
+.moves-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  margin-top: var(--space-8);
+  padding: var(--space-4) 0 0 var(--space-4);
+  border-top: var(--hairline) solid var(--line);
+}
+
+.moves-tail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-left: auto;
+}
+
+/* The fold: its words in the muted colour with a triangle drawn before them, which turns where it is open. */
+.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--control);
+  padding: 0 var(--space-4);
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.fold:hover {
+  color: var(--text);
+}
+
+.caret {
+  width: 0;
+  height: 0;
+  border-top: var(--space-4) solid transparent;
+  border-bottom: var(--space-4) solid transparent;
+  border-left: var(--space-4) solid currentColor;
+  transition: transform var(--hover-time);
+}
+
+.fold[aria-expanded='true'] .caret {
+  transform: rotate(90deg);
+}
+
+.moves-table {
+  max-width: var(--moves-wide);
+}

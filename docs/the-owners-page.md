@@ -83,10 +83,10 @@ and those of its look.
     under, so the owner takes an account as the one in use, with Use, to change it. What the page changes of a program
     is the keys of the table the file gives it, each program's together.
 
-17. An account is added for the program the owner picks in the accounts' form, which starts at the program of the
-    account in use and stands only where more than one program may have accounts; the words under the form, the sign-in
-    command and the buttons are those of the picked program. The accounts of every program are listed, each marked with
-    its program where more than one may have accounts, and each has Use, whichever program it is of.
+17. An account is added for the program the owner picks in the accounts' form, which starts at the program of the account
+    in use; the words under the form, the sign-in command and the buttons are those of the picked program. The accounts
+    of every program are listed, each with its program in a column of its own, and each has Use, whichever program it is
+    of.
 
 18. The Settings view is five sections, top to bottom: Accounts, Levels, Running, Projects and Others, each under a small
     heading. The accounts' heading says that they take effect at once and are not saved with the page, since an account
@@ -131,3 +131,24 @@ and those of its look.
     the length of a path, a name or the number of projects: a table is laid out in shares of its room with each cell on
     one line, cut at its edge and whole on pointing at it. Two blocks of a section that belong together stand side by
     side from 1200 pixels, with an edge between them to drag, and one above the other, under a line, below it.
+
+24. The Accounts section is a table over the full width. At the left of each row is its button: the account in use says
+    In use, filled as a choice taken is and not to be pressed; any other says Use, which takes it at once, with no
+    question, since taking an account is undone by taking another. An account at its usage limit has Use off, and says
+    on pointing "At its limit until" the time. Whether an account is at its limit is one answer of the engine, which the
+    page does not work out again: a window the service refuses, the service refusing the whole account, or a limit the
+    engine's rounds met that the service has not contradicted since; a window the service only warns of is no limit.
+    Then the row's name, its program, how much of its week is used (a bar and the share, in red at the limit), when the
+    week resets (a bar of how much of it is left, in the accent, how long, and when), and Remove, which the account in
+    use has none of and which asks in its own row, "Remove?" with Remove and Cancel. When the service last said the usage
+    is not shown, since the owner chooses an account by how much is used and when it resets, and a look at it that failed
+    is said in words on its row.
+
+25. Add account opens a row of the table, with a name, a program, a token or key, Add and Cancel; the words of the picked
+    program on getting a token, and, where it has accounts of a login, the command that signs one in and a button that
+    adds it, stand under the table. Under them is one line, folded, "Moves in the last 7 days (N)", its arrow drawn: it
+    opens a table of every account taken in those days, whoever took it: when, from and to, and why. The owner's take is
+    "by hand". The engine's says the account it left was at its limit and, where the reset was said and was still to come
+    at the move, when it is usable again: what the engine recorded at the move, never a time that had already passed. At
+    the right of the line is the switch Move on at the limit, On or Off, a switch and not a box because it acts as it is
+    pressed.
