@@ -37,15 +37,14 @@ and those of its look.
 
 ## The lists
 
-7. The buttons that filter a list by state are signs without words: the words for the states are too long for one
-   row.
+7. One button opens the list's state filters on pointing at it or focusing it. The panel shows each state's sign,
+   name, count and whether it is shown or hidden.
 
 8. A list remembers in the browser which states the owner hid, not which are shown, so that a state the page comes to
    have later is shown until the owner hides it.
 
 9. The buttons of states are one part for every list, and one list has one choice for all that is in it, kept in the
-   browser. Where the owner narrows a list by picking, a button picked is drawn even when nothing matches it, so
-   that the choice can be taken back.
+   browser. Each state has a button in the same place even when nothing matches it, so the choice can be taken back.
 
 ## The observations
 
