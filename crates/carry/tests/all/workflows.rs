@@ -1993,13 +1993,11 @@ fn each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads
         .get("measure")
         .and_then(toml::Value::as_table)
         .expect("the declaration declares measurements");
-    for declared in ["rust-build", "cold-build", "cold-build-ci"] {
-        assert!(
-            measure.contains_key(declared),
-            "{declared} is not declared: {:?}",
-            measure.keys().collect::<Vec<_>>()
-        );
-    }
+    assert!(
+        measure.contains_key("cold-build-ci"),
+        "cold-build-ci is not declared: {:?}",
+        measure.keys().collect::<Vec<_>>()
+    );
     let minutes = |limit: &str| -> u64 {
         let (number, unit) = limit.split_at(limit.len() - 1);
         let number: u64 = number.parse().unwrap_or_else(|_| panic!("{limit:?} is no time"));

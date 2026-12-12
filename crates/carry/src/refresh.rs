@@ -668,7 +668,10 @@ mod tests {
         );
         let given = project.given.get();
         let ci = given.ci.as_ref().expect("workflows");
-        assert!(ci.measure.contains_key("rust-build"), "the measurement is declared now");
+        assert!(
+            ci.measure.contains_key("cold-build-ci"),
+            "the measurement is declared now"
+        );
         assert_eq!(
             given.read.as_ref().map(|read| read.commit.as_str()),
             Some(head.as_str())
@@ -682,7 +685,7 @@ mod tests {
                 .declaration
                 .ci
                 .as_ref()
-                .is_some_and(|ci| ci.measure.contains_key("rust-build"))
+                .is_some_and(|ci| ci.measure.contains_key("cold-build-ci"))
         );
         assert_eq!(project.swapped.load(Ordering::SeqCst), 1);
         let shown = project.shown.now();
@@ -845,7 +848,14 @@ mod tests {
             ]
         );
         let given = project.given.get();
-        assert!(given.ci.as_ref().expect("workflows").measure.contains_key("rust-build"));
+        assert!(
+            given
+                .ci
+                .as_ref()
+                .expect("workflows")
+                .measure
+                .contains_key("cold-build-ci")
+        );
         assert_eq!(given.read.as_ref().and_then(|read| read.behind.clone()), None);
     }
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Tests of `measure_cold_build.py`, the measurements `cold-build` and `cold-build-ci`: its reading of the request's
-text, what it gives the tool for each piece, and the metrics and columns it writes, run on checkouts made in a temporary
-directory with stand-ins, short Python scripts, in place of `whole_rebuild.py` and `cargo metadata`. The tool's result
-the stand-in gives is made by hand here, and its sums are worked out by hand. Run it with
-`python3 ci/measure_cold_build_test.py` from any directory.
+"""Tests of `measure_cold_build.py`, the measurement `cold-build-ci`: its reading of the request's text, what it gives
+the tool for each piece, and the metrics and columns it writes, run on checkouts made in a temporary directory with
+stand-ins, short Python scripts, in place of `whole_rebuild.py` and `cargo metadata`. The tool's result the stand-in
+gives is made by hand here, and its sums are worked out by hand. Run it with `python3 ci/measure_cold_build_test.py`
+from any directory.
 """
 
 import contextlib

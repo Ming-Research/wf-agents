@@ -121,94 +121,17 @@ tests = ["nightly.yml"]
 # where the machine picked takes the gate and with nothing where it does not, so that the installation's settings are
 # the one place that says which machine is the engine's alone. A measurement that may run on a machine that takes the
 # gate holds `{gate}` in an input, or a request that names it is refused; one that runs only on `github` or on an
-# engine-only machine needs none. This project's measurements all run through its measure workflow, which times the
+# engine-only machine needs none. This project's one measurement runs through its measure workflow, which times the
 # measurement the input `measure` names, the file `measure/<name>`, on the commit its change began from, a twin of that
 # commit and the commit measured, and writes a row for each round, piece and side (`.github/workflows/measure.yml`,
-# `ci/measure.py`). Those on the engine-only NUC need no `{gate}`; the one on the build machine, `cold-build-ci`, holds
-# it in its input `gate`.
-[ci.measure.rust-build]
-# What it measures, which an agent is told beside its name.
-about = """single-thread seconds on one core of the whole rebuild after a change of the lowest crate (the piece \
-`whole`), and, given `file=PATH tests=NAME,NAME` (and `candidate_file=PATH` where the change moved the file), of a \
-fast check's request after a line put on top of that Rust file (the piece `request`) (`ci/measure_rust_build.py`)"""
-workflow = "measure.yml"
-# The machines it may run on, in the order of preference. The NUC measures single-thread seconds about twice those of the
-# 14900K (`research/nuc-fast-check-measured.md`) and no job but the engine's runs on it.
-runners = ["nuc"]
-# How many cores the workflow times on, which the result tells an agent beside how long the measurement held the machine,
-# and which is kept with each turn the measurement took: `MEASURE_CORE` of `.github/workflows/measure.yml` holds each
-# timed run to one core. A measurement that does not say it is told as a number of cores not said.
-cores = 1
-# How long all the slices of one measurement may take together once each has started: a slice not complete by what is
-# left of it is cancelled, and said so, and no slice is begun that would not end within it. The wait for the machine
-# and for a runner do not count. The one run of five rounds measured (`research/measurement-rounds-by-data.md`,
-# question 5) took 850 s, 472 s of it a slice's fixed part (the checkouts, each side's builds from nothing, the gate,
-# the upload) and 75.5 s each round; so a first slice of 6 rounds takes about 925 s, and the slices to 6, 12 and 24
-# rounds about 3,230 s, within the hour. A longer limit takes a merge to set.
-too_long = "1h"
-# The names the rows give the sides; the reference each other side is compared with, the commit the change began from;
-# and its twin, a second checkout of that commit, whose comparison is the run's own noise.
-sides = ["base", "twin", "candidate"]
-reference = "base"
-twin = "twin"
-# The part of the base's value that each metric that decides is judged to: a comparison whose interval lies within it
-# ends with no change. The metrics with none are reported and decide nothing. 2 in a hundred is what question 6 of
-# `research/measurement-rounds-by-data.md` gives from the five rounds of its one run, which ruled out 0.5 and 1 in a
-# hundred; it rests on those five rounds alone.
-resolution = { total = 0.02 }
-# The inputs the workflow is always given. The engine fills `{commit}`, the commit measured; `{base}`, the commit the
-# work's change began from; `{call}`, a value only the request knows, which the workflow's `run-name` holds, so that the
-# engine finds the run; `{runner}`, the machine the engine picked, which the workflow runs on and names its run with;
-# `{gate}`, `yes` where that machine takes the gate and nothing where it does not, which only a measurement that may
-# run on a machine that takes it holds, as the comment above says; and, of the slice, `{first}`, its first round's
-# number from 1, `{rounds}`, how many rounds it runs, and `{pieces}`, the pieces it measures apart by spaces, empty for
-# every piece. One input holds each of `{call}`, `{commit}` and `{runner}`, and one each of `{first}`, `{rounds}` and
-# `{pieces}`.
-inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "rust-build", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
-# The inputs an agent may set; one it does not set takes the workflow's default. What an agent gives holds only
-# letters, digits, spaces and `_-.,/:=+`.
-open = ["arguments"]
-# The artifact, and the CSV file in it, that hold what a slice measured: a header line naming the columns `side`,
-# `round`, `piece`, `took` and each metric, then a row for each round, piece and side.
-artifact = "measurement"
-file = "measurement.csv"
-# The columns of the file that hold a metric, each with its unit: each holds a number in every row. `total` is the
-# piece's whole time, `compiling` and `linking` the crates compiled and linked, and `cargo` Cargo's own.
-metrics = { total = "s", compiling = "s", linking = "s", cargo = "s" }
-
-# The cold build on the NUC: what an agent asks for while it works. Its keys mean what those of `rust-build` mean.
-[ci.measure.cold-build]
-about = """the cold build of this workspace, every member compiled again from its start with no incremental cache and \
-the third-party crates kept built, on every core of the NUC: processor seconds with every core busy (`total`, \
-`compiling`, `linking`, `cargo`), which decide, and seconds by the clock (`clock`), and each crate's seconds as \
-columns of the table. No job of CI builds this way (each builds with the compiler's cache, from main's build), so it is \
-the bound of a check whose change reaches the lowest crates. `piece=tests` for the build of the tests, `piece=lint` for \
-clippy's; one a request (`ci/measure_cold_build.py`)"""
-workflow = "measure.yml"
-# The engine-only NUC: its processor seconds are undisturbed, and a slice holds back no other job of the project's.
-runners = ["nuc"]
-# The build runs on every core of the NUC's eight.
-cores = 8
-# A first slice of six rounds took 1,785 s of its job for the tests and 932 s for the lint
-# (`research/cold-build-measured.md`), and the job's limit is an hour.
-too_long = "1h"
-sides = ["base", "twin", "candidate"]
-reference = "base"
-twin = "twin"
-# The twin's interval of the processor seconds, of six rounds each, was -0.42 to +0.29, -2.42 to +0.88 and -2.07 to
-# +1.44 in a hundred in the three runs of `research/cold-build-measured.md`; 2 in a hundred would leave two of the three
-# first slices with no conclusion of no change. That of the clock reached -3.43 to +4.25, so the clock is reported here
-# and decides nothing.
-resolution = { total = 0.03 }
-inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "cold-build", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
-open = ["arguments"]
-artifact = "measurement"
-file = "measurement.csv"
-# `clock` is the build's seconds by the clock; the others are processor seconds, counted as for `rust-build`.
-metrics = { clock = "s", total = "s", compiling = "s", linking = "s", cargo = "s" }
+# `ci/measure.py`). It runs on the build machine, so it holds `{gate}` in its input `gate`. No measurement of this
+# project runs on the NUC, which is kept for measuring the optimizations of the Whitefoot compiler (decision
+# the-cold-build-is-measured-under-the-gate-on-the-build-machine); the files `measure/rust-build` and
+# `measure/test-instructions` are kept, and no measurement names them.
 
 # The cold build on the build machine, the 14900K, where CI runs: what a work asks for once, before its merge.
 [ci.measure.cold-build-ci]
+# What it measures, which an agent is told beside its name.
 about = """the cold build of this workspace, every member compiled again from its start with no incremental cache and \
 the third-party crates kept built, on every core of the build machine, under its gate: seconds by the clock (`clock`), \
 which decide, and processor seconds with every core busy (`total`, `compiling`, `linking`, `cargo`), and each crate's \
@@ -217,57 +140,50 @@ build), so it is the bound of a check whose change reaches the lowest crates. Ea
 jobs off for about ten minutes, so a work asks for it once, before its merge. `piece=tests` for the build of the \
 tests, `piece=lint` for clippy's; one a request (`ci/measure_cold_build.py`)"""
 workflow = "measure.yml"
-# The machine CI runs on, with its other jobs: the engine tells the workflow, by `gate`, to take its gate.
+# The machines it may run on, in the order of preference: the machine CI runs on, with its other jobs, where the engine
+# tells the workflow, by `gate`, to take its gate.
 runners = ["14900k"]
-# The build runs on every core of the machine's 32 threads.
+# How many cores the workflow times on, which the result tells an agent beside how long the measurement held the
+# machine, and which is kept with each turn the measurement took; a measurement that does not say it is told as a
+# number of cores not said. The build runs on every core of the machine's 32 threads.
 cores = 32
-# Each first six-round slice ran in a full `measure` job of under 20 minutes, including setup, the gate wait and cleanup
+# How long all the slices of one measurement may take together once each has started: a slice not complete by what is
+# left of it is cancelled, and said so, and no slice is begun that would not end within it. The wait for the machine
+# and for a runner do not count, and the job's limit of `.github/workflows/measure.yml` equals it. Each first six-round
+# slice ran in a full `measure` job of under 20 minutes, including setup, the gate wait and cleanup
 # (`research/cold-build-measured.md`, The baseline). The budget leaves room for a second job of similar length.
 # The job's log says how long it waited at the gate
 # (`measure-gate: the machine is quiet after N s of waiting`).
 too_long = "40m"
+# The names the rows give the sides; the reference each other side is compared with, the commit the change began from;
+# and its twin, a second checkout of that commit, whose comparison is the run's own noise.
 sides = ["base", "twin", "candidate"]
 reference = "base"
 twin = "twin"
-# 3 in a hundred, as on the NUC. The swing of this machine's clock, from its twin, is in `research/cold-build-measured.md`,
-# The baseline.
+# The part of the base's value that each metric that decides is judged to: a comparison whose interval lies within it
+# ends with no change. The metrics with none are reported and decide nothing. 3 in a hundred, first set from the
+# twin's swing of the cold build on the NUC; the swing of this machine's clock, from its twin, is in
+# `research/cold-build-measured.md`, The baseline.
 resolution = { clock = 0.03 }
+# The inputs the workflow is always given. The engine fills `{commit}`, the commit measured; `{base}`, the commit the
+# work's change began from; `{call}`, a value only the request knows, which the workflow's `run-name` holds, so that the
+# engine finds the run; `{runner}`, the machine the engine picked, which the workflow runs on and names its run with;
+# `{gate}`, `yes` where that machine takes the gate and nothing where it does not, as the comment above says; and, of
+# the slice, `{first}`, its first round's number from 1, `{rounds}`, how many rounds it runs, and `{pieces}`, the pieces
+# it measures apart by spaces, empty for every piece. One input holds each of `{call}`, `{commit}` and `{runner}`, and
+# one each of `{first}`, `{rounds}` and `{pieces}`.
 inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "cold-build", gate = "{gate}", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
+# The inputs an agent may set; one it does not set takes the workflow's default. What an agent gives holds only
+# letters, digits, spaces and `_-.,/:=+`.
 open = ["arguments"]
+# The artifact, and the CSV file in it, that hold what a slice measured: a header line naming the columns `side`,
+# `round`, `piece`, `took` and each metric, then a row for each round, piece and side.
 artifact = "measurement"
 file = "measurement.csv"
+# The columns of the file that hold a metric, each with its unit: each holds a number in every row. `clock` is the
+# build's seconds by the clock; the others are processor seconds with every core busy: `compiling` those of the crates
+# and test programs compiled, `linking` their links, `cargo` Cargo's own work, and `total` the three together.
 metrics = { clock = "s", total = "s", compiling = "s", linking = "s", cargo = "s" }
-
-# The instructions a Rust test retires in user space, counted on the NUC by the processor's own counter, for a change that
-# makes tests cost more or less in instructions where seconds swing too much to tell (`ci/measure_test_instructions.py`,
-# `measure/test-instructions`). Each test named is a piece. It is kept apart from `rust-build` because that measures
-# seconds of builds and this counts one process's instructions: a metric and a unit each, and different pieces.
-[ci.measure.test-instructions]
-about = """the instructions, in millions, that each named Rust test retires in user space, with the programs it starts, as \
-the fast check runs it, given `tests=NAME,NAME` (each NAME as `run_tests` names a Rust test); one piece for each test \
-(`ci/measure_test_instructions.py`)"""
-workflow = "measure.yml"
-# The NUC's processor is not a hybrid one, so the generic event of instructions exists there; the 14900K, a virtual
-# machine, gives no counter (`research/test-instructions-measured.md`).
-runners = ["nuc"]
-# The count does not depend on the core, but the program is held to one as `rust-build`'s timed tools are, so that the
-# machine's other work stays off it.
-cores = 1
-# Equal to `rust-build`'s, which `.github/workflows/measure.yml`'s job limit is: a slice builds each side's test
-# programs from nothing, as `rust-build`'s does, and then runs each named test once for each round.
-too_long = "1h"
-sides = ["base", "twin", "candidate"]
-reference = "base"
-twin = "twin"
-# 1 in a hundred of the base's count. The two readings of main that `research/test-instructions-measured.md` gives over
-# 3,231 tests differ by 0.27% in all, and one of them by more than 5% and 20 million instructions; the measurement is not
-# tried on the NUC yet, and its first numbers there may change this.
-resolution = { instructions = 0.01 }
-inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "test-instructions", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
-open = ["arguments"]
-artifact = "measurement"
-file = "measurement.csv"
-metrics = { instructions = "million instructions" }
 
 # How a pull request of the project is merged where GitHub is its host: squash or merge; and whether a work's branch on
 # GitHub is deleted once it is merged. `lot_most`, left out here, is how many works may be checked and merged together,

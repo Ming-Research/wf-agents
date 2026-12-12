@@ -91,7 +91,7 @@ jobs:
     runs-on: [self-hosted, "${{ inputs.runner }}"]
     # Equal to the longest `too_long` of the measurements in wf-agents.toml, the time all the slices of one may take
     # together, which no one slice passes.
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
       # The processor a measurement holds what it times to: processor 2, which the machine's interrupts do not favour as
       # they do processor 0.

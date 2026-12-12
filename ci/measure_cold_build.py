@@ -1,20 +1,19 @@
 #!/usr/bin/env -S python3 -I
-"""The measurements `cold-build` and `cold-build-ci` (`measure/cold-build`, which runs this command): the cold build of
-the checkout it is run in, by `ci/whole_rebuild.py --cold`, of the tests (the piece `tests`) or of the lint (the piece
-`lint`). The cold build is every member of the workspace compiled again from its start, with no incremental cache, the
-third-party crates kept built. It is counted by its processor seconds with every core busy and by the clock, and by the
-seconds of each crate and test program. It is run by the measure workflow's harness (`ci/measure.py`), which gives it
-what it reads in its environment, and names nothing of the project it runs in; `measure/cold-build` gives what is the
-project's.
+"""The measurement `cold-build-ci` (`measure/cold-build`, which runs this command): the cold build of the checkout it is
+run in, by `ci/whole_rebuild.py --cold`, of the tests (the piece `tests`) or of the lint (the piece `lint`). The cold
+build is every member of the workspace compiled again from its start, with no incremental cache, the third-party crates
+kept built. It is counted by its processor seconds with every core busy and by the clock, and by the seconds of each
+crate and test program. It is run by the measure workflow's harness (`ci/measure.py`), which gives it what it reads in
+its environment, and names nothing of the project it runs in; `measure/cold-build` gives what is the project's.
 
     measure_cold_build.py pieces  --tests-profile NAME --clippy ARGS
     measure_cold_build.py prepare --tests-profile NAME --clippy ARGS
     measure_cold_build.py time    --tests-profile NAME --clippy ARGS
 
-What it is asked for: `MEASURE_ARGUMENTS`, `piece=tests` or `piece=lint`, one piece a request: the first slice of the
-two together on the NUC would take about 45 minutes of the job's 60 (1,785 s for the tests and 932 s for the lint,
-`research/cold-build-measured.md`). Anything else, the empty text too, is refused in every phase, before anything is
-built. The piece `tests` builds what the full workflow's job `test` builds before it runs a test
+What it is asked for: `MEASURE_ARGUMENTS`, `piece=tests` or `piece=lint`, one piece a request: on the NUC, where it was
+first measured, the first slice of the two together would have taken about 45 minutes (1,785 s for the tests and 932 s
+for the lint, `research/cold-build-measured.md`). Anything else, the empty text too, is refused in every phase, before
+anything is built. The piece `tests` builds what the full workflow's job `test` builds before it runs a test
 (`cargo test --workspace --no-run`, in the profile `--tests-profile`); `lint` what its job `lint` checks
 (`cargo clippy --workspace --all-targets -- ARGS`, ARGS those `--clippy` gives, in Cargo's default profile, as that job
 runs it).

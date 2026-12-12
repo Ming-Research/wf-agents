@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, and how a test's instructions are counted.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, and why no measurement counts a test's instructions.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -92,15 +92,16 @@ Each night this repository measures the whole rebuild at each commit main took s
 - rejected: an agent proposed only the `rust-build` measurement an agent asks for; the owner rejected it, because the merge that makes the whole rebuild grow must be named without anyone watching.
 - rejected: an agent proposed measuring each commit twice under the gate and taking the smaller; the owner rejected it, because a unit that swings draws its own line from its own history, and twice would double the gate's hold (data: `research/whole-rebuild-per-merge-measured.md`).
 
-### decision the-cold-build-is-measured-on-the-nuc-and-under-the-gate-on-the-build-machine
-The tests' and the lint's cold build is the measurement `cold-build` on the NUC and `cold-build-ci` on the build machine, which times it under the machine's gate.
+### decision the-cold-build-is-measured-under-the-gate-on-the-build-machine
+The tests' and the lint's cold build is the measurement `cold-build-ci`, which times it on the build machine under the machine's gate; no measurement of this project runs on the NUC.
 - rejected: an agent proposed measuring the cold build on the NUC alone; the owner rejected it, because the build machine's clock would be worked out from each crate's seconds, and one such estimate gave 24 s where 31.8 s were measured (data: `research/cold-build-measured.md`).
-- rejected: an agent proposed measuring it on the build machine alone; the owner rejected it, because each try would hold the machine's other jobs 8 to 11 minutes, and the NUC's processor seconds, undisturbed by other jobs, would not be seen.
+- replaced: `cold-build` on the NUC beside `cold-build-ci` was on main; the owner changed it, because the NUC is kept for measuring the Whitefoot compiler's optimizations, this project almost never needs to measure its speed, and its measurements queued there for hours held Whitefoot's work back.
 
 ### decision tests-take-the-repositorys-deliver-flow-compiled-once-from-one-crate
 The tests take the repository's deliver flow, compiled once for a process, and the root flows derived from it from the crate `repo_flows`; its tests hold the derived flow equal to a compiled one.
 - rejected: an agent proposed a cached helper in the tests of each crate that uses the flow, each deriving its own home; the owner rejected it, because the derivation and its guard test would stay in 5 to 8 copies that drift apart.
 
-### decision a-tests-instructions-are-counted-by-a-declared-measurement-on-the-nuc
-A test's instructions are counted in user space by the declared measurement `test-instructions` on the NUC, one piece for each named test, and not by a probe in the tested programs.
+### decision no-measurement-counts-a-tests-instructions
+No measurement this project declares counts a test's instructions, and no probe in the tested programs does; `measure/test-instructions` is kept, and nothing runs it.
 - rejected: an agent proposed counting them with a probe in the tested programs' allocator, run through `run_tests` on the 14900K; the owner rejected it, because the 14900K is a virtual machine that gives no counter, and the count belongs on the NUC, by a measurement the engine declares.
+- replaced: The measurement `test-instructions` on the NUC was on main; the owner changed it, because the NUC is kept for measuring the Whitefoot compiler's optimizations, this project almost never needs to measure its speed, and its measurements queued there for hours held Whitefoot's work back.

@@ -1,7 +1,7 @@
-# The measurements `cold-build` and `cold-build-ci`: the cold build of the tests (`piece=tests`) or of the lint
-# (`piece=lint`), every member of the workspace compiled again from its start on every core, the third-party crates
-# kept built, in processor seconds and by the clock, as the checkout this script is run in builds it (`measure/` of the
-# measure workflow, `.github/workflows/measure.yml`).
+# The measurement `cold-build-ci`: the cold build of the tests (`piece=tests`) or of the lint (`piece=lint`), every
+# member of the workspace compiled again from its start on every core, the third-party crates kept built, in processor
+# seconds and by the clock, as the checkout this script is run in builds it (`measure/` of the measure workflow,
+# `.github/workflows/measure.yml`).
 # `ci/measure_cold_build.py` measures, and says what the request's text may hold; this script gives it what is this
 # project's: the tests' profile and clippy's arguments, as the full workflow's jobs `test` and `lint` give them.
 set -euo pipefail

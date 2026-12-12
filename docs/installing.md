@@ -411,17 +411,18 @@ engine keeps each turn a slice asks for on a self-hosted machine, with its cores
 as it is taken in `turns_taken`, so that a turn under way as the engine stops is kept with the time it was asked for and taken,
 and a slice whose run is found on the machine after the stop has them.
 
-A measurement may count what the processor counts instead of timing. This project's `test-instructions` counts the
-instructions a test retires in user space, with the processor's own counter (`perf_event_open`, the generic event of
-instructions), so the machine it runs on must give the runners' user that counter: `/proc/sys/kernel/perf_event_paranoid`
-at 1 or less (the NUC has -1), and a processor with the generic event, which a virtual machine or a processor with two
-kinds of cores may not have (the 14900K gave none on 2026-12-11, `research/test-instructions-measured.md`). A machine
-without it fails the measurement's prepare step, naming the error the system gave, before anything is built.
+A measurement may count what the processor counts instead of timing. This project's script `measure/test-instructions`,
+which no measurement of this project declares now, counts the instructions a test retires in user space, with the
+processor's own counter (`perf_event_open`, the generic event of instructions), so a machine it runs on must give the
+runners' user that counter: `/proc/sys/kernel/perf_event_paranoid` at 1 or less (the NUC has -1), and a processor with
+the generic event, which a virtual machine or a processor with two kinds of cores may not have (the 14900K gave none on
+2026-12-11, `research/test-instructions-measured.md`). A machine without it fails the measurement's prepare step, naming
+the error the system gave, before anything is built.
 
 This project's measurement `cold-build-ci`, which times the cold build on the build machine (`docs/fast-checks.md`,
 How time is counted, 8), is one that takes the gate: its declaration holds `gate = "{gate}"`, so the engine gives the
 measure workflow `gate` as `yes` for a slice placed on the build machine, and the workflow's step that times takes the
-gate only where it is given that, so that the same workflow takes none on the engine-only NUC, which has no gate.
+gate only where it is given that, so that the same workflow takes none on an engine-only machine, which has no gate.
 
 The measurements an agent asks for are not the only ones that take the gate. This project's workflow
 `.github/workflows/whole-rebuild.yml` measures, each night, the whole rebuild at each commit main took since its last
