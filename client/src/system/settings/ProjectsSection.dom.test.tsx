@@ -285,11 +285,13 @@ describe("the Settings view's Projects section: adding a project", () => {
 });
 
 /// Whether a source writes a text as a string or as words between tags: a comment, and a name of code that holds the text, do not.
+/// The text stands as written, whole words of it, and not inside a longer name such as the key `dropProject` for the word Project.
 function writes(source: string, text: string): boolean {
   const code = source.split('\n').filter((line) => !/^\s*\/\//.test(line)).join('\n');
   const literals = [...code.matchAll(/(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)].map((m) => m[2]);
   const tagged = [...code.matchAll(/>([^<>{}]+)</g)].map((m) => m[1]);
-  return [...literals, ...tagged].some((found) => found.includes(text));
+  const as = new RegExp(`(?<![\\p{L}\\p{N}_])${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'u');
+  return [...literals, ...tagged].some((found) => as.test(found));
 }
 
 describe("the sentences of the Settings view's Running and Projects sections", () => {

@@ -184,7 +184,11 @@ and those of its look.
     view and this table, and again when something happens. While it is not read it says Reading; where it could not be
     read it says Not read in red, with why on pointing, and never a dash. A dash says the engine does not run the
     project: one added on the page, or added to the file since the engine started. The engine says, key by key, when a
-    save takes effect: the slots of a project it runs when saved, those of one it does not run after a restart.
+    save takes effect: the slots of a project it runs when saved, those of one it does not run after a restart. The
+    slots of a project the engine runs whose table the file lacks entirely cannot be changed here: its stepper is
+    grey at both ends and says on pointing that the file has no table for the project and it is written there first (a
+    table needs its checkout and main branch, which the page does not make up). Where the table is in the file and only
+    its slots line is not, the stepper works and a save writes the line.
 
 28. The second block, Spending, holds two amounts of money, each in a box of dollars with the "$" outside it in the muted
     colour. Each work may spend is what one work may spend in all its life; Each let-on adds is what a work stopped at its

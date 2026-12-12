@@ -2005,6 +2005,9 @@ export const SETTINGS_RUNNING_WORDS = {
   /// What stands there for a project the engine does not run, and what it says on pointing.
   notRun: '—',
   notRunTitle: 'The engine does not run it yet: it runs once saved and the engine has started again',
+  /// What the stepper of a project whose table the file lacks says on pointing, which is why it cannot be used.
+  noTable: (project: string): string =>
+    `The file has no table for ${project}: write it there first, then its slots can be changed here`,
   /// What a project's cell says of its slots in use.
   usedOf: (taken: number, slots: number): string => `${taken} of ${slots}`,
   usedTitle: 'Rounds of the project under way, of the slots the engine holds now',
@@ -2027,6 +2030,10 @@ export const SETTINGS_RUNNING_WORDS = {
     spent.works === 1
       ? `In ${lastDays(days)}, one work spent ${workSpent(spent.mostUsdMicros)}.`
       : `In ${lastDays(days)}, half the works spent under ${workSpent(spent.medianUsdMicros)}, nine in ten under ${workSpent(spent.ninthDecileUsdMicros)}, and the most ${workSpent(spent.mostUsdMicros)}.`,
+  /// The head of the table's first column, the head of its last, and the name the table is read by.
+  project: 'Project',
+  inUseNow: 'In use now',
+  tableLabel: 'The slots of each project',
   /// Said after it where some of the works have calls whose price is not known.
   unpricedNote: (unpriced: number): string =>
     `${unpriced} of them had calls with no known price, so the figures are at least these.`,
@@ -2061,6 +2068,23 @@ export const SETTINGS_PROJECT_WORDS = {
   problemMain: 'The main branch of a new project is a name',
   problemSlots: (text: string, least: number | undefined): string =>
     `The slots of a new project are a whole number${least === undefined ? '' : `, ${least} at least`}: ${text}`,
+  /// What the list of what is not saved names a key of a project by, by the end of its key.
+  keyNames: {
+    repo: 'checkout',
+    main: 'main branch',
+    'github.repository': 'GitHub repository',
+    'github.runners': 'checks run on',
+  },
+  /// The heads of the table's columns before the machines', and the name the table is read by.
+  heads: ['Project', 'Checkout on this machine', 'Main branch', 'GitHub repository'],
+  tableLabel: 'The projects',
+  /// What the box of a machine in the row of a project is named by.
+  checksRunOn: (project: string, machine: string): string => `${project} checks run on ${machine}`,
+  /// What the boxes of a new project are named by: its place among the new ones and what the box holds.
+  newBox: (at: number, field: string): string => `New project ${at} ${field}`,
+  newChecksRunOn: (at: number, machine: string): string => `New project ${at} checks run on ${machine}`,
+  /// What each box of a new project holds.
+  fieldNames: { name: 'name', repo: 'checkout', main: 'main branch', repository: 'GitHub repository' },
   placeholders: { name: 'name', repo: 'its checkout on this machine', main: 'main', repository: 'owner/repository' },
 };
 
@@ -2135,6 +2159,19 @@ export const SETTINGS_LEVEL_WORDS = {
   toGive: 'to give',
   /// The entry of a model's pick that opens a box to type another model in, and what takes the box away.
   otherModel: 'Other…',
+  /// What the list of what is not saved names the keys of the levels by.
+  itemsLabel: 'Items go up to level',
+  roundsLabel: 'Rounds go up to level',
+  levelLabel: (level: string): string => `Level ${level} is for`,
+  priceLabel: (model: string, price: string): string => `${model} price, ${price}`,
+  modelWhat: 'model',
+  compactsWhat: 'compacts at',
+  programLevelLabel: (program: string, level: string, what: string): string => `${program}, level ${level} ${what}`,
+  /// What a program's table is named by, and the table of the levels.
+  programLevels: (program: string): string => `${program} levels`,
+  tableLabel: 'The levels',
+  /// What stands beside the head of the week's column where it could not be read.
+  notReadTag: 'not read',
   pickModel: 'Pick from the models the file names',
 };
 
@@ -2193,6 +2230,273 @@ export const SETTINGS_ACCOUNT_WORDS = {
     'In the look of a warning: a window the service lets the account\'s calls through in only with a warning. It is no limit yet.',
   /// What the used cell says where the service named the week and no share of it.
   usedNotSaid: 'share not said',
+  /// What the form and the lines under the table say.
+  loginSaying: (command: string): string =>
+    `To add an account signed in as you sign in to the program, run \`${command}\` in a terminal, sign in there, then add it by the same name.`,
+  noneInUse: "No account is in use, and no agent's round runs until one is.",
+  signInAgain: (name: string): string => `Sign ${name} in again:`,
+  lookRefused: (why: string): string => `The usage was not looked at: ${why}`,
+  closedWhy: (why: string): string => `No account can be added or taken, and no agent runs: ${why}`,
+  checkingToken: 'Checking the token: this may take up to two minutes.',
+  checkingLogin: 'Checking the login: this may take up to two minutes.',
+  unread: (why: string): string => `The accounts could not be read: ${why}`,
+  reading: 'Reading the accounts',
+  /// What a time until a limit resets, and a time it reset, are said as.
+  resetsIn: (left: string, at: string): string => `resets in ${left} (${at})`,
+  resetAt: (at: string): string => `reset ${at}`,
+  /// What an act on an account says it came to.
+  refused: (why: string): string => `Refused: ${why}`,
+  added: (name: string): string => `Added ${name}.`,
+  whichResets: (when: string): string => `, which ${when}`,
+  addedAtLimit: (name: string, what: 'token' | 'login', resets: string): string =>
+    `Added ${name}: its ${what} is at its usage limit${resets}.`,
+  movesOnSaid: 'The engine moves to another account at a usage limit.',
+  movesOffSaid: 'The engine no longer moves to another account at a usage limit.',
+  takenSaid: (name: string): string => `The agents run under ${name}.`,
+  openSaid: (name: string): string => `The engine may take ${name} at a usage limit.`,
+  closedSaid: (name: string): string => `The engine takes ${name} at no usage limit.`,
+  removed: (name: string): string => `Removed ${name}.`,
+  removedButLeft: (name: string, login: boolean, notLetGo: string): string =>
+    `Removed ${name}, but ${login ? 'its sign-in is still in its login directory' : 'a token is still in the keychain'}, ` +
+    `and is let go of again at the next removal and as the engine starts: ${notLetGo}`,
+  /// Why a name cannot be taken.
+  nameRule: 'A name is small letters, digits and dashes, beginning with a letter or a digit',
+  nameTaken: (name: string): string => `An account named ${name} is added already`,
+  /// The heads of the table of the accounts, its name, and the heads and name of the table of the moves.
+  accountHead: 'Account',
+  usedHead: 'Used this week',
+  resetsHead: 'Resets',
+  openHead: 'Open to moves',
+  tableLabel: 'The accounts',
+  moveHeads: ['At', 'From → to', 'Why'],
+  movesTableLabel: 'The accounts taken in the last 7 days',
+  noAccount: 'no account',
+  leftAtLimit: (from: string, usableAgain: string | null): string =>
+    `${from} at its limit${usableAgain === null ? '' : `, usable again ${usableAgain}`}`,
+  /// The form's boxes and buttons.
+  nameLabel: 'Name',
+  namePlaceholder: 'name',
+  tokenLabel: 'Token',
+  add: 'Add',
+  cancel: 'Cancel',
+  addAccount: 'Add account',
+  addLogin: 'Add login',
+  checkToken: (name: string): string => `Check the token and keep it for ${name}`,
+  checkLogin: (name: string): string => `Check the login signed in under ${name} and add it`,
+  /// The switch of moving on at a limit, and the names of the choices of a switch.
+  moveOn: 'Move on at the limit',
+  on: 'On',
+  off: 'Off',
+  /// The row of an account.
+  use: 'Use',
+  inUse: 'In use',
+  runsUnder: (name: string): string => `The agents run under ${name}`,
+  useTitle: (name: string): string =>
+    `Run the agents under ${name} from now on: each line's next round writes its session to ${name}'s cache`,
+  addedOn: (time: string): string => `Added ${time}.`,
+  addedLasts: (time: string, until: string): string => `Added ${time}; its token lasts until ${until}.`,
+  loginTag: ' · login',
+  tokenEnds: (left: string): string => ` · its token ends in ${left}`,
+  tokenEnded: ' · its token ended',
+  openLabel: (name: string): string => `${name} open to moves`,
+  removeAsk: 'Remove?',
+  remove: 'Remove',
+  removeTitle: (name: string): string => `Remove ${name}`,
+  removeLoginTitle: (name: string): string =>
+    `Remove ${name} and delete its login directory, which keeps the sign-in; its sessions stay`,
+  removeTokenTitle: (name: string): string => `Remove ${name} and delete its token from the keychain`,
+  /// The cells of what is used and when it resets.
+  lookFailed: (why: string): string => `The latest look under it failed: ${why}`,
+  weekUsed: (percent: number): string => `${percent}% of the week's limit used`,
+  atLimit: 'At its limit',
+  atLimitSaid: 'at its limit',
+  looking: 'looking',
+  notSeen: 'not seen',
+  noUsageReported: 'no usage reported',
+  failed: ' failed',
+  resetsTitle: (time: string): string => `Resets ${time}`,
+  resetTitle: (time: string): string => `Reset ${time}`,
+  weekLeft: (left: string): string => `${left} left of the week`,
+  limitEnds: (time: string): string => `The limit ends ${time}`,
   /// What the resets cell says, on pointing, where no reset is known.
   resetsNotSaid: 'The service has not said when the account\'s week resets',
+};
+
+/// What the Settings view says of a key's value being left out of the file: the one word the page says it by.
+const KEY_LEFT_OUT = 'left out';
+
+/// The words of the controls the Settings view's sections are drawn with.
+export const SETTINGS_CONTROL_WORDS = {
+  /// What pointing at a control says where it is not what the file holds: what the file holds, then the key.
+  inTheFile: (shown: string, key: string): string => `In the file: ${shown}. ${key}`,
+  nothing: 'nothing',
+  /// Why a stepper goes no further, at its least and at its most, with where the end comes from where it is said.
+  noLower: (least: number, from: string | undefined): string => `No lower than ${least}${from === undefined ? '' : `: ${from}`}`,
+  noHigher: (most: number, from: string | undefined): string => `No higher than ${most}${from === undefined ? '' : `: ${from}`}`,
+  less: 'Less',
+  more: 'More',
+  leftOut: KEY_LEFT_OUT,
+  /// What the column of what the engine runs with says on pointing, and what stands after the value.
+  runsNow: 'The engine runs with this now: a save here gives it at once',
+  runsLater: 'The engine reads the file as it starts, and runs with what it read until it starts again',
+  writtenWithModel: 'written with the model',
+  leftOutOfFile: ' · left out of the file',
+  /// A list of names: what takes a name out, adds one, and names the box.
+  takeOut: (name: string): string => `Take ${name} out`,
+  add: 'Add',
+  cancel: 'Cancel',
+  nameToAdd: (key: string): string => `${key}: the name to add`,
+  /// What the edge between the two blocks of a section is named by.
+  dragWidth: 'Drag the width of the first block',
+};
+
+/// The words of what the Settings view says of the keys it changes: what is wrong with a value typed, and when the engine
+/// takes what was saved.
+export const SETTINGS_KEY_WORDS = {
+  isName: (key: string): string => `${key} is a name on one line`,
+  isCount: (key: string): string => `${key} is a whole number`,
+  isCountLeast: (key: string, least: number): string => `${key} is a whole number, ${least} at least`,
+  isLevel: (key: string, levels: string[]): string => `${key} is one of the levels: ${levels.join(', ')}`,
+  isPrice: (key: string): string => `${key} is a number of dollars a million tokens, none below nothing`,
+  isDollars: (key: string): string => `${key} is a number of dollars, none below nothing`,
+  isProject: (key: string): string => `${key} is the name of one of the projects`,
+  isNames: (key: string): string => `${key} is a list of names, each on one line`,
+  /// What a save says of when the engine takes what it saved.
+  takesLater: 'The engine takes it as it starts again.',
+  takesNow: 'The engine runs with it now.',
+  takesSlotsNow: 'The engine runs with the slots now, and takes the rest as it starts again.',
+  leftOut: KEY_LEFT_OUT,
+  /// What a key opened beside a choice, with no value yet, says it still needs, and its box says on pointing.
+  stillToGive: 'still to be given',
+  givenTitle: (key: string): string => `Still to be given: ${key}`,
+  /// Where the least of a stepper comes from, where the engine's table gives a least.
+  noFewer: 'the engine takes no fewer',
+};
+
+/// The words of the bar at the foot of the Settings view, where changes wait to be saved.
+export const SETTINGS_BAR_WORDS = {
+  label: 'Changes not saved',
+  count: (n: number): string => `${n} ${n === 1 ? 'change' : 'changes'} not saved`,
+  /// What it says of how many of them the engine takes only as it starts again.
+  restart: (later: number): string =>
+    later === 0
+      ? 'all take effect when saved'
+      : later === 1
+        ? '1 takes effect only after a restart'
+        : `${later} take effect only after a restart`,
+  /// Why Save and restart is off, and what the buttons say on pointing where nothing holds them back.
+  saving: 'Saving',
+  nothingToRestart: 'Nothing changed waits for a restart',
+  saveHint: 'Write what changed into the file',
+  restartHint: 'Write what changed into the file, then restart the engine',
+  /// The list of the changes: when each takes effect, and its Undo.
+  whenSaved: 'when saved',
+  afterRestart: 'after a restart',
+  undo: 'Undo',
+  hide: 'Hide changes',
+  show: 'Show changes',
+  refused: (why: string): string => `Refused: ${why}`,
+  /// The question of what the works going on do after the restart, and its choices.
+  worksAfter: 'The works running now, after the restart:',
+  goOn: 'go on',
+  wait: 'wait for the owner to let them on',
+  cancel: 'Cancel',
+  saveAndRestart: 'Save and restart',
+  undoAll: 'Undo all',
+  save: 'Save',
+};
+
+/// The words of the frame of the Settings view: its line, what holds a save back, and what a save said.
+export const SETTINGS_VIEW_WORDS = {
+  name: 'Settings',
+  unread: (why: string): string => `The page could not read the settings: ${why}`,
+  reading: 'Reading the settings',
+  unreadable: (why: string): string => `The file does not read as settings: ${why}`,
+  /// How the file's directory keeps it in git.
+  gitTitle: "How the file's directory keeps it in git",
+  committedInGit: 'committed in git',
+  notCommittedInGit: 'changes not committed in git',
+  /// Why a save cannot be pressed.
+  wrongValue: 'A value is not one the key may have',
+  stillToGive: 'Something is still to be given',
+  notCommittedWhy: (file: string): string =>
+    `${file} has changes not committed in its directory: commit them or drop them first`,
+  /// The names of the sections.
+  accounts: 'Accounts',
+  accountsNote: 'take effect at once, not saved with the page',
+  levels: 'Levels',
+  running: 'Running',
+  projects: 'Projects',
+  others: 'Others',
+  /// What a save said.
+  saved: 'Saved:',
+  andCommitted: ', and committed',
+  toldToRestart: 'The engine was told to restart;',
+  worksGoOn: 'the works running now go on',
+  worksWait: 'the works running now wait for you to let them on',
+  notRestarted: (why: string): string =>
+    `The engine was not restarted: ${why}. What was saved stands, and the engine takes it as it starts again.`,
+  wouldHold: (held: string[]): string =>
+    `The engine would hold these projects as it starts on what was written: ${held.join('; ')}`,
+};
+
+/// The words of the Others section of the Settings view and of the Look that stands in it.
+export const SETTINGS_OTHERS_WORDS = {
+  groups: {
+    items: 'Items',
+    agents: 'Agents',
+    waits: 'Waits',
+    backup: 'Backup',
+    githubApp: 'GitHub App',
+    commits: 'Commits and the engine',
+    machines: 'Machines',
+  },
+  /// A row of keeping a session warm, and of the command that runs a program.
+  warm: 'Keep a session warm',
+  warmOf: (program: string): string => `Keep a ${program} session warm`,
+  warmFrom: (program: string, minutes: number | null): string =>
+    `${program} keeps a session ${minutes} minutes in its cache`,
+  command: 'Command that runs the agents',
+  commandOf: (program: string): string => `Command that runs ${program}`,
+  labels: {
+    itemStart: 'A new item starts at',
+    rootItem: 'A project’s root item is at',
+    titleMax: 'A title has at most',
+    childrenWarn: 'Warn past',
+    childrenMax: 'Refuse past',
+    language: 'Agents write to the owner in',
+    subagents: 'A round may start',
+    env: 'Passed on to agents',
+    waitMachine: 'For a machine',
+    waitQueued: "In GitHub's queue",
+    waitTurn: "For the project's turn",
+    backupTo: 'Copies go to',
+    backupKeep: 'Copies kept',
+    backupWith: 'Copies are pushed with',
+    appId: 'App ID',
+    installationId: 'Installation ID',
+    privateKey: 'Private key',
+    commitName: 'Commits are by',
+    commitEmail: 'Commit email',
+    engineProject: "The engine's observations go to",
+    engineOnly: 'Kept for the engine alone',
+  },
+  /// What follows a count, outside its stepper.
+  units: {
+    minutes: 'minutes',
+    words: 'words',
+    openChildren: 'open children',
+    subagents: 'subagents',
+    copies: 'copies',
+  },
+  /// Why a level of an item cannot be taken above the highest an item may be at.
+  noHigher: (highest: string, key: string | undefined): string =>
+    `No higher than ${highest}: the highest level an item may be at (${key})`,
+  /// The Look: its name, its accent and what the choices of the accent say.
+  look: 'Look',
+  accent: 'Accent',
+  accentLabel: 'The accent, kept in this browser',
+  accentDefault: 'Draw the page in its own blue, kept in this browser',
+  accentOther: (name: string): string => `Draw the page's accent in ${name.toLowerCase()}, kept in this browser`,
+  lookNote: 'Kept in this browser; takes effect at once.',
 };

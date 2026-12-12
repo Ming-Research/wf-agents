@@ -17,6 +17,7 @@ import {
   addedSlots,
   type Changeable,
   type Label,
+  lacksTable,
   problem,
   problemsOf,
   rangeOf,
@@ -67,6 +68,7 @@ export function RunningSection({ page, keys, valueOf, set, named, added, setAdde
       value: valueOf(c),
       onChange: (v: string) => set(c.key, v),
       added: false,
+      off: lacksTable(page, c.project as string) ? words.noTable(c.project as string) : undefined,
     })),
     ...added.map((a) => {
       const c = addedSlots(a, least);
@@ -76,6 +78,7 @@ export function RunningSection({ page, keys, valueOf, set, named, added, setAdde
         value: a.slots,
         onChange: (v: string) => setAdded(a.id, 'slots', v),
         added: true,
+        off: undefined,
       };
     }),
   ];
@@ -88,7 +91,7 @@ export function RunningSection({ page, keys, valueOf, set, named, added, setAdde
       widthKey="settings-running"
       first={
         <>
-          <ViewTable heads={['Project', words.slots, 'In use now']} shares={SHARES} label="The slots of each project">
+          <ViewTable heads={[words.project, words.slots, words.inUseNow]} shares={SHARES} label={words.tableLabel}>
             {rows.map((r) => (
               <tr key={r.c.key}>
                 <td className={r.added || r.value !== r.c.value ? 'mono unsaved-row' : 'mono'} title={r.name}>
@@ -102,6 +105,7 @@ export function RunningSection({ page, keys, valueOf, set, named, added, setAdde
                     range={rangeOf(r.c, keys, valueOf, { min: 0, max: SLOTS_MOST })}
                     // default: a project added is no key of the file, so the file has nothing to say beside it.
                     title={r.added ? words.notRunTitle : undefined}
+                    off={r.off}
                     onChange={r.onChange}
                   />
                 </td>

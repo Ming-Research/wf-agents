@@ -7,11 +7,12 @@ import { type ReactNode, useState } from 'react';
 
 import { read, write } from '../../kept';
 import { MINUS, PLUS, Switch } from '../../parts';
+import { SETTINGS_CONTROL_WORDS as words, SETTINGS_LEVEL_WORDS } from '../../works/words';
 import { type Changeable, namesOf, type Range, shown } from './model';
 
 /// What pointing at a control says: where it is not saved, what the file holds, then the key.
 export function tip(c: Changeable, value: string): string {
-  return value === c.value ? c.key : `In the file: ${shown(c.value)}. ${c.key}`;
+  return value === c.value ? c.key : words.inTheFile(shown(c.value), c.key);
 }
 
 const unsavedClass = (base: string, c: Changeable, value: string) => (value === c.value ? base : `${base} unsaved`);
@@ -28,7 +29,7 @@ export function Stroke({ d }: { d: string }) {
 /// A number with a button at each end, the number alone inside it, its unit beside it as the caller draws that. An end it
 /// has reached is grey, and says on pointing why it goes no further; a value the file holds beyond an end is shown as it is,
 /// and goes back within it.
-export function Stepper({ c, value, step, range, title, drawn, onChange }: {
+export function Stepper({ c, value, step, range, title, drawn, off, onChange }: {
   c: Changeable;
   value: string;
   step: number;
@@ -37,24 +38,27 @@ export function Stepper({ c, value, step, range, title, drawn, onChange }: {
   title?: string;
   /// How the number is written inside the stepper, where it is not as it is typed in the file; the title says it as the file has it.
   drawn?: (value: string) => string;
+  /// Why it cannot be used at all, where it cannot: both ends are grey and pointing at it says why.
+  off?: string;
   onChange: (value: string) => void;
 }) {
   const n = Number(value);
   const at = value.trim() !== '' && Number.isFinite(n) ? n : null;
   // default: a value that is no number steps from the least.
   const to = (delta: number) => onChange(String(Math.min(range.max, Math.max(range.min, (at ?? range.min) + delta))));
-  const low = at !== null && at <= range.min;
-  const high = at !== null && at >= range.max;
-  const lowWhy = `No lower than ${range.min}${range.minFrom === undefined ? '' : `: ${range.minFrom}`}`;
-  const highWhy = `No higher than ${range.max}${range.maxFrom === undefined ? '' : `: ${range.maxFrom}`}`;
+  const stopped = off !== undefined;
+  const low = stopped || (at !== null && at <= range.min);
+  const high = stopped || (at !== null && at >= range.max);
+  const lowWhy = words.noLower(range.min, range.minFrom);
+  const highWhy = words.noHigher(range.max, range.maxFrom);
   return (
     // default: a stepper whose own words are not given says what the file holds beside the key.
-    <span className={unsavedClass('stepper', c, value)} role="group" aria-label={c.key} title={title ?? tip(c, value)}>
-      <button type="button" className="stepper-end" aria-label="Less" disabled={low} title={low ? lowWhy : undefined} onClick={() => to(-step)}>
+    <span className={unsavedClass('stepper', c, value)} role="group" aria-label={c.key} title={off === undefined ? (title ?? tip(c, value)) : off}>
+      <button type="button" className="stepper-end" aria-label={words.less} disabled={low} title={low ? (stopped ? off : lowWhy) : undefined} onClick={() => to(-step)}>
         <Stroke d={MINUS} />
       </button>
       <span className="stepper-value mono">{drawn === undefined ? value : drawn(value)}</span>
-      <button type="button" className="stepper-end" aria-label="More" disabled={high} title={high ? highWhy : undefined} onClick={() => to(step)}>
+      <button type="button" className="stepper-end" aria-label={words.more} disabled={high} title={high ? (stopped ? off : highWhy) : undefined} onClick={() => to(step)}>
         <Stroke d={PLUS} />
       </button>
     </span>
@@ -100,7 +104,7 @@ export function SelectBox({ c, value, options, onChange }: {
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >
-      {!options.includes(value) && <option value={value}>{value === '' ? 'left out' : value}</option>}
+      {!options.includes(value) && <option value={value}>{value === '' ? words.leftOut : value}</option>}
       {options.map((o) => (
         <option key={o} value={o}>
           {o}
@@ -143,8 +147,8 @@ export function Unit({ children }: { children: ReactNode }) {
 export function DefaultTag({ c, value }: { c: Changeable; value: string }) {
   if (!c.leftOut || c.default?.kind !== 'value' || value !== c.value) return null;
   return (
-    <span className="settings-tag" title="The file leaves this out: the engine runs with this value">
-      default
+    <span className="settings-tag" title={SETTINGS_LEVEL_WORDS.fileLeavesOutTitle}>
+      {SETTINGS_LEVEL_WORDS.fileLeavesOut}
     </span>
   );
 }
@@ -183,20 +187,20 @@ export function NameTags({ c, value, onChange }: { c: Changeable; value: string;
       {names.map((name) => (
         <span key={name} className={unsavedClass('settings-tag strong mono', c, value)}>
           {name}
-          <button type="button" className="tag-out" aria-label={`Take ${name} out`} title={`Take ${name} out`} onClick={() => give(names.filter((n) => n !== name))}>
+          <button type="button" className="tag-out" aria-label={words.takeOut(name)} title={words.takeOut(name)} onClick={() => give(names.filter((n) => n !== name))}>
             <Stroke d="M7 7 L17 17 M17 7 L7 17" />
           </button>
         </span>
       ))}
       {typed === null ? (
         <button type="button" className="link" onClick={() => type('')}>
-          Add
+          {words.add}
         </button>
       ) : (
         <>
           <input
             className="field mono"
-            aria-label={`${c.key}: the name to add`}
+            aria-label={words.nameToAdd(c.key)}
             // default: a box that opens at the owner's press is the one to type in.
             autoFocus
             value={typed}
@@ -207,10 +211,10 @@ export function NameTags({ c, value, onChange }: { c: Changeable; value: string;
             }}
           />
           <button type="button" className="button" onClick={add}>
-            Add
+            {words.add}
           </button>
           <button type="button" className="button" onClick={() => type(null)}>
-            Cancel
+            {words.cancel}
           </button>
         </>
       )}

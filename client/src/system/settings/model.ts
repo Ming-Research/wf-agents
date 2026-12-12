@@ -3,7 +3,7 @@
 // draft against the file, so that a control that holds a value no section named still shows in the list and is saved.
 // The functions here are the page's pure parts; the views that draw them are in this directory.
 
-import { SETTINGS_PROJECT_WORDS } from '../../works/words';
+import { SETTINGS_KEY_WORDS as keyWords, SETTINGS_PROJECT_WORDS } from '../../works/words';
 import type { Change as Shape, Fallback, SettingsPage, SettingsTable } from '../api';
 
 /// A key the page changes: its tables and itself joined by dots, what it may be, and its value as the box shows it.
@@ -129,20 +129,20 @@ export function choicesOf(c: Changeable, named: Named): string[] | null {
 export function problem(c: Changeable, value: string, named: Named): string | null {
   switch (c.change.kind) {
     case 'name':
-      return value.trim() !== '' && !/[\n\r]/.test(value) ? null : `${c.key} is a name on one line`;
+      return value.trim() !== '' && !/[\n\r]/.test(value) ? null : keyWords.isName(c.key);
     case 'count':
-      if (!/^\d+$/.test(value)) return `${c.key} is a whole number`;
-      return c.least !== undefined && Number(value) < c.least ? `${c.key} is a whole number, ${c.least} at least` : null;
+      if (!/^\d+$/.test(value)) return keyWords.isCount(c.key);
+      return c.least !== undefined && Number(value) < c.least ? keyWords.isCountLeast(c.key, c.least) : null;
     case 'level':
-      return named.levels.includes(value) ? null : `${c.key} is one of the levels: ${named.levels.join(', ')}`;
+      return named.levels.includes(value) ? null : keyWords.isLevel(c.key, named.levels);
     case 'price':
-      return /^\d+(\.\d+)?$/.test(value.trim()) ? null : `${c.key} is a number of dollars a million tokens, none below nothing`;
+      return /^\d+(\.\d+)?$/.test(value.trim()) ? null : keyWords.isPrice(c.key);
     case 'dollars':
-      return /^\d+(\.\d+)?$/.test(value.trim()) ? null : `${c.key} is a number of dollars, none below nothing`;
+      return /^\d+(\.\d+)?$/.test(value.trim()) ? null : keyWords.isDollars(c.key);
     case 'project':
-      return value.trim() !== '' && !/[\n\r]/.test(value) ? null : `${c.key} is the name of one of the projects`;
+      return value.trim() !== '' && !/[\n\r]/.test(value) ? null : keyWords.isProject(c.key);
     case 'names':
-      return namesOf(value) === null ? `${c.key} is a list of names, each on one line` : null;
+      return namesOf(value) === null ? keyWords.isNames(c.key) : null;
   }
 }
 
@@ -221,10 +221,10 @@ export const atOnce = (c: Changeable) => c.takes === 'atOnce';
 /// What a save says of when the engine takes what it saved, by the keys it set.
 export function takes(keys: string[], all: Changeable[]): string {
   const now = keys.filter((key) => all.some((c) => c.key === key && atOnce(c)));
-  if (now.length === 0) return 'The engine takes it as it starts again.';
+  if (now.length === 0) return keyWords.takesLater;
   return now.length === keys.length
-    ? 'The engine runs with it now.'
-    : 'The engine runs with the slots now, and takes the rest as it starts again.';
+    ? keyWords.takesNow
+    : keyWords.takesSlotsNow;
 }
 
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -270,7 +270,7 @@ export interface Pending {
 }
 
 /// A value as the list of what is not saved says it.
-export const shown = (v: string) => (v === '' ? 'left out' : v);
+export const shown = (v: string) => (v === '' ? keyWords.leftOut : v);
 
 /// Whether a key is a change: one the owner typed over the file's value, or one the page opened beside a choice, which is
 /// written with it whatever it holds.
@@ -278,7 +278,7 @@ export const isChanged = (c: Changeable, valueOf: (c: Changeable) => string) => 
 
 /// What is still to be given before a key may be saved: a key the page opened beside a choice, which has no value yet.
 export function missingOf(c: Changeable, value: string): string | undefined {
-  return c.opened === true && value.trim() === '' ? 'still to be given' : undefined;
+  return c.opened === true && value.trim() === '' ? keyWords.stillToGive : undefined;
 }
 
 /// What is wrong with the values typed of the keys that are changes, one line for each; a key still to be given is said
@@ -338,7 +338,7 @@ export function rangeOf(
   const range: Range = { ...own };
   if (c.least !== undefined && c.least > range.min) {
     range.min = c.least;
-    range.minFrom = 'the engine takes no fewer';
+    range.minFrom = keyWords.noFewer;
   }
   const above = c.atMost === undefined ? undefined : keys.find((k) => k.key === c.atMost);
   const most = above === undefined ? NaN : Number(valueOf(above));
@@ -373,6 +373,13 @@ export interface SectionProps {
   valueOf: (c: Changeable) => string;
   set: (key: string, value: string) => void;
   named: Named;
+}
+
+/// Whether the file has no table of the project: its slots are the engine's as it started, which no change of one key
+/// writes into the file, since a project's table needs its checkout and its main branch to read.
+export function lacksTable(page: SettingsPage, project: string): boolean {
+  const own = page.projects.find((p) => p.name === project)?.tables.find((t) => t.name === `projects.${project}`);
+  return own?.leftOut === true;
 }
 
 /// The prefix of the draft's keys of a project added on the page: they stand in the draft and in no file, until the save

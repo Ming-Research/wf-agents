@@ -6,6 +6,7 @@
 import { useState } from 'react';
 
 import { Button } from '../../parts';
+import { SETTINGS_BAR_WORDS as words } from '../../works/words';
 import type { OnRestart } from '../api';
 import type { Pending } from './model';
 
@@ -18,13 +19,8 @@ export function saysOf(pendings: Pending[]): { count: string; restart: string } 
   const n = pendings.length;
   const later = pendings.filter((p) => p.when === 'restart').length;
   return {
-    count: `${n} ${n === 1 ? 'change' : 'changes'} not saved`,
-    restart:
-      later === 0
-        ? 'all take effect when saved'
-        : later === 1
-          ? '1 takes effect only after a restart'
-          : `${later} take effect only after a restart`,
+    count: words.count(n),
+    restart: words.restart(later),
   };
 }
 
@@ -48,15 +44,15 @@ export function Dock({ pendings, why, saving, refused, onUndo, onUndoAll, onSave
   const later = pendings.some((p) => p.when === 'restart');
   const lacking = pendings.filter((p) => p.missing !== undefined);
   // default: where Save may be pressed, Save and restart is held back only where nothing waits for a restart.
-  const restartWhy = why ?? (later ? (saving ? 'Saving' : undefined) : 'Nothing changed waits for a restart');
+  const restartWhy = why ?? (later ? (saving ? words.saving : undefined) : words.nothingToRestart);
   // A question for the restart stands only while the restart can be asked for: it is taken back where what held it back comes.
   if (asking && restartWhy !== undefined) setAsking(false);
   // default: a button nothing holds back says on pointing what it does.
-  const saveHint = why ?? 'Write what changed into the file';
+  const saveHint = why ?? words.saveHint;
   // default: a button nothing holds back says on pointing what it does.
-  const restartHint = restartWhy ?? 'Write what changed into the file, then restart the engine';
+  const restartHint = restartWhy ?? words.restartHint;
   return (
-    <section className="dock" aria-label="Changes not saved">
+    <section className="dock" aria-label={words.label}>
       {open && (
         <div className="dock-list">
           <table className="dock-table">
@@ -79,10 +75,10 @@ export function Dock({ pendings, why, saving, refused, onUndo, onUndoAll, onSave
                     </>
                   )}
                 </td>
-                <td className="small muted">{p.when === 'saved' ? 'when saved' : 'after a restart'}</td>
+                <td className="small muted">{p.when === 'saved' ? words.whenSaved : words.afterRestart}</td>
                 <td>
                   <button type="button" className="link" onClick={() => onUndo(p.key)}>
-                    Undo
+                    {words.undo}
                   </button>
                 </td>
               </tr>
@@ -96,7 +92,7 @@ export function Dock({ pendings, why, saving, refused, onUndo, onUndoAll, onSave
           {says.count}
           <span className="muted"> · {says.restart}</span>
         </span>
-        <Button onClick={() => setOpen(!open)}>{open ? 'Hide changes' : 'Show changes'}</Button>
+        <Button onClick={() => setOpen(!open)}>{open ? words.hide : words.show}</Button>
         {lacking.map((p) => (
           <span key={p.key} className="failed small" role="alert">
             {p.missing}
@@ -109,21 +105,20 @@ export function Dock({ pendings, why, saving, refused, onUndo, onUndoAll, onSave
         )}
         {refused !== null && (
           <span className="failed small" role="alert">
-            Refused: {refused}
+            {words.refused(refused)}
           </span>
         )}
         <span className="dock-end">
           {asking ? (
             <>
-              <span className="small">The works running now, after the restart:</span>
+              <span className="small">{words.worksAfter}</span>
               <label className="small">
-                <input type="radio" name="after-restart" checked={works === 'GoOn'} onChange={() => setWorks('GoOn')} /> go on
+                <input type="radio" name="after-restart" checked={works === 'GoOn'} onChange={() => setWorks('GoOn')} /> {words.goOn}
               </label>
               <label className="small">
-                <input type="radio" name="after-restart" checked={works === 'Held'} onChange={() => setWorks('Held')} /> wait for the
-                owner to let them on
+                <input type="radio" name="after-restart" checked={works === 'Held'} onChange={() => setWorks('Held')} /> {words.wait}
               </label>
-              <Button onClick={() => setAsking(false)}>Cancel</Button>
+              <Button onClick={() => setAsking(false)}>{words.cancel}</Button>
               <Button
                 disabled={restartWhy !== undefined}
                 title={restartHint}
@@ -132,21 +127,21 @@ export function Dock({ pendings, why, saving, refused, onUndo, onUndoAll, onSave
                   onSaveAndRestart(works);
                 }}
               >
-                Save and restart
+                {words.saveAndRestart}
               </Button>
             </>
           ) : (
             <>
-              <Button onClick={onUndoAll}>Undo all</Button>
-              <Button disabled={why !== undefined || saving} title={saving ? 'Saving' : saveHint} onClick={onSave}>
-                Save
+              <Button onClick={onUndoAll}>{words.undoAll}</Button>
+              <Button disabled={why !== undefined || saving} title={saving ? words.saving : saveHint} onClick={onSave}>
+                {words.save}
               </Button>
               <Button
                 disabled={restartWhy !== undefined}
                 title={restartHint}
                 onClick={() => setAsking(true)}
               >
-                Save and restart
+                {words.saveAndRestart}
               </Button>
             </>
           )}

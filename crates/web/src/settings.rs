@@ -68,9 +68,9 @@ use crate::interface::{fail, refused};
 /// for them, as JSON writes it; or why the text does not read, in words with the keys.
 pub type ReadSettings = Box<dyn Fn(&str) -> Result<JsonValue, String> + Send + Sync>;
 
-/// Runs git in a directory with the arguments given and gives what it printed, or why it failed: how the engine runs
-/// git, which this crate does not hold.
-pub type RunGit = Box<dyn Fn(&Path, &[&str]) -> Result<String, String> + Send + Sync>;
+/// Runs git in a directory with the arguments given and gives what it printed and how it ended, or why it cannot be
+/// started: how the engine runs git, which this crate does not hold.
+pub type RunGit = Box<dyn Fn(&Path, &[&str]) -> std::io::Result<std::process::Output> + Send + Sync>;
 
 /// What the route is told of the installation's settings.
 pub struct Install {
@@ -1040,7 +1040,7 @@ fn checked(install: &Install, projects: &mut [ProjectSettings]) {
             continue;
         };
         let branch = format!("refs/heads/{main}^{{commit}}");
-        let found = git(
+        let found = git_ended(
             install,
             Path::new(&repo),
             &[
@@ -1054,13 +1054,17 @@ fn checked(install: &Install, projects: &mut [ProjectSettings]) {
         );
         project.checkout = Some(match found {
             Ok(said) => rooted(&repo, &said),
-            Err(why) => Checkout {
+            // `--verify --quiet` of a branch git does not find ends with code 1 and says nothing: git's own answer for a
+            // missing branch. Any other end, a directory that is no repository (code 128) included, says what git said.
+            Err(Failed {
+                code: Some(1), said, ..
+            }) if said.is_empty() => Checkout {
                 found: false,
-                why: Some(if why.trim().is_empty() {
-                    format!("{repo} has no branch {main}")
-                } else {
-                    why
-                }),
+                why: Some(format!("{repo} has no branch {main}")),
+            },
+            Err(failed) => Checkout {
+                found: false,
+                why: Some(failed.words),
             },
         });
     }
@@ -1392,9 +1396,39 @@ fn written_at(doc: &DocumentMut, path: &[String]) -> Option<Written> {
     })
 }
 
+/// How a run of git failed: the code it ended with, none where it did not start or a signal ended it; what it said on
+/// its error output, without the space round it; and the sentence that tells the owner of it.
+struct Failed {
+    code: Option<i32>,
+    said: String,
+    words: String,
+}
+
+/// Runs git in the directory as the engine runs it; gives what it printed, or how it failed.
+fn git_ended(install: &Install, dir: &Path, args: &[&str]) -> Result<String, Failed> {
+    let out = (install.git)(dir, args).map_err(|e| Failed {
+        code: None,
+        said: String::new(),
+        words: format!("git cannot be run: {e}"),
+    })?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let words = match out.status.code() {
+        Some(_) => format!("git {}: {said}", args.join(" ")),
+        None => format!("git {} was ended by a signal", args.join(" ")),
+    };
+    Err(Failed {
+        code: out.status.code(),
+        said,
+        words,
+    })
+}
+
 /// Runs git in the directory as the engine runs it; gives what it printed, or why it failed.
 fn git(install: &Install, dir: &Path, args: &[&str]) -> Result<String, String> {
-    (install.git)(dir, args)
+    git_ended(install, dir, args).map_err(|failed| failed.words)
 }
 
 /// The directory the file is in, and its name there.

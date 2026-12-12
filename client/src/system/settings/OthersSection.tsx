@@ -7,6 +7,7 @@ import { type CSSProperties, useMemo } from 'react';
 
 import { DEFAULT_ACCENT, pickAccent, PRESETS, tones, useAccent } from '../../accent';
 import { Switch } from '../../parts';
+import { SETTINGS_OTHERS_WORDS as words } from '../../works/words';
 import type { ProgramFacts, SettingsPage } from '../api';
 import { Choices, DefaultTag, Field, NameTags, SelectBox, Stepper, TextBox, Unit } from './controls';
 import { type Changeable, type Label, problem, type Range, rangeOf, type SectionProps } from './model';
@@ -64,14 +65,14 @@ export function othersGroups(page: SettingsPage, keys: Changeable[]): Group[] {
     return [
       {
         key: `agents.programs.${p.name}.warm_minutes`,
-        label: several ? `Keep a ${p.name} session warm` : 'Keep a session warm',
+        label: several ? words.warmOf(p.name) : words.warm,
         control: {
           kind: 'count',
           step: MINUTES,
           least: OWN.warm.least,
           most,
-          unit: 'minutes',
-          mostFrom: `${p.name} keeps a session ${p.cacheMinutes} minutes in its cache`,
+          unit: words.units.minutes,
+          mostFrom: words.warmFrom(p.name, p.cacheMinutes),
         },
       },
     ];
@@ -79,7 +80,7 @@ export function othersGroups(page: SettingsPage, keys: Changeable[]): Group[] {
   const commands = page.programs.map(
     (p): Row => ({
       key: `agents.programs.${p.name}.command`,
-      label: page.programs.length > 1 ? `Command that runs ${p.name}` : 'Command that runs the agents',
+      label: page.programs.length > 1 ? words.commandOf(p.name) : words.command,
       control: { kind: 'text' },
     }),
   );
@@ -90,66 +91,66 @@ export function othersGroups(page: SettingsPage, keys: Changeable[]): Group[] {
   });
   const groups: Group[] = [
     {
-      name: 'Items',
+      name: words.groups.items,
       rows: rows([
-        { key: 'items.default_level', label: 'A new item starts at', control: { kind: 'levels' } },
-        { key: 'items.root_level', label: 'A project’s root item is at', control: { kind: 'levels' } },
-        count('items.title_max', 'A title has at most', 'words', OWN.title),
-        count('items.children_warn', 'Warn past', 'open children', OWN.children),
-        count('items.children_max', 'Refuse past', 'open children', OWN.children),
+        { key: 'items.default_level', label: words.labels.itemStart, control: { kind: 'levels' } },
+        { key: 'items.root_level', label: words.labels.rootItem, control: { kind: 'levels' } },
+        count('items.title_max', words.labels.titleMax, words.units.words, OWN.title),
+        count('items.children_warn', words.labels.childrenWarn, words.units.openChildren, OWN.children),
+        count('items.children_max', words.labels.childrenMax, words.units.openChildren, OWN.children),
       ]),
     },
     {
-      name: 'Agents',
+      name: words.groups.agents,
       rows: [
         ...rows([
-          { key: 'owner.language', label: 'Agents write to the owner in', control: { kind: 'pick', options: LANGUAGES } },
-          count('agents.subagents.most', 'A round may start', 'subagents', OWN.subagents),
+          { key: 'owner.language', label: words.labels.language, control: { kind: 'pick', options: LANGUAGES } },
+          count('agents.subagents.most', words.labels.subagents, words.units.subagents, OWN.subagents),
         ]),
         ...rows(warm),
         ...rows(commands),
-        ...rows([{ key: 'agents.env', label: 'Passed on to agents', control: { kind: 'names' } }]),
+        ...rows([{ key: 'agents.env', label: words.labels.env, control: { kind: 'names' } }]),
       ],
     },
     {
-      name: 'Waits',
+      name: words.groups.waits,
       rows: rows([
-        count('wait.machine_minutes', 'For a machine', 'minutes', OWN.wait, MINUTES),
-        count('wait.queued_minutes', "In GitHub's queue", 'minutes', OWN.wait, MINUTES),
-        count('wait.turn_minutes', "For the project's turn", 'minutes', OWN.wait, MINUTES),
+        count('wait.machine_minutes', words.labels.waitMachine, words.units.minutes, OWN.wait, MINUTES),
+        count('wait.queued_minutes', words.labels.waitQueued, words.units.minutes, OWN.wait, MINUTES),
+        count('wait.turn_minutes', words.labels.waitTurn, words.units.minutes, OWN.wait, MINUTES),
       ]),
     },
     {
-      name: 'Backup',
+      name: words.groups.backup,
       rows: rows([
-        { key: 'backup.repository', label: 'Copies go to', control: { kind: 'text' } },
-        count('backup.keep', 'Copies kept', 'copies', OWN.keep),
-        { key: 'backup.gh', label: 'Copies are pushed with', control: { kind: 'text' } },
+        { key: 'backup.repository', label: words.labels.backupTo, control: { kind: 'text' } },
+        count('backup.keep', words.labels.backupKeep, words.units.copies, OWN.keep),
+        { key: 'backup.gh', label: words.labels.backupWith, control: { kind: 'text' } },
       ]),
     },
     {
-      name: 'GitHub App',
+      name: words.groups.githubApp,
       rows: rows([
-        { key: 'github_app.app_id', label: 'App ID', control: { kind: 'text', short: true } },
-        { key: 'github_app.installation_id', label: 'Installation ID', control: { kind: 'text', short: true } },
-        { key: 'github_app.private_key', label: 'Private key', control: { kind: 'text' } },
+        { key: 'github_app.app_id', label: words.labels.appId, control: { kind: 'text', short: true } },
+        { key: 'github_app.installation_id', label: words.labels.installationId, control: { kind: 'text', short: true } },
+        { key: 'github_app.private_key', label: words.labels.privateKey, control: { kind: 'text' } },
       ]),
     },
     {
-      name: 'Commits and the engine',
+      name: words.groups.commits,
       rows: rows([
-        { key: 'commits.name', label: 'Commits are by', control: { kind: 'text' } },
-        { key: 'commits.email', label: 'Commit email', control: { kind: 'text' } },
+        { key: 'commits.name', label: words.labels.commitName, control: { kind: 'text' } },
+        { key: 'commits.email', label: words.labels.commitEmail, control: { kind: 'text' } },
         {
           key: 'engine.project',
-          label: "The engine's observations go to",
+          label: words.labels.engineProject,
           control: { kind: 'pick', options: page.projects.map((p) => p.name) },
         },
       ]),
     },
     {
-      name: 'Machines',
-      rows: rows([{ key: 'machines.engine_only', label: 'Kept for the engine alone', control: { kind: 'names' } }]),
+      name: words.groups.machines,
+      rows: rows([{ key: 'machines.engine_only', label: words.labels.engineOnly, control: { kind: 'names' } }]),
     },
   ];
   return groups.filter((g) => g.rows.length > 0);
@@ -210,7 +211,7 @@ function RowControl({ row, c, value, keys, valueOf, set, page }: {
             value={value}
             options={page.levels.map((level, i) => ({
               value: level,
-              ...(limit >= 0 && i > limit ? { off: `No higher than ${highest}: the highest level an item may be at (${c.atMost})` } : {}),
+              ...(limit >= 0 && i > limit ? { off: words.noHigher(highest, c.atMost) } : {}),
             }))}
             onChange={onChange}
           />
@@ -262,13 +263,13 @@ export function Look() {
   const inForce = accent.colour ?? DEFAULT_ACCENT;
   const marks = useMemo(() => PRESETS.map((p) => tones(p.colour)), []);
   return (
-    <section className="settings-group" aria-label="Look">
-      <h4 className="settings-group-name">Look</h4>
+    <section className="settings-group" aria-label={words.look}>
+      <h4 className="settings-group-name">{words.look}</h4>
       <div className="settings-field">
-        <div className="settings-field-label">Accent</div>
+        <div className="settings-field-label">{words.accent}</div>
         <div className="settings-field-control accent-choices">
           <Switch
-            label="The accent, kept in this browser"
+            label={words.accentLabel}
             value={inForce}
             onChange={(colour) => pickAccent(colour)}
             choices={PRESETS.map((p, i) => ({
@@ -289,13 +290,13 @@ export function Look() {
               ),
               title:
                 p.colour === DEFAULT_ACCENT
-                  ? 'Draw the page in its own blue, kept in this browser'
-                  : `Draw the page's accent in ${p.name.toLowerCase()}, kept in this browser`,
+                  ? words.accentDefault
+                  : words.accentOther(p.name),
             }))}
           />
         </div>
       </div>
-      <p className="muted small">Kept in this browser; takes effect at once.</p>
+      <p className="muted small">{words.lookNote}</p>
     </section>
   );
 }

@@ -3,7 +3,7 @@
 // at; what the level's rounds took in the last 7 days; and what the level is for. A radio the engine would refuse is
 // grey and says why on pointing; a level no round runs at is drawn with its number and description faint.
 
-import { SETTINGS_LEVEL_WORDS as WORDS } from '../../works/words';
+import { SETTINGS_CONTROL_WORDS, SETTINGS_LEVEL_WORDS as WORDS } from '../../works/words';
 import type { LevelSpent } from '../api';
 import { ViewTable } from '../parts';
 import { groupsOf, highestAt, itemsOff, rangeOf, type Reach, roundsOff, runsAt } from './levels';
@@ -67,7 +67,7 @@ export function LevelsTable({ page, keys, valueOf, set, week }: SectionProps & {
           {notRead !== null ? (
             <span className="failed small" role="alert" title={WORDS.notRead(notRead)}>
               {' '}
-              not read
+              {WORDS.notReadTag}
             </span>
           ) : null}
         </>
@@ -77,7 +77,7 @@ export function LevelsTable({ page, keys, valueOf, set, week }: SectionProps & {
   ];
   const shares = groups.length === 0 ? [6, 9, 10, 18, 57] : [5, 8, 9, 25, 15, 38];
   return (
-    <ViewTable heads={heads} shares={shares} label="The levels">
+    <ViewTable heads={heads} shares={shares} label={WORDS.tableLabel}>
       {levels.map((level, at) => {
         const above = rounds.at >= 0 && at > rounds.at;
         const description = byKey.get(`agents.levels.${keyText(level)}.desc`);
@@ -127,7 +127,7 @@ export function LevelsTable({ page, keys, valueOf, set, week }: SectionProps & {
                 <input
                   className={said === description.value ? 'field desc-box' : 'field desc-box unsaved'}
                   aria-label={description.key}
-                  title={said === description.value ? said : `In the file: ${description.value}. ${description.key}`}
+                  title={said === description.value ? said : SETTINGS_CONTROL_WORDS.inTheFile(description.value, description.key)}
                   value={said}
                   onChange={(e) => set(description.key, e.target.value)}
                 />

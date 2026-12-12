@@ -283,8 +283,8 @@ fn registered(name: &str, priced: bool, compact_range: (u64, u64), logins: bool)
 
 /// How the tests run git for the page: as the engine does for its own, with the repository's hooks and signing off, the
 /// user the tests' repository is given being its own.
-fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+fn run_git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"])
@@ -292,16 +292,6 @@ fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .output()
-        .map_err(|e| format!("git cannot be run: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(format!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
@@ -1468,6 +1458,12 @@ fn a_projects_checkout_is_told_found_only_where_git_finds_its_main_branch() {
         why("inside")
     );
     assert!(why("gitdir").contains("no work tree"), "{}", why("gitdir"));
+    // Git ends a branch it does not find with code 1 and no words, which the page says as the branch missing; the
+    // sentence of a git that was run with the same arguments never says it, so the words are the page's own.
+    assert_eq!(why("wrong"), format!("{} has no branch main", without.display()));
+    // A directory that is no repository, and one that is not there, are told in git's own words.
+    assert!(why("plain").contains("not a git repository"), "{}", why("plain"));
+    assert!(why("gone").contains("cannot change to"), "{}", why("gone"));
     for name in ["wrong", "plain", "gone", "inside", "gitdir"] {
         let checkout = of(name).unwrap_or_else(|| panic!("{name} has a checkout and a main branch in the file"));
         assert!(!checkout.found, "{name}: {checkout:?}");
@@ -1476,6 +1472,102 @@ fn a_projects_checkout_is_told_found_only_where_git_finds_its_main_branch() {
             "{name}: git's words are given: {checkout:?}"
         );
     }
+}
+
+// A git that cannot be started, and one that a signal ended, have no exit code and are not a missing branch: the page
+// says the first by what the system said and the second as a git that was ended, each with the command, and does not
+// find the checkout. Fails where either is taken for a missing branch, or for an answer git never gave.
+#[test]
+fn a_git_that_cannot_start_or_was_ended_by_a_signal_is_said_as_that_and_not_as_a_missing_branch() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = format!(
+        "{FILE}\n[projects.kept]\nrepo = {repo:?}\nmain = \"trunk\"\nslots = 1\n",
+        repo = dir.path()
+    );
+    let mut install = install_with_more(dir.path(), &file);
+    let says = |install: &Install| {
+        let mut page = shown(install, &as_written()).map_err(|r| r.1).unwrap();
+        checked(install, &mut page.projects);
+        let found = page
+            .projects
+            .iter()
+            .find(|p| p.name == "kept")
+            .unwrap()
+            .checkout
+            .clone()
+            .unwrap();
+        assert!(!found.found, "{found:?}");
+        found.why.unwrap()
+    };
+    install.git = Box::new(|_, _| Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such program")));
+    let why = says(&install);
+    assert!(why.starts_with("git cannot be run: no such program"), "{why}");
+    install.git = Box::new(|_, _| {
+        Ok(std::process::Output {
+            status: std::process::ExitStatus::from_raw(9),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    });
+    let why = says(&install);
+    assert!(
+        why.starts_with("git rev-parse ") && why.ends_with("was ended by a signal"),
+        "{why}"
+    );
+    // The same with code 1 and words is git's own, and is said as it is.
+    install.git = Box::new(|_, _| {
+        Ok(std::process::Output {
+            status: std::process::ExitStatus::from_raw(1 << 8),
+            stdout: Vec::new(),
+            stderr: b"fatal: odd\n".to_vec(),
+        })
+    });
+    assert!(says(&install).ends_with(": fatal: odd"));
+}
+
+// The page asks git once for each project's checkout and reads its end, a missing branch included, from that one answer:
+// it starts no second git to tell a missing branch from a directory that is no repository. Fails where git is started
+// more than once for a project, or for one that has no checkout and main branch in the file.
+#[test]
+fn git_is_started_once_for_each_checkout_whatever_it_answers() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let file = format!(
+        "{FILE}\n{}",
+        ["one", "two", "three"]
+            .map(|name| format!(
+                "[projects.{name}]\nrepo = {repo:?}\nmain = \"trunk\"\nslots = 1\n\n",
+                repo = dir.path()
+            ))
+            .concat()
+    );
+    let mut install = install_with_more(dir.path(), &file);
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
+    install.git = Box::new(move |_, _| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Ok(std::process::Output {
+            status: std::process::ExitStatus::from_raw(1 << 8),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
+    });
+    let mut page = shown(&install, &as_written()).map_err(|r| r.1).unwrap();
+    // The page's own read asks git of the settings file; the checkouts are asked of by `checked` alone.
+    let before = calls.load(Ordering::SeqCst);
+    checked(&install, &mut page.projects);
+    let asked = page.projects.iter().filter(|p| p.checkout.is_some()).count();
+    assert!(
+        asked >= 3,
+        "the three projects of the file with a checkout are asked: {asked}"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst) - before,
+        asked,
+        "one start of git for each checkout"
+    );
 }
 
 // Git answers for a directory that has the branch with three lines: whether it is in a work tree, where in it, and the
@@ -1675,4 +1767,53 @@ fn a_project_whose_name_toml_quotes_is_added_under_that_name() {
         3,
         "no other project was made"
     );
+}
+
+// The page lists the slots of a project the engine runs that the file does not write, so that the owner can set them: the
+// file written without the slots of `other`, and without the table of `ghost`, which the engine holds as it started. The
+// table of `ghost` is told left out, which is how the page knows that its slots cannot be changed there, and the table of
+// `other` is not. Fails where either project has no slots row, or where a table the file writes is told left out, or one
+// it does not write is not.
+#[test]
+fn the_slots_of_a_project_the_engine_runs_that_the_file_does_not_write_are_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install(dir.path(), FILE);
+    let without = FILE.replace("slots = 1\n", "");
+    std::fs::write(&install.file, &without).unwrap();
+    let mut held = as_written();
+    held.insert("ghost".to_string(), 3);
+    let page = shown(&install, &held).map_err(|r| r.1).unwrap();
+    for (project, left_out) in [("other", false), ("ghost", true)] {
+        let table = page
+            .projects
+            .iter()
+            .find(|p| p.name == project)
+            .and_then(|p| p.tables.iter().find(|t| t.name == format!("projects.{project}")));
+        let slots = table.and_then(|t| t.keys.iter().find(|k| k.key == "slots"));
+        assert!(
+            slots.is_some_and(|k| k.change.is_some()),
+            "{project}: {}",
+            test_support::short(&page)
+        );
+        assert_eq!(table.map(|t| t.left_out), Some(left_out), "{project}");
+    }
+}
+
+// The slots of a project the engine runs whose table the file writes without slots are changed on the page: written to
+// the file under that table, and given for the engine to take at once. Fails where the change is refused, goes to another
+// table, or is not given for the engine to take.
+#[test]
+fn the_slots_of_a_project_whose_table_has_none_are_written_into_its_table_and_taken_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let install = install_with_more(dir.path(), FILE);
+    let without = FILE.replace("slots = 1\n", "");
+    std::fs::write(&install.file, &without).unwrap();
+    let base = shown(&install, &as_written()).map_err(|r| r.1).unwrap().base;
+    let (_, slots) = changed(&install, &set(&base, &[("projects.other.slots", serde_json::json!(4))]))
+        .map_err(|r| r.1)
+        .unwrap();
+    assert_eq!(slots, [("other".to_string(), 4)]);
+    let written: toml::Table = toml::from_str(&std::fs::read_to_string(&install.file).unwrap()).unwrap();
+    assert_eq!(written["projects"]["other"]["slots"].as_integer(), Some(4));
+    assert_eq!(written["projects"]["other"]["repo"].as_str(), Some("/path/to/other"));
 }

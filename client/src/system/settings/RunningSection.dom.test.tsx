@@ -77,6 +77,37 @@ describe("the Settings view's Running section: the slots", () => {
     expect(stepperValue(page, 'projects.wf-agents.slots')).toBe('1');
   });
 
+  // The slots of a project whose table the file lacks cannot be changed on the page: a table of one key is no project the
+  // engine reads. Its row stays, with the stepper grey and the reason on pointing; a project whose table lacks only the
+  // slots has its stepper as any other. Fails where the stepper of a project with no table can be pressed, or where
+  // leaving out the slots alone turns it off.
+  it('turns off the stepper of a project whose table the file lacks, and says why on pointing', async () => {
+    const page0 = fixtureSettings();
+    const notes = page0.projects.find((p) => p.name === 'notes')!;
+    notes.tables.forEach((t) => {
+      t.leftOut = true;
+      t.keys.forEach((k) => (k.written = null));
+    });
+    const site = page0.projects.find((p) => p.name === 'site')!;
+    site.tables[0].keys.find((k) => k.key === 'slots')!.written = null;
+    const page = draw(settingsSource(page0).source);
+    await settle();
+    expect(names(page)).toContain('notes');
+    const ends = (key: string) => [...box(page, key).querySelectorAll<HTMLButtonElement>('button')];
+    expect(ends('projects.notes.slots').map((b) => b.disabled)).toEqual([true, true]);
+    expect(box(page, 'projects.notes.slots').title).toBe(
+      'The file has no table for notes: write it there first, then its slots can be changed here',
+    );
+    expect(ends('projects.notes.slots').map((b) => b.title)).toEqual([
+      box(page, 'projects.notes.slots').title,
+      box(page, 'projects.notes.slots').title,
+    ]);
+    expect(ends('projects.site.slots').every((b) => !b.disabled || b.title.startsWith('No '))).toBe(true);
+    expect(box(page, 'projects.site.slots').title).not.toContain('no table');
+    stepTo(page, 'projects.site.slots', 3);
+    expect(stepperValue(page, 'projects.site.slots')).toBe('3');
+  });
+
   // The slots in use are the engine's own, as it holds them now, whatever the box says: the file gives 3 for wf-agents, the
   // engine runs 2. Fails where the page shows the draft's slots or no live count.
   it('reads what is in use of the engine’s own slots, and again where the engine says something happened', async () => {

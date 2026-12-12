@@ -619,7 +619,7 @@ fn installed(
         }),
         running,
         declarations: Box::new(BTreeMap::new),
-        git: Box::new(carry::git::blocking_text),
+        git: Box::new(carry::git::blocking_settings),
         programs: (crate::programs().programs())
             .map(|program| web::settings::Registered {
                 name: program.name().to_string(),

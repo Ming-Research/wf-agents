@@ -7,6 +7,7 @@
 import { useCallback } from 'react';
 
 import { useChanges, useReading } from '../../works/source';
+import { SETTINGS_LEVEL_WORDS as WORDS } from '../../works/words';
 import { useSystemSource } from '../api';
 import { LevelsTable, type Week } from './LevelsTable';
 import { Problems } from './KeyTable';
@@ -22,11 +23,11 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export function levelsLabels(page: SectionProps['page'], keys: SectionProps['keys'], valueOf: SectionProps['valueOf']): Label[] {
   const labels: Label[] = [];
   const has = (key: string) => keys.some((c) => c.key === key);
-  if (has('items.highest_level')) labels.push({ key: 'items.highest_level', label: 'Items go up to level' });
-  if (has('agents.highest_level')) labels.push({ key: 'agents.highest_level', label: 'Rounds go up to level' });
+  if (has('items.highest_level')) labels.push({ key: 'items.highest_level', label: WORDS.itemsLabel });
+  if (has('agents.highest_level')) labels.push({ key: 'agents.highest_level', label: WORDS.roundsLabel });
   for (const level of page.levels) {
     const key = `agents.levels.${keyText(level)}.desc`;
-    if (has(key)) labels.push({ key, label: `Level ${level} is for` });
+    if (has(key)) labels.push({ key, label: WORDS.levelLabel(level) });
   }
   const PRICES = { input: 'in', cached: 'cached', output: 'out' } as const;
   for (const program of page.programs) {
@@ -34,10 +35,10 @@ export function levelsLabels(page: SectionProps['page'], keys: SectionProps['key
       const price = priceOf(c.key);
       const level = /\.(?:models|compact_at)\.([^.]+)$/.exec(c.key);
       if (price !== null) {
-        labels.push({ key: c.key, label: `${price.model} price, ${PRICES[price.price as keyof typeof PRICES]}` });
+        labels.push({ key: c.key, label: WORDS.priceLabel(price.model, PRICES[price.price as keyof typeof PRICES]) });
       } else if (level !== null) {
-        const what = c.key.includes('.models.') ? 'model' : 'compacts at';
-        labels.push({ key: c.key, label: `${program.name}, level ${level[1]} ${what}` });
+        const what = c.key.includes('.models.') ? WORDS.modelWhat : WORDS.compactsWhat;
+        labels.push({ key: c.key, label: WORDS.programLevelLabel(program.name, level[1], what) });
       }
     }
   }
@@ -63,8 +64,8 @@ export function LevelsSection(props: SectionProps) {
   const standingOf = (program: string) => {
     if (accounts.value === null) return null;
     const using = accounts.value.accounts.find((a) => a.name === accounts.value?.inUse);
-    if (using?.program === program) return 'in use' as const;
-    return accounts.value.accounts.some((a) => a.program === program) ? ('has accounts' as const) : ('none' as const);
+    if (using?.program === program) return 'using' as const;
+    return accounts.value.accounts.some((a) => a.program === program) ? ('holds' as const) : ('none' as const);
   };
   const tables = page.programs.map((program) => (
     <ProgramLevels key={program.name} {...props} program={program} standing={standingOf(program.name)} />

@@ -113,6 +113,14 @@ rust = [
   "binary_id(=repo_rules) & test(=names::tests::no_source_writes_the_number_of_a_work_or_an_item_into_a_sentence_by_a_place_that_names_nothing)",
 ]
 
+[group.page-sources]
+why = "The page's guard of its own sources: one scan that reads and parses every source of the page that the declaration does not name as a test (126 files of `client/`) with two rules in one pass of ESLint's `Linter`, and holds each source to what no test of one case can hold: no missing or failed value taken for another without its reason beside it, and no words of the page written outside its catalogue but in the files named as not yet moved. It catches a new or changed source that breaks either rule, or one that no longer parses; the tests of the rules by example, in the same file, read one made source each. The scan took 3.9 s, 1.6 s and 1.4 s in the three readings of the check before a merge on 11 December 2026, and 1.4 s on the head of main; each file is parsed once for both rules, which is the least that reads every source, and nothing smaller holds a rule of every source. A group holds whole files of the page, so the file's other tests, a few milliseconds each, are in it too; they read the rules, which `paths` holds. `paths` holds what the scan reads: `client/` whole, since the guard of defaults reads the build's and the lint's scripts and configuration beside `client/src/`, and the declaration, whose `[tests].paths` say which sources are tests."
+paths = [
+  "client/",
+  "wf-agents.toml",
+]
+page = ["src/guard/page-sources.test.ts"]
+
 [group.carriers]
 why = "The tests that take works through the loop with the real carriers, real git and the tests' stand-in for the agents' program. Each starts some sixty programs, fifty of them git, and a round of the carriers looks at its processes with `ps` twice, so a case takes 0.1 to 0.3 s of one core and the whole module about 14 s; no faster test holds the carriers, git and the loop together. `paths` holds the crates the carriers and the loop are made of, the flows, the store's tables, the declaration and what decides how they are built."
 paths = [

@@ -30,12 +30,7 @@ const SHARES = { project: 14, checkout: 33, main: 10, repository: 19, machine: 8
 const TAILS = ['repo', 'main', 'github.repository', 'github.runners'] as const;
 
 /// The words the list of what is not saved names a key of a project by, by the end of its key.
-const NAMES: Record<(typeof TAILS)[number], string> = {
-  repo: 'checkout',
-  main: 'main branch',
-  'github.repository': 'GitHub repository',
-  'github.runners': 'checks run on',
-};
+const NAMES: Record<(typeof TAILS)[number], string> = words.keyNames;
 
 /// The keys of the section the page changes, each named by its project and what it is of it, in the order the page lists them.
 export function projectsLabels(keys: SectionProps['keys']): Label[] {
@@ -57,9 +52,9 @@ export function ProjectsSection({ page, keys, valueOf, set, named, added, addedP
   return (
     <>
       <ViewTable
-        heads={['Project', 'Checkout on this machine', 'Main branch', 'GitHub repository', ...machines]}
+        heads={[...words.heads, ...machines]}
         shares={shares}
-        label="The projects"
+        label={words.tableLabel}
       >
         {page.projects.map((p) => (
           <ProjectRow key={p.name} project={p} keys={keys} machines={machines} valueOf={valueOf} set={set} />
@@ -162,7 +157,7 @@ function ProjectRow({ project: p, keys, machines, valueOf, set }: {
               checked={on}
               unsaved={on !== inFile}
               of={runners.key}
-              label={`${p.name} checks run on ${machine}`}
+              label={words.checksRunOn(p.name, machine)}
               title={words.machineTitle(machine)}
               onChange={(ticked) => set(runners.key, tickedRunners(runners, value, machine, ticked, machines))}
             />
@@ -186,7 +181,7 @@ function AddedRow({ added: a, at, machines, setAdded, dropProject }: {
   const box = (field: 'name' | 'repo' | 'main' | 'repository', label: string, placeholder: string) => (
     <input
       className={a[field] === '' ? 'field mono' : 'field mono unsaved'}
-      aria-label={`New project ${at} ${label}`}
+      aria-label={words.newBox(at, label)}
       placeholder={placeholder}
       value={a[field]}
       onChange={(e) => setAdded(a.id, field, e.target.value)}
@@ -196,21 +191,21 @@ function AddedRow({ added: a, at, machines, setAdded, dropProject }: {
     <tr>
       <td className="unsaved-row">
         <span className="cell-flex">
-          {box('name', 'name', words.placeholders.name)}
+          {box('name', words.fieldNames.name, words.placeholders.name)}
           <button type="button" className="row-out" aria-label={words.takeOut} title={words.takeOut} onClick={() => dropProject(a.id)}>
             <Stroke d={CROSS} />
           </button>
         </span>
       </td>
-      <td>{box('repo', 'checkout', words.placeholders.repo)}</td>
-      <td>{box('main', 'main branch', words.placeholders.main)}</td>
-      <td>{box('repository', 'GitHub repository', words.placeholders.repository)}</td>
+      <td>{box('repo', words.fieldNames.repo, words.placeholders.repo)}</td>
+      <td>{box('main', words.fieldNames.main, words.placeholders.main)}</td>
+      <td>{box('repository', words.fieldNames.repository, words.placeholders.repository)}</td>
       {machines.map((machine) => (
         <td key={machine}>
           <Checkbox
             checked={a.runners.includes(machine)}
             unsaved
-            label={`New project ${at} checks run on ${machine}`}
+            label={words.newChecksRunOn(at, machine)}
             title={words.machineTitle(machine)}
             onChange={(ticked) =>
               setAdded(a.id, 'runners', JSON.stringify(machines.filter((m) => (m === machine ? ticked : a.runners.includes(m)))))
