@@ -1,0 +1,279 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 61cae3c2d..83c7d3184 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -320,6 +320,7 @@ dependencies = [
+ name = "decide"
+ version = "0.1.0"
+ dependencies = [
++ "libc",
+  "reading",
+  "serde",
+  "test_support",
+@@ -1067,6 +1068,7 @@ dependencies = [
+  "http-body-util",
+  "hyper",
+  "hyper-util",
++ "libc",
+  "proc-macro2",
+  "roxmltree",
+  "rusqlite",
+diff --git a/Cargo.toml b/Cargo.toml
+index a254fe859..f9e67f3b3 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -11,7 +11,8 @@ publish = false
+ repository = "https://github.com/Ming-Research/wf-agents"
+ 
+ [workspace.lints.rust]
+-unsafe_code = "forbid"
++# Measurement only, never merged: the probe's allocator and counters are unsafe code.
++unsafe_code = "deny"
+ 
+ [workspace.lints.clippy]
+ all = { level = "warn", priority = -1 }
+@@ -25,6 +26,8 @@ print_stderr = "deny"
+ # that every build of tests asks for the same features and a build of the binary alone asks only for its own
+ # (crates/third-party/Cargo.toml says why).
+ [workspace.dependencies]
++# Measurement only, never merged: the probe counts instructions through it.
++libc = "0.2.191"
+ axum = { version = "0.8.9", default-features = false }
+ clap = "4.6.7"
+ flate2 = "1.1.9"
+diff --git a/crates/decide/Cargo.toml b/crates/decide/Cargo.toml
+index a442d8386..7e9967a74 100644
+--- a/crates/decide/Cargo.toml
++++ b/crates/decide/Cargo.toml
+@@ -12,6 +12,7 @@ repository.workspace = true
+ test = false
+ 
+ [dependencies]
++libc.workspace = true
+ serde.workspace = true
+ 
+ [dev-dependencies]
+diff --git a/crates/decide/src/lib.rs b/crates/decide/src/lib.rs
+index d4fc6f77f..c715c8554 100644
+--- a/crates/decide/src/lib.rs
++++ b/crates/decide/src/lib.rs
+@@ -70,3 +70,10 @@ pub use walk::{
+     latest_pause, latest_pause_before, lettings_on, new_to, owed, pause, pause_before, paused, reached, skipped,
+     stopping, streaks, streaks_after, stuck_blocks, told, told_and_count, told_before,
+ };
++
++#[doc(hidden)]
++pub mod probe;
++
++/// Measurement only, never merged: the allocator that opens the probe's counters.
++#[global_allocator]
++static PROBE: probe::Counting = probe::Counting;
+diff --git a/crates/decide/src/probe.rs b/crates/decide/src/probe.rs
+new file mode 100644
+index 000000000..8070b2a4c
+--- /dev/null
++++ b/crates/decide/src/probe.rs
+@@ -0,0 +1,191 @@
++//! Measurement only, never merged: the instructions each test's process retires in user space, with every thread and
++//! program it starts that has ended, counted from its first allocation on each kind of core of the processor, and
++//! printed as it exits, with what the system says the process and the programs it waited for used (`getrusage`): user
++//! and system time, blocks read and written, and the times they gave the processor up to wait. A program a test starts
++//! counts into its test's process and prints nothing, as the test may read its standard error.
++//! A test's process then exits failed, so that the result of `run_tests` holds what it printed.
++#![allow(unsafe_code)]
++
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
++
++/// The global allocator of every program that links `decide`, which opens the counters at the first allocation.
++pub struct Counting;
++
++unsafe impl GlobalAlloc for Counting {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        if STARTED.load(Ordering::Relaxed) == 0 {
++            started();
++        }
++        unsafe { System.alloc(layout) }
++    }
++
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        unsafe { System.dealloc(ptr, layout) }
++    }
++}
++
++/// 0 before the process's first allocation, 1 while it is looked at, 2 after.
++static STARTED: AtomicU8 = AtomicU8::new(0);
++/// Whether this process prints what it counted: a test's process does, a program it starts does not.
++static PRINTS: AtomicBool = AtomicBool::new(false);
++/// The files of the counters, one for each kind of core; -1 where none is open.
++static FDS: [AtomicI64; 2] = [AtomicI64::new(-1), AtomicI64::new(-1)];
++/// What a process that prints sets for the programs it starts.
++const PARENT: &std::ffi::CStr = c"INSTRUCTIONS_PROBE_PARENT";
++/// Measurement only: the error of each counter's opening, and the unit it was opened on.
++static ERRNO: [AtomicI64; 2] = [AtomicI64::new(0), AtomicI64::new(0)];
++static KINDS: [AtomicI64; 2] = [AtomicI64::new(-1), AtomicI64::new(-1)];
++
++#[cfg(target_os = "linux")]
++#[repr(C)]
++struct Attr {
++    kind: u32,
++    size: u32,
++    config: u64,
++    sample_period: u64,
++    sample_type: u64,
++    read_format: u64,
++    flags: u64,
++    wakeup_events: u32,
++    bp_type: u32,
++    config1: u64,
++}
++
++/// At the process's first allocation, on its main thread before any other starts: whether it prints, and its
++/// counters. It allocates nothing, as the allocator calls it.
++fn started() {
++    if STARTED
++        .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed)
++        .is_err()
++    {
++        return;
++    }
++    #[cfg(target_os = "linux")]
++    if unsafe { libc::getenv(PARENT.as_ptr()) }.is_null() {
++        PRINTS.store(true, Ordering::Relaxed);
++        unsafe { libc::setenv(PARENT.as_ptr(), c"1".as_ptr(), 1) };
++        let core = unit(c"/sys/bus/event_source/devices/cpu_core/type");
++        let atom = unit(c"/sys/bus/event_source/devices/cpu_atom/type");
++        if core > 0 && atom > 0 {
++            open(0, core as u32, 0xc0);
++            open(1, atom as u32, 0xc0);
++        } else {
++            open(0, 0, 1);
++        }
++        unsafe { libc::atexit(at_exit) };
++    }
++    STARTED.store(2, Ordering::Relaxed);
++}
++
++/// The number a file of the system holds, read with no allocation: -1 where there is none.
++#[cfg(target_os = "linux")]
++fn unit(path: &std::ffi::CStr) -> i64 {
++    let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY) };
++    if fd < 0 {
++        return -1;
++    }
++    let mut buf = [0u8; 16];
++    let read = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
++    unsafe { libc::close(fd) };
++    if read <= 0 {
++        return -1;
++    }
++    let mut n: i64 = 0;
++    for &b in &buf[..read as usize] {
++        if !b.is_ascii_digit() {
++            break;
++        }
++        n = n * 10 + i64::from(b - b'0');
++    }
++    n
++}
++
++/// Opens a counter of the instructions this thread and every thread and program started after it retire in user
++/// space, on the processor unit `kind`.
++#[cfg(target_os = "linux")]
++fn open(slot: usize, kind: u32, config: u64) {
++    let attr = Attr {
++        kind,
++        size: std::mem::size_of::<Attr>() as u32,
++        config,
++        sample_period: 0,
++        sample_type: 0,
++        read_format: 0,
++        // inherit (bit 1), exclude_kernel (bit 5), exclude_hv (bit 6)
++        flags: (1 << 1) | (1 << 5) | (1 << 6),
++        wakeup_events: 0,
++        bp_type: 0,
++        config1: 0,
++    };
++    let fd = unsafe {
++        libc::syscall(
++            libc::SYS_perf_event_open,
++            &attr as *const Attr,
++            0 as libc::c_int,
++            -1 as libc::c_int,
++            -1 as libc::c_int,
++            0 as libc::c_ulong,
++        )
++    };
++    if fd < 0 {
++        ERRNO[slot].store(i64::from(unsafe { *libc::__errno_location() }), Ordering::Relaxed);
++    }
++    KINDS[slot].store(i64::from(kind), Ordering::Relaxed);
++    FDS[slot].store(if fd < 0 { -2 } else { fd }, Ordering::Relaxed);
++}
++
++#[cfg(target_os = "linux")]
++extern "C" fn at_exit() {
++    if !PRINTS.load(Ordering::Relaxed) {
++        return;
++    }
++    let mut sum: u64 = 0;
++    let mut refused = false;
++    for fd in &FDS {
++        let fd = fd.load(Ordering::Relaxed);
++        if fd == -1 {
++            continue;
++        }
++        if fd < -1 {
++            refused = true;
++            continue;
++        }
++        let mut value: u64 = 0;
++        let read = unsafe { libc::read(fd as i32, (&mut value as *mut u64).cast(), 8) };
++        if read == 8 {
++            sum += value;
++        } else {
++            refused = true;
++        }
++    }
++    let used = |who: libc::c_int| {
++        // SAFETY: an all-zero `rusage` is a valid value, which `getrusage` fills.
++        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
++        unsafe { libc::getrusage(who, &mut usage) };
++        let us = |t: libc::timeval| t.tv_sec as i64 * 1_000_000 + t.tv_usec as i64;
++        format!(
++            "user_us={} system_us={} blocks_in={} blocks_out={} waits={}",
++            us(usage.ru_utime),
++            us(usage.ru_stime),
++            usage.ru_inblock,
++            usage.ru_oublock,
++            usage.ru_nvcsw
++        )
++    };
++    let text = format!(
++        "probe errno {:?} kinds {:?} paranoid {:?} uid_map {:?}\nprobe instructions {sum} refused={refused}\nprobe used self {}\nprobe used children {}\n",
++        [ERRNO[0].load(Ordering::Relaxed), ERRNO[1].load(Ordering::Relaxed)],
++        [KINDS[0].load(Ordering::Relaxed), KINDS[1].load(Ordering::Relaxed)],
++        std::fs::read_to_string("/proc/sys/kernel/perf_event_paranoid").map_err(|e| e.to_string()),
++        std::fs::read_to_string("/proc/self/uid_map").map_err(|e| e.to_string()),
++        used(libc::RUSAGE_SELF),
++        used(libc::RUSAGE_CHILDREN)
++    );
++    unsafe { libc::write(2, text.as_ptr().cast(), text.len()) };
++    // A test's run, not the listing of its program (`--list`): it exits failed, so that the fast workflow keeps what
++    // it printed and the result of `run_tests` holds it.
++    if std::env::args().any(|arg| arg == "--exact") {
++        unsafe { libc::_exit(1) };
++    }
++}
+diff --git a/crates/third-party/Cargo.toml b/crates/third-party/Cargo.toml
+index 9273d00bd..0e11e3122 100644
+--- a/crates/third-party/Cargo.toml
++++ b/crates/third-party/Cargo.toml
+@@ -23,6 +23,7 @@ doctest = false
+ # crate of the workspace does not have this one in `[dev-dependencies]` or has it in `[dependencies]`, and where this
+ # one names what no crate asks for.
+ [dependencies]
++libc.workspace = true
+ axum = { workspace = true, features = ["http1", "json", "matched-path", "query", "tokio"] }
+ clap = { workspace = true, features = ["derive"] }
+ flate2.workspace = true
