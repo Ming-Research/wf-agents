@@ -971,8 +971,14 @@ CREATE TABLE pulls (
     PRIMARY KEY (work, at)
 );
 
--- A test of a project, named by the unit it is in (a test binary, a test file) and its own name, kept once for every
--- run that reported it. Its number is given by the store, counting from one.
+-- A test of a project, named by the unit it is in and its own name, kept once for every run that reported it. Its
+-- number is given by the store, counting from one. A name is never taken out, so a test that is gone keeps its name and
+-- the times it ran in, and a test whose name changed is two rows. A Rust test's unit is its test program as nextest
+-- names it (`carry::all`) and its name the test's path in the program; a page test's unit is its file
+-- (`src/console/X.dom.test.tsx`) and its name its describes and its title joined by ` > `, so that `name LIKE '%a word
+-- of the title%'` finds it. A test whose program was moved or renamed is under two units (`driver::driver` and
+-- `driver::all`), each with the times it ran in under that unit. Which names main has now is the query written under
+-- `nightly_lists`. The times of a test are looked for by `timed_tests.test`, which is indexed.
 CREATE TABLE test_names (
     test INTEGER PRIMARY KEY,
     unit TEXT NOT NULL,
@@ -1108,6 +1114,7 @@ CREATE TABLE timed_tests (
     PRIMARY KEY (work, at, test),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
+CREATE INDEX timed_tests_by_test ON timed_tests (test, work, at);
 
 -- Each step of a run kept in `timed` that its commands reported the seconds of: the run (`reading`), the command (`rust`,
 -- `page`, `lint` or, for a nightly run, `whole-rebuild`), the step, the unit the step worked on (empty for a step that
@@ -1123,6 +1130,47 @@ CREATE TABLE timed_steps (
     millis INTEGER NOT NULL,
     PRIMARY KEY (reading, command, step, unit, machine)
 );
+
+-- The list of the tests one whole run of a nightly workflow ran, for the workflows a project declares as listing its
+-- tests (`ci.nightly.tests`), which leave out no group of the tests: every test of main at the run's commit. It is the
+-- installation's, no work's. `run` is the number GitHub gives the run, `head` the commit it ran on and `run_at` when it
+-- began, in milliseconds since 1970 (null where the host gave none). A run that left a unit unbuilt, or whose job
+-- failed with no test to say why, is no whole list and has no row. Its tests are in `nightly_tests`. The names main has
+-- now are those of the latest list of the project's workflow, and those of the full workflows of the project's works
+-- merged since, which the query below gives (put the project's and the workflow's name where PROJECT and WORKFLOW
+-- stand); a test a merge removed since the latest list is still given until the next list:
+--   WITH latest AS (SELECT listing, run FROM nightly_lists
+--                   WHERE project = 'PROJECT' AND workflow = 'WORKFLOW' ORDER BY run DESC LIMIT 1)
+--   SELECT n.unit, n.name FROM test_names n
+--   WHERE n.test IN (SELECT test FROM nightly_tests WHERE listing = (SELECT listing FROM latest))
+--      OR n.test IN (SELECT tt.test FROM timed r JOIN timed_tests tt ON tt.work = r.work AND tt.at = r.at
+--                    WHERE r.source = 'full' AND r.run_id > (SELECT run FROM latest)
+--                      AND r.work IN (SELECT work FROM merges)
+--                      AND r.work IN (SELECT w.number FROM works w JOIN items i ON i.number = w.item
+--                                     WHERE i.project = 'PROJECT'))
+CREATE TABLE nightly_lists (
+    listing INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    run INTEGER NOT NULL,
+    head TEXT NOT NULL,
+    run_at INTEGER,
+    UNIQUE (project, workflow, run)
+);
+
+-- Each test of a list kept in `nightly_lists`: whether the run's results say it passed, failed or did not run
+-- (`skipped`, as a test that is ignored does not; it is a test of main all the same), how long it took in milliseconds
+-- (null where they give no time) and the machine it ran on (null where they say none). A test of a nightly group that
+-- no merge touched has its seconds here and nowhere else.
+CREATE TABLE nightly_tests (
+    listing INTEGER NOT NULL REFERENCES nightly_lists (listing),
+    test INTEGER NOT NULL REFERENCES test_names (test),
+    outcome TEXT NOT NULL CHECK (outcome IN ('passed', 'failed', 'skipped')),
+    millis INTEGER,
+    machine INTEGER REFERENCES machines (machine),
+    PRIMARY KEY (listing, test)
+);
+CREATE INDEX nightly_tests_by_test ON nightly_tests (test, listing);
 
 -- A step that became slower on a machine from a commit of main, which the engine said in an observation: the commit
 -- (`base`), the command, the step, the unit and the machine's name, and the observation that said it. Kept once for each,

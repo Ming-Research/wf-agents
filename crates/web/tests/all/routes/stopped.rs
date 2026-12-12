@@ -282,6 +282,10 @@ impl Storage for Failing {
         self.store.main_readings(commits)
     }
 
+    fn keep_nightly_list(&mut self, list: &store::NightlyList) -> Result<bool, store::Fault> {
+        self.store.keep_nightly_list(list)
+    }
+
     fn keep_flow(&mut self, kept: &store::KeptFlow) -> Result<(), store::Fault> {
         self.store.keep_flow(kept)
     }

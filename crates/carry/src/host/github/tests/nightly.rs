@@ -211,6 +211,7 @@ fn declaring(workflows: &[&str]) -> impl FnOnce(&mut Config) {
             workflows,
             results: "test-results".to_string(),
             step_seconds: Vec::new(),
+            tests: Vec::new(),
         });
     }
 }
@@ -271,6 +272,7 @@ async fn a_nightly_workflow_a_later_declaration_names_is_read_from_the_next_read
         workflows: vec!["nightly.yml".to_string()],
         results: "test-results".to_string(),
         step_seconds: Vec::new(),
+        tests: Vec::new(),
     });
     hub.host.given_cell().set(given);
     // The clock is stopped, so the wait for the next reading costs no time; a watch that does not read what the
@@ -726,6 +728,7 @@ async fn read_once(hub: &Hub, now: u64) -> NightlyRead {
         workflows: vec!["nightly.yml".to_string()],
         results: "test-results".to_string(),
         step_seconds: Vec::new(),
+        tests: Vec::new(),
     };
     hub.host
         .read_nightly("wf", "nightly.yml", &nightly, &mut Seen::default(), Time(now))

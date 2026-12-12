@@ -5820,6 +5820,22 @@ impl Driver {
         self.say_slower(now, engine_project, slower)
     }
 
+    /// Keeps the list of the tests a whole run of a nightly workflow ran, unless it is kept already. Where the store
+    /// fails, the driver stops.
+    pub fn keep_nightly_list(&mut self, list: store::NightlyList) -> Result<(), Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        match self.store.keep_nightly_list(&list) {
+            Ok(_) => Ok(()),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), false);
+                Err(fault)
+            }
+        }
+    }
+
     /// Keeps a reading of a project's declaration, which the engine made as it started or after main moved, for the
     /// launch this driver runs on, and takes from a usable one the most works of a lot of the project; where the reading
     /// is the first of an unusable declaration after the start, says

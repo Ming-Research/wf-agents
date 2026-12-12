@@ -106,6 +106,7 @@ fn declaring(workflows: &[&str]) -> impl FnOnce(&mut Config) {
             workflows,
             results: "test-results".to_string(),
             step_seconds: Vec::new(),
+            tests: Vec::new(),
         });
     }
 }

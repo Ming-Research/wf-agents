@@ -115,6 +115,12 @@ The engine reads each `[ci.nightly]` workflow's latest runs on main hourly and a
 - rejected: an agent proposed treating a workflow GitHub turned off for inactivity as switched off and not reporting it as not run; the owner rejected it, because a workflow that stopped must be reported, not silently missed, and reporting costs a look each time it stops.
 - rejected: an agent proposed recording each reading that a workflow is off, and counting a reopened workflow's first run from its reopening; the owner rejected it, because that record and rule are not worth a false not-run that lasts until the first run, a day at most.
 
+### decision the-names-of-tests-that-are-gone-stay-and-the-latest-nightly-list-tells-the-tests-main-has
+The engine keeps the tests, seconds and machines of each whole run of the workflows `ci.nightly.tests` names; the names main has now are the latest list's and those of later merged works' full runs.
+- rejected: an agent proposed only an index on the times of tests and words in the table's description; the owner rejected it, because it leaves no exact "now", and a test of a nightly group that no merge touched would be taken for gone.
+- rejected: an agent proposed reading the list of every nightly workflow, kept apart by workflow; the owner rejected it, because every night dozens of names that are no tests (`whole rebuild of <commit>`) would enter the table of names, and an agent would have to tell which workflow lists tests.
+- rejected: an agent proposed the key that names the workflows reporting step seconds as the marker of those that list no tests; the owner rejected it, because one key would carry two meanings, and a workflow that both reports seconds and has tests would be skipped.
+
 ### decision a-switched-off-nightly-workflow-keeps-the-red-and-has-a-line-in-the-main-state
 A nightly workflow turned off by hand on GitHub stays a red of main while its last judged run failed; each declared nightly workflow has one line in the main-state look.
 - rejected: an agent proposed showing a turned-off workflow whose last judged run failed as off, not as a red of main; the owner rejected it, because a failure stays a red of main that is not hidden, and the red stays until the owner fixes the workflow or takes it off the nightly list.

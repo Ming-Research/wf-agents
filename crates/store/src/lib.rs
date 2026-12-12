@@ -63,6 +63,7 @@ mod main_readings;
 mod mains;
 mod migrate;
 mod nightly;
+mod nightly_lists;
 mod observations;
 mod overseer_messages;
 mod samples;
@@ -100,6 +101,7 @@ pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration
 pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
+pub use nightly_lists::{Listed, ListedOutcome, NightlyList};
 pub use observations::{
     FromRound, LayerKind, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
     Observations, Refusal, RunnerLayer, Selection, SlowStep, TagCount,
@@ -862,6 +864,10 @@ pub trait Storage {
     /// project; none in a store that never kept one.
     fn main_readings(&self, commits: usize) -> Result<Vec<OfProject>, Fault>;
 
+    /// Keeps the list of the tests a whole run of a nightly workflow ran, with its tests, in one transaction, unless the
+    /// run's list is kept already; gives whether it was kept now.
+    fn keep_nightly_list(&mut self, list: &NightlyList) -> Result<bool, Fault>;
+
     /// Keeps a batch of the tool `act` that asked to close pull requests, with its closes, in one transaction, which
     /// joins a scope that is open: kept with the batch, so that its closes are carried out once the batch is kept and
     /// never where it is not. One kept already for the same call is refused.
@@ -990,6 +996,14 @@ impl Store {
         &self,
     ) -> Result<std::collections::BTreeMap<(String, String), std::collections::BTreeSet<u64>>, Fault> {
         main_readings::kept_runs(&self.db)
+    }
+
+    /// The runs of each workflow of each project, by GitHub's number of the run, whose lists of tests are kept: which
+    /// runs of a project's nightly workflows that list its tests are read already, as the engine starts.
+    pub fn nightly_runs_listed(
+        &self,
+    ) -> Result<std::collections::BTreeMap<(String, String), std::collections::BTreeSet<u64>>, Fault> {
+        nightly_lists::kept_runs(&self.db)
     }
 
     /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
@@ -1846,6 +1860,10 @@ impl Storage for Store {
 
     fn main_readings(&self, commits: usize) -> Result<Vec<OfProject>, Fault> {
         main_readings::newest(&self.db, commits)
+    }
+
+    fn keep_nightly_list(&mut self, list: &NightlyList) -> Result<bool, Fault> {
+        self.write(|db| nightly_lists::keep(db, list))
     }
 
     fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {

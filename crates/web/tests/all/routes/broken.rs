@@ -301,6 +301,11 @@ impl Storage for Unreadable {
     fn main_readings(&self, commits: usize) -> Result<Vec<store::OfProject>, Fault> {
         self.store.main_readings(commits)
     }
+
+    fn keep_nightly_list(&mut self, list: &store::NightlyList) -> Result<bool, Fault> {
+        self.store.keep_nightly_list(list)
+    }
+
     fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), Fault> {
         self.store.keep_pull_closing(closing)
     }

@@ -241,6 +241,8 @@ pub enum Message {
     Nightly { read: store::NightlyRead },
     /// The steps a run of a nightly workflow measured at commits of main.
     MainReadings { run: store::MainReadings },
+    /// The tests a whole run of a nightly workflow that lists the project's tests ran.
+    NightlyList { list: store::NightlyList },
     /// What the watch of a project's main read of its first-parent commits, with the pull requests the host says they came
     /// in by, and of its commits not by the installation's identity; none where the host has no pull requests; or why it
     /// could not.
@@ -1005,6 +1007,9 @@ impl Service {
                     .map_err(Fault::Driver)?;
                 // The observations changed, which whoever listens is told as with any the engine adds.
                 self.observed |= said > 0;
+            }
+            Message::NightlyList { list } => {
+                self.driver.keep_nightly_list(list).map_err(Fault::Driver)?;
             }
             Message::DeclarationRead { read } => {
                 let now = self.now()?;
@@ -2736,6 +2741,13 @@ impl Handle {
     pub fn main_readings(&self, run: store::MainReadings) {
         // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
         let _ = self.to.send(Message::MainReadings { run });
+    }
+
+    /// Says the tests a whole run of a nightly workflow that lists the project's tests ran, for the loop to keep; nothing
+    /// where the loop has ended.
+    pub fn nightly_list(&self, list: store::NightlyList) {
+        // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
+        let _ = self.to.send(Message::NightlyList { list });
     }
 
     /// Says that the launch ends, as the loop is to end at once, and how: nothing where the loop has ended already.

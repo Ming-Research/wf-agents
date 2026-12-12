@@ -52,7 +52,14 @@ of each part.
    renames it. The full workflow writes the tests of the groups that it ran into files ending `nightly-tests.txt` in its
    results, which the check before a merge reads, so that a test a change adds to a group is not judged by the limit
    above (decision a-nightly-test-is-not-judged-by-the-limit-of-the-merge-check). A night's run that fails is a red
-   main, as the engine reads it (decision the-engine-reads-the-nightly-workflows-of-a-project).
+   main, as the engine reads it (decision the-engine-reads-the-nightly-workflows-of-a-project). Of the nightly
+   workflow the declaration names in `ci.nightly.tests` (this repository's `nightly.yml`), the engine also keeps the
+   list of the tests of each whole run, with each test's result, seconds and machine, in `nightly_lists` and
+   `nightly_tests`: it is the only record of how long the tests of the groups take on a night no merge touched them, and
+   it is what tells the tests main has now from the names `test_names` keeps for ever (decision
+   the-names-of-tests-that-are-gone-stay-and-the-latest-nightly-list-tells-the-tests-main-has). A run that left a unit
+   unbuilt, or a job red with no test to say why, has no list; the whole rebuild's cases are measurements and no list.
+   Nightly seconds are kept apart from `timed_tests`, whose times the limit above is drawn from.
 
 2. A fault, wherever it is found (by a review, in a trial, by the owner on the page), is first written as a test that
    fails on it, at the layer below that catches its kind, and only then fixed. Where that layer checks properties, it

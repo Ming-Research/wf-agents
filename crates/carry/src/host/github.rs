@@ -80,7 +80,7 @@ pub use app::{App, Credential};
 pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
 pub use looking::{Looked, look_together};
 pub use machines::Machines;
-pub use nightly::{NIGHTLY_EVERY, Nightly};
+pub use nightly::{Keeping, NIGHTLY_EVERY, Nightly};
 
 use super::{
     Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,

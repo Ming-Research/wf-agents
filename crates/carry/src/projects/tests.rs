@@ -515,6 +515,7 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
         workflows: vec!["nightly.yml".to_string()],
         results: "test-results".to_string(),
         step_seconds: Vec::new(),
+        tests: Vec::new(),
     });
     assert_eq!(
         needs_of_its_host(&own, &declaration),

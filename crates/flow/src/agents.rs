@@ -1673,6 +1673,12 @@ pub struct CiNightly {
     /// fast run. None where no workflow does.
     #[serde(default)]
     pub step_seconds: Vec<String>,
+    /// The workflows among `workflows` whose JUnit files in the artifact `results` list the project's tests, so that
+    /// each is every test of main at the commit the run was made on: the engine keeps the list of each run that is
+    /// whole, to tell the tests main has now from names its records still hold. A workflow whose cases are not the
+    /// project's tests, as the measurements of one that times a build, is not named. None where no workflow does.
+    #[serde(default)]
+    pub tests: Vec<String>,
 }
 
 impl CiNightly {
@@ -1709,6 +1715,15 @@ impl CiNightly {
                 ));
             } else if self.step_seconds[..n].contains(name) {
                 faults.push(format!("ci.nightly.step_seconds: names {name} twice"));
+            }
+        }
+        for (n, name) in self.tests.iter().enumerate() {
+            if !self.workflows.contains(name) {
+                faults.push(format!(
+                    "ci.nightly.tests: {name:?} is none of ci.nightly.workflows, whose runs it says list the project's tests"
+                ));
+            } else if self.tests[..n].contains(name) {
+                faults.push(format!("ci.nightly.tests: names {name} twice"));
             }
         }
         faults

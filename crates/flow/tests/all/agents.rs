@@ -1169,6 +1169,24 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
     .nightly
     .expect("it names nightly workflows");
     assert_eq!(reporting.step_seconds, ["soak.yml"]);
+    assert!(
+        named.tests.is_empty() && reporting.tests.is_empty(),
+        "no workflow lists the project's tests unless it is named"
+    );
+    let listing = declared(&ci(
+        "\n[ci.nightly]\nworkflows = [\"nightly.yml\", \"soak.yml\"]\nstep_seconds = [\"soak.yml\"]\ntests = [\"nightly.yml\"]\n",
+    ))
+    .unwrap()
+    .ci
+    .expect("it declares both")
+    .nightly
+    .expect("it names nightly workflows");
+    assert_eq!(listing.tests, ["nightly.yml"]);
+    assert_eq!(
+        listing.step_seconds,
+        ["soak.yml"],
+        "naming the tests leaves the steps' key as it was"
+    );
     let mut missed = Vec::new();
     for (wrong, fault) in [
         ("workflows = []", "ci.nightly.workflows: names at least one workflow"),
@@ -1203,6 +1221,14 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
         (
             "workflows = [\"nightly.yml\"]\nstep_seconds = [\"nightly.yml\", \"nightly.yml\"]",
             "ci.nightly.step_seconds: names nightly.yml twice",
+        ),
+        (
+            "workflows = [\"nightly.yml\"]\ntests = [\"soak.yml\"]",
+            "ci.nightly.tests: \"soak.yml\" is none of ci.nightly.workflows",
+        ),
+        (
+            "workflows = [\"nightly.yml\"]\ntests = [\"nightly.yml\", \"nightly.yml\"]",
+            "ci.nightly.tests: names nightly.yml twice",
         ),
     ] {
         match declared(&ci(&format!("\n[ci.nightly]\n{wrong}\n"))) {

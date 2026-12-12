@@ -99,6 +99,11 @@ results = "test-results"
 # the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit). A workflow named here must be one of
 # `workflows`; none where left out.
 step_seconds = ["whole-rebuild.yml"]
+# The workflows among them whose JUnit files list the project's tests, every one of main at the commit the run was made
+# on (the full workflow with every group): the engine keeps the tests of each whole run of them, so that a name its
+# records hold is told from a test main has now. The cases of the whole rebuild are measurements, not tests, and it is
+# not named; none where left out.
+tests = ["nightly.yml"]
 
 # The measurements an agent may name to `run_tests`, each a table `[ci.measure.<name>]` named by the name the agent gives
 # it: a workflow the engine runs by hand on main's file, which uploads what it measured as a CSV file in an artifact. The

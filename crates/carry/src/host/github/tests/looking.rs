@@ -44,6 +44,7 @@ fn hub() -> Hub {
             workflows: vec!["nightly.yml".to_string()],
             results: "test-results".to_string(),
             step_seconds: Vec::new(),
+            tests: Vec::new(),
         });
     })
 }
