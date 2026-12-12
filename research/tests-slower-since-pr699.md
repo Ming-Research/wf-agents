@@ -140,10 +140,10 @@ The NUC's counts of these tests are of the order of the probe's at the head of 2
 against 4,927 M, 1,026 M against 1,052 M, 38.3 M against 38.7 M, 31.4 M against 33.4 M, 32.3 M against 31.4 M and 43.7 M
 against 40.9 M.
 
-## Part 1 of #948: what is changed, and what is not yet measured
+## Part 1 of #948
 
 Written on 2026-12-12 on the work's branch. Part 1 is the causes 1, 2, 3, 4 and 6; the causes 5, 7 and 8 are #974, #975 and
-#976. What is measured is said as measured; the rest is read from the code, or not yet known, and is said so.
+#976.
 
 ### The changes
 
@@ -213,18 +213,51 @@ These are file sizes. How often a test processes those bytes needs its own evide
 at both commits. The later compiler also reads the tree, the questions and the acts. This is distinct from parsing
 all the words through `agents::from_files`.
 
-### What the current tests pay and what Part 1 saves
+### What current tests do with the files
 
 PR 747 (c858c01c2) first put both repository flows together in the web and service fixtures above. PR 758 (e5211006d)
 gave them a shared compile in `repo_flows`. At 24471f7e5 the web fixture reads `crates/service/tests/trial/agents/`
 and the repository flow reads `flow/agents/`. These are different inputs. The context calls above now share the
 parse through `support::beside` and `support::words`. None of this measures the earlier growth.
 
-**Does each sample parse the same words twice?** Trace each path through the end of the test on the base and the
-change. For each call record its source, caller, flow, file count and text bytes. Separate directory reads, full
-parses, partial parses, version digests, copies and writes attempted. A second directory, a compiler reading a subset
-or a second digest cannot establish a second full parse. Reject that guess wherever the full trace shows fewer
-than two full parses of the same input. Keep comparisons of different inputs that the test requires.
+The probes f60fde81c (from main at d320e290c) and 277f00eed (from the work at d87825d79) let each named test and its
+fixture finish, then deliberately fail at the end to return the trace. The seven tests reached that marker on both
+sides. The trace reports file counts and text bytes at each operation, and identifies each input by hashing its
+sorted paths and texts. The repository input was 45 files and 248,726 bytes with fingerprint `f00d228575eae220`.
+Each pass through the whole agents reader shaped 38 files and 179,105 bytes. A compiler pass on that input shaped
+14 files and 64,982 bytes. In the table, an operation on the repository input has these sizes unless stated
+otherwise. [Base trace](https://github.com/Ming-Research/wf-agents/actions/runs/48966277004)
+[Work trace](https://github.com/Ming-Research/wf-agents/actions/runs/48966279783)
+
+| Sample | Reads and parses, in order | Digests, copies and storage |
+|---|---|---|
+| web `routes::items::an_item_is_refused_continuing_what_no_branch_is_called_or_on_a_flow_that_starts_no_work` | Both sides read and shape the three trial files (24,327 bytes, `74003c485f248960`), then read and shape a subset of the repository files once through `repo_flows::deliver`. Zero full parses. | A driver open keeps `deliver`, `home` and `trial`. |
+| service `works::stopped::an_opening_of_the_loop_that_fails_after_the_driver_opened_ends_its_launch_as_a_fault` | Same two inputs and compiler passes as web on both sides. Zero full parses. | Two driver opens on the same store each keep `deliver`, `home` and `trial`; the second inserts no new files. |
+| driver `driver::outage::a_check_of_a_wait_that_ended_is_of_no_other` | Both sides shape four fixture files (36,152 bytes, `9dd76902a9556ef0`) for each of three in-memory flows, then read the repository files once and shape their compiler subset. Zero full parses. | One driver open keeps `deliver`, `home`, `judged`, `plain` and `short`. |
+| carry `agents::tests::a_fork_whose_request_is_given_up_is_stopped_and_gives_what_the_lines_it_took_cost` | Both sides read the repository files three times: `acts::words` shapes 11 files (29,462 bytes), the engineer fixture shapes the compiler subset, then the fixture parses the whole input once. The work moves the last read to `repo_flows::beside`. | None. |
+| carry `system::tests::a_session_is_given_otherwise_than_a_new_one_would_be_where_what_it_began_with_differs_from_what_is_made_now` | Both sides read the repository files twice. The first read parses the whole input once, and the second is the engineer fixture's compiler subset. The work moves the first read to `repo_flows::beside`. | None. |
+| context `engineer::a_cell_is_told_how_to_write_a_block_only_where_it_writes_it` | Two calls run the engineer fixture. Each base call reads the source, fully parses from disk for the compiler's reserved names, shapes the compiler subset, then fully parses from disk for `carried_on`. Six repository reads and four full parses. The work reads the two sources and parses the whole input once through `repo_flows::beside`. Both compiler passes remain. | None. |
+| flow `agents::the_files_a_flow_is_kept_with_are_the_files_beside_the_flows_read_as_they_are` | Three reads and two full parses on each side. The source is read, its held input is checked against an independent directory read, the held input is parsed, then an independent directory read supplies the second parse. Both parses have the same fingerprint. The comparisons require both paths. | None. |
+
+Each `versions::keep` call digests every file, then digests the list of paths and digests, copies the paths and texts,
+and passes them to the store. Each copy in the table below has the same file count and text bytes as that digest's
+input. The SQLite store attempts one insert per file even when it keeps a previously inserted copy.
+
+| Flow | Beside files and bytes per call | All files and bytes per call | Digest list bytes | Beside files and bytes first inserted | All files first inserted |
+|---|---:|---:|---:|---:|---:|
+| deliver | 45 / 248,726 | 68 / 278,989 | 4,589 | 45 / 248,726 | 68 |
+| home | 45 / 248,726 | 68 / 278,998 | 4,589 | 0 / 0 | 1 |
+| trial | 3 / 24,327 | 19 / 26,144 | 1,147 | 3 / 24,327 | 18 |
+| judged | 4 / 36,152 | 18 / 37,594 | 1,085 | 0 / 0 | 11 |
+| plain | 4 / 36,152 | 12 / 36,825 | 730 | 0 / 0 | 3 |
+| short | 4 / 36,152 | 14 / 37,141 | 846 | 0 / 0 | 3 |
+
+Web, service, driver and both carry samples rule out a duplicated whole parse as their current cost. The carry
+compiler passes and act-word read serve different callers. The web, service and driver traces show why an extra digest
+can look like a second read in the instruction counts. The December 8 paths establish when the fixtures changed.
+They leave the instruction growth attributable to each step open.
+
+### Cost of keeping the files
 
 **What does keeping these files cost now?** On a separate probe of the current main base, omit just the repository
 files beside the flows from both the version calculation and the file copies passed to storage in `versions::keep`.
@@ -234,10 +267,42 @@ interval includes 1, the run shows no saving. A fall measures the combined chang
 (`crates/store/src/flows.rs` tries `INSERT OR IGNORE` for each file). It cannot settle how much a digest cache saves.
 
 Keep that cost separate from the saving of Part 1, measured on the uninstrumented branch against its main base.
-Count each affected test once by its verified path. Give any unclassified tests separately. To attribute a rise to
+To attribute a rise to
 a step in the December 8 comparison, compare the cost with and without that step at **each** old commit under the
 same conditions, then subtract the earlier difference from the later one. Without that comparison the amount of
 the historical rise due to that step is unknown.
+
+### Measured comparisons for Part 1
+
+Run 48983931521 measured the uninstrumented branch at a5e1baf1 against main at d320e290c, which includes #974.
+All intervals below are 95% intervals for the candidate's ratio to the base, as a percentage change. Every twin's
+interval contained 1. Each piece ran six rounds. Instruction counts and savings are in millions. The counter's
+independent calibration is in `test-instructions-measured.md`.
+[Run 48983931521](https://github.com/Ming-Research/wf-agents/actions/runs/48983931521)
+
+| Test | Base | Candidate | Saved | Candidate interval | Verdict |
+|---|---:|---:|---:|---:|---|
+| `agents::a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refused_naming_its_file_and_key` | 1,047.563 | 608.300 | +439.263 | -41.93 to -41.93% | lower |
+| `agents::tests::a_fork_whose_request_is_given_up_is_stopped_and_gives_what_the_lines_it_took_cost` | 152.798 | 152.532 | +0.266 | -0.19 to -0.16% | lower |
+| `agents::the_files_a_flow_is_kept_with_are_the_files_beside_the_flows_read_as_they_are` | 46.629 | 47.037 | -0.408 | +0.87 to +0.89% | higher |
+| `driver::outage::a_check_of_a_wait_that_ended_is_of_no_other` | 225.193 | 225.228 | -0.034 | +0.01 to +0.02% | higher |
+| `engine::starting::the_engine_runs_every_flow_the_program_carries_in_the_order_of_their_names_and_says_its_version` | 1,306.199 | 1,222.758 | +83.441 | -6.40 to -6.37% | lower |
+| `engineer::a_cell_is_told_how_to_write_a_block_only_where_it_writes_it` | 290.069 | 236.322 | +53.746 | -18.53 to -18.53% | lower |
+| `every_table::an_unknown_key_in_any_table_beside_the_flows_is_named_once` | 5,066.930 | 1,215.243 | +3,851.686 | -76.02 to -76.02% | lower |
+| `every_table::an_unknown_key_in_any_table_of_the_flows_files_is_named_once` | 3,107.613 | 296.918 | +2,810.694 | -90.45 to -90.45% | lower |
+| `host::github::tests::agents::each_call_has_a_branch_of_its_own_that_is_not_the_works` | 33.066 | 13.257 | +19.809 | -59.91 to -59.90% | lower |
+| `permissions::tests::the_flows_words_are_turned_into_the_programs_tools_rules_and_directories` | 39.148 | 22.398 | +16.750 | -42.79 to -42.78% | lower |
+| `routes::items::an_item_is_refused_continuing_what_no_branch_is_called_or_on_a_flow_that_starts_no_work` | 117.264 | 117.258 | +0.006 | -0.01 to +0.00% | within 1 in a hundred |
+| `system::tests::a_session_is_given_otherwise_than_a_new_one_would_be_where_what_it_began_with_differs_from_what_is_made_now` | 197.047 | 196.848 | +0.200 | -0.10 to -0.10% | lower |
+| `works::stopped::an_opening_of_the_loop_that_fails_after_the_driver_opened_ends_its_launch_as_a_fault` | 139.627 | 139.668 | -0.041 | +0.03 to +0.03% | higher |
+
+
+The startup test saved 83.441 M, above the 75 M threshold. The two unknown-field tests took 23.98% and 9.55% of their
+baselines, below 40% and 20%. The empty-text test took 58.07%, below 65%. The named GitHub and Claude tests saved
+19.809 M and 16.750 M, above 15 M each. The web sample was within 1%. The service and driver samples rose by
+0.041 M and 0.034 M with the same sequences in their traces. These small increases have no isolated cause.
+The flow comparison rose by 0.408 M after the fixture started cloning the cached parse for an independent read.
+Commit 02876b463 restores the direct read with both assertions intact. A clean comparison will measure the effect.
 
 ### Opening the counter on the NUC
 
