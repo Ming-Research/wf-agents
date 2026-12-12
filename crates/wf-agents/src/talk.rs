@@ -59,7 +59,7 @@ pub enum Asked {
         limit: usize,
     },
     Act(u64, Act),
-    /// A fork of the session of a round of a run asked a question: the run's last round that ran where none is named.
+    /// A fork of the session of a round of a run asked a question: the run's last round that ended where none is named.
     Fork {
         work: u64,
         run: u64,

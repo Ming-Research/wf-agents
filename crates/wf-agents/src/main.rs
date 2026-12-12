@@ -725,13 +725,14 @@ enum Command {
     },
     /// Asks a fork of the session a round of a work ran in a question, through the running engine: with the round's own
     /// system prompt, form of return, tools, model and effort, so that its first request is read from the cache; begun
-    /// at the round's end where the session went on past it; every use of a tool refused, so that nothing of the work
-    /// changes; its answer in the return's form. Prints each field of the answer, what the fork cost, and the share of
-    /// the session its first request read from the cache.
+    /// at the round's end where the session went on past it or the work goes on; every use of a tool refused, so that
+    /// nothing of the work changes; its answer in the return's form. Prints each field of the answer, what the fork
+    /// cost, and the share of the session its first request read from the cache.
     Fork {
         work: u64,
         run: u64,
-        /// The round of the run whose session is forked; the run's last that ran where none is given.
+        /// The round of the run whose session is forked; the run's last that ended where none is given; one that has
+        /// not ended is refused.
         #[arg(long)]
         round: Option<usize>,
         /// The file that holds the question.
@@ -1447,7 +1448,7 @@ const ACTS: [&str; 10] = [
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, `run_tests`, which runs named tests and checks, or all of them, where the host checks the work, `version`,
-/// which gives a version of a datum the cell is given, `fork`, which asks a fork of a round of a work that has ended a
+/// which gives a version of a datum the cell is given, `fork`, which asks a fork of a round of a work a
 /// question, `look`, which gives views of the items as the engine works them out, and `act`, which changes a project's
 /// items by a batch of acts. A cell may name them; the system prompt of its line tells of those its flow names, with
 /// their words beside the flows (`agents/tools/`), and the form of the return holds them.

@@ -151,7 +151,6 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
         &[
             "unreadable",
             "no_work",
-            "not_ended",
             "failed",
             "answered",
             "nothing",

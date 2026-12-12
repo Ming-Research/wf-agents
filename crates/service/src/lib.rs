@@ -2286,8 +2286,7 @@ impl Service {
 
     /// Asks the fork a call of the tool `fork` asks for, in a task of its own, which answers the call once the fork
     /// has ended: with what the fork wrote in the block asked, in the words of the tool's file ([`fork_tool::result`]).
-    /// What the request asks that cannot be asked is the call's result at once, and so is a work that has not ended,
-    /// whose line's lock a fork would hold while a round of the work waits for it.
+    /// What the request asks that cannot be asked, or a work there is none of, is the call's result at once.
     fn ask_fork(&self, work: WorkNumber, call: HaltId, input: &str) -> Option<Event> {
         // default: the caller names the tool only where the carriers have its words.
         let words = self.carriers.fork_tool.clone()?;
@@ -2314,9 +2313,6 @@ impl Service {
             Some(Err(why)) => return done(fork_tool::said(&words, "failed", &[("why", &why)])),
             Some(Ok(fork)) => fork,
         };
-        if !fork.ended {
-            return done(fork_tool::said(&words, "not_ended", &[("work", &target.to_string())]));
-        }
         let key = (work, call);
         // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
         (self.forking.lock().unwrap_or_else(PoisonError::into_inner)).insert(key, Forking::Running(cut_by));
@@ -3268,11 +3264,11 @@ impl Handle {
         }))
     }
 
-    /// Asks a fork of the session the round of this number of the run ran in, the run's last round that ran where none
-    /// is named, a question, through the agents' carrier, off the loop: none where there is no such work, and inside,
-    /// what the fork answered or why it could not be asked. The fork runs in a task of its own, so that what it took is
-    /// kept with the work whether or not whoever asked is still there to be answered; one who gives the request up cuts
-    /// it, its answer being read by no one, and it ends having taken what its stream says.
+    /// Asks a fork of the session the round of this number of the run ran in, the run's last round that ended where
+    /// none is named, a question, through the agents' carrier, off the loop: none where there is no such work, and
+    /// inside, what the fork answered or why it could not be asked. The fork runs in a task of its own, so that what it
+    /// took is kept with the work whether or not whoever asked is still there to be answered; one who gives the request
+    /// up cuts it, its answer being read by no one, and it ends having taken what its stream says.
     pub async fn fork(
         &self,
         work: WorkNumber,
@@ -3589,9 +3585,9 @@ async fn run_fork(
 }
 
 /// A fork of a round of a work, read from the driver as the work is kept: none where there is no such work, and inside,
-/// the fork, or why none can be asked. The round asked is the run's last that ran where none is named. A question that
-/// says nothing, and no block to write the answer in, are refused first, for the command line and the tool alike: a fork
-/// is paid for with something to answer and somewhere to write it.
+/// the fork, or why none can be asked. The round asked is the run's last that has ended where none is named, and one
+/// that has not ended is refused. A question that says nothing, and no block to write the answer in, are refused first,
+/// for the command line and the tool alike: a fork is paid for with something to answer and somewhere to write it.
 fn fork_of(
     driver: &Driver,
     (work, run, round): (WorkNumber, RunId, Option<usize>),
@@ -3605,14 +3601,30 @@ fn fork_of(
         return Some(Err("The block the answer is written in is not named.".to_string()));
     }
     let kept = driver.work(work)?;
+    let ended = matches!(kept.decision(), decide::Decision::Ended(_));
     let ran = (kept.work.ran.iter()).filter(|r| r.run == run).map(|r| r.round).max();
-    let Some(round) = round.or(ran) else {
-        return Some(Err(format!("{work} has no round of run {} that ran.", run.0)));
+    // Of a work that has not ended, a round has ended once its run has come back from as many rounds. One under way is
+    // not forked: its session is being written, and the round's last message is not yet there to begin at. A work that
+    // has ended has no round under way, whether or not each round it was cut in came back.
+    let back = match ended {
+        true => usize::MAX,
+        false => (kept.work.records.returned.iter()).filter(|r| r.run == run).count(),
+    };
+    let Some(round) = round.or(ran.map(|ran| ran.min(back)).filter(|round| *round > 0)) else {
+        return Some(Err(match ran {
+            None => format!("{work} has no round of run {} that ran.", run.0),
+            Some(_) => format!("{work} has no round of run {} that has ended.", run.0),
+        }));
     };
     if !kept.work.ran.iter().any(|r| r.run == run && r.round == round) {
         return Some(Err(format!("{work} has no round {round} of run {} that ran.", run.0)));
     }
-    let ended = matches!(kept.decision(), decide::Decision::Ended(_));
+    if round > back {
+        return Some(Err(format!(
+            "Round {round} of run {} of {work} has not ended: ask a round that has, of which the run has {back}.",
+            run.0
+        )));
+    }
     let outline = match fork_outline(&kept) {
         Ok(outline) => outline,
         Err(why) => return Some(Err(why)),
