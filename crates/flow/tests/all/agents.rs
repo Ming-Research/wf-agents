@@ -995,6 +995,10 @@ fn one_optional_lot_input_is_shared_by_the_fast_and_full_workflows() {
             "lot_input = \"commit\"",
             &["ci.lot_input", "ci.fast.commit_input", "ci.full.commit_input"][..],
         ),
+        (
+            "lot_input = \"COMMIT\"",
+            &["ci.lot_input", "ci.fast.commit_input", "ci.full.commit_input"][..],
+        ),
     ] {
         let problem = declared(&ci(input)).unwrap_err();
         for fault in faults {

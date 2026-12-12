@@ -207,6 +207,23 @@ async fn an_invalid_or_oversized_lot_manifest_is_refused_before_dispatch() {
     assert!(hub.dispatched().is_empty());
 }
 
+#[tokio::test]
+async fn a_manifest_input_cannot_shadow_a_dispatch_input_with_different_case() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().unwrap().lot_input = Some("COMMIT".to_string());
+    });
+    let head = hub.committed().await;
+    hub.green(&head);
+    let entries = entries_for(std::slice::from_ref(&head));
+    let verdict = judge_entries(&hub, &entries, hub.round()).await;
+    assert!(hub.dispatched().is_empty(), "a colliding input reached dispatch");
+    let problem = verdict.unwrap_err();
+    assert!(
+        problem.why.contains("COMMIT") && problem.why.contains("commit"),
+        "{problem:?}"
+    );
+}
+
 #[test]
 fn the_dispatch_limit_counts_the_whole_escaped_input_map() {
     let base = "a".repeat(40);
