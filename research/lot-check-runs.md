@@ -156,9 +156,13 @@ The intervals are the measurement's 95% intervals for the candidate and twin cha
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Manifest omitted (`2da9f27d8`) | 112.627014 | 112.640974 | 112.761150 | −0.02% to +0.06% | −0.01% to +0.15% |
 | Manifest enabled (`3f7952ddb`) | 112.658799 | 112.672683 | 115.932698 | −0.02% to +0.05% | +2.86% to +3.00% |
+| Manifest enabled with case-insensitive input validation (`1c8bc5afc`) | 112.641452 | 112.640149 | 115.981932 | −0.05% to +0.04% | +2.91% to +3.01% |
 
 The project that leaves the input out is within the 1% resolution. The opted-in fixture uses about 3.27 million
-more instructions than its base. Both fixtures check that an identical retry reuses every run. The counts include
-the fake host and Git processes and do not measure a live workflow's time.
+more instructions than its base before the validation fix and about 3.34 million more than `95bc02023b` after it.
+The last run compares the whole change with main, so it does not isolate the cost of validation. The fixtures
+check that an identical retry reuses every run. The counts include the fake host and Git processes and do not
+measure a live workflow's time.
 [Run without the manifest](https://github.com/Ming-Research/wf-agents/actions/runs/49003089580),
-[run with the manifest](https://github.com/Ming-Research/wf-agents/actions/runs/49004112988).
+[run with the manifest](https://github.com/Ming-Research/wf-agents/actions/runs/49004112988),
+[run after the validation fix](https://github.com/Ming-Research/wf-agents/actions/runs/49022671194).
