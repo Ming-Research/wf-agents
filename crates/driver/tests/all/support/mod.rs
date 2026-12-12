@@ -1367,6 +1367,11 @@ impl H {
         self.driver.as_ref().expect("the driver is open")
     }
 
+    /// Every move the engine made at a usage limit, newest first.
+    pub fn moves(&self) -> Vec<driver::Moved> {
+        self.d().moves_since(Time(0)).collect()
+    }
+
     pub fn dm(&mut self) -> &mut Driver {
         self.driver.as_mut().expect("the driver is open")
     }

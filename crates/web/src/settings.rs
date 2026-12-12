@@ -653,7 +653,8 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         let accounts = driver.accounts();
         let in_use = accounts.in_use().map(str::to_string);
         let usage = driver.usage().clone();
-        let moves: Vec<AccountMove> = (driver.moves().into_iter())
+        let moves: Vec<AccountMove> = driver
+            .moves_since(work::Time(0))
             .take(MOVES_SHOWN)
             .map(|moved| AccountMove {
                 at: moved.at.0,

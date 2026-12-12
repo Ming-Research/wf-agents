@@ -83,7 +83,7 @@ async fn at_a_usage_limit_the_loop_checks_another_account_by_its_own_timer_and_t
     }
     assert_eq!(seen.under(), [Some("home".to_string())]);
     assert_eq!(trial.service.driver().accounts().in_use(), Some("home"));
-    let moves = trial.service.driver().moves();
+    let moves: Vec<_> = trial.service.driver().moves_since(work::Time(0)).collect();
     assert_eq!(moves.len(), 1);
     assert_eq!((moves[0].from.as_deref(), moves[0].to.as_str()), (Some("work"), "home"));
     assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
@@ -112,5 +112,5 @@ async fn with_the_switch_off_nothing_is_checked_under_another_account_and_the_wa
         seen.under()
     );
     assert_eq!(trial.service.driver().accounts().in_use(), Some("work"));
-    assert_eq!(trial.service.driver().moves(), vec![]);
+    assert_eq!(trial.service.driver().moves_since(work::Time(0)).count(), 0);
 }

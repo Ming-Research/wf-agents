@@ -215,7 +215,8 @@ fn the_accounts_are_those_the_rule_of_the_records_gives_over_histories_of_any_or
                 program,
                 "program in use: {context}"
             );
-            let moves: Vec<_> = (accounts.moves().into_iter())
+            let moves: Vec<_> = accounts
+                .moves_since(Time(0))
                 .map(|m| (m.at.0, m.from, m.to, m.left_resets.map(|t| t.0)))
                 .collect();
             assert_eq!(moves, want.moves, "moves: {context}");

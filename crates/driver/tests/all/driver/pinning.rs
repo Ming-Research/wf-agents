@@ -179,7 +179,7 @@ fn a_pinned_account_at_its_limit_is_checked_under_itself_and_nothing_moves_for_i
     );
     let todos = h.tick_candidate(wake.at, "first", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("second"), "the account in use stays");
-    assert_eq!(h.d().moves(), vec![], "nothing was moved");
+    assert_eq!(h.moves(), vec![], "nothing was moved");
     assert!(
         h.d().pinned_waits().is_empty(),
         "the check found the pinned account well"
@@ -333,7 +333,7 @@ fn the_engine_moving_from_the_account_in_use_leaves_an_item_pinned_to_it_waiting
     let todos = h.tick_candidate(wake.at, "first", Found::Well);
     assert_eq!(agents_rounds(&todos), vec![(pinned_work, "write".to_string(), 2)]);
     assert_eq!(h.d().accounts().in_use(), Some("second"), "nothing moved back");
-    assert_eq!(h.d().moves().len(), 1);
+    assert_eq!(h.moves().len(), 1);
 }
 
 /// Two works of the plain flow, the account `first` in use and the engine let move: the first work is pinned to

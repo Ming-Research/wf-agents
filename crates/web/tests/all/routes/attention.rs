@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use service::{Along, CallReply, Queued, Round, RoundReply, Rounds, Scripted, ToolCall, Tools};
-use store::{ItemChange, Storage, Store, WorkNumber};
+use store::{AccountAct, AccountKind, AccountRecord, AccountTaker, ItemChange, Storage, Store, WorkNumber};
 
 use crate::routes::{
     START, add_item, deliver_flow, edit, get_json, greeted, home, home_flow, levels, not_homes, pass, post, post_as,
@@ -1239,4 +1239,69 @@ async fn a_thing_that_comes_to_stand_by_time_alone_wakes_a_held_request_once() {
     pass(2000).await;
     let answer = held.await.unwrap();
     assert_eq!(kinds(&answer), Vec::<String>::new(), "{answer}");
+}
+
+/// The kind, the account it left and the account it took of each line of an answer that tells a move of the agents to
+/// another account, in the order they are given.
+fn moves_of(answer: &Value) -> Vec<(String, Option<String>, String)> {
+    (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| line["kind"] == "moved")
+        .map(|line| {
+            (
+                line["since"].to_string(),
+                line["from"].as_str().map(str::to_string),
+                line["to"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+// The engine's moves to another account are told once, as they come, to a mark that has not seen them: a call with no
+// mark is given none, and a mark is given those made at or after its read time, none of the earlier ones, the engine
+// reading no further back than the mark. Fails where a move before the mark is given, or one at or after it is not.
+#[tokio::test(start_paused = true)]
+async fn a_mark_is_told_the_moves_made_since_it_was_read_and_a_call_with_no_mark_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let record = |name: &str, what, taker, at: u64| AccountRecord {
+        name: name.to_string(),
+        what,
+        kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
+        at: work::Time(START + at),
+        taker,
+        left_resets: None,
+    };
+    for kept in [
+        record("work", AccountAct::Added, AccountTaker::Owner, 0),
+        record("home", AccountAct::Added, AccountTaker::Owner, 1),
+        record("work", AccountAct::Taken, AccountTaker::Owner, 2),
+        record("home", AccountAct::Taken, AccountTaker::Engine, 1_000),
+        record("work", AccountAct::Taken, AccountTaker::Engine, 2_000),
+        record("home", AccountAct::Taken, AccountTaker::Engine, 3_000),
+    ] {
+        store.keep_account(&kept).unwrap();
+    }
+    let running = running_on(Box::new(store), dir);
+    let router = &running.router;
+    pass(10_000).await;
+    let told = |at: u64| {
+        let path = format!("/api/v1/attention?since=m{}", START + at);
+        async move { moves_of(&get_json(router, &path).await) }
+    };
+    let whole = get_json(router, "/api/v1/attention").await;
+    assert_eq!(moves_of(&whole), vec![], "a call with no mark is told none: {whole}");
+    let at = |ms: u64, from: &str, to: &str| ((START + ms).to_string(), Some(from.to_string()), to.to_string());
+    assert_eq!(
+        told(1_500).await,
+        [at(2_000, "home", "work"), at(3_000, "work", "home")],
+        "the moves after the read, oldest first"
+    );
+    assert_eq!(
+        told(3_000).await,
+        [at(3_000, "work", "home")],
+        "one made at the read is new to it"
+    );
+    assert_eq!(told(3_001).await, vec![], "a mark after the last move is told none");
+    assert_eq!(told(0).await.len(), 3, "a mark before every move is told all three");
 }

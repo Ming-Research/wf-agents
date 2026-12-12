@@ -69,7 +69,7 @@ fn with_the_switch_off_the_same_history_moves_nothing() {
     let at = Time(h.clock + 1);
     assert_eq!(h.tick_candidate(at, "second", Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
-    assert_eq!(h.d().moves(), vec![]);
+    assert_eq!(h.moves(), vec![]);
     assert!(h.d().outage().expect("the wait stands").holds());
     let todos = h.set_moving_on(true);
     assert_eq!(h.d().accounts().in_use(), Some("second"));
@@ -106,7 +106,7 @@ fn with_the_switch_on_a_usage_limit_moves_the_agents_to_an_account_found_well_on
     assert_eq!(h.d().outage(), None, "the second was found well");
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
     assert_eq!(
-        h.d().moves(),
+        h.moves(),
         vec![Moved {
             at,
             from: Some("first".to_string()),
@@ -139,12 +139,12 @@ fn a_move_survives_reopening() {
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
     let wake = h.d().wake().expect("a check is asked for");
     h.tick_candidate(wake.at, "second", Found::Well);
-    let moves = h.d().moves();
+    let moves = h.moves();
     assert_eq!(moves.len(), 1);
     h.reopen();
     assert!(h.d().moving_on());
     assert_eq!(h.d().accounts().in_use(), Some("second"));
-    assert_eq!(h.d().moves(), moves);
+    assert_eq!(h.moves(), moves);
 }
 
 // An account whose usage limit stands, from a round under it that met it, until a time to come is not checked: the
@@ -168,7 +168,7 @@ fn an_account_whose_limit_stands_with_a_reset_to_come_is_not_checked() {
     let todos = h.tick_candidate(outage.met, "third", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("third"));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 3)]);
-    let moves = h.d().moves();
+    let moves = h.moves();
     assert_eq!(moves.len(), 1, "the engine took the third only");
     assert_eq!(
         (moves[0].from.as_deref(), moves[0].to.as_str(), moves[0].left_resets),
@@ -205,14 +205,14 @@ fn two_accounts_at_their_limits_do_not_hand_the_agents_back_and_forth() {
         }),
         "the second's own check, at its reset, comes before the first's"
     );
-    assert_eq!(h.d().moves().len(), 1, "no second move");
+    assert_eq!(h.moves().len(), 1, "no second move");
     assert_eq!(h.d().accounts().in_use(), Some("second"));
     // The first resets after the second: at the first's reset the first is the one checked, and is taken.
     h.tick(second_resets, Some(at_limit(Some(first_resets))));
     assert_eq!(asked(&h), Some((first_resets, "first".to_string())));
     h.tick_candidate(first_resets, "first", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
-    assert_eq!(h.d().moves().len(), 2);
+    assert_eq!(h.moves().len(), 2);
 }
 
 // An account found at its limit with its reset said is passed over until that reset, and the next is checked; at the
@@ -237,7 +237,7 @@ fn a_candidate_found_at_its_limit_with_a_reset_is_passed_over_until_it_and_the_n
     let todos = h.tick_candidate(second_resets, "second", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("second"));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
-    assert_eq!(h.d().moves()[0].left_resets, Some(first_resets));
+    assert_eq!(h.moves()[0].left_resets, Some(first_resets));
 }
 
 // A cause that is no account's, or a limit with no reset said, is checked again after the spacing of the checks, and
@@ -305,7 +305,7 @@ fn nothing_moves_for_a_cause_that_is_not_the_usage_limit_of_the_account_in_use()
         let at = Time(h.clock + 1);
         assert_eq!(h.tick_candidate(at, "second", Found::Well), vec![], "{failure:?}");
         assert_eq!(h.d().accounts().in_use(), Some("first"), "{failure:?}");
-        assert_eq!(h.d().moves(), vec![], "{failure:?}");
+        assert_eq!(h.moves(), vec![], "{failure:?}");
     }
 }
 
@@ -325,7 +325,7 @@ fn nothing_moves_while_every_work_is_paused_and_the_account_found_well_is_taken_
     let todos = h.start_all();
     assert_eq!(h.d().accounts().in_use(), Some("second"));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
-    assert_eq!(h.d().moves().len(), 1);
+    assert_eq!(h.moves().len(), 1);
 }
 
 // An account found well while every work was paused is taken as soon as one work is let on, as it is when all are.
@@ -342,7 +342,7 @@ fn the_account_found_well_while_every_work_was_paused_is_taken_when_one_work_is_
     let todos = h.let_on(a);
     assert_eq!(h.d().accounts().in_use(), Some("second"));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
-    assert_eq!(h.d().moves().len(), 1);
+    assert_eq!(h.moves().len(), 1);
 }
 
 // An account found well in one wait is not taken in a later wait: a check speaks of the wait it was taken in
@@ -371,7 +371,7 @@ fn an_account_found_well_in_an_earlier_wait_is_not_taken_in_a_later_one() {
     let todos = h.set_moving_on(true);
     assert_eq!(agents_rounds(&todos), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
-    assert_eq!(h.d().moves(), vec![]);
+    assert_eq!(h.moves(), vec![]);
     assert_eq!(asked(&h), Some((outage.met, "second".to_string())));
 }
 
@@ -388,7 +388,7 @@ fn an_account_removed_after_it_was_found_well_is_not_taken() {
     let todos = h.set_moving_on(true);
     assert_eq!(agents_rounds(&todos), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
-    assert_eq!(h.d().moves(), vec![]);
+    assert_eq!(h.moves(), vec![]);
     let outage = h.d().outage().expect("the wait stands");
     assert!(outage.may_move);
     assert_eq!(asked(&h), Some((outage.met, "third".to_string())));
@@ -416,7 +416,7 @@ fn the_move_records_the_latest_reset_the_wait_said_of_the_account_it_left() {
     assert_eq!(wake.candidate.as_deref(), Some("second"));
     let todos = h.tick_candidate(Time(wake.at.0.max(first_resets.0 + 1)), "second", Found::Well);
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
-    let moves = h.d().moves();
+    let moves = h.moves();
     assert_eq!(moves.len(), 1);
     assert_eq!(moves[0].left_resets, Some(later));
 }
@@ -455,7 +455,7 @@ fn an_account_the_owner_took_and_the_check_found_at_its_limit_is_moved_on_from()
     let todos = h.tick_candidate(at, "third", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("third"));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
-    assert_eq!(h.d().moves()[0].from.as_deref(), Some("second"));
+    assert_eq!(h.moves()[0].from.as_deref(), Some("second"));
 }
 
 // A check to move to an account says nothing of the account once the owner has taken it: where the round run again
@@ -594,7 +594,7 @@ fn the_engine_does_not_move_off_an_account_the_owner_took_before_it_is_checked()
     let late = Time(h.clock + 1);
     assert_eq!(h.tick_candidate(late, "second", Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
-    assert_eq!(h.d().moves().len(), 1, "no second move before the first is checked");
+    assert_eq!(h.moves().len(), 1, "no second move before the first is checked");
     assert!(!h.d().outage().expect("the wait stands").may_move);
     // Found at its limit, it is moved on from at once to the account found well, which nothing else would ask to check.
     let now = Time(late.0 + 1);
@@ -604,9 +604,9 @@ fn the_engine_does_not_move_off_an_account_the_owner_took_before_it_is_checked()
         h.d().outage().is_none_or(|outage| !outage.holds()),
         "no wait holds the rounds under the second, which a round has come back under"
     );
-    assert_eq!(h.d().moves().len(), 2);
+    assert_eq!(h.moves().len(), 2);
     assert_eq!(
-        (h.d().moves()[0].from.as_deref(), h.d().moves()[0].left_resets),
+        (h.moves()[0].from.as_deref(), h.moves()[0].left_resets),
         (Some("first"), Some(resets))
     );
 }

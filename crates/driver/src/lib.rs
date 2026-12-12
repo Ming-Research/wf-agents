@@ -3686,9 +3686,10 @@ impl Driver {
         Ok(true)
     }
 
-    /// The accounts the engine took at a usage limit, newest first, each with the account it left.
-    pub fn moves(&self) -> Vec<Moved> {
-        self.accounts.moves()
+    /// The accounts the engine took at a usage limit at this time or after, newest first, each with the account it
+    /// left: read from the newest back, only as far as the time.
+    pub fn moves_since(&self, from: Time) -> impl Iterator<Item = Moved> + '_ {
+        self.accounts.moves_since(from)
     }
 
     /// What the agents' service last said of each account's usage, and the looks under way ([`usage`]).
