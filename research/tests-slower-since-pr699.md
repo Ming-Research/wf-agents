@@ -20,35 +20,33 @@ That test makes a 2048-bit RSA key with `openssl genrsa` in each run (`crates/ca
 stand_in.rs`), and the search for primes is random; PR 699 changed nothing on its path (`git diff --stat 319d1f80e^
 319d1f80e -- crates/carry/src/host/github/app crates/carry/src/host/github/app.rs` is empty). Its +203% is not PR 699's.
 
-## How a test's instructions are counted
+## How the data was counted, and how the fixes are measured
 
-`tests-slower-since-pr699/probe.patch` is the probe the data was counted with (commit 2381798be, never merged), made to
-report through `run_tests`. It sets a global allocator in `decide`, so every test program that links `decide` opens,
-at its first allocation, a counter of the instructions its threads and the programs it starts retire in user space, one
-counter for each kind of core of the 14900K. At exit it prints the sum, why a counter could not be opened, and what
-`getrusage` says. A test's run (one with `--exact`) then exits with 1: the fast workflow keeps what a failed test
-printed, and the whole result of `run_tests`, which the engine keeps in a file, holds it. The listing of a test program
-is left as it is.
+`tests-slower-since-pr699/probe.patch` is the probe the data was counted with (commit 2381798be, never merged), made
+here to report through `run_tests`. It sets a global allocator in `decide`, so every test program that links `decide`
+opens, at its first allocation, a counter of the instructions its threads and the programs it starts retire in user
+space, one counter for each kind of core of the 14900K. At exit it prints the sum, why a counter could not be opened,
+and what `getrusage` says; a test's run (one with `--exact`) then exits with 1, so that the result of `run_tests` holds
+what it printed.
 
-To measure a commit: put the patch on it in a commit that is never on the work's branch (`git read-tree`, `git apply
---cached`, `git write-tree`, `git commit-tree -p <commit>`), and name that commit and the tests to `run_tests`. Both
-sides of a comparison are measured this way on the same machine.
-
-## The counters are not there on 2026-12-11
-
-Three fast runs on the 14900K counted nothing: runs 48906465708 (22 tests on main at 3233db431 with the probe),
-48906469642 (10 tests, with the change below) and 48906953963 (one test, the probe saying why). Every test printed
-`probe instructions 0 refused=true`. The last printed:
+It counts nothing on the 14900K now. Three fast runs on 2026-12-11 printed `probe instructions 0 refused=true` for every
+test: runs 48906465708 (22 tests on main at 3233db431), 48906469642 (10 tests, with the change in the last section) and
+48906953963 (one test, the probe saying why). The last printed:
 
 ```
 probe errno [2, 0] kinds [0, -1] paranoid Ok("-1\n") uid_map Ok("      1001       1001          1\n")
 ```
 
 So `/sys/bus/event_source/devices/cpu_core` and `cpu_atom` did not exist, and the generic hardware event of
-instructions was refused with ENOENT (no such event), while `perf_event_paranoid` allowed everything. On 2026-12-08 the
-same probe counted on this machine type with both kinds of core (`debug-checks-bound-measured.md`). The machine no
-longer gives its processor's counters to the runners' system. Why is not known; only the owner can look at and change
-the machine.
+instructions was refused with ENOENT, while `perf_event_paranoid` allowed everything. The owner's account is that the
+14900K is a Hyper-V virtual machine, which cannot open the processor's counters (`test-instructions-measured.md`).
+
+The fixes are measured by the declared measurement `test-instructions` (`wf-agents.toml`,
+`ci/measure_test_instructions.py`): on the NUC, a processor with one kind of core, it counts each named test's
+user-space instructions, with the programs the test starts, from the `exec` of the test's program, for the base, a twin
+of the base and the candidate. Its counts are not the probe's: another processor, another start of the count. So the
+fixes' savings are measured on the NUC, base against candidate, and are compared with the data above only as
+proportions.
 
 ## Where the growth is
 
@@ -77,8 +75,8 @@ the flows twice grew by 19.7 M from 19.0 M, and the codex tests that read them o
 
 ## The causes, read from the code against these counts
 
-Each is "read" where the code and the counts show it, and "inferred" where only the code does; no cause below was yet
-confirmed by removing it and measuring again, as the counters were not there.
+Each is "read" where the code and the counts show it, and "inferred" where only the code does; no cause below is yet
+confirmed by removing it and measuring again, which the works that fix them do with `test-instructions`.
 
 1. **One read of the files beside the flows doubled, from about 9.5 M to about 19.4 M** (read: the claude tests above).
    `flow::agents::read` reads and shapes every TOML file of `flow/agents/`. PR 699 added `tools/look.toml` and
