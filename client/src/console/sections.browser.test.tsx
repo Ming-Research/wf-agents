@@ -85,7 +85,7 @@ describe('a new section that lights only what changed, in light and in dark', ()
   const BEFORE = 'Stays.\n\nChanges.\n\n- one\n- two';
   const NOW = 'Stays.\n\nChanged.\n\n- one\n- two, changed';
 
-  /// The section drawn as the window draws a new one, `edits` saying whether only what changed is lit; its parts.
+  /// The section drawn as the window draws a new one, `edits` saying whether what changed is lit; its parts.
   function drawnNew(edits: boolean) {
     const host = document.createElement('div');
     host.className = 'console';
@@ -95,7 +95,7 @@ describe('a new section that lights only what changed, in light and in dark', ()
     flushSync(() =>
       root.render(
         <ItemTitlesProvider items={null}>
-          <Fold title="Plan" isNew edits={edits}>
+          <Fold title="Plan" isNew>
             <Markdown text={NOW} lit={lit} />
           </Fold>
         </ItemTitlesProvider>,
@@ -118,20 +118,30 @@ describe('a new section that lights only what changed, in light and in dark', ()
   }
 
   for (const theme of ['light', 'dark']) {
-    it(`puts the ground under the changed blocks alone, as wide as the section, in ${theme}`, () => {
+    it(`puts the ground under the changed blocks alone, as wide as the section, and none under a section lit in no block, in ${theme}`, () => {
       document.documentElement.setAttribute('data-theme', theme);
-      const whole = drawnNew(false);
-      const lit = drawnNew(true);
-      const ground = whole.body.ground;
+      const probe = document.createElement('div');
+      probe.style.background = getComputedStyle(document.documentElement).getPropertyValue('--new-ground').trim();
+      document.body.append(probe);
+      const ground = getComputedStyle(probe).backgroundColor;
+      probe.remove();
       const none = 'rgba(0, 0, 0, 0)';
       expect(ground).not.toBe(none);
-      // The body no longer holds the ground; the changed blocks do, and the unchanged ones stand on the window's own.
+      // A new section with no block lit stands on the window's own ground in every part; the word New in its head tells it.
+      const whole = drawnNew(false);
+      expect([whole.body.ground, ...whole.paragraphs.map((p) => p.ground), ...whole.items.map((i) => i.ground)]).toEqual(
+        [none, none, none, none, none],
+      );
+      // With blocks lit, the body holds no ground; the changed blocks do, and the unchanged ones stand on the window's own.
+      const lit = drawnNew(true);
       expect(lit.body.ground).toBe(none);
       expect(lit.paragraphs.map((p) => p.ground)).toEqual([none, ground]);
       expect(lit.items.map((i) => i.ground)).toEqual([none, ground]);
-      // A lit paragraph is as wide as the section's body, and its words stand where an unlit one's do.
-      expect(lit.paragraphs[1].left).toBeCloseTo(lit.body.left, 1);
+      // The words of a lit paragraph stand where an unlit one's do, at the section's body edge, and its ground reaches past
+      // them.
       expect(lit.paragraphs[1].words).toBeCloseTo(lit.paragraphs[0].words, 1);
+      expect(lit.paragraphs[1].words).toBeCloseTo(lit.body.left, 1);
+      expect(lit.paragraphs[1].left).toBeLessThan(lit.body.left);
     });
   }
 });

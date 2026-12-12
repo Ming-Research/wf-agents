@@ -32,7 +32,8 @@ export interface Source {
   loadWork: (work: number) => Promise<WorkPage>;
   /// The content of a version of a block of a work, by its number among the block's versions.
   loadVersion: (work: number, block: string, number: number) => Promise<VersionPage>;
-  act: (work: number, what: Act) => Promise<unknown>;
+  /// `keepalive` lets the request finish after the page is gone.
+  act: (work: number, what: Act, keepalive?: boolean) => Promise<unknown>;
   /// A page of the item's talk between the owner and the architect; and what is said in it, which answers with the
   /// number it was given there.
   loadTalk: (item: number, asked?: TalkAsked) => Promise<TalkPage>;

@@ -3,7 +3,7 @@
 What the engine keeps of the items the owner follows, of what the owner cleared and of the messages the owner marked, and how it counts what is new and what is unread in them.
 
 ### decision the-engine-keeps-what-the-owner-cleared
-Each clear is kept as an entry of the place it clears to; a card section or what the work did after the latest clear and the follow's baseline is new but for the owner's writes; leaving clears.
+Each clear is kept as an entry of the place it clears to; a card section or what the work did after the latest clear and the follow's baseline is new but for the owner's writes.
 - replaced: Drawing the marks of new and changed and the count of unread messages from made-up data alone, with nothing kept of what the owner read, was on main; the owner changed it, because the owner could not find a reply an agent had written to the owner's words after leaving the page.
 - replaced: Keeping which versions of the blocks the owner read, a record for each version, was on main; the owner changed it, because the owner clears everything new in an item at once.
 - replaced: Counting a version new whoever wrote it, what the owner wrote on the page included, was on main; the owner changed it, because the new content of a followed item should not include what the owner did.

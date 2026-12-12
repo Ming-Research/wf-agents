@@ -1745,9 +1745,11 @@ export interface Changed {
 }
 
 /// Sends something to the interface; gives why where it is refused.
-export async function send<T>(path: string, body: unknown): Promise<T | null> {
+export async function send<T>(path: string, body: unknown, keepalive = false): Promise<T | null> {
   const response = await fetch(path, {
     method: 'POST',
+    // A request the page sends as it is left finishes after it (`keepalive`); no other asks for it.
+    ...(keepalive ? { keepalive: true } : {}),
     // The page is the owner's: the engine keeps who did each thing a person does, and an act that names nobody is refused.
     headers: { 'content-type': 'application/json', accept: 'application/json', 'x-wf-actor': 'owner' },
     body: JSON.stringify(body),
@@ -1868,7 +1870,8 @@ export const loadSystem = (work: number, line: string, session: number) =>
   read<SystemPage>(`/api/v1/works/${work}/lines/${encodeURIComponent(line)}/sessions/${session}/system`);
 export const loadHalt = (work: number, halt: number) => read<HaltPage>(`/api/v1/works/${work}/halts/${halt}`);
 export const loadProjects = () => read<Projects>('/api/v1/projects');
-export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
+export const act = (work: number, what: Act, keepalive = false) =>
+  send<Said>(`/api/v1/works/${work}/acts`, what, keepalive);
 export const loadTalk = (item: number, asked: TalkAsked = {}) => {
   const query = [
     ...(asked.before === undefined ? [] : [`before=${asked.before}`]),

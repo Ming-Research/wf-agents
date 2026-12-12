@@ -755,13 +755,15 @@ The project's root item opens like any item, and its Item tab shows, in this ord
    engine's bound, and says so; the whole is on the Step tab.
 2. **Architect**: the root's talk with its architect, as every item's talk is drawn, with the box to write in.
 3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
-   not adopted, the draft in a frame, "A new draft waits for you · 40m ago", its new lines lit against the policy, with
-   the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
+   not adopted, the draft in a frame, "A new draft waits for you · 40m ago", the word New after it while the engine
+   counts the draft new to the owner, the lines that differ from the policy in force lit, and no ground under the draft
+   as a whole, with the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
    in the draft", which keeps what was typed (principle typed-words-are-kept); P1's words stand under the policy while
    a reply of P1 is unread, and nowhere else. The earlier policies are a press away, "Earlier policies (2)". Answered
    questions are not shown.
-4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written; opened, the
-   notes as they stand, the earlier versions a press away, each with what changed, since the owner can read what an
+4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written, and the word
+   New after its name while the notes are new to the owner; opened, the notes as they stand, with no ground under them,
+   the earlier versions a press away, each with what changed, since the owner can read what an
    agent keeps for its own use (principle what-an-agent-keeps-is-readable).
 
 There is no Now, Rounds or Agents section: the round under way and the state stand in the window's head, and what

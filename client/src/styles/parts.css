@@ -863,22 +863,6 @@ textarea:disabled {
   margin-bottom: var(--space-12);
 }
 
-/* What a section new to the owner holds, as the engine says: on the ground of what is new. The ground reaches past the
-   words on every side, as it does under a block that changed (`.cw-md-edit`), and the words stand where they stand
-   without it, so that nothing moves as the owner clears what is new. The section's head stays on the window's own
-   ground, the word New after its name. */
-.cw-fold-new > .cw-fold-body {
-  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-8));
-  padding: var(--space-4) var(--space-8);
-  background: var(--new-ground);
-}
-
-/* Where only what changed in a new section is lit, the ground is not under the whole of it but under the blocks that
-   changed (`.cw-md-edit`, in the text's own styles), and the section's body keeps the room its words stand in. */
-.cw-fold-edits > .cw-fold-body {
-  background: none;
-}
-
 /* What marks an area new to the owner after its name: the word New, bold, in the accent's text. */
 .new-mark {
   color: var(--accent-text);

@@ -174,7 +174,13 @@ export function heldMessages(held: WordsHeld, page: WorkPage, block: WordsBlock,
 
 /// The item's body and messages, from its work's blocks as the page read them; the words blocks `paged` names are read
 /// a page at a time by the window, and none of their messages is read here.
-export async function readBody(page: WorkPage, load: LoadVersion, paged: ReadonlySet<string> = new Set()): Promise<Body> {
+export async function readBody(
+  page: WorkPage,
+  load: LoadVersion,
+  paged: ReadonlySet<string> = new Set(),
+  // default: what the engine says is new in the page read.
+  news: readonly Region[] = page.summary.news ?? [],
+): Promise<Body> {
   const work = page.summary.number;
   // The current version of a block that holds something, as one passage; none where it has none, or where it holds a
   // value and no words. Whether it is new to the owner is the engine's word (`Summary.news`), and whether it is read (`Summary.unreadMessages`).
@@ -187,8 +193,7 @@ export async function readBody(page: WorkPage, load: LoadVersion, paged: Readonl
   // The text of the version of a block the engine counts as read, where it says the block is new in a section that had
   // a version then: what the section is compared with to light what changed in it.
   const before = async (block: string): Promise<{ before: string } | Record<string, never>> => {
-    // default: `news` is an optional wire field: none when absent.
-    const area = (page.summary.news ?? []).find((r) => r.kind === 'section' && r.block === block);
+    const area = news.find((r) => r.kind === 'section' && r.block === block);
     if (area?.kind !== 'section' || area.read === null) return {};
     const read = versionsOf(page, block).find((v) => v.at === area.read);
     if (read === undefined) {

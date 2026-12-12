@@ -78,7 +78,7 @@ function askOnce(): (() => void) | undefined {
 }
 
 /// Whether the owner looks at the page now.
-const looking = (): boolean => document.visibilityState === 'visible' && document.hasFocus();
+export const looking = (): boolean => document.visibilityState === 'visible' && document.hasFocus();
 
 /// How many things wait for the owner in each work, by the work's number, for those that wait for any: the engine's
 /// list, which the bar's count and the cards read.

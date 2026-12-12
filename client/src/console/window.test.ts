@@ -6,6 +6,7 @@ import {
   heldAt,
   type Message,
   type Pointing,
+  holdNews,
   replyIsUnread,
   sectionIsNew,
   shutAtFirst,
@@ -26,6 +27,25 @@ describe('what the window draws as new to the owner, and as unread', () => {
     // A reply in a block of the same name is no section.
     expect(sectionIsNew([{ kind: 'reply', block: 'plan', at: 3, version: 1 }], 'plan')).toBe(false);
     expect(sectionIsNew([], 'plan')).toBe(false);
+  });
+
+  // What the window held as new stays among what it shows, as it was first shown, where the engine stops naming it; what
+  // the engine names that the window did not hold is added; and where nothing is added, what was held is given as it is.
+  // Fails where an area the engine stopped naming goes, where one already held takes the place the engine now says, or
+  // where nothing added gives a new list.
+  it('holds the areas new it was given, and adds those it was not given yet', () => {
+    const held: Region[] = [
+      { kind: 'section', block: 'plan', read: 4 },
+      { kind: 'part', part: 'did' },
+    ];
+    expect(holdNews(held, [])).toBe(held);
+    expect(holdNews(held, [{ kind: 'section', block: 'plan', read: 9 }, { kind: 'part', part: 'did' }])).toBe(held);
+    expect(holdNews(held, [{ kind: 'section', block: 'request', read: null }])).toEqual([
+      ...held,
+      { kind: 'section', block: 'request', read: null },
+    ]);
+    // A section and a part of the same name are two areas.
+    expect(holdNews([], [{ kind: 'section', block: 'did', read: null }, { kind: 'part', part: 'did' }])).toHaveLength(2);
   });
 
   it('is a reply the engine names among the unread messages, by its block and the place that wrote it, and no other', () => {

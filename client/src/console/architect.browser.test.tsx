@@ -85,7 +85,7 @@ const RECORDS = new Map<number, { recorded: Recorded; steps: Step[] }>();
 const TALK = (item: number): Promise<TalkPage> => Promise.resolve(talkOf(item, '', null, []));
 
 /// Draws the window of this item, as wide as the console's window stands, in the look of the console.
-function draw(item: Item, page: WorkPage): HTMLElement {
+function draw(item: Item, page: WorkPage, contents: Record<string, string> = CONTENTS): HTMLElement {
   host = document.createElement('div');
   host.className = 'console';
   host.style.width = '640px';
@@ -94,13 +94,22 @@ function draw(item: Item, page: WorkPage): HTMLElement {
   root = r;
   flushSync(() =>
     r.render(
-      <SourceContext.Provider value={{ ...SOURCE, ...pagesOf(page) }}>
+      <SourceContext.Provider
+        value={{
+          ...SOURCE,
+          loadVersion: (_work, block, number) =>
+            Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' }),
+          ...pagesOf(page, contents),
+        }}
+      >
         <ItemTitlesProvider items={null}>
           <ItemPanel
             item={item}
             page={{ page }}
             act={() => Promise.resolve(null)}
-            loadVersion={SOURCE.loadVersion}
+            loadVersion={(_work, block, number) =>
+              Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' })
+            }
             loadTalk={TALK}
             sayInTalk={() => Promise.resolve({ n: 1 })}
             onTitle={() => undefined}
@@ -434,6 +443,65 @@ describe("the section Policy new to the owner, as the browser lays it out", () =
     expect(getComputedStyle(lit[0]).backgroundColor).toBe(ground);
     expect(body.querySelectorAll('.cw-md [data-edit]')).toHaveLength(1);
   });
+});
+
+describe('what is new as a whole, as the browser lays it out', () => {
+  afterEach(() => document.documentElement.removeAttribute('data-theme'));
+  const none = 'rgba(0, 0, 0, 0)';
+  for (const theme of ['light', 'dark']) {
+    // A draft that waits for the owner, new to them and sharing no line with the policy in force, stands in its frame
+    // with the word New in the frame's head, on the head's own row, and nothing in the frame on the ground of what is
+    // new, in either theme. Fails where the draft stands on a ground, the word stands outside the frame or below the
+    // head, or no word says it is new.
+    it(`marks a new draft by the word New in its frame's head and lays no ground under it, in ${theme}`, async () => {
+      document.documentElement.setAttribute('data-theme', theme);
+      const { item, page } = architectPage(Date.now(), true);
+      const other: Record<string, string> = { ...CONTENTS, 'policy_draft/3': 'Start with the tree.\n\nThe console can wait.' };
+      // Another work's number: what the window read of a version of the work drawn before stays read, by its number.
+      const summary = {
+        ...page.summary,
+        number: 9830 + (theme === 'light' ? 0 : 1),
+        followed: true,
+        news: [{ kind: 'section' as const, block: 'policy_draft', read: null }],
+      };
+      const el = draw({ ...item, work: summary }, { ...page, summary }, other);
+      await expect.poll(() => el.querySelector('.cw-section-frame .cw-md')).not.toBeNull();
+      const frame = el.querySelector('.cw-section-frame') as HTMLElement;
+      expect(frame.textContent).toContain('Start with the tree.');
+      const head = frame.querySelector('.cw-version-line') as HTMLElement;
+      const mark = head.querySelector('.new-mark') as HTMLElement;
+      expect(mark.textContent).toBe('New');
+      const [inner, row, outer, text] = [box(mark), box(head), box(frame), box(frame.querySelector('.cw-md') as Element)];
+      expect(inner.top).toBeGreaterThanOrEqual(row.top - 1);
+      expect(inner.bottom).toBeLessThanOrEqual(row.bottom + 1);
+      expect(inner.left).toBeGreaterThanOrEqual(outer.left);
+      expect(inner.right).toBeLessThanOrEqual(outer.right);
+      expect(inner.bottom).toBeLessThanOrEqual(text.top + 1);
+      const ground = newGround();
+      for (const part of [frame, ...frame.querySelectorAll('*')]) {
+        expect(getComputedStyle(part).backgroundColor, part.className).not.toBe(ground);
+      }
+    });
+
+    // The notes, new as a whole and opened, stand on no ground: the word New in the section's head is the only mark.
+    // Fails where the body of a new section stands on the ground of what is new.
+    it(`lays no ground under a section new as a whole, and says New in its head, in ${theme}`, async () => {
+      document.documentElement.setAttribute('data-theme', theme);
+      const { item, page } = architectPage(Date.now());
+      const summary = { ...page.summary, followed: true, news: [{ kind: 'section' as const, block: 'notes', read: null }] };
+      const el = draw({ ...item, work: summary }, { ...page, summary });
+      await expect.poll(() => el.querySelector('.cw-fold-new .cw-fold-head')).not.toBeNull();
+      const notes = el.querySelector('.cw-fold-new') as HTMLElement;
+      (notes.querySelector('.cw-fold-head') as HTMLButtonElement).click();
+      await expect.poll(() => notes.querySelector('.cw-md')).not.toBeNull();
+      expect(notes.querySelector('.cw-fold-head .new-mark')?.textContent).toBe('New');
+      const ground = newGround();
+      for (const part of [notes, ...notes.querySelectorAll('*')]) {
+        expect(getComputedStyle(part).backgroundColor, part.className).not.toBe(ground);
+      }
+      expect(getComputedStyle(notes.querySelector('.cw-fold-body') as Element).backgroundColor).toBe(none);
+    });
+  }
 });
 
 describe("P1's words read a page at a time, as the browser lays them out", () => {
