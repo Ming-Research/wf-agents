@@ -126,8 +126,17 @@ the owner's pauses, when a work is at its end.
     the cell watches and reads with what the session has and fills in what is missing, each by its kind (17), in the
     order the cell names them.
 
-15. A session that is reopened has nothing, and its record is emptied. The next round in it is filled with all that
-    its cell's data ask for, from the top. What every cell is given alike comes first (principle cache-order).
+15. A session that is reopened starts empty. The manager counts only what reaches it after that point. What every
+    cell is given alike comes first (principle cache-order).
+
+    Where a program compacts a session during a round, the hook gives the session the message for an empty session.
+    The program may confirm delivery of the whole message after the last compaction. The manager then counts just the
+    versions sent whole in their own words. It leaves out versions the carrier compares on the branch, substitutes
+    or cuts. Without confirmation the next round gives the data again. A later compaction starts empty again.
+
+    Read the rows of `filled` for a try in order of `at`. The first records the original message, even where its list
+    is empty. A second records just those versions confirmed restored after the last compaction. The original message
+    and its filling stay as they were. An interrupted try with no such record proves no restoration.
 
 16. Whether a cell runs is never the manager's matter, and what is filled is never the engine's. The one thing the walk
     reads of a kind is the bound of a datum taken as its new entries, since it says how far a run is told of the datum,
@@ -257,8 +266,8 @@ new session lacks it.
     itself, as the rules say. The tree runs no cell: a changed tree reaches the next cell that enters the session as the
     files that changed (23), and the entries given before stay as the session took them.
 
-26. A session reopened while a round is under way is no case of its own. The round did not end and consumed nothing
-    (8): the cell whose round did not end runs again, and is filled with all its data.
+26. Reopening a session consumes nothing (8). A round may continue after a compaction (15). Where the round did not
+    end and the cell runs again in an empty session, it is filled with all its data.
 
 ## Data that more than one cell may write
 

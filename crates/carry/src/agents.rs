@@ -48,7 +48,8 @@
 //! under its id, and that is said to the loop at once, so that it is recorded with why. Where the program compacts the
 //! session during the round, a hook it is given marks the compaction, which the round counts among what it took and
 //! says to the loop as the session reopened, and gives the session the round's whole message again, as a session that
-//! holds nothing is sent it. After each use of a tool another hook gives the session what the owner said to the round
+//! holds nothing is sent it. If the program confirms delivery after the last compaction, the carrier records which
+//! versions that put back in the session. After each use of a tool another hook gives it what the owner said to the round
 //! while it runs, where the runner put it in the round's files (`cli::Words`).
 //!
 //! The program's environment ends with the variables the flows give every agent's program (`agents/refused.toml`), so
@@ -1081,8 +1082,8 @@ impl Inner {
                 };
                 let enter = |anew| context::enter(flow, &of.beside, work, round.run, round.number, &carried, anew);
                 let (going_on, anew) = (enter(false)?, enter(true)?);
-                let again = format!("{}\n\n{}", of.beside.message.compacted, anew.text);
-                write(&compacted.again, again.as_bytes()).await?;
+                let restore = format!("{}\n\n{}", of.beside.message.compacted, anew.text);
+                write(&compacted.again, restore.as_bytes()).await?;
                 // It is the hook's while the program runs, and is not kept past the round's tries, however they end.
                 let again = Removed(compacted.again.clone());
                 // What the owner says to the round while it runs waits beside it, for the hook after the next use of a
@@ -1290,6 +1291,23 @@ impl Inner {
                         begin = begin.other();
                         tried = true;
                         continue;
+                    }
+                    // A mark says only that the hook began. Keep a second filling after the last mark only when the
+                    // program can show that the session received the whole message the hook was to give it.
+                    if compactions > 0
+                        && status.success()
+                        && let Some(check) = stream.confirmation()
+                    {
+                        // A login directory links its sessions to the engine's profile, which owns the files.
+                        let profile = account::profile(&self.data);
+                        let checked = tokio::task::spawn_blocking(move || check(&profile, &system, &restore)).await;
+                        // default: a check that could not finish proves nothing, so the next round fills as usual.
+                        if checked.unwrap_or(false) {
+                            let fills = anew.restored(work, &compared, &given_as, of.beside.given.bound.content_bytes);
+                            if !fills.is_empty() {
+                                teller.filled(n, fills);
+                            }
+                        }
                     }
                     break (Some(status), stream, stderr, compactions);
                 };
@@ -1683,6 +1701,8 @@ impl Inner {
         let measures = (!measured && starts)
             .then(|| measures(&stream, given, before, crossing.is_some(), priced))
             .flatten();
+        // The first filling is always the original entry. A later one confirmed after compaction is already in
+        // the records or is left out. Neither the saved entry nor a mark proves that the hook delivered it.
         let filled = (work.filled.iter()).any(|f| f.run == round.run && f.round == round.number && f.attempt == n);
         // The service served the round: a wait every work shares need not wait for its end.
         if let Some(teller) = teller {

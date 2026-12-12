@@ -23,6 +23,7 @@ use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceSha
 pub mod account;
 pub mod failure;
 pub mod read;
+mod restore;
 pub mod shown;
 pub mod start;
 pub mod strict;

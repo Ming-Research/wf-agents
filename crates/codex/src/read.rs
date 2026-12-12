@@ -66,6 +66,8 @@ pub struct Read {
     /// How many of them were no JSON.
     unreadable: usize,
     session: Option<String>,
+    /// The latest request on this thread, where its hook names the turn and the response in the transcript.
+    request: Option<crate::restore::Request>,
     begun: Option<Begun>,
     calls: Vec<Call>,
     results: Vec<Reported>,
@@ -171,6 +173,17 @@ impl program::Reader for Read {
         self.session.as_deref()
     }
 
+    fn confirmation(&self) -> Option<program::Confirmation> {
+        if self.unreadable > 0 || self.failed.is_some() || !self.has_result() {
+            return None;
+        }
+        let request = self.request.clone()?;
+        Some(Box::new(move |profile, system, message| {
+            // default: missing or unreadable evidence leaves the next message to give everything again.
+            request.confirmed(profile, system, message).unwrap_or(false)
+        }))
+    }
+
     fn refusal(&self) -> Option<Begin> {
         None
     }
@@ -190,6 +203,11 @@ impl Read {
         };
         let mut said = Vec::new();
         if value["hook_event_name"] == "PostModelRequest" {
+            if let Some(thread) = &self.session
+                && value["thread_id"].as_str() == Some(thread.as_str())
+            {
+                self.request = crate::restore::Request::from_hook(thread, &value);
+            }
             // A request the service did not bill is kept, and is neither a call nor a prompt of the session's.
             if billed(&value) {
                 self.call(&value, &mut said);
@@ -211,10 +229,14 @@ impl Read {
         // default: a line with no type is of none of the kinds below, and is kept as the program's.
         match value["type"].as_str().unwrap_or_default() {
             "thread.started" => {
+                self.request = None;
                 self.session = value["thread_id"].as_str().map(str::to_string);
                 self.begun = Some(Begun::default());
             }
-            "turn.started" => self.said = None,
+            "turn.started" => {
+                self.request = None;
+                self.said = None;
+            }
             "error" => self.error = value["message"].as_str().map(str::to_string),
             "item.started" | "item.completed" => {
                 // A message of the model's the service gave whole answered a call with no error, as the short request

@@ -408,6 +408,10 @@ pub enum Done {
     Compacting,
 }
 
+/// Checks in the engine's shared profile that the program restored this system prompt and message after the last
+/// compaction of this try. The carrier runs the check off the loop as it may read the program's files.
+pub type Confirmation = Box<dyn FnOnce(&Path, &str, &str) -> bool + Send>;
+
 /// A program's stream, read line by line into facts.
 pub trait Reader: Send {
     /// Takes one line of the stream, without its newline.
@@ -439,6 +443,10 @@ pub trait Reader: Send {
     fn begun(&self) -> Option<&Begun>;
     /// The session the program says it runs in, where a line named it.
     fn session(&self) -> Option<&str>;
+    /// How to confirm what the session holds again, where the program can prove it.
+    fn confirmation(&self) -> Option<Confirmation> {
+        None
+    }
     /// The way the program refused to begin the session or to go on in it, where all the stream holds says so.
     fn refusal(&self) -> Option<Begin>;
 }

@@ -153,8 +153,8 @@ pub enum Event {
     /// A try of the round of the run that is under way began, on this: the try of this number in the round, the first
     /// being one.
     Ran { run: RunId, attempt: usize, on: RanOn },
-    /// The message of the try of this number of the round of the run that is under way filled this into its session,
-    /// as the context manager worked it out (crate `context`).
+    /// What the message of this try filled into its session, as the context manager worked it out (crate `context`).
+    /// The first filling is the original message's. A second records confirmed restoration after compaction.
     Filled {
         run: RunId,
         attempt: usize,

@@ -112,6 +112,36 @@ pub struct Entered {
     pub fills: Vec<Fill>,
 }
 
+impl Entered {
+    /// What can count as held after a program confirms this whole message reached the session again. Only a version
+    /// given whole, in its own words, carries across. In particular a branch may move, a substitution may change and
+    /// the next message may give more of a long version than this one could.
+    pub fn restored(
+        &self,
+        work: &Work,
+        compared: &BTreeSet<BlockId>,
+        given_as: &Changes,
+        content_bytes: usize,
+    ) -> Vec<Fill> {
+        self.fills
+            .iter()
+            .filter(|fill| {
+                let Fill::Whole { block, version } = fill else {
+                    return false;
+                };
+                let key = (block.clone(), *version);
+                !compared.contains(block)
+                    && !given_as.contains_key(&key)
+                    && work
+                        .contents
+                        .get(&key)
+                        .is_some_and(|text| text.trim_end_matches('\n').len() <= content_bytes)
+            })
+            .cloned()
+            .collect()
+    }
+}
+
 /// What the round of this number of the run is sent, in the session it runs in as that session stood when the round
 /// began; or, `anew`, in a session that holds nothing, as one begun again under the round, or compacted during it,
 /// does.
@@ -1113,7 +1143,7 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Hel
     // round began (`work::sessions::number_at`), read back from the latest session recorded, as the engine records each
     // at the next place: where it began, none where the line had begun none, which reads every session. It last held
     // nothing there, or where it was reopened under its id since, begun again or compacted, a compaction during a round
-    // leaving it what that round then handed in.
+    // leaving it any fills confirmed after the last compaction and what that round then handed in.
     let mut start = Seq(0);
     let mut top = Seq(0);
     for s in work.sessions.back().filter(|s| s.line == line && s.at < began) {

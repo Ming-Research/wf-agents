@@ -1567,8 +1567,8 @@ impl Teller {
         });
     }
 
-    /// The message of the try of this number of the round, the first being one, fills this into its session: said
-    /// after the try's beginning and before its message is given, so that what a session holds is in the records.
+    /// What the try of this number fills into its session. Its first filling precedes the message. A second records
+    /// only what the program confirmed it gave the session again after the last compaction.
     pub fn filled(&self, attempt: usize, fills: Vec<Fill>) {
         self.tell(Event::Filled {
             run: self.run,

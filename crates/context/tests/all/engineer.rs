@@ -72,6 +72,84 @@ fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_
     }
 }
 
+// The same implementation calls a tool and continues. Count the four unchanged bodies in its next message.
+// The initial entry of the round holds none of them. Only the message sent again after compaction has them all.
+#[test]
+fn only_confirmed_restoration_spares_the_next_round_the_same_bodies() {
+    let repeated = |confirmed: bool, compacted_again: bool| {
+        let (mut sim, round) = until("I1");
+        tried(&mut sim, &round);
+        let anew = sim.enter(&round, true);
+        sim.anew("engineer", engine::Why::Compacted);
+        let bodies = [
+            "Greet the user by name.",
+            "Greet by name.",
+            "Add the name to the greeting.",
+            "The greeting names the user.",
+        ];
+        assert!(bodies.iter().all(|body| anew.text.contains(*body)));
+        if confirmed {
+            let fills = anew.restored(
+                &sim.work,
+                &sim.compared,
+                &Default::default(),
+                sim.words.given.bound.content_bytes,
+            );
+            sim.take(Event::Filled {
+                run: round.run,
+                attempt: 1,
+                fills,
+            });
+        }
+        let ask = engine::Ask::Tool {
+            name: "query".to_string(),
+            input: "SELECT 1".to_string(),
+        };
+        sim.returns(&round, Came::asks(vec![ask]), u32::from(compacted_again));
+        let call = *sim.calls().last().expect("the call");
+        sim.done(call, "a fresh result");
+        let next = sim.round().expect("the implementation continues");
+        let entered = sim.enter(&next, sim.begins(&next));
+        assert!(entered.text.contains("a fresh result"));
+        for block in ["background", "plan_owner", "plan_agent", "acceptance"] {
+            assert!(entered.text.contains(&format!("## `{block}`, version 1")));
+        }
+        bodies.iter().filter(|body| entered.text.contains(**body)).count()
+    };
+    assert_eq!(repeated(false, false), 4, "a mark alone");
+    assert_eq!(repeated(true, false), 0, "confirmed after the last compaction");
+    assert_eq!(repeated(true, true), 4, "a later compaction lost the restored bodies");
+}
+
+// A version not given in full in its own words is unsafe to omit, even when delivery of the message is certain.
+#[test]
+fn restoration_counts_only_the_versions_sent_whole_in_their_own_words() {
+    let (sim, round) = until("I1");
+    let anew = sim.enter(&round, true);
+    let compared = [BlockId::from("plan_owner")].into();
+    let version = anew
+        .fills
+        .iter()
+        .find_map(|fill| match fill {
+            Fill::Whole { block, version } if block.as_str() == "tree_entries" => Some((block.clone(), *version)),
+            _ => None,
+        })
+        .expect("the entries were filled");
+    let given_as = [(version, "entries from this branch".to_string())].into();
+    let restored = anew.restored(&sim.work, &compared, &given_as, "Greet the user by name.".len());
+    let blocks: Vec<_> = restored
+        .iter()
+        .map(|fill| match fill {
+            Fill::Whole { block, .. } => block.as_str(),
+            _ => panic!("a restoration must give a whole version"),
+        })
+        .collect();
+    assert!(blocks.contains(&"background"));
+    for excluded in ["tree_entries", "plan_owner", "plan_agent", "acceptance"] {
+        assert!(!blocks.contains(&excluded), "{excluded}");
+    }
+}
+
 // The project's guide is in the system prompt of each session, and is no datum a cell is given (design document
 // `data-and-context`, 24): the first message of the first agent's cell of a work names it nowhere, neither among what
 // it is given nor among what ran it.

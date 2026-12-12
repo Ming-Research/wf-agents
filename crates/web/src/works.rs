@@ -2232,8 +2232,8 @@ pub struct RoundTry {
     pub attempt: usize,
     pub ran: RanOn,
     /// Each time something was filled into its session, in order, what was: what the session lacked of what the
-    /// round's cell is given, as the flow's files name it. A try is filled again where its session is begun anew under
-    /// it.
+    /// round's cell is given, as the flow's files name it. The first is the original message's. A second holds the
+    /// versions confirmed restored after the last compaction.
     pub filled: Vec<Vec<Fill>>,
 }
 

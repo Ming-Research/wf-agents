@@ -799,6 +799,11 @@ impl Stream {
         self.reader.session()
     }
 
+    /// The program's check of what it gave the session again after compaction, where it has one.
+    pub fn confirmation(&self) -> Option<program::Confirmation> {
+        self.reader.confirmation()
+    }
+
     /// Whether any of what the stream cost is priced from its calls ([`Stream::cost`]).
     pub fn estimated(&self) -> bool {
         self.cost().1

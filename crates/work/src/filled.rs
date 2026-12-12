@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::Work;
 
 /// What was filled into the session of a try of a round, at a place of its own in the order of what happened to the
-/// work, so that what the session held at any place can be read. The try is one [`Ran`](crate::Ran) records.
+/// work, so that what the session held at any place can be read. The try is one [`Ran`](crate::Ran) records. Its
+/// first filling is the original message's. A second, after the last compaction, records confirmed restoration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Filled {
     /// The place of the entry in the order of what happened to the work.
