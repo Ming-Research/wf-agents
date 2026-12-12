@@ -13,8 +13,8 @@ use store::Continues;
 use tokio::sync::Mutex;
 
 use super::{
-    Asking, Branch, Failed, Host, Landing, Named, NotMerged, Pushed, Readied, Ready, ToRun, Verdict, commit_to_run,
-    continuing,
+    Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
+    commit_to_run, continuing,
 };
 use crate::git;
 use crate::held::Stop;
@@ -147,12 +147,14 @@ impl Host for Local {
     /// land: what the work's worktree holds besides it, a file left there and not committed or an ignored cache, is no
     /// part of what is judged. The checkout is taken away when the command ends, or is stopped. The checkout is made
     /// and taken away holding the repository, which registers and drops a worktree there as the acts' own do; the
-    /// command runs without it.
-    async fn verdict(
+    /// command runs without it. The command is the one check of the local host and cannot run a part of itself, so
+    /// every part asked for is judged by the whole command, and a failure is of the whole ([`Part::Whole`]).
+    async fn judge(
         &self,
         branch: &Branch<'_>,
         commit: &str,
         _: &str,
+        _: &Part,
         asking: Asking,
         repository: &Mutex<()>,
         stop: &mut Stop,
@@ -185,8 +187,10 @@ impl Host for Local {
             }
         };
         taken?;
+        let part = failed.as_ref().map(|_| Part::Whole);
         Ok(Some(Verdict {
             failed,
+            part,
             ..Verdict::default()
         }))
     }

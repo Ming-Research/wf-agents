@@ -381,8 +381,8 @@ impl UnreadableMain {
     }
 }
 
-/// The main branch of a project is red: its tests and checks that fail on its head, since when, and the works that wait
-/// for it.
+/// The main branch of a project is red: its tests, checks and full workflows that fail on its head, since when, and the
+/// works that wait for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedMain {
@@ -393,6 +393,9 @@ pub struct RedMain {
     /// The checks the project's fast workflow runs by name that fail on its head.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<RedCheck>,
+    /// The full workflows that fail on its head.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<RedWorkflow>,
     /// The works of the project that have not ended and wait for main to pass, by number.
     pub waiting: Vec<u64>,
     /// The nightly workflows of the project that failed on main, which no work waits for.
@@ -613,6 +616,23 @@ impl RedCheck {
     }
 }
 
+/// A full workflow that fails on the head of main: its name and the head it failed on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedWorkflow {
+    pub name: String,
+    pub head: String,
+}
+
+impl RedWorkflow {
+    pub(crate) fn of(workflow: &driver::red_main::RedWorkflow) -> RedWorkflow {
+        RedWorkflow {
+            name: workflow.name.clone(),
+            head: workflow.head.clone(),
+        }
+    }
+}
+
 impl RedMain {
     fn of(red: &driver::red_main::Red) -> RedMain {
         RedMain {
@@ -620,6 +640,7 @@ impl RedMain {
             since: red.since.0,
             tests: red.tests.iter().map(RedTest::of).collect(),
             checks: red.checks.iter().map(RedCheck::of).collect(),
+            workflows: red.workflows.iter().map(RedWorkflow::of).collect(),
             waiting: red.waiting.iter().map(|work| work.0).collect(),
             nightly: red.nightly.iter().map(NightlyRed::of).collect(),
         }
@@ -1632,6 +1653,7 @@ mod tests {
                 name: "lint".to_string(),
                 head: "9f8e7d6c".to_string(),
             }],
+            workflows: Vec::new(),
             waiting: vec![store::WorkNumber(184)],
             nightly: Vec::new(),
         };

@@ -2,8 +2,9 @@
 //! ended without judging the code, or that failed with no failed test of its own, is no check the fast workflow runs by
 //! name, and does not sum up other red jobs. The workflow is then run again on the same commit, once, as soon as its own
 //! run has ended, and the run again is judged in place of the first: a job that passes there is said maybe flaky, and one
-//! that does not pass fails the commit. Each test here runs in well under a second alone, a repository on disk and GitHub
-//! in memory, and is the only one that holds its outcome to the runs of a workflow asked for again.
+//! that does not pass fails the commit, unless it fails on main's head as well, where it is run once for each head. Each
+//! test here runs in well under a second alone, a repository on disk and GitHub in memory, and is the only one that holds
+//! its outcome to the runs of a workflow asked for again.
 
 use super::fake::Turn;
 use super::red::{CI, ci_runs, file, runs};
@@ -318,4 +319,250 @@ async fn a_new_test_over_the_line_only_in_the_run_again_is_judged_and_both_runs_
         .map(|reading| reading.again)
         .collect();
     assert_eq!(full, [0, 1], "the first run and the run again are two readings");
+}
+
+/// The full workflow `ci.yml` on the commit, in each of its runs: every job passed but `docs`, which failed with no
+/// failed test of its own, the results read.
+fn docs_red(hub: &Hub, commit: &str) {
+    let jobs = ci_jobs(vec![check("docs", red())]);
+    hub.github()
+        .of_workflow("ci.yml", commit, jobs, Some(("test-results", ci_results())));
+}
+
+/// How many runs of each workflow on each commit GitHub was asked for.
+fn counted(hub: &Hub) -> std::collections::BTreeMap<(String, String), usize> {
+    let mut counted = std::collections::BTreeMap::new();
+    for (workflow, commit, ..) in runs(hub) {
+        *counted.entry((workflow, commit)).or_insert(0) += 1;
+    }
+    counted
+}
+
+/// The key of the runs of a workflow on a commit in [`counted`].
+fn key(workflow: &str, commit: &str) -> (String, String) {
+    (workflow.to_string(), commit.to_string())
+}
+
+// A full workflow red again with nothing of its own to explain it is run on main's head, before any search, and run
+// again there by the same rule: where it fails there too, the commit is held and not failed. Before, the commit failed
+// at once and nothing ran on main. Fails where a workflow main fails as well sends the work back.
+#[tokio::test]
+async fn a_workflow_red_again_with_nothing_to_explain_it_and_red_on_main_holds_the_commit() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    docs_red(&hub, &head);
+    docs_red(&hub, &main);
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert_eq!((&verdict.failed, &verdict.part), (&None, &None), "{verdict:?}");
+    let held = verdict.held.expect("held: main fails the workflow as well");
+    let says = format!(
+        "These workflows did not pass on the commit only by jobs nothing of their own explains, did not pass again \
+         when run again, and did not pass on the head of main, {main}, either: `ci.yml`."
+    );
+    assert!(held.starts_with(&says), "{held}");
+    let both = std::collections::BTreeMap::from([(key("ci.yml", &head), 2), (key("ci.yml", &main), 2)]);
+    assert_eq!(counted(&hub), both, "twice on the commit and twice on main's head");
+}
+
+// In a lot of three, the last commit held by a workflow that main fails as well holds the lot as a lot of one is held,
+// and no commit before the last is judged. Fails where the search goes on past a red of main.
+#[tokio::test]
+async fn a_lot_whose_last_commit_is_held_by_a_workflow_red_on_main_judges_no_commit_before_it() {
+    let hub = Hub::new();
+    let first = hub.committed().await;
+    let place = hub.place();
+    let commits = [
+        first,
+        commit(&place.dir, "two.txt", "Two.\n"),
+        commit(&place.dir, "three.txt", "Three.\n"),
+    ];
+    let main = hub.main_on_github();
+    docs_red(&hub, &commits[2]);
+    docs_red(&hub, &main);
+    let judged = crate::host::lot_verdict(
+        &*hub.host,
+        &branch(&place),
+        &commits,
+        &main,
+        (hub.round(), &Mutex::new(())),
+        &mut Stop::never(),
+    )
+    .await
+    .expect("the lot is judged")
+    .expect("nothing stopped it");
+    assert!(judged.last.held.is_some() && judged.last.failed.is_none(), "{judged:?}");
+    assert_eq!(
+        (judged.red, judged.steps),
+        (None, 0),
+        "no commit before the last is judged"
+    );
+    let both = std::collections::BTreeMap::from([(key("ci.yml", &commits[2]), 2), (key("ci.yml", &main), 2)]);
+    assert_eq!(counted(&hub), both);
+}
+
+// Where main's head passes the workflow, the commit fails, the part of the check that failed it being that workflow, and
+// the run on main is said. Fails where a workflow main passes holds the work.
+#[tokio::test]
+async fn a_workflow_red_again_with_nothing_to_explain_it_and_green_on_main_fails_the_commit_by_it() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    docs_red(&hub, &head);
+    (hub.github()).of_workflow(
+        "ci.yml",
+        &main,
+        ci_jobs(Vec::new()),
+        Some(("test-results", ci_results())),
+    );
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    assert_eq!(verdict.part, Some(Part::Workflows(vec!["ci.yml".to_string()])));
+    let failed = verdict.failed.expect("failed: main passes the workflow");
+    assert!(
+        failed.contains(&format!("What failed again was run on the head of main, {main}:")),
+        "{failed}"
+    );
+    let both = std::collections::BTreeMap::from([(key("ci.yml", &head), 2), (key("ci.yml", &main), 1)]);
+    assert_eq!(counted(&hub), both);
+}
+
+// Beside a workflow red by a failed test of its own, a workflow red again by nothing of its own is run on main's head
+// and, failing there, is left out of what fails the commit, which the first workflow alone fails; the failed test is
+// not run again. Fails where a workflow red by its own test is held by main, or where main's red holds a commit that
+// another workflow fails.
+#[tokio::test]
+async fn beside_a_workflow_red_by_its_own_test_one_red_on_main_is_left_out_of_what_fails_the_commit() {
+    let hub = Hub::new().with(super::again::two_full);
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("lint"), check("test", red())],
+        Some(("test-results", fast::junit())),
+    );
+    for commit in [&head, &main] {
+        hub.github().of_workflow(
+            "slow.yml",
+            commit,
+            vec![check("proof", red())],
+            Some(("test-results", fast::junit_green())),
+        );
+    }
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    assert_eq!(verdict.part, Some(Part::Workflows(vec!["ci.yml".to_string()])));
+    let failed = verdict.failed.expect("failed by ci.yml");
+    assert!(
+        failed.ends_with(&format!(
+            "and did not pass on the head of main, {main}, either: `slow.yml`."
+        )),
+        "{failed}"
+    );
+    let ran = std::collections::BTreeMap::from([
+        (key("ci.yml", &head), 1),
+        (key("slow.yml", &head), 2),
+        (key("slow.yml", &main), 2),
+    ]);
+    assert_eq!(
+        counted(&hub),
+        ran,
+        "only slow.yml on main's head, and no test run again"
+    );
+}
+
+/// The verdict on a commit whose full workflow `ci.yml` failed its job of the tests with a unit not built, the job's
+/// file holding these suites, main failing the workflow too: it fails, by `ci.yml`, and nothing is run on main's head.
+/// The workflow is run on the commit as many times as `runs` says.
+async fn a_unit_not_built_runs_nothing_on_main(suites: &str, runs: usize) {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    let xml = format!("<testsuites>{suites}</testsuites>");
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("lint"), check("test", red())],
+        Some(("test-results", vec![file("test", &xml)])),
+    );
+    docs_red(&hub, &main);
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    assert!(verdict.failed.is_some(), "{verdict:?}");
+    assert_eq!(verdict.part, Some(Part::Workflows(vec!["ci.yml".to_string()])));
+    let ran = std::collections::BTreeMap::from([(key("ci.yml", &head), runs)]);
+    assert_eq!(counted(&hub), ran, "nothing on main's head");
+}
+
+/// A suite of results of a unit that was not built.
+const UNBUILT: &str = r#"<testsuite name="db::rounds"><error message="build failed"/></testsuite>"#;
+
+// A workflow with a unit not built, whose red job failed a test of its own, is not run again and never run on main,
+// whatever main makes of it. Fails where a workflow that did not build its own code is held by main.
+#[tokio::test]
+async fn a_workflow_that_did_not_build_a_unit_and_failed_a_test_is_not_run_on_main() {
+    let failed = r#"<testsuite name="carry"><testcase name="tools::tests::b"><failure/></testcase></testsuite>"#;
+    a_unit_not_built_runs_nothing_on_main(&format!("{failed}{UNBUILT}"), 1).await;
+}
+
+// A workflow with a unit not built and no failed test is run again, as nothing of its own explains its red, and, red
+// again, still never run on main. Fails where a workflow that did not build its own code is held by main.
+#[tokio::test]
+async fn a_workflow_that_did_not_build_a_unit_and_failed_no_test_is_run_again_but_not_on_main() {
+    a_unit_not_built_runs_nothing_on_main(UNBUILT, 2).await;
+}
+
+// A workflow is run on main's head once for every check that waits on that head: a second check of the same head reads
+// what the first found there and runs nothing on main. Fails where the run on main's head is asked for again.
+#[tokio::test]
+async fn a_second_check_of_a_head_reads_the_workflow_there_from_the_first() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    docs_red(&hub, &head);
+    (hub.github()).of_workflow(
+        "ci.yml",
+        &main,
+        ci_jobs(Vec::new()),
+        Some(("test-results", ci_results())),
+    );
+    for round in [hub.round(), hub.round()] {
+        let verdict = hub.verdict_of(&head, round).await.expect("judged");
+        assert!(verdict.failed.is_some(), "{verdict:?}");
+    }
+    let ran = std::collections::BTreeMap::from([(key("ci.yml", &head), 4), (key("ci.yml", &main), 1)]);
+    assert_eq!(counted(&hub), ran, "main's head is run once");
+}
+
+// A check whose records know the workflow fails on main's head already reads that, is held, and runs nothing on main.
+// Fails where what the records know of the head is run there again.
+#[tokio::test]
+async fn what_the_records_know_of_a_workflow_on_mains_head_is_not_run_there_again() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    docs_red(&hub, &head);
+    let known = driver::red_main::Known {
+        head: main.clone(),
+        workflows: [("ci.yml".to_string(), false)].into(),
+        ..driver::red_main::Known::default()
+    };
+    let place = hub.place();
+    let verdict = (hub.host)
+        .verdict(
+            &branch(&place),
+            &head,
+            &main,
+            hub.round(),
+            &Mutex::new(()),
+            &mut Stop::never().known_on_main(vec![known]),
+        )
+        .await
+        .map_err(String::from)
+        .expect("the check judges")
+        .expect("judged");
+    assert!(verdict.held.is_some() && verdict.failed.is_none(), "{verdict:?}");
+    let ran = std::collections::BTreeMap::from([(key("ci.yml", &head), 2)]);
+    assert_eq!(counted(&hub), ran, "nothing on main's head");
 }

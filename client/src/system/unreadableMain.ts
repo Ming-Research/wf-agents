@@ -13,12 +13,14 @@ export function unreadableMainWords(unreadable: UnreadableMain): string {
   return headUnreadableWords(unreadable.since, unreadable.why);
 }
 
-/// What the System view says of each project's main, once for a project, in the order of the names: its red tests and checks, and
-/// that its head could not be read, where it is either. A project red on a nightly workflow alone, with no test or check failing
-/// on its head, has none here: that is said apart ([`nightlyReds`](./redMain.ts)).
+/// What the System view says of each project's main, once for a project, in the order of the names: its red tests, checks
+/// and workflows, and that its head could not be read, where it is either. A project red on a nightly workflow alone, with
+/// no test, check or workflow failing on its head, has none here: that is said apart ([`nightlyReds`](./redMain.ts)).
 export function mainEntries(red: RedMain[], unreadable: UnreadableMain[]): { project: string; said: string }[] {
-  // default: the engine leaves `checks` out of a project whose checks did not fail.
-  const tested = red.filter((r) => r.tests.length > 0 || (r.checks ?? []).length > 0);
+  const tested = red.filter(
+    // default: the engine leaves `checks` and `workflows` out of a project none of whose checks or workflows failed.
+    (r) => r.tests.length > 0 || (r.checks ?? []).length > 0 || (r.workflows ?? []).length > 0,
+  );
   const projects = [...new Set([...tested.map((r) => r.project), ...unreadable.map((u) => u.project)])].sort();
   return projects.map((project) => ({
     project,

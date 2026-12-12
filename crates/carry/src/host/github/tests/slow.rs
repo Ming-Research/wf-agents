@@ -522,7 +522,8 @@ fn not_judged_yet() -> String {
 
 // Where a job of the full workflows that is neither a test nor a check run by name is red, the commit fails with it and
 // nothing is run again by name: the full workflows are run again once as the job is red with no failed test to explain
-// it, and the test that took long is listed with what it took and the line, said to be read once and not judged.
+// it, and once on main's head, where the run judges nothing here, and the test that took long is listed with what it
+// took and the line, said to be read once and not judged.
 #[tokio::test]
 async fn a_commit_the_full_workflows_failed_by_a_job_run_again_by_none_lists_each_slow_test_as_not_judged_yet() {
     let hub = Hub::limited();
@@ -537,7 +538,17 @@ async fn a_commit_the_full_workflows_failed_by_a_job_run_again_by_none_lists_eac
     let (verdict, _) = hub.judged_with(&head, &[]).await;
     assert!(verdict.failed.is_some(), "{verdict:?}");
     assert!(verdict.notes.contains(&not_judged_yet()), "{verdict:?}");
-    assert_eq!(asked(&hub).len(), 2, "only the full workflow is run again, once");
+    let main = hub.main_on_github();
+    let ran = [
+        run_of("ci.yml", &head, ""),
+        run_of("ci.yml", &head, ""),
+        run_of("ci.yml", &main, ""),
+    ];
+    assert_eq!(
+        asked(&hub),
+        ran,
+        "the full workflow run again once, then on main, and nothing by name"
+    );
 }
 
 // A test failed beside it, so that the checks are run again too, and the run again has no job of the lint: the check was not

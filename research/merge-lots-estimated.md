@@ -1,7 +1,8 @@
 # Lots estimated: what checking and merging several works together should give
 
 #845 checks and merges the works of a project in lots of up to `lot_most`, its first part each step of the search for
-the first red commit a whole run of the full workflows. This file keeps the estimate it rests on, from #789's
+the first red commit a whole run of the full workflows; since #907 a step runs only what failed on the lot's last
+commit, measured in `lot-search-steps-measured.md`. This file keeps the estimate it rests on, from #789's
 conclusion (the store, work W789, block `conclusion`, version 224), so that the measurement after launch (the fourth
 part) can judge it with the same method and the same queries.
 
@@ -52,7 +53,7 @@ and how it found several reds of one lot is not said; a guess is that it searche
 are estimated here.
 
 What `python3 research/merge-lots-estimated.py --full-steps` printed, each step of the search a whole round, as the
-first part of #845 does:
+first part of #845 did (what a step that runs only what failed gives is in `lot-search-steps-measured.md`):
 
 | at most | 12-06 and 12-07 | lowered | q 3%, r 2% | q 10%, r 2% |
 |---|---|---|---|---|
@@ -69,7 +70,8 @@ turn most of the time, and runs the simulation again with the q and r it measure
 - **Merges an hour**: the merges (Q2 over the days measured) an hour of waiting works are fewer than 0.8 times what the
   simulation gives for the declared `lot_most` with the measured q and r.
 - **Full runs a merge**: the runs of the full workflows the check asked for (`timed`, source `full`, by asking and
-  commit) a merge are more than 1.25 times what the simulation gives.
+  commit) a merge are more than 1.25 times what the simulation gives. The runs of a step of the search are kept as
+  `search` since #907 and are not counted, as the simulation with `--step-seconds` counts none.
 - **Share of red lots**: the share of lots of more than one whose verdict is `failed` (Q4) is more than 1.25 times
   1 − (1 − q)^n, n the mean size of those lots.
 - **Steps a search**: the mean `steps` of the failed lots (Q4) is above ceil(log2 n) for the largest n declared.

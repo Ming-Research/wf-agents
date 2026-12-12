@@ -277,7 +277,41 @@ pub struct Verdict {
     /// What the host found beyond the work, each a text worth an item of its own: a test that failed on the commit and
     /// passed when it was run on it again.
     pub observations: Vec<String>,
+    /// The part of the check that failed the commit by its own change, which a search of a lot judges alone on the
+    /// commits before it ([`lot_verdict`]); none where the commit passed or is held.
+    pub part: Option<Part>,
 }
+
+/// What of the check a verdict judges ([`Host::judge`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The whole check: on GitHub the full workflows, beside the checks the project runs first; on the local host the
+    /// check command.
+    Whole,
+    /// Tests and checks the fast workflow runs by name, each of which failed a commit by its own change: the tests that
+    /// failed, the checks that failed, and the tests new to the project that took longer than the limit for one test.
+    Named {
+        tests: Vec<String>,
+        checks: Vec<String>,
+        new_tests: Vec<NewTest>,
+    },
+    /// Full workflows that failed a commit by its own change: each that failed it, but one that failed only by a job
+    /// nothing of its own explains and fails on main's head as well.
+    Workflows(Vec<String>),
+}
+
+/// A test new to the project that took longer than the project's limit for one test on a lot's last commit: its name,
+/// its times there in milliseconds, and the limit. A search finds the first commit of the lot that has it, as the one
+/// whose work added it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewTest {
+    pub name: String,
+    pub millis: Vec<u64>,
+    pub limit: u64,
+}
+
+/// The whole check, as [`Host::verdict`] asks for it.
+static WHOLE: Part = Part::Whole;
 
 /// What a host found of the commits of a lot, each made on the one before it in the lot's order, the first on main
 /// ([`lot_verdict`]).
@@ -338,10 +372,12 @@ impl Halving {
 }
 
 /// The verdict on the commits of a lot, in its order, each made on the one before it, the first on the head of main
-/// `main`: the host's verdict on the last, the one a merge of the lot lands; and, where it fails by the lot's own
-/// change, the host's verdict on the commits before it, one at a time, by halving ([`Halving`]), until the first that
-/// fails is found. Each is judged as the work whose branch is `branch` asks, the lot's last, by the same `asking`, so
-/// that every run a search asks for is that work's and is found again by a round tried again; a commit judged held
+/// `main`: the host's verdict on the last, the one a merge of the lot lands, judged whole; and, where it fails by the
+/// lot's own change, the host's verdict on the commits before it, one at a time, by halving ([`Halving`]), until the
+/// first that fails is found. Each commit before the last is judged on the part of the check that failed the last
+/// ([`Verdict::part`]): only what failed there is run again, the host judging the whole check where that part cannot be
+/// judged on the commit. Each is judged as the work whose branch is `branch` asks, the lot's last, by the same `asking`,
+/// so that every run a search asks for is that work's and is found again by a round tried again; a commit judged held
 /// holds the lot. None where the host was told to stop.
 pub(crate) async fn lot_verdict(
     host: &impl Host,
@@ -367,11 +403,14 @@ pub(crate) async fn lot_verdict(
             steps: 0,
         }));
     }
+    // default: a host that names no part of what failed is judged whole on the commits before, which runs everything that
+    // could have failed.
+    let part = last.part.clone().unwrap_or(Part::Whole);
     let mut halving = Halving::of(commits.len());
     let mut failing = std::collections::BTreeMap::from([(commits.len() - 1, last.clone())]);
     while let Some(at) = halving.next() {
         let Some(judged) = host
-            .verdict(branch, &commits[at], main, asking, repository, stop)
+            .judge(branch, &commits[at], main, &part, asking, repository, stop)
             .await?
         else {
             return Ok(None);
@@ -420,13 +459,30 @@ pub trait Host: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Landing, Failed>> + Send;
 
     /// The verdict on the commit, the one a merge of the work would land ([`Host::landing`]), whose first parent is the
-    /// head of main `main`, as the round of the check that asks finds it; none where it was told to stop. The work's
-    /// branch is not changed. A failure fails it, whatever else passes, but where the host runs tests by name and only
-    /// tests failed: those are run on the commit again, a test that passes there no longer failing it and being
-    /// observed, and what fails again is run on `main`, a commit whose every such test fails there too being held
-    /// ([`Verdict::held`]). Checks that could not be run fail the round, with the kind of the cause where the host
-    /// tells it ([`Failed`]). `repository` is the lock the acts hold while they work in the project's repository: a
-    /// host whose verdict works there holds it for that work alone, never while it waits for the verdict.
+    /// head of main `main`, as the round of the check that asks finds it, judged on the `part` of the check named: the
+    /// whole check, or only what failed another commit of its lot, the host judging the whole check where that part
+    /// cannot be judged on this commit; none where it was told to stop. The work's branch is not changed. A failure
+    /// fails it, whatever else passes, but where the host runs tests by name and only tests failed: those are run on the
+    /// commit again, a test that passes there no longer failing it and being observed, and what fails again is run on
+    /// `main`, a commit whose every such test fails there too being held ([`Verdict::held`]); and where a full workflow
+    /// failed only by a job nothing of its own explains, it is run on `main` as well, a commit each of whose such
+    /// workflows fails there, and nothing else, being held. A verdict that failed says the part that failed it
+    /// ([`Verdict::part`]). Checks that could not be run fail the round, with the kind of the cause where the host tells
+    /// it ([`Failed`]). `repository` is the lock the acts hold while they work in the project's repository: a host whose
+    /// verdict works there holds it for that work alone, never while it waits for the verdict.
+    #[allow(clippy::too_many_arguments)]
+    fn judge(
+        &self,
+        branch: &Branch<'_>,
+        commit: &str,
+        main: &str,
+        part: &Part,
+        asking: Asking,
+        repository: &Mutex<()>,
+        stop: &mut Stop,
+    ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send;
+
+    /// The verdict on the commit by the whole check ([`Host::judge`]).
     fn verdict(
         &self,
         branch: &Branch<'_>,
@@ -435,7 +491,9 @@ pub trait Host: Send + Sync + 'static {
         asking: Asking,
         repository: &Mutex<()>,
         stop: &mut Stop,
-    ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send;
+    ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send {
+        self.judge(branch, commit, main, &WHOLE, asking, repository, stop)
+    }
 
     /// Merges the work into main, and gives the commit the merge made main's head with. Where `checked` names the commit
     /// the check passed, which it made to be landed, that very commit lands, and only where its first parent is main's
@@ -696,16 +754,19 @@ impl<H: Host> Host for Arc<H> {
         (**self).landing(branch, main, head, stop).await
     }
 
-    async fn verdict(
+    async fn judge(
         &self,
         branch: &Branch<'_>,
         commit: &str,
         main: &str,
+        part: &Part,
         asking: Asking,
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        (**self).verdict(branch, commit, main, asking, repository, stop).await
+        (**self)
+            .judge(branch, commit, main, part, asking, repository, stop)
+            .await
     }
 
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {

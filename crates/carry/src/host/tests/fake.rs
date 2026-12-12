@@ -14,7 +14,7 @@ use service::OpenPull;
 use store::Continues;
 use tokio::sync::Notify;
 
-use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Pushed, Readied, Ready, Verdict};
+use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict};
 use crate::held::Stop;
 
 /// What the fake host says of the pull requests commits of main came in by: by commit, or why it cannot say.
@@ -96,8 +96,10 @@ pub(crate) enum Asked {
     Main,
     /// What the commit a merge lands is made with, the work's head being this commit.
     Landing(String),
-    /// The verdict on this commit.
+    /// The verdict on this commit by the whole check.
     Verdict(String),
+    /// The verdict on this commit by this part of the check alone.
+    Part(String, Part),
     /// The agents' request to run these tests and checks, as they named them.
     RunTests(Named),
     /// To merge, the check having passed this commit.
@@ -289,11 +291,12 @@ impl Host for Fake {
         })
     }
 
-    async fn verdict(
+    async fn judge(
         &self,
         branch: &Branch<'_>,
         commit: &str,
         main: &str,
+        part: &Part,
         asking: Asking,
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
@@ -302,7 +305,10 @@ impl Host for Fake {
         lock(&self.told).push(Told::of(stop, stop.known_on(main)));
         lock(&self.askings).push(asking);
         lock(&self.began).push(stop.began_at());
-        lock(&self.asked).push(Asked::Verdict(commit.to_string()));
+        lock(&self.asked).push(match part {
+            Part::Whole => Asked::Verdict(commit.to_string()),
+            part => Asked::Part(commit.to_string(), part.clone()),
+        });
         if let Some(until) = &self.holding {
             until.notified().await;
         }

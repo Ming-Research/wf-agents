@@ -66,7 +66,7 @@ use work::Time;
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::overseer_messages::OverseerMessages;
-use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
+use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
 use crate::talks::Talks;
 use crate::works::{Broken, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
@@ -133,6 +133,9 @@ pub enum Line {
         /// The checks the project's fast workflow runs by name that the check found failing on its head as well.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         checks: Vec<RedCheck>,
+        /// The full workflows the check found failing on its head as well.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        workflows: Vec<RedWorkflow>,
         works: Vec<Of>,
         /// The nightly workflows of the project that failed on main, which no work waits for; what a job's failed step
         /// printed is left out, which only the System view carries.
@@ -899,6 +902,7 @@ pub(crate) fn gather(
                 project,
                 tests,
                 checks,
+                workflows,
                 works,
                 nightly,
             } => {
@@ -911,6 +915,7 @@ pub(crate) fn gather(
                         project,
                         tests: tests.iter().map(RedTest::of).collect(),
                         checks: checks.iter().map(RedCheck::of).collect(),
+                        workflows: workflows.iter().map(RedWorkflow::of).collect(),
                         works,
                         nightly: (nightly.iter())
                             .map(|failure| NightlyRed::of(failure).without_tails())
@@ -2117,6 +2122,7 @@ mod tests {
                 name: "lint".to_string(),
                 head: "9f8e7d6c".to_string(),
             }],
+            workflows: Vec::new(),
             works: vec![Of {
                 work: 184,
                 item: 90,
@@ -2175,6 +2181,7 @@ mod tests {
             project: "Firn-wf".to_string(),
             tests: Vec::new(),
             checks: Vec::new(),
+            workflows: Vec::new(),
             works: Vec::new(),
             nightly: Vec::new(),
         };
@@ -2525,6 +2532,7 @@ mod tests {
                 name: "lint".to_string(),
                 head: head.to_string(),
             }],
+            workflows: Vec::new(),
             works: works.iter().map(|work| of(*work, "Greet")).collect(),
             nightly,
         }

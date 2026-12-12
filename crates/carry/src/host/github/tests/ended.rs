@@ -132,7 +132,10 @@ async fn a_full_run_with_no_result_that_was_read_says_so_in_its_first_line() {
     let hub = Hub::new();
     let head = hub.committed().await;
     hub.github().fast(&head, vec![check("lint", Outcome::Skipped)], None);
-    let failed = hub.verdict(&head).await.unwrap().unwrap().failed.expect("it failed");
+    let verdict = hub.verdict(&head).await.unwrap().unwrap();
+    // What failed is not told apart where no result was read, so a search judges the whole check.
+    assert_eq!(verdict.part, Some(Part::Whole), "{verdict:?}");
+    let failed = verdict.failed.expect("it failed");
     assert!(failed.contains("no result was read"), "{failed}");
     assert!(!failed.contains("): ."), "{failed}");
 }

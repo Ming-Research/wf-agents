@@ -25,6 +25,13 @@ pub enum Source {
     /// A run of a measurement's workflow, which a call of `run_tests` that named the measurement asked for: it has the
     /// jobs of the run and no test and no step, and says which measurement it is of ([`Reading::measure`]).
     Measure,
+    /// A run that a step of the search for the first commit of a lot that fails asked for, on a commit of the lot
+    /// before its last, of only what failed the last: the fast workflow's run of the tests and checks it names, or a
+    /// full workflow's run, as its workflow says. It is no reading of main, and no run of the commit the check judged.
+    Search,
+    /// A full workflow's run on main's head that a round of the check asked for, the commit it judged having failed that
+    /// workflow only by jobs nothing of its own explains: it is a reading of main, of that workflow.
+    MainFull,
 }
 
 impl Source {
@@ -37,6 +44,8 @@ impl Source {
             Source::Command => "command",
             Source::Nightly => "nightly",
             Source::Measure => "measure",
+            Source::Search => "search",
+            Source::MainFull => "main_full",
         }
     }
 
@@ -46,18 +55,21 @@ impl Source {
     }
 
     /// Every source, each once.
-    pub const ALL: [Source; 6] = [
+    pub const ALL: [Source; 8] = [
         Source::Fast,
         Source::First,
         Source::Full,
         Source::Command,
         Source::Nightly,
         Source::Measure,
+        Source::Search,
+        Source::MainFull,
     ];
 
     /// Whether it is a run of the fast workflow, read as such: its jobs, its steps and the machine it was placed on are
     /// those of a fast run, whoever asked for it. Whether it is a request of the fast workflow, which the history of
-    /// the fast requests holds, is another question (`driver::requests::is_request`).
+    /// the fast requests holds, is another question (`driver::requests::is_request`). A step of a search's run is not
+    /// read as one: it may be a full workflow's, and it runs on a commit another work made.
     pub fn of_fast_workflow(self) -> bool {
         matches!(self, Source::Fast | Source::First)
     }

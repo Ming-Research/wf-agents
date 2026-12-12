@@ -2473,6 +2473,7 @@ pub(crate) mod tests {
             by: None,
             notes: Vec::new(),
             observations: Vec::new(),
+            part: None,
         }
     }
 
@@ -2722,11 +2723,12 @@ pub(crate) mod tests {
             self.fake.landing(branch, main, head, stop).await
         }
 
-        async fn verdict(
+        async fn judge(
             &self,
             branch: &Branch<'_>,
             commit: &str,
             main: &str,
+            part: &crate::host::Part,
             asking: Asking,
             repository: &Mutex<()>,
             stop: &mut Stop,
@@ -2734,7 +2736,9 @@ pub(crate) mod tests {
             if self.judging {
                 self.names();
             }
-            self.fake.verdict(branch, commit, main, asking, repository, stop).await
+            (self.fake)
+                .judge(branch, commit, main, part, asking, repository, stop)
+                .await
         }
 
         async fn merge(
@@ -3095,6 +3099,7 @@ pub(crate) mod tests {
             by: Some("the CI of the pull request 7".to_string()),
             notes: Vec::new(),
             observations: Vec::new(),
+            part: None,
         };
         let host = Fake::new(&main).judges(Ok(Some(verdict)));
         let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();

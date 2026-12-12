@@ -192,6 +192,8 @@ async fn a_commit_slower_than_its_machines_history_with_a_new_test_too_slow_on_m
     let known = [("carry", "tools::tests::a")];
     let (verdict, _) = hub.judged_by_history(&head, &known, suites).await;
     assert_eq!(verdict.held, None, "{verdict:?}");
+    // What the new test came to does not narrow what a search judges: the time against the history is the whole check's.
+    assert_eq!(verdict.part, Some(Part::Whole), "{verdict:?}");
     let failed = verdict.failed.expect("the commit fails");
     assert!(
         failed.contains("The tests that ran on the machine m took longer than that machine's own history says"),

@@ -16,18 +16,19 @@ what = "What in the project needs the architect, one entry for each thing that h
 from = "happened"
 records_entries = true
 
-# What the engine writes for each kind of thing: `{item}` an item by its number and title. `{failing}` the tests and
-# checks that fail on the head of main; `{workflow}` a nightly workflow by its file's name, `{run}` the address of its
-# run; `{cell}` the cell that ends the work, or that asked, reported or ran the round, or at whose limit the work waits;
-# `{pull}` the pull request's number; `{who}` one of the words for who did it below; `{items}` the items, with `between`
-# between two; `{why}` the first words of the reason given; `{question}` and `{version}` the question's name and
-# version; `{words}` the first words of the observation; `{observation}` and `{said}` an observation by its number, and
-# its title; `{what}` one of the words for what of a round went past its line below; `{other}` and `{project}` the item
-# of another project and that project; `{count}` how many items could start, and `{item}` the first of them. Where a
-# reason was given, `because` follows the sentence. `not_found` stands where the records do not give a part of an entry.
+# What the engine writes for each kind of thing: `{item}` an item by its number and title. `{failing}` the tests, checks
+# and full workflows that fail on the head of main; `{workflow}` a nightly workflow by its file's name, `{run}` the
+# address of its run; `{cell}` the cell that ends the work, or that asked, reported or ran the round, or at whose limit
+# the work waits; `{pull}` the pull request's number; `{who}` one of the words for who did it below; `{items}` the
+# items, with `between` between two; `{why}` the first words of the reason given; `{question}` and `{version}` the
+# question's name and version; `{words}` the first words of the observation; `{observation}` and `{said}` an observation
+# by its number, and its title; `{what}` one of the words for what of a round went past its line below; `{other}` and
+# `{project}` the item of another project and that project; `{count}` how many items could start, and `{item}` the first
+# of them. Where a reason was given, `because` follows the sentence. `not_found` stands where the records do not give a
+# part of an entry.
 [writes]
 main_red = "Main of the project went red: {failing} failed on its head."
-main_green = "Main of the project is no longer red: no test or check of its checks fails on its head."
+main_green = "Main of the project is no longer red: no test, check or full workflow of its checks fails on its head."
 nightly_failed = "The nightly workflow {workflow} failed on main, in the run {run}."
 nightly_not_run = "The nightly workflow {workflow} has not run on main as it usually does: {why}"
 nightly_unreadable = "GitHub refused to give the runs of the nightly workflow {workflow}: {why}"

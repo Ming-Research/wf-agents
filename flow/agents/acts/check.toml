@@ -46,6 +46,12 @@ flaky_check = "The check `{check}` failed on the full workflows of the commit {c
 flaky_job = "The job `{job}` of `{workflow}` did not pass on the commit {commit} ({failed}){step}, with no failed test of its own, and passed when the check ran `{workflow}` again on that commit ({again}): it may be flaky."
 step_named = " at the step `{step}`"
 again_whole = "`{workflow}` was run again on the commit {commit}, once, as {jobs} did not pass with no failed test of its own ({failed}); it did not pass again ({again})."
+# A full workflow that did not pass on the commit only by jobs nothing of its own explains, and did not pass again when
+# run again, is read on the head of {main} as well, once for each head; where the check runs it there, `again_on_main`
+# says what its run found. Those that did not pass there either are said as `workflow_on_main_too`, `{workflows}` each
+# as `check_named` says a check, joined by `tests_between`, with `{main}` and `{head}`. Where every workflow that failed
+# the commit is such a one, the commit is held.
+workflow_on_main_too = "These workflows did not pass on the commit only by jobs nothing of their own explains, did not pass again when run again, and did not pass on the head of {main}, {head}, either: {workflows}."
 only_here = "These failed again on the commit, but not on the head of {main}: {tests}."
 on_main_too = "These failed on the commit, failed again when they were run again, and also failed on the head of {main}, {head}: {tests}."
 test_named = "`{test}`"
@@ -77,6 +83,16 @@ too_slow = "The test `{test}` is new to the project and took {times} seconds in 
 slow_only_here = "These took longer than the limit on the commit, and not on the head of {main}: {tests}."
 slow_on_main_too = "These took longer than the limit on the commit, and on the head of {main}, {head}, as well: {tests}."
 unconfirmed = "The test `{test}` is new to the project and took {time} seconds in the full workflows, over the {line} seconds one test may take. That is one reading and is not judged: it is run again once nothing else fails the commit."
+# What a step of the search for the first commit of a lot that fails says, which runs on a commit before the lot's last
+# only what failed the last: the tests and checks the fast workflow runs by name, or the full workflows that failed it.
+# Filled in a run: `{commit}` the commit judged, `{run}` what the run found, as a result says it. A test new to the
+# project that took longer than the limit on the last commit is said as `search_new_test` where the commit judged has
+# it: `{test}`, `{times}` its times on the last commit, in seconds, joined by commas, and `{line}` the limit in seconds.
+# Where what failed cannot be judged on the commit, as a test skipped or a unit not built, the full workflows judge it,
+# and a note says `search_not_judged`, `{why}` what the search's run found there, or why it could not run.
+search_ran = "On {commit} the check ran only what failed on the lot's last commit:\n\n{run}"
+search_new_test = "The test `{test}` is new to the project and took {times} seconds on the lot's last commit, over the {line} seconds one test may take; {commit} is the first commit of the lot that has it. A later work of the lot may be what made it slow: run it on {commit} and see its time."
+search_not_judged = "What failed on the lot's last commit could not be judged on {commit} alone, so the full workflows judged that commit:\n\n{why}"
 # What the check before a merge says of how long the tests that passed took, against the history of the machine each ran
 # on: the commit's tests that the machine's last merged checks all have, added up here and in each of those checks. Where
 # the sum is past the line of that machine's own history the check fails, saying `slower`; filled in a run: `{machine}`;
@@ -132,11 +148,11 @@ unreviewed = "The work's head is {head}, which the review has not seen yet. The 
 # `together` follows `first` once the lot is judged. `left` is the choice alone of a work whose branch merges into main
 # but not onto `{before}`, the commit of the works before it: `{why}` is `conflict`, `{files}` and `{kinds}` as in
 # `found`, or a fault of the design tree as `found` says it. `red` is what failed of the work whose commit is the first
-# of the lot that fails: `{commit}` its commit, `{before}` the commit before it, which passed, `{steps}` how many
-# commits were checked to find it, and `{why}` what failed on its commit.
+# of the lot that fails: `{commit}` its commit, `{before}` the commit before it, which passed what failed, `{steps}` how
+# many commits were checked to find it, and `{why}` what failed on its commit.
 [lot]
 together = "It was checked together with the works {works}, in that order: each work's commit was made on the one before it, and the full workflows ran once, on {last}, the last."
 between = ", "
 left = "The work's branch merges into {main} at {head}, but not onto {before}, which the works before it among {works} make: {why}\n\nNothing was run. The work is checked again, without those works, once they have merged or been sent back."
 conflict = "these files conflict:\n{files}\n{kinds}"
-red = "The commit {last} of the works {works} failed, and {commit}, this work's commit, is the first of them that fails: {before}, the commit before it, passed. Run the tests on {commit} to see the failure, and on {before} to compare. {steps} commits were checked to find it.\n\n{why}"
+red = "The commit {last} of the works {works} failed, and {commit}, this work's commit, is the first of them that fails: {before}, the commit before it, passed what failed. Run the tests on {commit} to see the failure, and on {before} to compare. {steps} commits were checked to find it.\n\n{why}"

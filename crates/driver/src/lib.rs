@@ -4177,14 +4177,19 @@ impl Driver {
     }
 
     /// The machine the work's latest run of the fast or the full workflows was placed on, where the work's checkout and
-    /// build are kept if the machine is the owner's; none where the work has had no such run placed. GitHub's own
-    /// machines keep no build between runs, so the host that places the work's next run by this takes a work last run
-    /// there for one with no build machine.
+    /// build are kept if the machine is the owner's; none where the work has had no such run placed. A run a step of a
+    /// lot's search or a look at main's head asked for builds in the same checkout, and counts. GitHub's own machines
+    /// keep no build between runs, so the host that places the work's next run by this takes a work last run there for
+    /// one with no build machine.
     pub fn built_on(&self, work: WorkNumber) -> Option<String> {
         let held = self.works.get(&work)?;
         (held.work.timed.iter().rev())
             .filter(|timed| {
-                timed.reading.source.of_fast_workflow() || timed.reading.source == work::timed::Source::Full
+                timed.reading.source.of_fast_workflow()
+                    || matches!(
+                        timed.reading.source,
+                        work::timed::Source::Full | work::timed::Source::Search | work::timed::Source::MainFull
+                    )
             })
             .find_map(|timed| timed.reading.picked.as_ref().map(|picked| picked.machine.clone()))
     }
@@ -5568,8 +5573,9 @@ impl Driver {
     }
 
     /// What a machine held in its latest hour, as the words of a queue's observation say it ([`requests::cause`]): the
-    /// fast jobs of each project, the jobs of the check's own runs (the full workflows and the run of the checks a project
-    /// runs first beside them) and the measurements' turns, worked out from the works' records and the turns kept now.
+    /// fast jobs of each project, the jobs of the check's own runs (the full workflows, the run of the checks a project
+    /// runs first beside them, the runs of a lot's search and of main's head) and the measurements' turns, worked out
+    /// from the works' records and the turns kept now.
     fn queue_cause(&self, words: &flow::agents::ObservedWords, now: Time, machine: &str) -> String {
         let projects: BTreeSet<Option<&str>> = (self.works.values()).map(|held| held.item.project.as_deref()).collect();
         let kept: Vec<(String, Arc<FastRequests>)> = (projects.into_iter())
@@ -5585,9 +5591,16 @@ impl Driver {
         let mut full: BTreeMap<u64, u64> = BTreeMap::new();
         for held in self.works.values() {
             let readings = work::timed::each_run_once(held.work.timed.iter().map(|timed| &timed.reading));
-            // The check's own runs: the full workflows and the run of the checks the project runs first beside them.
+            // The check's own runs: the full workflows and the run of the checks the project runs first beside them, the
+            // runs of the steps of a lot's search, and the full workflows it runs on main's head.
             let checks = |reading: &&work::timed::Reading| {
-                matches!(reading.source, work::timed::Source::Full | work::timed::Source::First)
+                matches!(
+                    reading.source,
+                    work::timed::Source::Full
+                        | work::timed::Source::First
+                        | work::timed::Source::Search
+                        | work::timed::Source::MainFull
+                )
             };
             for reading in readings.filter(checks) {
                 for job in reading

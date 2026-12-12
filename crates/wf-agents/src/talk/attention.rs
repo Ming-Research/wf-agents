@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use flow::agents::sentence;
 use hyper::Method;
 use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck, Unremarked};
-use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
+use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
 use web::works::{Now, Pauser};
 
 use super::present::{self, reason_clause, shared_wait};
@@ -97,14 +97,18 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             project,
             tests,
             checks,
+            workflows,
             works,
             nightly,
         } => {
-            return main_red(
-                project,
-                (tests, checks, works, nightly),
-                duration(now.saturating_sub(*since)),
-            );
+            let red = RedOnMain {
+                tests,
+                checks,
+                workflows,
+                works,
+                nightly,
+            };
+            return main_red(project, red, duration(now.saturating_sub(*since)));
         }
         Line::NightlyUnknown {
             since,
@@ -446,22 +450,36 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
     )
 }
 
-/// How many of the tests and checks that are red on main a line of `wait` names.
+/// How many of the tests, checks and full workflows that are red on main a line of `wait` names.
 const RED_NAMED: usize = 5;
 
-/// That the main branch of a project fails these tests and checks on its head, and which works wait for it to pass, and
-/// that these nightly workflows failed on it, which no work waits for; since when it has been red, as the earliest of
-/// them.
-fn main_red(
-    project: &str,
-    (tests, checks, works, nightly): (&[RedTest], &[RedCheck], &[Of], &[NightlyRed]),
-    red_for: String,
-) -> String {
+/// What is red on main of a project, as a line of `wait` says it: the tests, the checks and the full workflows that fail
+/// on its head, the works that wait for it to pass, and the nightly workflows that failed on it.
+struct RedOnMain<'a> {
+    tests: &'a [RedTest],
+    checks: &'a [RedCheck],
+    workflows: &'a [RedWorkflow],
+    works: &'a [Of],
+    nightly: &'a [NightlyRed],
+}
+
+/// That the main branch of a project fails these tests, checks and full workflows on its head, and which works wait for
+/// it to pass, and that these nightly workflows failed on it, which no work waits for; since when it has been red, as the
+/// earliest of them.
+fn main_red(project: &str, red: RedOnMain<'_>, red_for: String) -> String {
+    let RedOnMain {
+        tests,
+        checks,
+        workflows,
+        works,
+        nightly,
+    } = red;
     let mut said = String::new();
-    if !tests.is_empty() || !checks.is_empty() || nightly.is_empty() {
-        // The tests, then the checks, each by its name.
+    if !tests.is_empty() || !checks.is_empty() || !workflows.is_empty() || nightly.is_empty() {
+        // The tests, then the checks, then the full workflows, each by its name.
         let red: Vec<&str> = (tests.iter().map(|test| test.name.as_str()))
             .chain(checks.iter().map(|check| check.name.as_str()))
+            .chain(workflows.iter().map(|workflow| workflow.name.as_str()))
             .collect();
         let named: Vec<String> = (red.iter().take(RED_NAMED)).map(|name| format!("`{name}`")).collect();
         let more = match red.len().saturating_sub(RED_NAMED) {
@@ -470,6 +488,7 @@ fn main_red(
         };
         let mut heads: Vec<&str> = (tests.iter().map(|test| test.head.as_str()))
             .chain(checks.iter().map(|check| check.head.as_str()))
+            .chain(workflows.iter().map(|workflow| workflow.head.as_str()))
             .collect();
         heads.sort_unstable();
         heads.dedup();
@@ -760,6 +779,7 @@ mod tests {
             project: "Firn-wf".to_string(),
             tests,
             checks: Vec::new(),
+            workflows: Vec::new(),
             works,
             nightly: Vec::new(),
         };
@@ -791,6 +811,7 @@ mod tests {
             project: "Firn-wf".to_string(),
             tests,
             checks,
+            workflows: Vec::new(),
             works: vec![of(184, 90)],
             nightly: Vec::new(),
         };
@@ -809,6 +830,29 @@ mod tests {
             ),
             "The main branch of Firn-wf is red: `tools::a`, `lint` fail on its head abc, for 1h 00m. Waiting for it to \
              pass: W184 for item #90."
+        );
+        // A full workflow that fails on the head is named after the checks, in the same sentence; one alone is a red main.
+        let with_workflow = |checks: Vec<RedCheck>| Line::MainRed {
+            since: hour,
+            project: "Firn-wf".to_string(),
+            tests: Vec::new(),
+            checks,
+            workflows: vec![RedWorkflow {
+                name: "gate.yml".to_string(),
+                head: "abc".to_string(),
+            }],
+            works: vec![of(184, 90)],
+            nightly: Vec::new(),
+        };
+        assert_eq!(
+            heed(&with_workflow(vec![check("lint", "abc")]), 2 * hour),
+            "The main branch of Firn-wf is red: `lint`, `gate.yml` fail on its head abc, for 1h 00m. Waiting for it to \
+             pass: W184 for item #90."
+        );
+        assert_eq!(
+            heed(&with_workflow(Vec::new()), 2 * hour),
+            "The main branch of Firn-wf is red: `gate.yml` fails on its head abc, for 1h 00m. Waiting for it to pass: \
+             W184 for item #90."
         );
     }
 
@@ -845,6 +889,7 @@ mod tests {
             project: "Firn-wf".to_string(),
             tests,
             checks: Vec::new(),
+            workflows: Vec::new(),
             works: Vec::new(),
             nightly,
         };

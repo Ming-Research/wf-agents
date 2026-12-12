@@ -1,15 +1,16 @@
 //! The view of main of the asking work's project: its head, as the engine last told the project's works; whether it is
-//! red, green or not known, green only where the latest reading on that head of each test and check passed; when red,
-//! what fails on the head, where each failure came in, as the merges main took after the last head it passed on up to
-//! the first head it failed on, and the works that wait for main; then each nightly workflow the project declares, with
-//! its latest run, its result and what failed in it. What the engine does not know is said as not known, never as none.
+//! red, green or not known, green only where the latest reading on that head of each test, check and full workflow
+//! passed; when red, what fails on the head, where each failure came in, as the merges main took after the last head it
+//! passed on up to the first head it failed on, and the works that wait for main; then each nightly workflow the project
+//! declares, with its latest run, its result and what failed in it. What the engine does not know is said as not known,
+//! never as none.
 
 use std::collections::BTreeMap;
 
 use driver::Driver;
 use driver::main_line::{Line, MainCommit};
 use driver::nightly::{Failure, Reason};
-use driver::red_main::{Came, Failing, Red};
+use driver::red_main::{Came, Failing, Known, Red};
 use store::{NightlyRun, NightlyState, NightlyTests, WorkNumber};
 
 use super::{Said, fitted, short};
@@ -77,8 +78,8 @@ fn shorts(commits: &[String]) -> String {
     shorts.join(", ")
 }
 
-/// Where main stands that is not red: green where its one head has a reading of each test and check it ran, and each
-/// latest reading there passed; not known otherwise, since that head or with no head known.
+/// Where main stands that is not red: as [`green_or_not_known`] says of its one head; not known otherwise, since those
+/// heads or with no head known.
 fn standing(driver: &Driver, said: &Said<'_>, project: &str, heads: &[String]) -> String {
     let [head] = heads else {
         return match heads.is_empty() {
@@ -86,14 +87,28 @@ fn standing(driver: &Driver, said: &Said<'_>, project: &str, heads: &[String]) -
             false => said.text("main_not_known", &[("head", &shorts(heads))]),
         };
     };
-    let known = driver.known_of(project);
-    match known.iter().find(|known| &known.head == head) {
-        Some(known) if known.tests.values().chain(known.checks.values()).all(|passed| *passed) => {
-            let (tests, checks) = (known.tests.len().to_string(), known.checks.len().to_string());
-            said.text(
-                "main_green",
-                &[("head", short(head)), ("tests", &tests), ("checks", &checks)],
-            )
+    green_or_not_known(said, head, &driver.known_of(project))
+}
+
+/// Green where `known` has a reading on the head of main of each test, check and full workflow it ran, and each latest
+/// reading there passed, saying how many of each; not known since that head otherwise.
+fn green_or_not_known(said: &Said<'_>, head: &str, known: &[Known]) -> String {
+    match known.iter().find(|known| known.head == head) {
+        Some(known)
+            if (known.tests.values())
+                .chain(known.checks.values())
+                .chain(known.workflows.values())
+                .all(|passed| *passed) =>
+        {
+            let tests = known.tests.len().to_string();
+            let (checks, workflows) = (known.checks.len().to_string(), known.workflows.len().to_string());
+            let slots = [
+                ("head", short(head)),
+                ("tests", &tests),
+                ("checks", &checks),
+                ("workflows", &workflows),
+            ];
+            said.text("main_green", &slots)
         }
         _ => said.text("main_not_known", &[("head", short(head))]),
     }
@@ -109,7 +124,7 @@ fn red_lines(
     lines: &mut Vec<String>,
 ) {
     lines.push(said.text("main_red", &[("since", &said.moment(red.since.0))]));
-    if !red.tests.is_empty() || !red.checks.is_empty() {
+    if !red.tests.is_empty() || !red.checks.is_empty() || !red.workflows.is_empty() {
         lines.push(said.text("failing", &[]));
         for test in &red.tests {
             let failing = said.text("failing_test", &[("name", &test.name), ("unit", &test.unit)]);
@@ -118,6 +133,13 @@ fn red_lines(
         for check in &red.checks {
             let failing = said.text("failing_check", &[("name", &check.name)]);
             lines.push(said.text("failing_line", &[("failing", &failing), ("head", short(&check.head))]));
+        }
+        for workflow in &red.workflows {
+            let failing = said.text("failing_workflow", &[("name", &workflow.name)]);
+            lines.push(said.text(
+                "failing_line",
+                &[("failing", &failing), ("head", short(&workflow.head))],
+            ));
         }
         came_lines(said, came, line, lines);
     }
@@ -128,11 +150,12 @@ fn red_lines(
     lines.push(said.text("waiting", &[("works", &works)]));
 }
 
-/// A test or a check as the view names it.
+/// A test, a check or a workflow as the view names it.
 fn failing_named(said: &Said<'_>, failing: &Failing) -> String {
     match failing {
         Failing::Test { unit, name } => said.text("failing_test", &[("name", name), ("unit", unit)]),
         Failing::Check { name } => said.text("failing_check", &[("name", name)]),
+        Failing::Workflow { name } => said.text("failing_workflow", &[("name", name)]),
     }
 }
 
@@ -404,6 +427,7 @@ mod tests {
                 head: "e".repeat(40),
             }],
             checks: Vec::new(),
+            workflows: Vec::new(),
             waiting: Vec::new(),
             nightly: Vec::new(),
         };
@@ -518,5 +542,55 @@ mod tests {
             head_line(&said, "p", &[], Some(&line)),
             "Main of p: its head is not known, as no work of it that has not ended is told main's head."
         );
+    }
+
+    // A head of main whose only reading is a full workflow run there, as where the check ran no test or check on main,
+    // is green by that workflow's pass, said with the one workflow and no test or check; and a test, a check and a
+    // workflow that passed are each counted, while a workflow that failed there leaves the head not known. Fails where
+    // the line counts no workflow, as it said "0 tests and 0 checks" of a head green by a workflow alone, or where a
+    // failed workflow is not read.
+    #[test]
+    fn a_head_of_main_is_green_by_the_full_workflows_that_passed_there_and_says_how_many() {
+        let tool = tool();
+        let bounds = tool.bounds.clone().expect("the file gives bounds");
+        let said = Said {
+            tool: &tool,
+            bounds: &bounds,
+            now: Time(60_000),
+            project: Some("p"),
+            host: None,
+        };
+        let head = "a".repeat(40);
+        let known = |tests: &[(&str, bool)], checks: &[(&str, bool)], workflows: &[(&str, bool)]| {
+            let of = |pairs: &[(&str, bool)]| {
+                (pairs.iter())
+                    .map(|(name, passed)| (name.to_string(), *passed))
+                    .collect()
+            };
+            vec![Known {
+                head: head.clone(),
+                tests: of(tests),
+                checks: of(checks),
+                workflows: of(workflows),
+            }]
+        };
+        assert_eq!(
+            green_or_not_known(&said, &head, &known(&[], &[], &[("gate.yml", true)])),
+            "Green: the latest reading on aaaaaaaaaaaa of each of its 0 tests, 0 checks and 1 full workflows passed."
+        );
+        assert_eq!(
+            green_or_not_known(
+                &said,
+                &head,
+                &known(&[("t", true)], &[("lint", true)], &[("gate.yml", true)])
+            ),
+            "Green: the latest reading on aaaaaaaaaaaa of each of its 1 tests, 1 checks and 1 full workflows passed."
+        );
+        let failed = green_or_not_known(
+            &said,
+            &head,
+            &known(&[("t", true)], &[("lint", true)], &[("gate.yml", false)]),
+        );
+        assert!(failed.starts_with("Not known since aaaaaaaaaaaa:"), "{failed}");
     }
 }

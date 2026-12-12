@@ -213,6 +213,8 @@ async fn the_check_fails_where_the_tests_that_passed_took_longer_than_their_mach
         .await
         .expect("checked")
         .expect("nothing stopped it");
+    // The time of the tests main has is judged on the whole check alone, so a search judges the whole check.
+    assert_eq!(verdict.part, Some(Part::Whole), "{verdict:?}");
     let failed = verdict
         .failed
         .expect("the check fails: 500 ms is past 1.7 times 100 ms");
@@ -458,6 +460,9 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
         hub.github().finish_workflow("ci.yml");
         passed_and_looked_again(&hub, Duration::ZERO).await;
         hub.github().finish_workflow("slow.yml");
+        // Red again with nothing of its own to explain it, slow.yml is run on main's head, where it judges nothing here.
+        super::again::asked_for(&hub, 4).await;
+        hub.github().finish_workflow("slow.yml");
     };
     let (verdict, ()) = tokio::join!(
         hub.host
@@ -474,7 +479,8 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
     let (first, second) = (run(hub.run_of("ci.yml")), run(1002));
     assert!(first.is_some() && second.is_some() && first < second, "{by}");
     let readings = timed(&mut said);
-    let of: Vec<&str> = readings.iter().map(|r| r.workflow.as_str()).collect();
+    let on_commit = readings.iter().filter(|r| r.commit == head);
+    let of: Vec<&str> = on_commit.map(|r| r.workflow.as_str()).collect();
     assert_eq!(of, ["ci.yml", "slow.yml", "slow.yml"]);
 }
 

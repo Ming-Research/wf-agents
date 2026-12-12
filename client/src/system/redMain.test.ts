@@ -35,6 +35,16 @@ describe('the words of a project whose main is red', () => {
     expect(alone).toContain('2 works wait for it to pass');
   });
 
+  it('name a full workflow that fails after the tests and checks, and a workflow alone makes main red', () => {
+    const check = { name: 'lint', head: 'f4e3d6c0123456789' };
+    const workflow = { name: 'gate.yml', head: 'f4e3d6c0123456789' };
+    const said = redMainWords(red({ checks: [check], workflows: [workflow] }));
+    expect(said).toContain('firn_runs_scripts, lint, gate.yml fail on its head f4e3d6c01234,');
+    const alone = redMainWords(red({ tests: [], workflows: [workflow] }));
+    expect(alone).toContain('gate.yml fails on its head f4e3d6c01234,');
+    expect(alone).toContain('2 works wait for it to pass');
+  });
+
   it('count the tests past the first few', () => {
     const tests = Array.from({ length: 8 }, (_, n) => ({ unit: 'u', name: `t${n}`, head: 'abc' }));
     const said = redMainWords(red({ tests }));

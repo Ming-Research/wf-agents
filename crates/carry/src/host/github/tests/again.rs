@@ -147,10 +147,13 @@ async fn the_check_asks_for_six_full_workflows_before_any_ends_and_says_each_fai
             .of_workflow(name, &head, vec![check(job, red)], green.clone());
     }
     hub.github().runs_go_on();
-    // Each job is red with no failed test of its own, so each workflow is run again once as its own run ends.
+    // Each job is red with no failed test of its own, so each workflow is run again once as its own run ends, and, red
+    // again, once on main's head, where each run judges nothing here.
     let finishing = async {
         hub.finished_after_a_while(6).await;
         asked_for(&hub, 12).await;
+        hub.github().finish_runs();
+        asked_for(&hub, 18).await;
         hub.github().finish_runs();
     };
     let (verdict, ()) = tokio::join!(hub.judged(&head, hub.round()), finishing);
@@ -160,8 +163,8 @@ async fn the_check_asks_for_six_full_workflows_before_any_ends_and_says_each_fai
     assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{at:?}: {failed}");
     assert_eq!(
         hub.dispatched().len(),
-        12,
-        "the six asked for first, and each run again"
+        18,
+        "the six asked for first, each run again, and each on main's head"
     );
 }
 
@@ -661,7 +664,7 @@ fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out
         commit,
         asking,
         again: 0,
-        first: false,
+        runs: super::super::fast::Runs::Own,
         given: no_given(),
     };
     let (call, round) = (Asking::Call(HaltId(3)), Asking::Round(RunId(3), 1));

@@ -3,15 +3,15 @@
 //! The architect of a project is the work of the project's root item, whose flow keeps the record of what happened
 //! ([`HAPPENED`]): the works that keep it watch the project. What they watch is a small set worked out of the records
 //! of the project's other works and of what the engine read of the project's main ([`Watched`]): whether main is red on
-//! a test or a check of its checks; each nightly workflow of the project that failed on main, and each that has not run
-//! as it usually does or whose runs GitHub refused to give; the items whose work ended, and how; the pauses of a person
-//! each of whose items has ended; the works the engine paused, saying why; the works that wait at a limit the owner
-//! lets them go on past; the works that are stuck; the questions to the owner that stand unanswered, at their versions,
-//! the question in which a cell asks how its work is to be split told apart by the cell's file; how many observations
-//! each work's runs kept from their returns; each observation of the project the engine added since the driver opened;
-//! each round that ended past a line the engine draws from the rounds before it ([`crate::judged`]); the items of other
-//! projects that an item of the project depends on and that were cancelled; and whether a slot of the project is free
-//! while an item of it could start.
+//! a test, a check or a full workflow of its checks; each nightly workflow of the project that failed on main, and each
+//! that has not run as it usually does or whose runs GitHub refused to give; the items whose work ended, and how; the
+//! pauses of a person each of whose items has ended; the works the engine paused, saying why; the works that wait at a
+//! limit the owner lets them go on past; the works that are stuck; the questions to the owner that stand unanswered, at
+//! their versions, the question in which a cell asks how its work is to be split told apart by the cell's file; how
+//! many observations each work's runs kept from their returns; each observation of the project the engine added since
+//! the driver opened; each round that ended past a line the engine draws from the rounds before it ([`crate::judged`]);
+//! the items of other projects that an item of the project depends on and that were cancelled; and whether a slot of
+//! the project is free while an item of it could start.
 //!
 //! The driver keeps the set of each project in memory. Each call of the driver that keeps something works the sets out
 //! again as it ends ([`Driver::filled`]), adds one entry of [`HAPPENED`] to the project's architect for each thing that
@@ -72,8 +72,8 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 
 /// The texts the engine fills for an entry of [`HAPPENED`], which its block gives in its `writes`: one for each kind of
 /// thing that happened, and the words they are made of. In each, `{item}` is an item by its number and title.
-/// - `main_red`: main of the project went red, `{failing}` the tests and checks that fail on its head; `main_green`:
-///   no test or check of its checks fails on its head any more.
+/// - `main_red`: main of the project went red, `{failing}` the tests, checks and full workflows that fail on its head;
+///   `main_green`: no test, check or full workflow of its checks fails on its head any more.
 /// - `nightly_failed`: the nightly workflow `{workflow}` failed on main, in the run `{run}`; `nightly_not_run`: it has
 ///   not run as it usually does, saying `{why}`; `nightly_unreadable`: GitHub refused to give its runs, saying `{why}`.
 /// - `ended`: the item's work ended as the cell `{cell}` that ends it finished.
@@ -135,8 +135,8 @@ const REASON_CHARS: usize = 160;
 /// What the architect of a project watches of the project's works and its main, as they stand.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Watched {
-    /// Whether main of the project is red on a test or a named check of its checks, as the readings on its head say
-    /// ([`crate::red_main`]): a nightly workflow that failed is told of the workflow.
+    /// Whether main of the project is red on a test, a named check or a full workflow of its checks, as the readings on
+    /// its head say ([`crate::red_main`]): a nightly workflow that failed is told of the workflow.
     pub main_red: bool,
     /// Each nightly workflow of the project's declaration whose latest run that judged anything failed on main, by its
     /// name, with when the streak of its failures began.
@@ -189,9 +189,9 @@ pub struct Question {
 /// One thing that happened in a project, which its architect is told of as one entry of [`HAPPENED`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Happened {
-    /// Main of the project went red on a test or a check of its checks.
+    /// Main of the project went red on a test, a check or a full workflow of its checks.
     MainRed,
-    /// No test or check of the checks of the project fails on the head of its main any more.
+    /// No test, check or full workflow of the checks of the project fails on the head of its main any more.
     MainGreen,
     /// The nightly workflow failed on main.
     NightlyFailed { workflow: String },
@@ -936,8 +936,9 @@ impl Driver {
         (watched, keys)
     }
 
-    /// Whether main of the project is red on a test or a check of its checks ([`Watched::main_red`]): worked out again
-    /// only where the key of a work of the project changed, or a work came or went, since it was last worked out.
+    /// Whether main of the project is red on a test, a check or a full workflow of its checks ([`Watched::main_red`]):
+    /// worked out again only where the key of a work of the project changed, or a work came or went, since it was last
+    /// worked out.
     fn red_watched(&mut self, project: &str, keys: BTreeMap<WorkNumber, MainKey>) -> bool {
         if let Some((kept, red)) = self.beside_watched.reds.get(project)
             && *kept == keys
@@ -1073,7 +1074,10 @@ impl Driver {
                 let names: Vec<String> = (red.iter())
                     .flat_map(|red| {
                         let tests = red.tests.iter().map(|test| test.name.clone());
-                        tests.chain(red.checks.iter().map(|check| check.name.clone()))
+                        let checks = red.checks.iter().map(|check| check.name.clone());
+                        tests
+                            .chain(checks)
+                            .chain(red.workflows.iter().map(|workflow| workflow.name.clone()))
                     })
                     .collect();
                 let failing = (!names.is_empty()).then(|| first_words(&names.join(words("between"))));

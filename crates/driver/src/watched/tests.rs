@@ -489,6 +489,48 @@ fn plain() -> flow::Compiled {
     flow::compile(&source, &has).expect("the definition compiles")
 }
 
+/// The flow of the project's items with a block of main, which the engine tells each head of main it reads, so that
+/// whether main is red is read from its works: a writer that reads main, and the merge.
+fn told_main() -> flow::Compiled {
+    let text = r#"
+        name = "told_main"
+        order = ["write", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+    "#;
+    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                 watches = [\"request\", \"main\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n\
+                 main = \"latest\"\n";
+    let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+    let source = flow::Source {
+        flow: text.to_string(),
+        cells: [("write", write), ("merge", merge)]
+            .iter()
+            .map(|(id, text)| (id.to_string(), text.to_string()))
+            .collect(),
+        files: test_support::texts(&[
+            (&flow::waits_file(), include_str!("../../../../flow/agents/waits.toml")),
+            (
+                &flow::act_file("merge"),
+                include_str!("../../../../flow/agents/acts/merge.toml"),
+            ),
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/main.toml", "from = \"main\"\n"),
+            ("blocks/text.toml", ""),
+            ("blocks/merged.toml", "shown = true\n"),
+        ]),
+    };
+    let has = flow::Has {
+        acts: ["merge".to_string()].into(),
+        sources: [crate::MAIN.to_string()].into(),
+        ..flow::Has::default()
+    };
+    flow::compile(&source, &has).expect("the definition compiles")
+}
+
 /// A work as the driver holds it, of the item of this number on the flow, of the project, depending on these items,
 /// with these records, held at this standing; nothing else of it is worked out.
 fn held(
@@ -536,12 +578,12 @@ fn paused(waits_for: Vec<u64>) -> Work {
 }
 
 /// A driver opened on a store of its own, in this directory, with the flows of the architect and of the project's
-/// items, the project `one` having three slots.
+/// items, with and without a block of main, the project `one` having three slots.
 fn opened(dir: &tempfile::TempDir, now: Time) -> Driver {
     let store = store::Store::open(dir.path().join("store.db")).expect("the store opens");
     let (driver, _) = Driver::open(
         Box::new(store),
-        vec![keeper(), plain()],
+        vec![keeper(), plain(), told_main()],
         [("one".to_string(), 3)].into(),
         None,
         crate::ToolWords::default(),
@@ -616,6 +658,52 @@ fn a_thing_whose_parts_the_records_do_not_give_is_told_all_the_same() {
         let (_, text) = entry.unwrap_or_else(|| panic!("no entry is written of {happened:?}"));
         assert_eq!(text, wanted, "{happened:?}");
     }
+}
+
+// Main red by a full workflow alone, which the check before a merge ran on main's head (`main_full`) with no test or
+// check failing there, is told to the architect by the workflow's name. Fails where the entry names only the tests and
+// checks that fail, as it said that what failed was not found.
+#[test]
+fn main_red_by_a_full_workflow_alone_is_told_by_the_workflows_name() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let mut driver = opened(&dir, Time(1_800_000_000_000));
+    let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "told_main"));
+    let (commit, head) = ("c".repeat(40), "a".repeat(40));
+    let mut work = Work::default();
+    work.moments.push(work::Moment {
+        from: Seq(1),
+        at: Time(100),
+        launch: None,
+    });
+    let told = (decide::BlockId(crate::MAIN.to_string()), Seq(1));
+    work.contents.insert(told, format!("Main is at {head}.").into());
+    let asking = "run/2/round/1";
+    let mut on_main = checked(asking, true, &head);
+    on_main.source = work::timed::Source::MainFull;
+    on_main.workflow = "gate.yml".to_string();
+    on_main.tests = Vec::new();
+    on_main.jobs = vec![work::timed::Job {
+        name: "gate".to_string(),
+        millis: Some(1_000),
+        queued_millis: None,
+        passed: Some(false),
+        named_check: false,
+        machine: None,
+        runner: None,
+        created_at: None,
+        failed_step: None,
+    }];
+    for (at, reading) in [checked(asking, true, &commit), on_main].into_iter().enumerate() {
+        let at = Seq(2 + at as u64);
+        work.timed.push(work::timed::Timed { at, reading });
+    }
+    let works = vec![
+        held(&keeping, 1, vec![ItemNumber(2)], Work::default(), None),
+        held(&items, 2, Vec::new(), work, None),
+    ];
+    hold(&mut driver, works);
+    let (_, text) = (driver.entry(WorkNumber(1), &Happened::MainRed)).expect("an entry is written");
+    assert_eq!(text, "Main of the project went red: gate.yml failed on its head.");
 }
 
 /// A reading of a run of the check before a merge, of fifty tests that passed, on this commit, by the full workflows

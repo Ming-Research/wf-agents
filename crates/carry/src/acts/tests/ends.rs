@@ -292,6 +292,7 @@ async fn the_host_is_asked_by_the_checks_round_and_given_the_name_of_the_works_m
         by: None,
         notes: Vec::new(),
         observations: Vec::new(),
+        part: None,
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(passes))));
     let code = format!("Greets the user, in commit {head}.");
@@ -419,6 +420,7 @@ async fn the_checks_round_is_told_of_the_head_of_main_it_is_made_against() {
         by: None,
         notes: Vec::new(),
         observations: Vec::new(),
+        part: None,
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(passes))));
     let code = format!("Greets the user, in commit {head}.");
@@ -530,6 +532,7 @@ async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_ju
         head: head.to_string(),
         tests: [("a".to_string(), passed)].into(),
         checks: [("lint".to_string(), passed)].into(),
+        workflows: Default::default(),
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
     let code = format!("Greets the user, in commit {head}.");
