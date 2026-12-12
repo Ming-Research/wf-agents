@@ -443,8 +443,9 @@ waiting = "Works waiting for main: {works}."
 waiting_work = "{work} of {named}"
 # The nightly workflows the project declares: each one's run that makes main red, with `{since}`, its failed jobs and
 # tests as far as they were read (`{more}` as `nightly_more` says the tests not named), and the units not built; and its
-# latest reading where that is another: passed, not known since `{since}` with `{why}`, or not read yet. `{run}` is the
-# run a reading rests on, as `nightly_run` says it, or nothing.
+# latest reading where that is another: passed, not known since `{since}` with `{why}`, not read yet, turned off on GitHub
+# (`nightly_off`), or not yet due for its first scheduled run (`nightly_not_due`). `{run}` is the run a reading rests on,
+# as `nightly_run` says it, or nothing.
 nightly = "Nightly workflows:"
 nightly_none = "Nightly workflows: none declared."
 nightly_run = ", run {url} on {commit} at {at}"
@@ -462,6 +463,8 @@ nightly_unbuilt_unit = "{unit}: {why}"
 nightly_not_known = "- {workflow}: not known since {since}: {why}{run}"
 nightly_once = "it ran once, so how often it runs is not known"
 nightly_unread = "- {workflow}: not read yet"
+nightly_off = "- {workflow}: turned off on GitHub{run}"
+nightly_not_due = "- {workflow}: not run yet, {why}{run}"
 
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]

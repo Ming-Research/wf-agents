@@ -124,6 +124,13 @@ impl<A: Api> GitHub<A> {
                     (NightlyState::CadenceUnknown, _) => Ok(format!(
                         "it passed, and its recent runs do not tell how often it runs{run}"
                     )),
+                    (NightlyState::Off, _) => Ok(format!("it is turned off on GitHub{run}")),
+                    (NightlyState::NotDue, why) => {
+                        // default: a NotDue reading the engine makes always has its why, since settle sets it; one kept
+                        // with none says so in the driver's words for the same gap, not with an empty reason.
+                        let why = why.unwrap_or_else(|| driver::nightly::NO_REASON.to_string());
+                        Ok(format!("{why}{run}"))
+                    }
                 };
                 looked.push(Looked { what, said });
             }

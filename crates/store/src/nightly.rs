@@ -16,12 +16,18 @@ pub enum NightlyState {
     /// The latest run that judged anything failed.
     Failed,
     /// The workflow has not run on main as it usually does: it never ran, its latest run began longer ago than the
-    /// longest gap between its recent runs, or its recent runs were cancelled or skipped and judged nothing.
+    /// longest gap between its recent runs, or its recent runs were cancelled or skipped and judged nothing. GitHub also
+    /// gives this for a workflow it shows in a state other than active, such as one disabled for inactivity or deleted:
+    /// `why` then names that state.
     NotRun,
     /// The workflow ran once and passed: with one run there is no gap to tell by whether it runs as it usually does.
     CadenceUnknown,
     /// GitHub could not be read for it.
     Unreadable,
+    /// The workflow is turned off by hand on GitHub: it is not expected to run, so it is not said to have not run.
+    Off,
+    /// The workflow has no run yet, and its first scheduled run is not due yet: `why` says when.
+    NotDue,
 }
 
 /// The run of a nightly workflow a reading rests on.

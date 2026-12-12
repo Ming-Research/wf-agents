@@ -30,6 +30,8 @@
 //! - `merging`: the merge the host lands on main by a push of its own, which the engine keeps before it is sent and
 //!   settles by what main holds.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
+//! - `schedule_forms`: the forms of a workflow file's schedule the reader takes, as YAML reads them: a byte order mark, line
+//!   endings, a document marker, and a `schedule` key that is no trigger.
 //! - `nightly_steps`: the steps the runs of a nightly workflow measured at commits of main, which the watch reads from
 //!   each run's artifact, once for each run.
 //! - `loads`: what a wait for a runner, or a measurement that holds a machine, says of the machine's load to the work's
@@ -62,6 +64,8 @@ mod pushed;
 mod queued;
 mod red;
 mod reran;
+mod schedule_forms;
+pub(super) mod seeded;
 mod sliced;
 mod slow;
 mod slow_edges;

@@ -1156,7 +1156,7 @@ fn the_accounts_of_a_file_made_before_they_could_be_marked_are_kept_and_the_migr
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
         file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
             .expect("its version is written");
-        migrate_before(&file, "202612111400");
+        migrate_before(&file, "202612111400-keep-whether-the-engine-may-move-to-each-account");
         for (n, name, what, kind, program, taker, left_resets) in [
             (1, "work", "Added", Some("Token"), Some("claude"), "Owner", None),
             (2, "plan", "Added", Some("Login"), Some("codex"), "Owner", None),

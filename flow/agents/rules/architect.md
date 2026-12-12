@@ -62,9 +62,11 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
   makes main green, under what waits for it, and let it start ahead of every other item; the works that cannot merge
   until main is green depend on it. A nightly red goes only when a later run of the workflow passes, so the item names
   the commit the run failed on.
-- **A nightly workflow did not run, or GitHub would not give it**: it is not green, since nothing is known of what it
-  checks. Add an item that finds out why (a schedule turned off, a file renamed, a permission missing) and mends it, as
-  for any fault of the project's CI.
+- **A nightly workflow did not run as usual, or GitHub would not give it**: it is not green, since nothing is known of
+  what it checks. Add an item that finds out why (its file lost its schedule, a file was renamed, a permission is
+  missing) and mends it, as for any fault of the project's CI. A workflow GitHub shows as turned off by hand, or whose
+  first scheduled run is not yet due, is not such a fault: the main state says which, and no item is made for it. A red
+  it left is still a red of main, under the rule above.
 - **An item of another project that an item of yours depends on was cancelled**: see whether your item can still be
   done, and change or cancel it.
 - **A slot came free while an item could start**: let on the next item by section 9, and say why it was chosen among

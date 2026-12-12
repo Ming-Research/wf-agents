@@ -55,6 +55,7 @@ mod metrics;
 mod nightly;
 mod output;
 mod results;
+mod schedule;
 mod workflow;
 
 #[cfg(test)]

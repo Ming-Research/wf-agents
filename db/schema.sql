@@ -608,20 +608,23 @@ CREATE TABLE launch_ends (
 -- What the engine read of a nightly workflow of a project (`[ci.nightly]` of its declaration) on the main branch, at
 -- `read_at`, `n` counting from one: a row is kept only where the reading differs from the one before it of the same
 -- project and workflow, so the latest row of a workflow says how it stands. `state` is `Passed`, `Failed` (the latest
--- run that judged anything failed), `NotRun` (it never ran, ran less lately than it usually does, or its recent runs were
--- cancelled or skipped and judged nothing; `why` says which), `CadenceUnknown` (it ran once and passed, so there is no
--- gap to tell by) or `Unreadable` (GitHub could not be read for it: `why` says why, `held` whether the cause passes by
--- itself). `run`, `url` and `head` are the run the reading rests on, its number, its address and the commit of main it
--- ran on, and `at` when it ended where it failed and else when it began; all four are null where the workflow never ran
--- or could not be read. `found` is JSON: for a failed run each job that failed with its address and, for a job with no
--- failed test of its own, the end of its failed step, and the tests that failed or why they could not be read. It is the
--- installation's, not a work's, so that a failed nightly run is known on a night when no work is going on.
+-- run that judged anything failed), `NotRun` (it never ran, ran less lately than it usually does, its recent runs were
+-- cancelled or skipped and judged nothing, or GitHub shows it in a state other than active; `why` says which and names
+-- that state), `CadenceUnknown` (it ran once and passed, so there is no gap to tell by), `Unreadable` (GitHub could not
+-- be read for it: `why` says why, `held` whether the cause passes by itself), `Off` (the owner turned the workflow off
+-- by hand on GitHub, so it is not expected to run) or `NotDue` (it has no run yet and its first scheduled run is not
+-- due: `why` says when). `run`, `url` and `head` are the run the reading rests on, its number, its address and the
+-- commit of main it ran on, and `at` when it ended where it failed and else when it began; all four are null where the
+-- workflow never ran or could not be read, and `run` may be set for `Off`. `found` is JSON: for a failed run each job
+-- that failed with its address and, for a job with no failed test of its own, the end of its failed step, and the tests
+-- that failed or why they could not be read. It is the installation's, not a work's, so that a failed nightly run is
+-- known on a night when no work is going on.
 CREATE TABLE nightly_reads (
     n INTEGER PRIMARY KEY,
     project TEXT NOT NULL,
     workflow TEXT NOT NULL,
     read_at INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('Passed', 'Failed', 'NotRun', 'CadenceUnknown', 'Unreadable')),
+    state TEXT NOT NULL CHECK (state IN ('Passed', 'Failed', 'NotRun', 'CadenceUnknown', 'Unreadable', 'Off', 'NotDue')),
     run INTEGER,
     url TEXT,
     head TEXT,

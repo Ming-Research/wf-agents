@@ -4374,7 +4374,7 @@ impl<A: Api> GitHub<A> {
                 };
                 mine = (window.runs.into_iter()).filter(|r| r.title.contains(call)).collect();
                 if mine.is_empty() && !window.complete {
-                    let (most, since) = (WINDOW.to_string(), super::gh::stamp(began.0 / 1000));
+                    let (most, since) = (WINDOW.to_string(), engine_log::utc(began.0));
                     return Err(Failed::refused(fill(
                         &said.runs_window_passed,
                         &[("workflow", workflow), ("most", &most), ("since", &since)],

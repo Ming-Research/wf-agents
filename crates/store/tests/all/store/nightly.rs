@@ -161,3 +161,80 @@ fn a_file_of_the_version_before_the_nightly_readings_opens_with_none_and_keeps_n
     store.keep_nightly(&reading).expect("it is kept");
     assert_eq!(store.nightly_reads(), Ok(vec![reading]));
 }
+
+// A reading that a workflow is turned off by hand, and one that a workflow is not yet due, are kept and given back across
+// an opening as the other states are. Before the table's name check allowed their names, keeping either was refused.
+#[test]
+fn a_reading_that_a_workflow_is_off_or_not_yet_due_is_kept_and_given_back_across_an_opening() {
+    let db = Db::new();
+    let mut store = db.open();
+    let off = read("wf", "whole-rebuild.yml", 1000, NightlyState::Off);
+    let mut not_due = read("wf", "nightly.yml", 2000, NightlyState::NotDue);
+    not_due.why = Some("its first scheduled run is due at 2026-12-04 16:41 UTC".to_string());
+    let kept = vec![off, not_due];
+    for reading in &kept {
+        store.keep_nightly(reading).expect("it is kept");
+    }
+    assert_eq!(store.nightly_reads(), Ok(kept.clone()));
+    drop(store);
+    assert_eq!(db.open().nightly_reads(), Ok(kept));
+}
+
+// A file made with the version before the readings could say a workflow is off or not yet due keeps the readings it holds,
+// each as it was, and keeps both states after the migration: the migration rebuilds the table and carries each row across.
+#[test]
+fn a_file_of_the_version_before_off_and_not_due_keeps_its_readings_and_keeps_both_states_after() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        migrate_before(
+            &file,
+            "202612120830-keep-a-nightly-reading-that-the-workflow-is-off-or-not-yet-due",
+        );
+        file.execute(
+            &format!(
+                "INSERT INTO nightly_reads (project, workflow, read_at, state, run, url, head, at, why, held, found) \
+                 VALUES ('wf', 'nightly.yml', {}, 'Unreadable', NULL, NULL, NULL, NULL, 'HTTP 404: Not Found', 0, NULL)",
+                START + 1000
+            ),
+            [],
+        )
+        .expect("a reading is kept by the version before");
+    }
+    let mut store = db.open();
+    assert_eq!(done(&db.path), all_migrations());
+    let mut before = read("wf", "nightly.yml", 1000, NightlyState::Unreadable);
+    before.why = Some("HTTP 404: Not Found".to_string());
+    let off = read("wf", "whole-rebuild.yml", 2000, NightlyState::Off);
+    store.keep_nightly(&off).expect("it is kept");
+    assert_eq!(store.nightly_reads(), Ok(vec![before, off]));
+}
+
+// A file made with the version before the readings could say a workflow is off or not yet due keeps a not-due reading kept
+// after the migration, as it keeps an off one: the name check of the table takes `NotDue` once the migration has run, and
+// the reading comes back as it was kept. The reference is the reading kept and read back, with its why.
+#[test]
+fn a_file_of_the_version_before_keeps_a_not_due_reading_after_the_migration() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        migrate_before(
+            &file,
+            "202612120830-keep-a-nightly-reading-that-the-workflow-is-off-or-not-yet-due",
+        );
+    }
+    let mut store = db.open();
+    assert_eq!(done(&db.path), all_migrations());
+    let mut not_due = read("wf", "nightly.yml", 2000, NightlyState::NotDue);
+    not_due.why = Some("its first scheduled run is due at 2026-12-04 16:41 UTC".to_string());
+    store.keep_nightly(&not_due).expect("it is kept");
+    assert_eq!(store.nightly_reads(), Ok(vec![not_due.clone()]));
+    drop(store);
+    assert_eq!(db.open().nightly_reads(), Ok(vec![not_due]));
+}

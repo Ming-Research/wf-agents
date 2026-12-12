@@ -1805,6 +1805,30 @@ fn a_nightly_workflow_that_has_not_run_or_was_refused_is_a_line_and_one_that_ran
     );
 }
 
+// A nightly workflow the owner turned off on GitHub, and one whose first scheduled run is not due yet, are no line for
+// whoever plans the work: neither is a workflow that has not run as it usually does, nor one GitHub could not be read
+// for. The look of main says each. Reference: the plan's acceptance 16.
+#[test]
+fn a_nightly_workflow_turned_off_or_not_yet_due_is_no_line_for_whoever_plans_the_work() {
+    let mut h = H::with(vec![checked()]);
+    nightly_declared(&mut h);
+    let mut not_run = nightly_read(store::NightlyState::NotRun, 5_000, None);
+    not_run.why = Some("it has no run on main".to_string());
+    h.dm().keep_nightly(not_run).expect("it is kept");
+    assert_eq!(
+        heeds(&since(&h, None)).len(),
+        1,
+        "a workflow that has not run is a line"
+    );
+    let off = nightly_read(store::NightlyState::Off, 6_000, None);
+    h.dm().keep_nightly(off).expect("it is kept");
+    assert_eq!(heeds(&since(&h, None)), vec![], "turned off by hand is no line");
+    let mut due = nightly_read(store::NightlyState::NotDue, 7_000, None);
+    due.why = Some("its first scheduled run is due at 2026-12-04 16:41 UTC".to_string());
+    h.dm().keep_nightly(due).expect("it is kept");
+    assert_eq!(heeds(&since(&h, None)), vec![], "not yet due is no line");
+}
+
 // A nightly red and a test the checks found red on the head of main are one red of the project, since the earlier of
 // their times, with what each found; the works that wait for main wait only for the test. Reference: the plan's
 // acceptance 13.

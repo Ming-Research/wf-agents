@@ -395,7 +395,7 @@ impl Api for Gh {
             "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch\
              &created=%3E%3D{}&per_page={PAGE}",
             self.repository,
-            stamp(since / 1000)
+            engine_log::utc(since)
         );
         let mut runs: Vec<Run> = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -473,6 +473,15 @@ impl Api for Gh {
                 Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
             }
             _ => Err(refused(&answer)),
+        }
+    }
+
+    async fn state(&self, workflow: &str) -> Result<String, Failed> {
+        let path = format!("repos/{}/actions/workflows/{workflow}", self.repository);
+        let answer = self.json("GET", &path, None, &[200]).await?;
+        match answer["state"].as_str() {
+            Some(state) => Ok(state.to_string()),
+            None => Err(format!("GitHub's answer to GET {path} has no `state`").into()),
         }
     }
 
@@ -1122,32 +1131,6 @@ fn seconds_between(from: &str, to: &str) -> Option<u64> {
 fn millis(stamp: &str) -> Option<u64> {
     // default: a stamp that cannot be read gives no time, an unknown time and not a default one.
     u64::try_from(epoch(stamp)?).ok().map(|seconds| seconds * 1000)
-}
-
-/// The timestamp in the form GitHub gives, `YYYY-MM-DDTHH:MM:SSZ` in UTC, of a time in seconds since 1970; the
-/// inverse of [`epoch`].
-pub(super) fn stamp(seconds: u64) -> String {
-    let (days, rest) = (seconds / 86_400, seconds % 86_400);
-    // The civil date of a day count, from 1970-01-01, counting the year from March so that a leap day ends it.
-    let days = days as i64 + 719_468;
-    let era = days.div_euclid(146_097);
-    let day_of_era = days - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_from_march = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
-    let month = if month_from_march < 10 {
-        month_from_march + 3
-    } else {
-        month_from_march - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
 }
 
 /// The seconds from 1970-01-01T00:00:00Z to a timestamp in the form GitHub gives, `YYYY-MM-DDTHH:MM:SSZ`; none for a

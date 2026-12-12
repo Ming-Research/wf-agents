@@ -104,9 +104,22 @@ The engine places a run on the work's build machine, never GitHub's, if it has a
 - rejected: an agent proposed giving the App the repository permission Administration (read), to read the repository's list of runners; the owner rejected it, because it widens the App to a repository's administration settings and needs the installation approved again.
 
 ### decision the-engine-reads-the-nightly-workflows-of-a-project
-The engine reads the latest runs on main of each `[ci.nightly]` workflow its declaration names, as it starts and hourly, one request each, and runs none; they are kept in the installation's records.
+The engine reads each `[ci.nightly]` workflow's latest runs on main hourly and at start, keeps the readings in the installation's records, and checks one not run as usual for off or not yet due.
+- replaced: reporting a nightly workflow turned off on GitHub, or not yet due for its first scheduled run, as not run was on main; the owner changed it, because that report was false, and the architect and the owner had to check it again at each look.
 - rejected: an agent proposed dispatching the nightly workflow once after each merge to main while it is red, so that a red goes sooner; the owner rejected it, because the engine would need a dispatch, a read of that run and a time limit for it, and every merge while red would cost a full run.
 - rejected: an agent proposed dispatching the nightly workflow after every merge to main; the owner rejected it, because the checks the project moved to the night would then run on every merge, against why they were moved, at the highest cost.
+- rejected: an agent proposed marking a workflow as closed by a flag in the project's declaration; the owner rejected it, because GitHub already says whether a workflow is turned off, and a second record of it could disagree with GitHub.
+- rejected: an agent proposed taking a switched-off workflow off the nightly list; the owner rejected it, because the watch would then stop reading it, so a later failure of it would go unseen, and the declaration would no longer say what runs at night.
+- rejected: an agent proposed a fixed number of days before a new workflow is reported as not run; the owner rejected it, because a fixed number cannot tell a new workflow from a broken one (principle judged-by-own-history).
+- rejected: an agent proposed a grace for a first run past its due time, worked out from the project's own history of scheduled runs; the owner rejected it, because a first run not yet started reads as not run, as a late run with history does, with no rule added.
+- rejected: an agent proposed treating a workflow GitHub turned off for inactivity as switched off and not reporting it as not run; the owner rejected it, because a workflow that stopped must be reported, not silently missed, and reporting costs a look each time it stops.
+- rejected: an agent proposed recording each reading that a workflow is off, and counting a reopened workflow's first run from its reopening; the owner rejected it, because that record and rule are not worth a false not-run that lasts until the first run, a day at most.
+
+### decision a-switched-off-nightly-workflow-keeps-the-red-and-has-a-line-in-the-main-state
+A nightly workflow turned off by hand on GitHub stays a red of main while its last judged run failed; each declared nightly workflow has one line in the main-state look.
+- rejected: an agent proposed showing a turned-off workflow whose last judged run failed as off, not as a red of main; the owner rejected it, because a failure stays a red of main that is not hidden, and the red stays until the owner fixes the workflow or takes it off the nightly list.
+- rejected: an agent proposed leaving a turned-off or not-yet-due workflow out of the main-state look; the owner rejected it, because a turned-off workflow would then look the same as one never declared, and each declared workflow gets its one line in the look of main.
+- rejected: an agent proposed a neutral line for a turned-off or not-yet-due workflow on the system page as well; the owner rejected it, because the system page lists only what needs handling, and such a line would ask the owner to look at what needs no action.
 
 ### decision a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine
 The check sends a work back where its tests that main has took past 1.7 times the median of the machine's last merged checks, in a run again too; a machine with fewer than 19 is not judged.

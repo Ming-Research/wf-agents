@@ -2,6 +2,7 @@
 //! the runs alone; and the watch that reads each workflow as it starts and every hour, reads why a run that failed
 //! failed once, says what it could not read, and runs nothing.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use service::{Clock, TokioClock};
@@ -10,9 +11,11 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use work::Time;
 
 use super::super::api::Past;
-use super::super::nightly::{Verdict, classify};
+use super::super::nightly::{Due, Seen, Verdict, classify, settle};
+use super::super::schedule::utc_minute;
 use super::fast::{CLIPPY_STEP, clippy_log, job, junit};
 use super::*;
+use crate::git::tests::history;
 
 const HOUR: u64 = 3_600_000;
 const DAY: u64 = 24 * HOUR;
@@ -280,8 +283,9 @@ async fn a_nightly_workflow_a_later_declaration_names_is_read_from_the_next_read
     running.abort();
 }
 
-// The watch reads each workflow once as it starts and then once an hour, never sooner: one request each reading, of
-// which GitHub counts only those that find the runs changed, and none of them runs a workflow.
+// The watch reads each workflow once as it starts and then once an hour, never sooner: one request for the runs each
+// reading, of which GitHub counts only those that find the runs changed. A reading that finds the workflow late also asks
+// its state, and none of the requests runs a workflow.
 #[tokio::test(start_paused = true)]
 async fn the_watch_reads_as_it_starts_and_once_an_hour_and_never_runs_a_workflow() {
     let hub = Hub::new().with(declaring(&["nightly.yml"]));
@@ -303,6 +307,7 @@ async fn the_watch_reads_as_it_starts_and_once_an_hour_and_never_runs_a_workflow
     tokio::time::advance(Duration::from_secs(60)).await;
     let second = readings.recv().await.expect("it reads again after an hour");
     assert_eq!(second.read_at, Time(NIGHT + HOUR));
+    assert_eq!(second.state, NightlyState::NotRun, "{:?}", second.why);
     assert_eq!(latest_asked(&hub), 2);
     let looks = hub.github().latest_looked();
     assert_eq!(
@@ -331,8 +336,17 @@ async fn the_watch_reads_as_it_starts_and_once_an_hour_and_never_runs_a_workflow
     );
     let asked = hub.github().asked();
     assert!(
-        asked.iter().all(|asked| matches!(asked, Asked::Latest { workflow, branch, .. } if workflow == "nightly.yml" && branch == "main")),
-        "it asked for nothing but the latest runs of the workflow on main, and ran nothing: {asked:?}"
+        asked.iter().all(|asked| matches!(asked, Asked::Latest { workflow, branch, .. } if workflow == "nightly.yml" && branch == "main")
+            || matches!(asked, Asked::State { workflow } if workflow == "nightly.yml")),
+        "it asked for nothing but the latest runs of the workflow on main and its state, and ran nothing: {asked:?}"
+    );
+    assert_eq!(
+        asked
+            .iter()
+            .filter(|asked| matches!(asked, Asked::State { .. }))
+            .count(),
+        1,
+        "only the second reading is late, and a late reading asks the state once: {asked:?}"
     );
     running.abort();
 }
@@ -641,4 +655,582 @@ async fn a_workflow_github_does_not_give_is_unreadable_with_why_and_whether_it_p
         "it goes once GitHub gives the runs"
     );
     running.abort();
+}
+
+// A workflow the owner turned off by hand is Off, whatever its verdict said it had not done, and keeps the run its
+// verdict rests on; a workflow with no run that is active and due later is NotDue, said with the time it is due.
+#[test]
+fn a_workflow_turned_off_by_hand_is_off_and_one_not_yet_due_is_not_due_until_its_first_run_is() {
+    let none = state(&[], 0);
+    let off = settle(none.clone(), "disabled_manually", Due::NoSchedule, NIGHT);
+    assert_eq!(off.state, NightlyState::Off);
+    assert_eq!(off.run, None);
+    assert_eq!(off.why, None);
+    let due = 1_796_402_460_000;
+    let later = settle(none.clone(), "active", Due::At(due), due - 1);
+    assert_eq!(later.state, NightlyState::NotDue);
+    assert_eq!(
+        later.why.as_deref(),
+        Some("its first scheduled run is due at 2026-12-04 16:41 UTC")
+    );
+    assert_eq!(utc_minute(due), "2026-12-04 16:41 UTC");
+    // At the time it is due, with no run, it has not run: the reading says so.
+    let at_due = settle(none.clone(), "active", Due::At(due), due);
+    assert_eq!(at_due.state, NightlyState::NotRun);
+    assert_eq!(at_due.why.as_deref(), Some("it has no run on main"));
+}
+
+// A workflow with no run whose file names no schedule has not run, as it did before; one whose due time cannot be told is
+// unreadable and not held; one GitHub says is disabled for inactivity or deleted has not run, and says the state.
+#[test]
+fn a_workflow_whose_due_time_cannot_be_told_is_unreadable_and_one_github_says_is_disabled_has_not_run_and_says_so() {
+    let none = state(&[], 0);
+    let no_schedule = settle(none.clone(), "active", Due::NoSchedule, NIGHT);
+    assert_eq!(no_schedule.state, NightlyState::NotRun);
+    assert_eq!(no_schedule.why.as_deref(), Some("it has no run on main"));
+    let unreadable = settle(
+        none.clone(),
+        "active",
+        Due::Unreadable("its schedule cannot be read".into()),
+        NIGHT,
+    );
+    assert_eq!(unreadable.state, NightlyState::Unreadable);
+    assert_eq!(unreadable.why.as_deref(), Some("its schedule cannot be read"));
+    for state_said in ["disabled_inactivity", "deleted"] {
+        let said = settle(none.clone(), state_said, Due::Unneeded, NIGHT);
+        assert_eq!(said.state, NightlyState::NotRun, "{state_said}");
+        assert_eq!(
+            said.why.as_deref(),
+            Some(format!("it has no run on main; GitHub says the workflow is {state_said}").as_str())
+        );
+    }
+    // With runs, a workflow GitHub says is disabled for inactivity has not run as usual, with the state said beside why.
+    let late = state(&[nightly_run(1, "success", 3), nightly_run(2, "success", 2)], 4);
+    assert_eq!(late.state, NightlyState::NotRun);
+    let said = settle(late.clone(), "disabled_inactivity", Due::Unneeded, NIGHT + 4 * DAY);
+    assert_eq!(said.state, NightlyState::NotRun);
+    assert!(
+        said.why
+            .as_deref()
+            .unwrap()
+            .ends_with("; GitHub says the workflow is disabled_inactivity")
+    );
+    // A workflow that is active with runs whose pace is late stays not run, with no state said beside why.
+    let active = settle(late.clone(), "active", Due::Unneeded, NIGHT + 4 * DAY);
+    assert_eq!(active, late);
+}
+
+// The reading of one workflow, `nightly.yml` of the project `wf`, at the time `now` in milliseconds.
+async fn read_once(hub: &Hub, now: u64) -> NightlyRead {
+    let nightly = flow::agents::CiNightly {
+        workflows: vec!["nightly.yml".to_string()],
+        results: "test-results".to_string(),
+        step_seconds: Vec::new(),
+    };
+    hub.host
+        .read_nightly("wf", "nightly.yml", &nightly, &mut Seen::default(), Time(now))
+        .await
+}
+
+/// The `Asked::State` requests the host made, by the workflow each asks for.
+fn state_asked(hub: &Hub) -> usize {
+    (hub.github().asked().iter())
+        .filter(|asked| matches!(asked, Asked::State { .. }))
+        .count()
+}
+
+// A workflow with no run, which the owner turned off on GitHub, is read Off, with no why and no run, and GitHub is asked
+// its state once.
+#[tokio::test]
+async fn a_workflow_with_no_run_that_github_says_is_turned_off_is_read_off_and_asked_its_state_once() {
+    let hub = Hub::new();
+    hub.github().set_state("nightly.yml", "disabled_manually");
+    let read = read_once(&hub, NIGHT).await;
+    assert_eq!(read.state, NightlyState::Off);
+    assert_eq!(read.run, None);
+    assert_eq!(read.why, None);
+    assert_eq!(state_asked(&hub), 1);
+}
+
+// A workflow with a run that passed, that failed, or that ran once with no pace to judge by, is not asked its state: only a
+// workflow that has not run as usual is.
+#[tokio::test]
+async fn a_workflow_that_passed_failed_or_ran_once_is_not_asked_its_state() {
+    let hub = Hub::new();
+    hub.github()
+        .scheduled("nightly.yml", "main", nightly_run(1, "success", 2), Vec::new(), None);
+    hub.github()
+        .scheduled("nightly.yml", "main", nightly_run(2, "success", 1), Vec::new(), None);
+    assert_eq!(read_once(&hub, NIGHT).await.state, NightlyState::Passed);
+    assert_eq!(state_asked(&hub), 0, "a workflow that passed is not asked its state");
+    let hub = Hub::new();
+    hub.github()
+        .scheduled("nightly.yml", "main", nightly_run(1, "failure", 1), Vec::new(), None);
+    assert_eq!(read_once(&hub, NIGHT).await.state, NightlyState::Failed);
+    assert_eq!(state_asked(&hub), 0, "a workflow that failed is not asked its state");
+    let hub = Hub::new();
+    hub.github()
+        .scheduled("nightly.yml", "main", nightly_run(1, "success", 2), Vec::new(), None);
+    assert_eq!(read_once(&hub, NIGHT).await.state, NightlyState::CadenceUnknown);
+    assert_eq!(state_asked(&hub), 0, "a workflow that ran once is not asked its state");
+}
+
+// A workflow with runs whose pace is late is not run as usual, and is Off where the owner turned it off by hand, whatever
+// the late gap says; an active one stays not run, and is asked its state once.
+#[tokio::test]
+async fn a_late_workflow_is_asked_its_state_and_is_off_where_turned_off_by_hand() {
+    let hub = Hub::new();
+    hub.github()
+        .scheduled("nightly.yml", "main", nightly_run(1, "success", 3), Vec::new(), None);
+    hub.github()
+        .scheduled("nightly.yml", "main", nightly_run(2, "success", 2), Vec::new(), None);
+    let late = NIGHT + 2 * DAY;
+    let active = read_once(&hub, late).await;
+    assert_eq!(active.state, NightlyState::NotRun);
+    assert!(
+        active
+            .why
+            .as_deref()
+            .unwrap()
+            .starts_with("its latest run began longer ago")
+    );
+    assert_eq!(state_asked(&hub), 1);
+    hub.github().set_state("nightly.yml", "disabled_manually");
+    let off = read_once(&hub, late).await;
+    assert_eq!(off.state, NightlyState::Off);
+    assert_eq!(
+        off.run.map(|run| run.id),
+        Some(2),
+        "it keeps the run its verdict rests on"
+    );
+    assert_eq!(state_asked(&hub), 2);
+}
+
+// Where GitHub refuses to say the state of a workflow that has not run as usual, the reading is unreadable, held where
+// the refusal passes by itself.
+#[tokio::test]
+async fn a_refused_state_makes_a_workflow_that_has_not_run_unreadable_and_held_where_the_refusal_passes() {
+    let hub = Hub::new();
+    hub.github().refuse_state(Some("HTTP 502: Bad Gateway"));
+    let held = read_once(&hub, NIGHT).await;
+    assert_eq!(held.state, NightlyState::Unreadable);
+    assert!(held.held, "a fault of GitHub's passes by itself");
+    assert_eq!(held.why.as_deref(), Some("HTTP 502: Bad Gateway"));
+    hub.github()
+        .refuse_state(Some("HTTP 403: Resource not accessible by integration"));
+    let refused = read_once(&hub, NIGHT).await;
+    assert_eq!(refused.state, NightlyState::Unreadable);
+    assert!(!refused.held, "a refusal does not pass by itself");
+}
+
+/// The engine's own clone of the project's repository, with `origin` the bare repository on GitHub, as a clone has it: a
+/// push to `origin` then moves the clone's tracking ref of main, as a push does.
+fn github_clone(hub: &Hub) -> PathBuf {
+    let dir = hub.repo.project.repo.clone();
+    let bare = hub.repo.data.join("github.git");
+    git_at(&dir, 0, &["config", "remote.origin.url", bare.to_str().unwrap()]);
+    git_at(
+        &dir,
+        0,
+        &["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+    );
+    dir
+}
+
+/// Runs git in the directory with its author and committer dates set to `seconds` since 1970, which the times of the
+/// history are taken from, and gives its output. The identity is the one the tests' commits are by.
+fn git_at(dir: &Path, seconds: u64, args: &[&str]) -> String {
+    let at = format!("@{seconds} +0000");
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_COMMITTER_DATE", &at)
+        .env("GIT_AUTHOR_DATE", &at)
+        .env("GIT_AUTHOR_NAME", "Tester")
+        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+        .env("GIT_COMMITTER_NAME", "Tester")
+        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim_end().to_string()
+}
+
+/// Writes the workflow file `workflow` in the directory, as the project keeps it, and commits it at `seconds`.
+fn commit_workflow(dir: &Path, workflow: &str, text: &str, seconds: u64) {
+    let file = dir.join(".github/workflows").join(workflow);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    git_at(dir, seconds, &["add", "."]);
+    git_at(dir, seconds, &["commit", "-q", "-m", &format!("Write {workflow}")]);
+}
+
+/// A workflow file with one cron line, as the whole rebuild's is.
+fn scheduled_file(cron: &str) -> String {
+    format!("name: nightly\non:\n  schedule:\n    - cron: '{cron}'\njobs:\n  check:\n    runs-on: x\n")
+}
+
+// A workflow with no run yet whose file on main names a daily time later that day is NotDue, said with the time of its
+// first run; at the time it is due it has not run. The time of the first run is found from the file's first commit on
+// main, here at 06:18:12 UTC on 4 December 2026, so that 16:41 that day is the first run.
+#[tokio::test]
+async fn a_workflow_due_later_than_the_reading_is_not_due_and_its_first_run_is_found_from_main() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_365_092);
+    git_at(&dir, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    assert_eq!(read.state, NightlyState::NotDue);
+    assert_eq!(
+        read.why.as_deref(),
+        Some("its first scheduled run is due at 2026-12-04 16:41 UTC")
+    );
+    let at_due = read_once(&hub, 1_796_402_460_000).await;
+    assert_eq!(
+        at_due.state,
+        NightlyState::NotRun,
+        "at the time it is due, with no run, it has not run"
+    );
+}
+
+// The first run is found from the merge that brought the file to main, the first commit on main's first parents that
+// adds it, not from the branch's commit that first added it: here the branch added it at 04:46:53 UTC and the merge
+// brought it at 06:18:12 UTC, and a daily 05:30 run is therefore first due at 05:30 on the next day.
+#[tokio::test]
+async fn the_first_run_is_found_from_the_merge_that_brought_the_file_to_main_not_its_branch_commit() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    git_at(&dir, 1_796_359_613, &["checkout", "-q", "-b", "feat"]);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("30 5 * * *"), 1_796_359_613);
+    git_at(&dir, 1_796_359_613, &["checkout", "-q", "main"]);
+    git_at(
+        &dir,
+        1_796_365_092,
+        &["merge", "-q", "--no-ff", "-m", "Merge feat", "feat"],
+    );
+    git_at(&dir, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_366_000_000).await;
+    assert_eq!(read.state, NightlyState::NotDue, "{:?}", read.why);
+    assert_eq!(
+        read.why.as_deref(),
+        Some("its first scheduled run is due at 2026-12-05 05:30 UTC")
+    );
+}
+
+// The clone holds the file, and the remote is then made unreachable: the reading is made from the clone with no fetch, so
+// it still says when the workflow is due.
+#[tokio::test]
+async fn a_clone_that_holds_the_file_is_read_without_a_fetch() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_365_092);
+    git_at(&dir, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let bare = hub.repo.data.join("github.git");
+    let away = hub.repo.data.join("github.away");
+    std::fs::rename(&bare, &away).unwrap();
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    std::fs::rename(&away, &bare).unwrap();
+    assert_eq!(read.state, NightlyState::NotDue, "{:?}", read.why);
+}
+
+// The clone is behind main: the file reached main on the remote after the clone's last fetch. The reading fetches main
+// once, finds the file, and says when it is due.
+#[tokio::test]
+async fn a_clone_behind_main_is_fetched_once_and_finds_the_file() {
+    let hub = Hub::new();
+    let bare = hub.repo.data.join("github.git");
+    let other = hub.repo.data.join("other");
+    git_at(
+        &hub.repo.data,
+        1_796_365_092,
+        &["clone", "-q", bare.to_str().unwrap(), other.to_str().unwrap()],
+    );
+    commit_workflow(&other, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_365_092);
+    git_at(&other, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    assert_eq!(read.state, NightlyState::NotDue, "{:?}", read.why);
+}
+
+// After the fetch, no commit of main has the workflow file, so the file cannot be read; it is not held, since a later
+// fetch would not change that. The why says which file and names main as the project does, not git's name for the
+// reference ("refs/remotes/..."), which the owner never sees: the read looks for the commit that adds the file, and
+// finds none.
+#[tokio::test]
+async fn a_file_main_does_not_give_after_a_fetch_is_unreadable_and_not_held() {
+    let hub = Hub::new();
+    let read = read_once(&hub, NIGHT).await;
+    assert_eq!(read.state, NightlyState::Unreadable);
+    assert!(!read.held);
+    let why = read.why.as_deref().unwrap();
+    assert!(
+        why.contains("no commit of main has .github/workflows/nightly.yml"),
+        "{why}"
+    );
+    assert!(!why.contains("refs/"), "{why}");
+}
+
+// A file with no schedule on main has not run, as it did before the file's schedule was read.
+#[tokio::test]
+async fn a_file_with_no_schedule_has_not_run() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(
+        &dir,
+        "nightly.yml",
+        "name: n\non: push\njobs:\n  a:\n    runs-on: x\n",
+        1_796_365_092,
+    );
+    git_at(&dir, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    assert_eq!(read.state, NightlyState::NotRun);
+    assert_eq!(read.why.as_deref(), Some("it has no run on main"));
+}
+
+// A schedule that cannot be read is unreadable, not held, and says why.
+#[tokio::test]
+async fn a_schedule_that_cannot_be_read_is_unreadable_and_not_held() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("61 16 * * *"), 1_796_365_092);
+    git_at(&dir, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    assert_eq!(read.state, NightlyState::Unreadable);
+    assert!(!read.held);
+    let why = read.why.as_deref().unwrap();
+    assert!(why.starts_with("its schedule cannot be read: "), "{why}");
+    assert!(why.contains("is not read: 61 is out of 0-59"), "{why}");
+}
+
+// A schedule written in a form the reader does not take (here a flow list) is unreadable, not held, and says why: it is
+// not read as no schedule, which would say the workflow has not run as usual.
+#[tokio::test]
+async fn a_schedule_written_in_a_form_the_reader_does_not_take_is_unreadable_and_not_held() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    let file = "name: nightly\non:\n  schedule: [{cron: '41 16 * * *'}]\njobs:\n  check:\n    runs-on: x\n";
+    commit_workflow(&dir, "nightly.yml", file, 1_796_365_092);
+    git_at(&dir, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    assert_eq!(read.state, NightlyState::Unreadable, "{:?}", read.why);
+    assert!(!read.held);
+    let why = read.why.as_deref().unwrap();
+    assert!(why.starts_with("its schedule cannot be read: line 3: "), "{why}");
+}
+
+// A fetch of main that cannot reach GitHub fails for the network, which passes by itself: the reading is unreadable, and
+// held. The clone holds no file here, so the fetch is the only way to read the schedule. The address is a local port that
+// refuses the connection, so no request leaves the machine.
+#[tokio::test]
+async fn a_fetch_that_cannot_reach_github_is_unreadable_and_held() {
+    let hub = Hub::new().with(|config| config.url = "http://127.0.0.1:1/github.git".to_string());
+    let read = read_once(&hub, NIGHT).await;
+    assert_eq!(read.state, NightlyState::Unreadable);
+    assert!(read.held, "{:?}", read.why);
+    let why = read.why.as_deref().unwrap();
+    assert!(
+        why.starts_with("the engine cannot get main from GitHub to read .github/workflows/nightly.yml"),
+        "{why}"
+    );
+}
+
+// A fetch of main that fails for another cause, here a repository that is not there, does not pass by itself: the reading
+// is unreadable, and not held.
+#[tokio::test]
+async fn a_fetch_that_fails_for_another_cause_is_unreadable_and_not_held() {
+    let hub = Hub::new().with(|config| config.url = "/no/such/repository".to_string());
+    let read = read_once(&hub, NIGHT).await;
+    assert_eq!(read.state, NightlyState::Unreadable);
+    assert!(!read.held, "{:?}", read.why);
+    let why = read.why.as_deref().unwrap();
+    assert!(
+        why.starts_with("the engine cannot get main from GitHub to read .github/workflows/nightly.yml"),
+        "{why}"
+    );
+}
+
+// A git that cannot be started in the clone is a read that failed, as one that exits with an error is: the reading
+// fetches main, and the fetch cannot be started either, so the why is the engine's words for the fetch, not git's
+// program error. The clone's directory holds a NUL byte, which no program's argument can hold, so every git of the
+// reading fails to start; the clone itself is not touched.
+#[tokio::test]
+async fn a_git_that_cannot_be_started_in_the_clone_is_a_failed_read_and_says_the_fetch_failed() {
+    let mut hub = Hub::new();
+    let host = Arc::get_mut(&mut hub.host).expect("the host is changed before its machines know of it");
+    host.project.repo = PathBuf::from("/nowhere/clone\0");
+    let read = read_once(&hub, NIGHT).await;
+    assert_eq!(read.state, NightlyState::Unreadable);
+    assert!(!read.held, "{:?}", read.why);
+    let why = read.why.as_deref().unwrap();
+    assert!(
+        why.starts_with("the engine cannot get main from GitHub to read .github/workflows/nightly.yml"),
+        "{why}"
+    );
+}
+
+// A git that starts in the clone and exits with an error, as it does when its directory is gone: the reading fetches
+// main, and the fetch fails the same way, so the why is the engine's words for the fetch. The clone is moved away first;
+// this test's copy of the clone is its own.
+#[tokio::test]
+async fn a_git_that_exits_with_an_error_in_the_clone_is_a_failed_read_and_says_the_fetch_failed() {
+    let hub = Hub::new();
+    let clone = hub.repo.project.repo.clone();
+    std::fs::rename(&clone, clone.with_extension("moved")).expect("the clone is moved");
+    let read = read_once(&hub, NIGHT).await;
+    assert_eq!(read.state, NightlyState::Unreadable);
+    assert!(!read.held, "{:?}", read.why);
+    let why = read.why.as_deref().unwrap();
+    assert!(
+        why.starts_with("the engine cannot get main from GitHub to read .github/workflows/nightly.yml"),
+        "{why}"
+    );
+}
+
+// A file that main adds and then deletes is not on main to read the schedule from: after the fetch, the reading is
+// unreadable, not held, and says which file.
+#[tokio::test]
+async fn a_file_main_deletes_after_it_adds_is_unreadable_and_not_held() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_300_000);
+    git_at(&dir, 1_796_330_000, &["rm", "-q", ".github/workflows/nightly.yml"]);
+    git_at(&dir, 1_796_330_000, &["commit", "-q", "-m", "Remove nightly.yml"]);
+    git_at(&dir, 1_796_330_000, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    assert_eq!(read.state, NightlyState::Unreadable);
+    assert!(!read.held, "{:?}", read.why);
+    // The why names the file and the project's main branch, and no git reference: the owner reads it on the main state.
+    assert_eq!(
+        read.why.as_deref(),
+        Some(".github/workflows/nightly.yml cannot be read from main")
+    );
+}
+
+// A file main deletes and later adds again is scheduled from the add that brought it back, since GitHub runs it from then:
+// the base is the latest commit on main that adds the file, not the first one. Where the first add is taken, the first run
+// lies before the reading and the workflow reads as not run. Reference: the plan's acceptance 4d.
+#[tokio::test]
+async fn the_base_is_the_latest_add_when_main_deletes_the_file_and_adds_it_again() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_300_000);
+    git_at(&dir, 1_796_330_000, &["rm", "-q", ".github/workflows/nightly.yml"]);
+    git_at(&dir, 1_796_330_000, &["commit", "-q", "-m", "Remove nightly.yml"]);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_365_092);
+    git_at(&dir, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    assert_eq!(read.state, NightlyState::NotDue, "{:?}", read.why);
+    assert_eq!(
+        read.why.as_deref(),
+        Some("its first scheduled run is due at 2026-12-04 16:41 UTC")
+    );
+}
+
+// A cron line edited on main after the file was added is due from the edit, not from the add. The file was added on 4
+// December 2026 at 06:18:12 UTC with a cron line that has no run in the days after (1 January), and its cron line was
+// edited on 5 December at 06:18:12 UTC to a daily 16:41 run. At 5 December 07:00 UTC no run is due yet, so the reading is
+// not due, and the first run is 16:41 that day. Reading from the add would find 4 December 16:41, a run the workflow was
+// never scheduled to make. Reference: GitHub runs a scheduled workflow by the cron line of the default branch's latest
+// commit (GitHub Docs, the `schedule` event).
+#[tokio::test]
+async fn a_cron_line_edited_on_main_after_the_file_was_added_is_due_from_the_edit() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("0 0 1 1 *"), 1_796_365_092);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_451_492);
+    git_at(&dir, 1_796_451_492, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_454_000_000).await;
+    assert_eq!(read.state, NightlyState::NotDue, "{:?}", read.why);
+    assert_eq!(
+        read.why.as_deref(),
+        Some("its first scheduled run is due at 2026-12-05 16:41 UTC")
+    );
+}
+
+// A run at the minute a cron line is edited belongs to the new line, not to the one it replaces. The file was added on 5
+// December 2026 at 06:00 UTC with a daily 16:41 run, and its cron line was edited at 16:41 UTC that day to a yearly run on
+// 1 January. The first line's run at 16:41 is the minute of the edit, so no run of the first line is due in its window,
+// and the first run is 1 January 2027. At 17:00 UTC the reading is not due. Counting the minute for the first line would
+// find a run at 16:41, past at 17:00 with no run, and say the workflow has not run. The edit tests above do not reach it:
+// their edits are not at a due minute.
+#[tokio::test]
+async fn a_run_at_the_minute_a_cron_line_is_edited_belongs_to_the_new_line() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_450_400);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("0 0 1 1 *"), 1_796_488_860);
+    git_at(&dir, 1_796_488_860, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_490_000_000).await;
+    assert_eq!(read.state, NightlyState::NotDue, "{:?}", read.why);
+    assert_eq!(
+        read.why.as_deref(),
+        Some("its first scheduled run is due at 2027-01-01 00:00 UTC")
+    );
+}
+
+// A run that an earlier cron line made due, before the line was edited, and that did not happen, is a run missed: the
+// file was added on 4 December 2026 at 06:18:12 UTC with a daily 16:41 run, and its cron line was edited on 5 December
+// at 06:18:12 UTC to a daily 03:00 run. At 5 December 07:00 UTC the 16:41 run of 4 December is past with no run, so the
+// workflow has not run as usual and is not due: a reading from the edit alone would hide that run.
+#[tokio::test]
+async fn a_run_due_before_a_cron_line_was_edited_and_not_made_is_a_run_missed() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("41 16 * * *"), 1_796_365_092);
+    commit_workflow(&dir, "nightly.yml", &scheduled_file("0 3 * * *"), 1_796_451_492);
+    git_at(&dir, 1_796_451_492, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_454_000_000).await;
+    assert_eq!(read.state, NightlyState::NotRun, "{:?}", read.why);
+    assert_eq!(read.why.as_deref(), Some("it has no run on main"));
+}
+
+// The first run is found from the cron line the file holds now, after its add and its edits, and each edit counts. The file
+// was added on 4 December 2026 at 06:18:12 UTC with a yearly cron line. On 5 December it was edited a hundred times: ninety-
+// nine edits from 06:00:10 UTC every ten seconds, each changing only a comment line, and a last one at 06:16:40 UTC that
+// sets a daily 16:41 run. At 07:00 UTC that day the first run is 16:41 that day. A reading that took the cron line of the
+// version before the last would give 1 January 2027; one that took the add with the current line would give 16:41 on 4
+// December, which is past with no run, so the workflow would read as not run.
+#[tokio::test]
+async fn a_cron_line_edited_a_hundred_times_on_main_is_due_from_its_last_edit() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    let path = ".github/workflows/nightly.yml";
+    let yearly = scheduled_file("0 0 1 1 *");
+    let mut edits: Vec<String> = (0..99).map(|edit| format!("# edit {edit}\n{yearly}")).collect();
+    edits.push(scheduled_file("41 16 * * *"));
+    let mut commits = vec![(1_796_365_092, path, Some(yearly.as_str()))];
+    commits.extend(
+        edits
+            .iter()
+            .enumerate()
+            .map(|(edit, text)| (1_796_450_410 + 10 * edit as u64, path, Some(text.as_str()))),
+    );
+    history(&dir, &commits);
+    git_at(&dir, 1_796_451_400, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_454_000_000).await;
+    assert_eq!(read.state, NightlyState::NotDue, "{:?}", read.why);
+    assert_eq!(
+        read.why.as_deref(),
+        Some("its first scheduled run is due at 2026-12-05 16:41 UTC")
+    );
+}
+
+// A file with no schedule under `on:` whose run script names one has not run. The words in a script are no key: YAML 1.2.2
+// reads a plain scalar's text as text, not as a mapping key, so the file has no schedule, and it reads NotRun, not
+// Unreadable (the plan's acceptance 8).
+#[tokio::test]
+async fn a_file_with_no_schedule_that_names_one_in_a_run_script_has_not_run() {
+    let hub = Hub::new();
+    let dir = github_clone(&hub);
+    let file =
+        "name: n\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: echo \"schedule: none today\"\n";
+    commit_workflow(&dir, "nightly.yml", file, 1_796_365_092);
+    git_at(&dir, 1_796_365_092, &["push", "-q", "origin", "main"]);
+    let read = read_once(&hub, 1_796_380_000_000).await;
+    assert_eq!(read.state, NightlyState::NotRun, "{:?}", read.why);
+    assert_eq!(read.why.as_deref(), Some("it has no run on main"));
 }

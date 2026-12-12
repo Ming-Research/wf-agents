@@ -282,13 +282,23 @@ pub(crate) async fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> 
     Err(format!("git {args} failed in {dir}: {}", words.trim_end()))
 }
 
-/// The content of each of these files of the commit, in their order, as one run of `git cat-file --batch` in the
-/// directory reads them; none of one the commit does not hold. The paths are given on git's input, never as its
-/// arguments, so that no path is read as an option; one that holds a line break, which that input cannot carry, is
-/// refused.
+/// The content of each of these files of the commit, in their order, as [`contents`] gives it; none of one the commit
+/// does not hold.
 pub(crate) async fn blobs(dir: &Path, commit: &str, paths: &[&str]) -> Result<Vec<Option<Vec<u8>>>, String> {
-    let out = cat_file(dir, &of_commit(commit, paths), "--batch").await?;
-    batch(&out, paths.len())
+    contents(dir, &of_commit(commit, paths)).await
+}
+
+/// The content of each of these names, in their order, as one run of `git cat-file --batch` in the directory reads
+/// them: a name as `git cat-file` takes one, such as `<commit>:<path>` or `<ref>:<path>`; none for a name that names no
+/// object. However many the names, one start of git reads them all. They are given on git's input, never as its
+/// arguments, so that no name is read as an option; one that holds a line break, which that input cannot carry, is
+/// refused.
+pub(crate) async fn contents<S: AsRef<str>>(dir: &Path, names: &[S]) -> Result<Vec<Option<Vec<u8>>>, String> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = cat_file(dir, names, "--batch").await?;
+    batch(&out, names.len())
 }
 
 /// Whether the commit holds each of these paths, a file or a directory, in their order, as one run of

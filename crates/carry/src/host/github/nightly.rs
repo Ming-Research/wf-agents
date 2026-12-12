@@ -2,7 +2,9 @@
 //! full run of the checks that are not worth running before every merge. The engine only reads them. Every
 //! [`NIGHTLY_EVERY`], and once as it starts, it asks GitHub for the latest runs of each workflow on main (one request
 //! each, which GitHub answers as unchanged, at no cost against its limit, where no run began or ended since), and says
-//! what they come to ([`NightlyRead`]): never anything of main's other CI, and never a run of its own.
+//! what they come to ([`NightlyRead`]): never anything of main's other CI, and never a run of its own. Of a workflow that
+//! has not run as usual it also asks GitHub for the state, and reads when its schedule first makes a run due, from the
+//! schedule main had since it last added the file, each version of it counted from the time main took it.
 //!
 //! What the runs come to ([`classify`]) is judged by the runs' own history, with no threshold of the engine's:
 //!
@@ -12,7 +14,9 @@
 //!   having run as it usually does.
 //! - A workflow that passed is passed only while its latest run began no longer ago than the longest gap between its
 //!   recent runs; later than that it has not run as it usually does. With one run there is no gap to compare, and its
-//!   pace is not known. A workflow that never ran, or whose runs have none ended yet, has not run as it usually does.
+//!   pace is not known. A workflow that has not run as usual by these rules is asked its state on GitHub: one turned off
+//!   by hand is off; an active one with no run whose first scheduled run is not yet due is not due; any other has not
+//!   run as it usually does, with its state named where it is not active (`settle`).
 //! - A request GitHub did not answer says why, and whether the cause passes by itself.
 //!
 //! Of a run that failed the engine reads once what failed: the jobs that failed, the end of what the step that failed a
@@ -37,6 +41,8 @@ use work::timed::{Base, Reading, Source, Step};
 
 use super::api::{Api, Check, Latest, Outcome, Past};
 use super::fast::{StepEnd, machine_of, unexplained, work_line};
+use super::schedule::{first_at_or_after, utc_minute};
+use super::workflow::schedules;
 use super::{GitHub, results};
 use crate::acts::failing::{told, told_by_its_words};
 use crate::git;
@@ -74,7 +80,7 @@ fn judgment(run: &Past) -> Judgment {
 }
 
 /// What the latest runs of a workflow come to.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Verdict {
     pub(super) state: NightlyState,
     /// The run it rests on: the run that failed, the run that passed, or for a workflow that has not run as it usually
@@ -181,6 +187,162 @@ fn gap(millis: u64) -> String {
     } else {
         said.join(" ")
     }
+}
+
+/// When a workflow with no run yet is due to run first, as its file on main and its schedule say.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Due {
+    /// Not asked: the workflow has a run, or GitHub says it is not active.
+    Unneeded,
+    /// The file on main names no schedule.
+    NoSchedule,
+    /// A run is due at this time, in milliseconds since 1970: the first run, or, when it is not after now, a run of an
+    /// earlier schedule that did not happen.
+    At(u64),
+    /// It cannot be told when the workflow is due, and why.
+    Unreadable(String),
+}
+
+/// What a reading of a workflow that has not run as usual comes to: `state` is what GitHub says the workflow is, and
+/// `due` tells when a workflow with no run yet is first due. Turned off by hand is [`NightlyState::Off`]; active, with no
+/// run yet and not yet due, is [`NightlyState::NotDue`]; active with no run yet whose due time cannot be told is
+/// unreadable; any other state is not run, with the state said.
+pub(super) fn settle(verdict: Verdict, state: &str, due: Due, now: u64) -> Verdict {
+    let no_run = verdict.run.is_none();
+    match (state, due) {
+        ("disabled_manually", _) => Verdict {
+            state: NightlyState::Off,
+            run: verdict.run,
+            why: None,
+        },
+        ("active", Due::At(at)) if no_run && at > now => Verdict {
+            state: NightlyState::NotDue,
+            run: None,
+            why: Some(format!("its first scheduled run is due at {}", utc_minute(at))),
+        },
+        ("active", Due::Unreadable(why)) if no_run => Verdict {
+            state: NightlyState::Unreadable,
+            run: None,
+            why: Some(why),
+        },
+        ("active", _) => verdict,
+        (other, _) => {
+            let said = format!("GitHub says the workflow is {other}");
+            let why = match verdict.why {
+                Some(why) => format!("{why}; {said}"),
+                None => said,
+            };
+            Verdict {
+                why: Some(why),
+                ..verdict
+            }
+        }
+    }
+}
+
+/// One version of a workflow file's schedule on main: the time main took the file to it, and the cron lines it holds,
+/// or why they cannot be read.
+struct ScheduleVersion {
+    since: u64,
+    crons: Result<Vec<String>, String>,
+}
+
+/// When a workflow with no run yet is first due, from the versions of its schedule since main last added its file,
+/// oldest first. Each version is in force from its time until the next one's. A run one of them made due in that time,
+/// and that has passed, did not happen: the workflow is not run as usual, and that run is returned, not later than
+/// `now`. Otherwise the first run is due at the first time the current version makes due after its time.
+fn due_from(versions: &[ScheduleVersion], now: u64) -> Due {
+    for (index, version) in versions.iter().enumerate() {
+        let Some(next) = versions.get(index + 1) else {
+            break;
+        };
+        let crons = match &version.crons {
+            Ok(crons) => crons,
+            Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(why))),
+        };
+        if crons.is_empty() {
+            continue;
+        }
+        match first_at_or_after(crons, version.since) {
+            Ok(Some(at)) if at < next.since && at <= now => return Due::At(at),
+            Ok(_) => {}
+            Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(&why))),
+        }
+    }
+    let Some(current) = versions.last() else {
+        return Due::NoSchedule;
+    };
+    let crons = match &current.crons {
+        Ok(crons) => crons,
+        Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(why))),
+    };
+    if crons.is_empty() {
+        return Due::NoSchedule;
+    }
+    match first_at_or_after(crons, current.since) {
+        Ok(Some(at)) => Due::At(at),
+        Ok(None) => Due::Unreadable(format!(
+            "its schedule names no time in the five years after {}",
+            utc_minute(current.since)
+        )),
+        Err(why) => Due::Unreadable(format!("its schedule cannot be read: {}", one_line(&why))),
+    }
+}
+
+/// The commits and their committer times, in seconds since 1970, that `git log --format=%H %ct` wrote, one to a line,
+/// in the order git wrote them. Why, where a line is not one, with what git said of the file `path`.
+fn commits_and_times(out: &str, path: &str) -> Result<Vec<(String, u64)>, String> {
+    out.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let line = line.trim();
+            let Some((commit, time)) = line.split_once(' ') else {
+                return Err(format!("git said {line:?} for the commits of {path}"));
+            };
+            let seconds = time
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| format!("git said {:?} as the time of {commit}", time.trim()))?;
+            Ok((commit.to_string(), seconds))
+        })
+        .collect()
+}
+
+/// A reading that could not be made, with why, and whether the cause passes by itself, which the engine waits out.
+fn unreadable_read(project: &str, workflow: &str, now: Time, why: String, held: bool) -> NightlyRead {
+    NightlyRead {
+        project: project.to_string(),
+        workflow: workflow.to_string(),
+        read_at: now,
+        state: NightlyState::Unreadable,
+        run: None,
+        why: Some(why),
+        held,
+        found: None,
+    }
+}
+
+/// Why the history of a workflow's file on main cannot be read, as the reading says it. What git or the clone said of it
+/// goes to the engine's log; the why names only what the engine cannot read, on the project's main branch.
+fn unread_history(main: &str, path: &str, detail: &str) -> String {
+    engine_log::say!("the history of {path} on {main} cannot be read: {detail}");
+    format!("the engine cannot read the history of {path} on {main}")
+}
+
+/// The failure of a fetch of main that the schedule of a workflow needs, as the reading gives it. Whether the cause passes
+/// by itself is told from what the fetch said, which goes to the engine's log; the why says what the engine could not do.
+fn main_unfetched(main: &str, path: &str, words: String) -> Failed {
+    engine_log::say!("main could not be fetched to read {path}: {words}");
+    let failed = told_by_its_words(words);
+    Failed {
+        why: format!("the engine cannot get {main} from GitHub to read {path}"),
+        ..failed
+    }
+}
+
+/// Whether a failure passes by itself: GitHub's limit, its own fault, the network, or an answer cut short.
+fn passes_by_itself(failed: &Failed) -> bool {
+    failed.hindrance.is_some() || matches!(failed.kind, Some(decide::run::Failure::Passing))
 }
 
 /// The machine each job that reported a row ran on: where it ran on a self-hosted runner, the runner of the declaration
@@ -441,21 +603,19 @@ impl<A: Api> GitHub<A> {
             Ok(Latest::Unchanged) => {}
             Err(failed) => {
                 let failed = told(failed);
-                // What passes by itself: GitHub's limit, its own fault, the network. A refusal does not.
-                let held = failed.hindrance.is_some() || matches!(failed.kind, Some(decide::run::Failure::Passing));
-                return NightlyRead {
-                    project: project.to_string(),
-                    workflow: workflow.to_string(),
-                    read_at: now,
-                    state: NightlyState::Unreadable,
-                    run: None,
-                    why: Some(one_line(&failed.why)),
-                    held,
-                    found: None,
-                };
+                return unreadable_read(project, workflow, now, one_line(&failed.why), passes_by_itself(&failed));
             }
         }
         let verdict = classify(&seen.runs, now.0, branch);
+        // A workflow that has not run as usual is asked what GitHub says it is, and when it is first due.
+        let verdict = if verdict.state == NightlyState::NotRun {
+            match self.settled(workflow, verdict, now.0).await {
+                Ok(verdict) => verdict,
+                Err((why, held)) => return unreadable_read(project, workflow, now, why, held),
+            }
+        } else {
+            verdict
+        };
         let found = match (verdict.state, &verdict.run) {
             (NightlyState::Failed, Some(run)) => match &seen.detail {
                 Some((id, found, true)) if *id == run.id => Some(found.clone()),
@@ -482,6 +642,148 @@ impl<A: Api> GitHub<A> {
             held: false,
             found,
         }
+    }
+
+    /// What the workflow comes to once GitHub has said its state, for a workflow that has not run as usual: an error
+    /// where GitHub or the clone cannot say, as why and whether it passes by itself.
+    async fn settled(&self, workflow: &str, verdict: Verdict, now: u64) -> Result<Verdict, (String, bool)> {
+        let state = match self.api.state(workflow).await {
+            Ok(state) => state,
+            Err(failed) => {
+                let failed = told(failed);
+                return Err((one_line(&failed.why), passes_by_itself(&failed)));
+            }
+        };
+        let due = if state == "active" && verdict.run.is_none() {
+            match self.first_due(workflow, now).await {
+                Ok(due) => due,
+                Err(failed) => {
+                    let failed = told(failed);
+                    return Err((one_line(&failed.why), passes_by_itself(&failed)));
+                }
+            }
+        } else {
+            Due::Unneeded
+        };
+        Ok(settle(verdict, &state, due, now))
+    }
+
+    /// When the workflow is due to run first, from its file on main: the cron lines of its schedule, and the time the
+    /// file was last added to main. The clone is read first, and main is fetched only where the clone cannot answer.
+    /// After a fetch, a file or a schedule that main does not give is not held: a fetch would not change it.
+    async fn first_due(&self, workflow: &str, now: u64) -> Result<Due, Failed> {
+        let reference = super::kept_main(&self.config.remote, &self.project.main);
+        let path = format!(".github/workflows/{workflow}");
+        let versions = match self.file_history(&reference, &path).await {
+            Ok(versions) => versions,
+            // default: a history read that fails is no answer, so main is fetched and the read is made again; the first
+            // failure's why is not kept, since the fetch is the next step, and a second failure is said as it is.
+            Err(_) => {
+                Host::main(self)
+                    .await
+                    .map_err(|words| main_unfetched(&self.project.main, &path, words))?;
+                match self.file_history(&reference, &path).await {
+                    Ok(versions) => versions,
+                    Err(why) => return Ok(Due::Unreadable(why)),
+                }
+            }
+        };
+        Ok(due_from(&versions, now))
+    }
+
+    /// The versions of the schedule of the file at `path` in the history `reference` names, oldest first, since main
+    /// last added the file: the add, then each commit after it that changed the file. Each version is in force from its
+    /// commit's time until the next one's. Git is started three times, whatever the number of changes: for the latest
+    /// commit on main's first-parent line that adds the file, for the commits after it that change the file, and for the
+    /// texts of the file at `reference` and at each of those commits. A file main deletes and adds again counts from its
+    /// later add. `Err` says why the history does not give the versions, and is a fault that a fetch of main may mend; a
+    /// git that cannot be started is a read that failed, as one that exits with an error is.
+    async fn file_history(&self, reference: &str, path: &str) -> Result<Vec<ScheduleVersion>, String> {
+        let dir = &self.project.repo;
+        let adds = git::said(
+            Git::Read,
+            dir,
+            &[
+                "log",
+                "--first-parent",
+                "--diff-filter=A",
+                "-1",
+                "--format=%H %ct",
+                reference,
+                "--",
+                path,
+            ],
+        )
+        .await;
+        let main = &self.project.main;
+        let adds = match adds {
+            Ok(adds) => adds,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        if !adds.ok {
+            return Err(unread_history(main, path, &adds.err));
+        }
+        let added = match commits_and_times(&adds.out, path) {
+            Ok(added) => added,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        let Some((add, added)) = added.into_iter().next() else {
+            return Err(format!("no commit of {main} has {path}"));
+        };
+        let edits = git::said(
+            Git::Read,
+            dir,
+            &[
+                "log",
+                "--first-parent",
+                "--format=%H %ct",
+                &format!("{add}..{reference}"),
+                "--",
+                path,
+            ],
+        )
+        .await;
+        let edits = match edits {
+            Ok(edits) => edits,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        if !edits.ok {
+            return Err(unread_history(main, path, &edits.err));
+        }
+        let mut changes = match commits_and_times(&edits.out, path) {
+            Ok(changes) => changes,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        // Git lists the commits newest first.
+        changes.reverse();
+        let made: Vec<(String, u64)> = std::iter::once((add, added)).chain(changes).collect();
+        let mut names = vec![format!("{reference}:{path}")];
+        names.extend(made.iter().map(|(commit, _)| format!("{commit}:{path}")));
+        let texts = match git::contents(dir, &names).await {
+            Ok(texts) => texts,
+            Err(why) => return Err(unread_history(main, path, &why)),
+        };
+        if texts[0].is_none() {
+            return Err(format!("{path} cannot be read from {main}"));
+        }
+        let mut versions = Vec::with_capacity(made.len());
+        for ((commit, seconds), text) in made.iter().zip(&texts[1..]) {
+            let Some(text) = text else {
+                return Err(unread_history(main, path, &format!("{commit} has no text of it")));
+            };
+            let crons = match std::str::from_utf8(text) {
+                Ok(text) => schedules(text),
+                Err(_) => {
+                    engine_log::say!("{path} at {commit} is not UTF-8");
+                    Err(format!("{path} on {main} is not UTF-8"))
+                }
+            };
+            versions.push(ScheduleVersion {
+                since: seconds * 1000,
+                crons,
+            });
+        }
+        Ok(versions)
     }
 
     /// Reads, for each run of the workflow that ended in success or failure, that the store holds no readings of and

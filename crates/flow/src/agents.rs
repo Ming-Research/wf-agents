@@ -436,6 +436,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "nightly_not_known",
             "nightly_once",
             "nightly_unread",
+            "nightly_off",
+            "nightly_not_due",
         ],
     ),
 ];
