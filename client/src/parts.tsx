@@ -4,6 +4,7 @@
 // Each is drawn by its class in styles/parts.css from the tokens in styles/tokens.css.
 
 import {
+  type AriaRole,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent as Press,
@@ -18,7 +19,7 @@ import {
 
 import { useKeptPlace } from './place';
 import { hashOf } from './route';
-import { NEW_WORD, NO_PROJECT, workName } from './works/words';
+import { HIDDEN_WORDS, NEW_WORD, NO_PROJECT, workName } from './works/words';
 
 /// The bar: the page's name, the views as text tabs (the one shown marked), and at its right what belongs to the page
 /// as a whole.
@@ -259,36 +260,90 @@ export function Switch<T extends string>({ label, choices, value, onChange, unsa
   );
 }
 
-/// The buttons that filter a list by state, one part for every list that has them: a button for each state that
-/// something of the list is in, and for each state hidden though nothing is in it, so that the choice can be taken back;
-/// in the order given. A button is the state's sign, with no words, and how many of the list are in it; it says on
-/// pointing at it what it counts and what a press does. A press hides what is in its state, or shows it again: a button
-/// pressed is a state shown, filled as the choice taken of a switch is, and a state hidden is a button not filled.
+/// A button and a panel that stays open while the pointer or keyboard focus is in either of them.
+export function HoverPanel({ label, className, mark, role, children }: {
+  label: string;
+  className: string;
+  mark?: ReactNode;
+  role?: AriaRole;
+  children: ReactNode;
+}) {
+  const panel = useId();
+  const [pointedAt, setPointedAt] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const shown = pointedAt || focused;
+  // default: without a mark, the button shows its label so the owner can see what it opens.
+  const buttonContent = mark ?? label;
+
+  return (
+    <div
+      className={`hover-panel ${className}`}
+      onPointerEnter={() => setPointedAt(true)}
+      onPointerLeave={() => setPointedAt(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+      }}
+    >
+      <button
+        type="button"
+        className="button hover-panel-mark"
+        aria-label={label}
+        aria-expanded={shown}
+        aria-controls={panel}
+        title={label}
+      >
+        {buttonContent}
+      </button>
+      <div
+        id={panel}
+        className={shown ? 'hover-panel-body shown' : 'hover-panel-body'}
+        role={role}
+        aria-label={role ? label : undefined}
+        aria-hidden={!shown}
+        inert={!shown}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/// The buttons that filter a list by state, one for every state in the order given, so a choice stays in place.
+/// Each button shows the state's sign, name, count and visibility. Its title and spoken name also say what a press does.
 export function StateButtons<T extends string>({ label, states, hidden, onTurn }: {
   label: string;
-  states: { value: T; sign: ReactNode; count: number; says: string }[];
+  states: { value: T; name: string; sign: ReactNode; count: number; says: string }[];
   hidden: ReadonlySet<T>;
   onTurn: (value: T, hide: boolean) => void;
 }) {
   return (
-    <span className="state-choices" role="group" aria-label={label}>
-      {states
-        .filter((s) => s.count > 0 || hidden.has(s.value))
-        .map((s) => (
+    <div className="state-choices" role="group" aria-label={label}>
+      {states.map((s) => {
+        const shown = !hidden.has(s.value);
+        return (
           <button
             key={s.value}
             type="button"
             className="switch-choice"
-            aria-pressed={!hidden.has(s.value)}
+            aria-pressed={shown}
             aria-label={s.says}
             title={s.says}
-            onClick={() => onTurn(s.value, !hidden.has(s.value))}
+            onClick={() => onTurn(s.value, shown)}
           >
             {s.sign}
+            <span className="state-choice-name">{s.name}</span>
             <span className="mono">{s.count}</span>
+            <span
+              className="state-choice-status muted"
+              data-other-status={shown ? HIDDEN_WORDS.hidden : HIDDEN_WORDS.shown}
+            >
+              <span>{shown ? HIDDEN_WORDS.shown : HIDDEN_WORDS.hidden}</span>
+            </span>
           </button>
-        ))}
-    </span>
+        );
+      })}
+    </div>
   );
 }
 

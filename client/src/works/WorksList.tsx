@@ -1,8 +1,8 @@
 // The list of works: the record of every work, ended or not, one to a row, for the owner to look back at; what needs
 // the owner now is the console's. The works stand in a group for each project, in the order the owner gave the
 // projects in the console and then in order of their names (projects.ts), read again at each drawing, each work in its
-// own project's group, one that waits for the owner as well. The buttons of states in the view's line filter the whole
-// list by the state of each work (parts.tsx, `StateButtons`): until the owner chooses, the works merged, cancelled and
+// own project's group, one that waits for the owner as well. The state menu in the view's line filters the whole list
+// by the state of each work (parts.tsx, `StateButtons`): until the owner chooses, the works merged, cancelled and
 // not started are hidden, and a press hides a state or shows it again; which states are hidden is kept in the browser,
 // and the view's line says how many works they hide. A group's head stands outside its table: the project's name, which
 // folds the group away and opens it again, with how many of its works are shown, saying on pointing at it how many are
@@ -25,7 +25,7 @@ import { type CSSProperties, type RefObject, memo, useLayoutEffect, useMemo, use
 
 import { CHOICE_KEYS, useKept, useKeptFoldedGroups, useKeptProjectOrder, useKeptTicks } from '../kept';
 import { Legend } from '../marks';
-import { Arrow, Edge, ProjectGroup, ReadFailed, StateButtons } from '../parts';
+import { Arrow, Edge, HoverPanel, ProjectGroup, ReadFailed, StateButtons } from '../parts';
 import { groupByProject } from '../projects';
 import { WIDTH_KEYS, useKeptWidths } from '../sizes';
 import type { Item, Items } from '../works-api';
@@ -40,6 +40,7 @@ import {
   type ListedState,
   NO_LEVEL,
   ORDER_WORDS,
+  STATE,
   UNREADABLE_FIGURE,
   clock,
   dollars,
@@ -289,28 +290,31 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
   );
   return (
     <>
-      <div className="view-line">
+      <div className="view-line works-list-line">
         <span className="view-name">Works</span>
         <span className="view-facts">
           {all.length} works, {hiddenCount > 0 && `${HIDDEN_WORDS.count(hiddenCount)}, `}
           {waitCount(waiting)}
         </span>
-        <span className="view-end">
-          <StateButtons
-            label={HIDDEN_WORDS.label}
-            states={LISTED_STATES.map((s) => ({
-              value: s,
-              sign: <StateDot tone={LISTED_TONES[s]} />,
-              count: counts[s],
-              says: HIDDEN_WORDS.button(s, counts[s], hidden.has(s)),
-            }))}
-            hidden={hidden}
-            onTurn={hide}
-          />
+        <div className="view-end">
           <span className="works-legend">
             <Legend marks={STRIP_MARKS} />
           </span>
-        </span>
+          <HoverPanel className="works-filter" label={HIDDEN_WORDS.trigger}>
+            <StateButtons
+              label={HIDDEN_WORDS.label}
+              states={LISTED_STATES.map((s) => ({
+                value: s,
+                name: STATE[s],
+                sign: <StateDot tone={LISTED_TONES[s]} />,
+                count: counts[s],
+                says: HIDDEN_WORDS.button(s, counts[s], hidden.has(s)),
+              }))}
+              hidden={hidden}
+              onTurn={hide}
+            />
+          </HoverPanel>
+        </div>
       </div>
       {projectsFailed !== null && (
         <ReadFailed>{projectsUnreadable(projectsFailed)}</ReadFailed>
