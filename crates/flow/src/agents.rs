@@ -1731,6 +1731,11 @@ pub const MEASURED_ROUNDS: &str = "{rounds}";
 /// What the engine fills in the inputs a measurement's declaration gives its workflow: the pieces the slice measures,
 /// apart by spaces; empty for every piece, as in the first slice.
 pub const MEASURED_PIECES: &str = "{pieces}";
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: `yes` where the machine the
+/// engine picked is a self-hosted one the installation does not name engine-only, so that the workflow's step that
+/// times takes the machine's gate, and empty on any other machine. A measurement that may be placed on such a machine
+/// holds it in one of its inputs, or the engine refuses the request.
+pub const MEASURED_GATE: &str = "{gate}";
 
 /// What the engine fills, each in some input of a measurement's declaration, with why each must be in one.
 const MEASURED_NEEDED: [(&str, &str); 6] = [
@@ -1767,6 +1772,14 @@ pub struct Slice {
     pub pieces: Vec<String>,
 }
 
+/// Where the engine placed a slice of a measurement: the machine's label, and whether that machine takes the gate,
+/// which the installation's settings say and the workflow is told (`{gate}`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed<'a> {
+    pub runner: &'a str,
+    pub gate: bool,
+}
+
 /// A measurement an agent may name to `run_tests` (`[ci.measure.<name>]` of the declaration): a workflow run by hand on
 /// its file on the main branch, given the inputs the declaration gives it and those of the inputs it leaves open that
 /// the agent sets, which uploads what it measured as a CSV file in an artifact. The engine runs it in slices, each a
@@ -1775,7 +1788,8 @@ pub struct Slice {
 /// `took` (the seconds the row took by the clock), then each metric: one row for each side, round and piece the slice
 /// ran. On a machine of the project's own, one measurement runs at a time, each slice taking its turn: on a machine the
 /// installation names engine-only the engine holds the machine for the slice, and on any other the step of its workflow
-/// that times takes the machine's gate first (`runner/measure-gate.sh`, `docs/installing.md`).
+/// that times takes the machine's gate first (`runner/measure-gate.sh`, `docs/installing.md`), which the engine tells
+/// it to by the input that holds [`MEASURED_GATE`].
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Measurement {
     /// What it measures, which an agent is told beside its name.
@@ -1806,7 +1820,8 @@ pub struct Measurement {
     pub resolution: BTreeMap<String, Resolution>,
     /// The inputs the workflow is always given, each by its name with its value: a text in which the engine fills
     /// [`MEASURED_COMMIT`], [`MEASURED_BASE`], [`MEASURED_CALL`], [`MEASURED_RUNNER`], [`MEASURED_FIRST`],
-    /// [`MEASURED_ROUNDS`] and [`MEASURED_PIECES`], and nothing else. Each but the base is in one of them.
+    /// [`MEASURED_ROUNDS`], [`MEASURED_PIECES`] and [`MEASURED_GATE`], and nothing else. Each but the base and the gate
+    /// is in one of them.
     pub inputs: BTreeMap<String, String>,
     /// The inputs an agent may set, by their names as the workflow takes them; one it does not set takes the workflow's
     /// own default.
@@ -1825,15 +1840,21 @@ pub struct Measurement {
 }
 
 impl Measurement {
+    /// Whether some input of the declaration holds [`MEASURED_GATE`], so that the workflow is told whether to take the
+    /// machine's gate.
+    pub fn maps_the_gate(&self) -> bool {
+        self.inputs.values().any(|value| value.contains(MEASURED_GATE))
+    }
+
     /// What the workflow is given for a slice: each input the declaration gives, filled with the commit measured, the
-    /// commit it is measured against, the call and the slice, then each the agent set, as it set it; in the order of
-    /// their names, each once.
+    /// commit it is measured against, the call, the machine and whether it takes the gate, and the slice, then each the
+    /// agent set, as it set it; in the order of their names, each once.
     pub fn inputs_of(
         &self,
         commit: &str,
         base: &str,
         call: &str,
-        runner: &str,
+        placed: Placed<'_>,
         slice: &Slice,
         set: &BTreeMap<String, String>,
     ) -> Vec<(String, String)> {
@@ -1846,7 +1867,8 @@ impl Measurement {
             let value = (value.replace(MEASURED_COMMIT, commit))
                 .replace(MEASURED_BASE, base)
                 .replace(MEASURED_CALL, call)
-                .replace(MEASURED_RUNNER, runner)
+                .replace(MEASURED_RUNNER, placed.runner)
+                .replace(MEASURED_GATE, if placed.gate { "yes" } else { "" })
                 .replace(MEASURED_FIRST, &first)
                 .replace(MEASURED_ROUNDS, &rounds)
                 .replace(MEASURED_PIECES, &pieces);
@@ -1928,6 +1950,7 @@ impl Measurement {
             MEASURED_FIRST,
             MEASURED_ROUNDS,
             MEASURED_PIECES,
+            MEASURED_GATE,
         ];
         for (input, value) in &self.inputs {
             if !is_a_name(input) {
@@ -3090,6 +3113,9 @@ pub struct GithubWords {
     /// observation of the engine says and nobody has taken in: `{name}`, `{machine}`, `{job}` and `{step}` where it failed,
     /// `{observation}` as `O<n>`.
     pub machine_fault: String,
+    /// A measurement is named that may run on a machine that takes the gate, and none of its inputs holds the place the
+    /// engine fills with whether to take it: `{name}`, `{machine}` the first such machine, `{place}` the place.
+    pub gate_unmapped: String,
     /// Measurements are named and the project declares none.
     pub no_measure: String,
     /// A measurement is named that the project does not declare: `{name}`, `{declared}` those it declares.

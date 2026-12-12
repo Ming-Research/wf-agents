@@ -1551,6 +1551,23 @@ impl<A: Api> GitHub<A> {
                 refuse(missing);
                 continue;
             }
+            // A machine that takes the gate times only under it, and only an input that holds `{gate}` tells the
+            // workflow to take it: where none does, the measurement would be timed beside the machine's other jobs
+            // unseen.
+            if !measurement.maps_the_gate()
+                && let Some(machine) =
+                    (measurement.runners.iter()).find(|runner| self.config.machines.takes_the_gate(runner))
+            {
+                refuse(fill(
+                    &words.gate_unmapped,
+                    &[
+                        ("name", name),
+                        ("machine", machine),
+                        ("place", flow::agents::MEASURED_GATE),
+                    ],
+                ));
+                continue;
+            }
             let refusing = |runner: &String| {
                 refused_on
                     .iter()
@@ -1984,7 +2001,17 @@ impl<A: Api> GitHub<A> {
         let plan = Plan {
             workflow: &declared.workflow,
             results: &declared.artifact,
-            inputs: declared.inputs_of(request.commit, of.base, &call, &machine, slice, measuring.set),
+            inputs: declared.inputs_of(
+                request.commit,
+                of.base,
+                &call,
+                flow::agents::Placed {
+                    runner: &machine,
+                    gate: self.config.machines.takes_the_gate(&machine),
+                },
+                slice,
+                measuring.set,
+            ),
             call,
             limit,
             runner: &machine,

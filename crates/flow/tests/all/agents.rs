@@ -1376,6 +1376,10 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
     };
     assert_eq!(named, BTreeMap::from([(text_of("compare"), compare.clone())]));
     // The engine fills the commit, the base, the call and the slice, and gives each input an agent sets as it set it.
+    let nuc = agents::Placed {
+        runner: "nuc",
+        gate: false,
+    };
     let set = pairs(&[("tests", "set get")]);
     let slice = agents::Slice {
         first: 7,
@@ -1383,7 +1387,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         pieces: vec![text_of("set"), text_of("get")],
     };
     assert_eq!(
-        compare.inputs_of("c0ffee", "ba5e", "f00d", "nuc", &slice, &set),
+        compare.inputs_of("c0ffee", "ba5e", "f00d", nuc, &slice, &set),
         [
             (text_of("call"), text_of("f00d")),
             (text_of("mode"), text_of("compare")),
@@ -1399,7 +1403,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         pieces: Vec::new(),
     };
     assert_eq!(
-        compare.inputs_of("c0ffee", "ba5e", "f00d", "nuc", &first, &set)[4].1,
+        compare.inputs_of("c0ffee", "ba5e", "f00d", nuc, &first, &set)[4].1,
         "1 6 "
     );
     let lacking = measure.replace("too_long = \"3h\"\n", "");
@@ -1427,7 +1431,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         "ci.measure.com pare: a measurement's name holds only letters, digits, `_` and `-`",
         "ci.measure.com pare.too_long: \"soon\" is no time such as 90m or 2h",
         "ci.measure.com pare.file: names nothing",
-        "ci.measure.com pare.inputs.call: a brace outside {commit}, {base}, {call}, {runner}, {first}, {rounds}, {pieces}, \
+        "ci.measure.com pare.inputs.call: a brace outside {commit}, {base}, {call}, {runner}, {first}, {rounds}, {pieces}, {gate}, \
          which the engine fills",
         "ci.measure.com pare.inputs: no input holds {rounds}, how many rounds the slice runs",
         "ci.measure.com pare.inputs: no input holds {pieces}, the pieces the slice measures",
@@ -2268,4 +2272,71 @@ fn the_words_of_act_name_the_bound_of_a_tell_its_file_gives() {
     assert_eq!(most % 1024, 0, "the bound is a whole number of KB");
     let said = format!("your words to another project's architect, at most {} KB.", most / 1024);
     assert!(act.words.contains(&said), "{}", act.words);
+}
+
+// A measurement's declaration may hold `{gate}` in an input, which the engine fills with `yes` where the machine it
+// placed the slice on takes the gate and with nothing where it does not; a declaration with none is read as well, and
+// says it holds none; a brace that is not a place the engine fills is refused, `{gates}` included.
+#[test]
+fn an_input_that_holds_the_gate_is_told_yes_where_the_machine_takes_it_and_nothing_where_it_does_not() {
+    let text = declaration_text();
+    let fast = "\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"2h\"\n";
+    let full = "\n[ci.full]\nworkflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n";
+    let measure = r#"
+[ci.measure.compare]
+about = "the commit's image against where its change began"
+workflow = "redis-bench.yml"
+runners = ["14900k"]
+too_long = "3h"
+sides = ["base", "twin", "head"]
+reference = "base"
+twin = "twin"
+resolution = { rps = 0.02 }
+inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", gate = "{gate}", slice = "{first} {rounds} {pieces}" }
+artifact = "measurement"
+file = "compare.csv"
+metrics = { rps = "requests/s" }
+"#;
+    let read = |text: String| declared(&text).map(|read| read.ci.expect("a project with workflows").measure);
+    let given = read(format!("{text}{fast}{full}{measure}")).unwrap();
+    let compare = &given["compare"];
+    assert!(compare.maps_the_gate());
+    let slice = agents::Slice {
+        first: 1,
+        rounds: 6,
+        pieces: Vec::new(),
+    };
+    let gate_of = |placed: agents::Placed| {
+        let inputs = compare.inputs_of("c0ffee", "ba5e", "f00d", placed, &slice, &BTreeMap::new());
+        inputs
+            .into_iter()
+            .find(|(name, _)| name == "gate")
+            .expect("the gate input")
+            .1
+    };
+    assert_eq!(
+        gate_of(agents::Placed {
+            runner: "14900k",
+            gate: true
+        }),
+        "yes"
+    );
+    assert_eq!(
+        gate_of(agents::Placed {
+            runner: "nuc",
+            gate: false
+        }),
+        ""
+    );
+    // A measurement whose inputs hold no `{gate}` is read as well, and maps none.
+    let without = measure.replace(", gate = \"{gate}\"", "");
+    let given = read(format!("{text}{fast}{full}{without}")).unwrap();
+    assert!(!given["compare"].maps_the_gate());
+    // The one place the engine fills is `{gate}`, not a longer name.
+    let wrong = measure.replace("\"{gate}\"", "\"{gates}\"");
+    let refused = read(format!("{text}{fast}{full}{wrong}")).unwrap_err();
+    assert!(
+        refused.contains("ci.measure.compare.inputs.gate: a brace outside"),
+        "{refused}"
+    );
 }

@@ -79,11 +79,13 @@ A work's merge puts under its title what the work wrote in the blocks the check 
 - rejected: an agent proposed leaving out the commits' messages that say scratch, work in progress or a revert; the owner rejected it, because it works only on the words on a list: another wording or an unmarked temporary commit gets through, and the list is a rule on natural language in the engine.
 
 ### decision a-measurement-times-while-no-other-job-runs-on-its-machine
-A measurement on a machine the installation names engine-only closes it and waits for the engine's runs there to end; on any other self-hosted machine it takes the machine's gate and waits.
+A measurement on an engine-only machine waits there for the engine's runs to end; on any other self-hosted machine the engine tells its workflow to take the gate, and refuses one with no place for it.
 - rejected: an agent proposed that the engine hold back every run on the runner's label while a measurement times, and that the timings taken beside a job be taken again; the owner rejected it, because jobs the engine does not start, such as a pull request's, could not be held back.
 - rejected: an agent proposed that a measurement's workflow take every runner of its label with placeholder jobs before it times; the owner rejected it, because every project's workflow would carry them, the count of runners would be given it, and two measurements would each hold some.
 - replaced: The gate on every self-hosted machine, held by each runner's job-started hook, was on main; the owner changed it, because on a machine only the engine dispatches to the engine knows every job, so none needs to wait at a gate.
 - rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
+- replaced: A declaration that gave `gate = "yes"` to each measurement that runs elsewhere than the engine-only machine was on main; the owner changed it, because where a machine takes the gate would be written again outside the installation's settings, and the two places must change together.
+- rejected: an agent proposed that the workflow take the gate where the machine has one installed; the owner rejected it, because a machine that should have the gate and has none would be timed with no gate, and no one would be told.
 
 ### decision a-measurement-keeps-its-scratch-in-its-runners-temporary-directory
 A measurement job keeps its scratch directory, with its build directories, in its runner's temporary directory on the machine's disk, which the runner empties as each job begins and ends.

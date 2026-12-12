@@ -10,7 +10,7 @@ use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer};
 
 use super::super::api::{Check, Layer, Runner};
 use super::super::fake::REPOSITORY;
-use super::fast::{clippy_log, hosted, job, junit_green, measured, measuring, named, timings};
+use super::fast::{clippy_log, gates_dispatched, hosted, job, junit_green, measured, measuring, named, timings};
 use super::queued::{on_14900k, online, refused};
 use super::sliced::{for_an_hour, in_two_slices};
 use super::*;
@@ -814,6 +814,12 @@ async fn measures_while_listed(
         hub.github().finish_runs();
     });
     tokio::time::resume();
+    // The workflow is told to take the gate where the machine is not engine-only, and nothing where it is.
+    assert_eq!(
+        gates_dispatched(&hub),
+        [if engine_only { "" } else { "yes" }],
+        "the input the engine fills with the gate"
+    );
     (ended, reports(&mut heard), hub.github().runners_asked())
 }
 

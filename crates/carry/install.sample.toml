@@ -289,7 +289,8 @@ machine_minutes = 60
 # # The labels of the self-hosted machines on which every job is dispatched by the engine: none by a push, a schedule, a
 # # pull request or a hand, which is the owner's promise. On such a machine a measurement closes the machine from the
 # # moment it is asked for, waits for the engine's runs there to end, and takes no gate; the engine sends no new run
-# # there meanwhile. On any other machine a measurement takes the machine's gate (`docs/installing.md`). Each is a label
+# # there meanwhile. On any other self-hosted machine the engine tells the measurement's workflow to take the machine's
+# # gate (`docs/installing.md`). Each is a label
 # # some project's `github.runners` lists, and none is `github`.
 # engine_only = ["nuc"]
 

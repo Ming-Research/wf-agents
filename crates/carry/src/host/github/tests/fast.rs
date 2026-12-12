@@ -1422,6 +1422,7 @@ pub(super) fn measuring(config: &mut Config) {
             ("base", "{base}"),
             ("call", "{call}"),
             ("runner", "{runner}"),
+            ("gate", "{gate}"),
             ("revisions", "base={base} head={commit}"),
             ("slice", "{first} {rounds} {pieces}"),
         ]),
@@ -1576,6 +1577,7 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
                 ("base".to_string(), began.clone()),
                 ("call".to_string(), "<call>".to_string()),
                 ("commit".to_string(), head.clone()),
+                ("gate".to_string(), "yes".to_string()),
                 ("revisions".to_string(), format!("base={began} head={head}")),
                 ("runner".to_string(), "14900k".to_string()),
                 ("slice".to_string(), "1 6 ".to_string()),
@@ -1585,6 +1587,77 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
     );
     assert_eq!(hub.opened(), 0, "no pull request is opened for a run");
     assert!(hub.trials().is_empty(), "nothing stays pushed: {:?}", hub.trials());
+}
+
+/// What the engine gave each run of a measurement's workflow as the input `gate`, in the order the runs were asked for:
+/// one text for each run that was given the input.
+pub(super) fn gates_dispatched(hub: &Hub) -> Vec<String> {
+    (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { inputs, .. } => inputs.into_iter().find(|(name, _)| name == "gate"),
+            _ => None,
+        })
+        .map(|(_, value)| value)
+        .collect()
+}
+
+// A measurement that may run on a machine that takes the gate, a self-hosted one the installation does not name
+// engine-only, and holds no `{gate}` in its inputs is refused before anything is pushed or asked for, in words that
+// name the measurement and the machine: its workflow could not be told to take the gate, and the measurement would be
+// timed beside the machine's other jobs unseen. The refusal does not wait for the pick between the machines it may run
+// on: it holds where only one of two takes the gate, and its words name that one, though the other is listed first.
+// One that runs only on GitHub's own machines is not refused with none, and is given the input empty where it holds the
+// place. Fails where the request runs on the machine, where the words name neither the measurement nor the machine that
+// takes the gate, or where the one on GitHub is refused or told `yes`. Milliseconds alone.
+#[tokio::test]
+async fn a_measurement_that_may_take_the_gate_and_holds_no_place_for_it_is_refused_and_one_that_may_not_is_told_none() {
+    fn without_the_place(config: &mut Config) {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.measure.get_mut("compare").expect("compare").inputs.remove("gate");
+    }
+    // It may run on the engine-only nuc and on the 14900k, which takes the gate, and the nuc is listed first.
+    let hub = Hub::new().with(measuring).with(without_the_place).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.measure.get_mut("compare").expect("compare").runners = vec!["nuc".to_string(), "14900k".to_string()];
+        config.runners.push("nuc".to_string());
+        config.machines = super::picks::nuc_engine_only();
+    });
+    hub.committed().await;
+    let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("said");
+    assert_eq!(
+        said,
+        "Nothing was run: the measurement compare may run on 14900k, where it must take the machine's gate, and its \
+         declaration has no input that holds {gate}, by which the engine tells the workflow to take it. Nothing was \
+         pushed."
+    );
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+    // Where the only machine it may run on is GitHub's own, each run has a machine of its own and takes no gate: no
+    // place is needed, and where one is held it is filled with nothing.
+    fn on_github(config: &mut Config) {
+        config.runners = vec!["github".to_string()];
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.measure.get_mut("compare").expect("compare").runners = vec!["github".to_string()];
+    }
+    for holds_it in [true, false] {
+        let hub = Hub::new().with(measuring).with(on_github).with(move |config| {
+            if !holds_it {
+                without_the_place(config);
+            }
+        });
+        let head = hub.committed().await;
+        hub.github().of_workflow(
+            "measure.yml",
+            &head,
+            vec![passed("bench")],
+            Some(("measurement", timings())),
+        );
+        let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("said");
+        assert!(!said.starts_with("Nothing was run"), "{said}");
+        assert_eq!(
+            gates_dispatched(&hub),
+            if holds_it { vec![String::new()] } else { vec![] }
+        );
+    }
 }
 
 // A request that names tests and two measurements has the fast workflow run, then each measurement in the order named,
