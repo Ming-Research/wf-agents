@@ -108,9 +108,10 @@ pub struct Observation {
     pub handled: bool,
 }
 
-/// Which observations a list gives, in the order they were kept, the newest first: those an item that is not cancelled
-/// took in only where `all`, those carrying the tag alone where one is given, those of the project alone where one is
-/// given, those numbered `from` or lower, and the first `limit` of them.
+/// Which observations a list gives, in the order they were kept, the newest first, or the oldest first where `oldest`:
+/// those an item that is not cancelled took in only where `all`, those carrying the tag alone where one is given, those
+/// of the project alone where one is given, those numbered `from` or lower, those numbered above `after`, and the first
+/// `limit` of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     pub all: bool,
@@ -118,6 +119,10 @@ pub struct Selection {
     pub project: Option<String>,
     pub from: Option<u64>,
     pub limit: Option<usize>,
+    /// Whether the list is the oldest first.
+    pub oldest: bool,
+    /// The number the observations given are above.
+    pub after: Option<u64>,
 }
 
 impl Selection {
@@ -133,15 +138,15 @@ impl Selection {
 /// The observations a [`Selection`] gives, and the counts that say what was left out of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
-    /// The observations selected, the newest first.
+    /// The observations selected, the newest first, or the oldest first where the selection said `oldest`.
     pub shown: Vec<Observation>,
     /// How many observations are kept and not deleted.
     pub kept: usize,
     /// How many of them are of the tag, of the project, and not handled unless `all`.
     pub matching: usize,
-    /// How many of those are numbered `from` or lower.
+    /// How many of those are numbered `from` or lower and above `after`.
     pub down: usize,
-    /// The number of the first of those left out by `limit`; none where it left none out.
+    /// The number of the first of those left out by `limit`, in the order of the list; none where it left none out.
     pub next: Option<u64>,
 }
 
@@ -438,9 +443,14 @@ impl Observations {
             })
             .collect();
         let matched = matching.len();
-        let down: Vec<Lean> = (matching.into_iter())
+        let mut down: Vec<Lean> = (matching.into_iter())
             .filter(|o| selection.from.is_none_or(|from| o.number <= from))
+            .filter(|o| selection.after.is_none_or(|after| o.number > after))
             .collect();
+        if selection.oldest {
+            // The lean list is the newest first, so the oldest first is its reverse.
+            down.reverse();
+        }
         let counted = down.len();
         // default: no limit asked means every observation down to `from` is given, which no count of them exceeds.
         let limit = selection.limit.unwrap_or(usize::MAX);

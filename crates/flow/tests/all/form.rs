@@ -407,3 +407,18 @@ fn a_request_to_run_tests_names_tests_checks_measurements_a_commit_and_whether_t
     );
     assert_eq!(request["additionalProperties"], json!(false), "{request}");
 }
+
+// A request to `look` is a list of views, each an object that holds the keys of one view and no other: the list of the
+// observations takes `oldest` as a boolean and `after` as a number, beside the `tag` and `to` it took, so that a request
+// that asks the oldest first is not refused before the view is read. Fails where either key is missing or of another
+// kind, or where the object takes a key beside its list.
+#[test]
+fn a_request_to_look_takes_oldest_as_a_boolean_and_after_as_a_number_beside_the_keys_of_the_views() {
+    let look = raw("tools/look.toml");
+    let view = &look["request"]["items"];
+    assert_eq!(view["properties"]["oldest"], json!({ "type": "boolean" }), "{view}");
+    assert_eq!(view["properties"]["after"], json!({ "type": "integer" }), "{view}");
+    assert_eq!(view["properties"]["tag"], json!({ "type": "string" }), "{view}");
+    assert_eq!(view["properties"]["to"], json!({ "type": "integer" }), "{view}");
+    assert_eq!(view["additionalProperties"], json!(false), "{view}");
+}

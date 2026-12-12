@@ -96,6 +96,8 @@ impl Asked {
             project: self.project,
             from: self.from,
             limit: self.limit,
+            oldest: false,
+            after: None,
         }
     }
 }

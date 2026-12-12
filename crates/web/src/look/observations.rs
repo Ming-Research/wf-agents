@@ -1,6 +1,6 @@
 //! The views of the observations, as the store lists them for the owner's page ([`store::Observations::list`]): the
-//! asking work's project's observations no item has taken in, the newest first, of one tag where one is named, one
-//! entry each with its number, title, tags, who reported it and when, and the first lines of its text; past the view's
+//! asking work's project's observations no item has taken in, the newest first or the oldest first, of one tag where
+//! one is named, one entry each with its number, title, tags, who reported it and when, and the first lines of its text; past the view's
 //! room the rest is asked from the number of the first left out. And one observation whole, of any project, its text
 //! cut at the view's room and asked on from the byte it stopped at.
 
@@ -10,9 +10,18 @@ use store::{Observation, Selection};
 
 use super::{Said, char_start, cut_at, fit};
 
-/// What the list of the observations gives, in at most `room` bytes: of the tag where one is named, those numbered `to`
-/// or lower where that is named.
-pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, to): (Option<&str>, Option<u64>), room: usize) -> String {
+/// The order a list of the observations is given in, and where it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Order {
+    /// The newest first, those numbered `to` or lower where that is named.
+    Newest { to: Option<u64> },
+    /// The oldest first, those numbered above `after` where that is named.
+    Oldest { after: Option<u64> },
+}
+
+/// What the list of the observations gives, in at most `room` bytes: of the tag where one is named, in the order and
+/// from the number the order says.
+pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, order): (Option<&str>, Order), room: usize) -> String {
     let project = said.project_name();
     let tagged = match tag {
         Some(tag) => said.text("tagged", &[("tag", tag)]),
@@ -33,8 +42,16 @@ pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, to): (Option<&str>, O
         all: false,
         tag: tag.map(str::to_string),
         project: said.project.map(str::to_string),
-        from: to,
+        from: match order {
+            Order::Newest { to } => to,
+            Order::Oldest { .. } => None,
+        },
         limit: said.project.map(|_| room / (shortest.len() + 1) + 1),
+        oldest: matches!(order, Order::Oldest { .. }),
+        after: match order {
+            Order::Newest { .. } => None,
+            Order::Oldest { after } => after,
+        },
     };
     let listing = match driver.observations(&selection) {
         Ok(listing) => listing,
@@ -49,20 +66,38 @@ pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, to): (Option<&str>, O
     if shown.is_empty() {
         return said.text("observations_none", &[("project", &project), ("tag", &tagged)]);
     }
-    // How many stand, and how many of them are numbered `to` or lower; of a work of no project, those of none.
+    // How many stand, and how many of them the order's start leaves; of a work of no project, those of none.
     let (count, down) = match said.project {
         Some(_) => (listing.matching, listing.down),
         None => (shown.len(), shown.len()),
     };
+    let first = said.text(
+        match order {
+            Order::Newest { .. } => "newest_first",
+            Order::Oldest { .. } => "oldest_first",
+        },
+        &[],
+    );
     let head = said.text(
         "observations_head",
-        &[("project", &project), ("tag", &tagged), ("count", &count.to_string())],
+        &[
+            ("project", &project),
+            ("tag", &tagged),
+            ("first", &first),
+            ("count", &count.to_string()),
+        ],
     );
     let entries: Vec<String> = shown.iter().map(|observation| entry(said, observation)).collect();
     fit(&head, &entries, room, |at| {
         // The entries the store did not give past its limit are counted with those the room left out.
         let left = down.saturating_sub(at);
-        let mut ask = json!({ "observations": 0, "to": shown[at].number });
+        // The rest starts at the first left out, whichever way the list runs.
+        let mut ask = match order {
+            Order::Newest { .. } => json!({ "observations": 0, "to": shown[at].number }),
+            Order::Oldest { .. } => {
+                json!({ "observations": 0, "oldest": true, "after": shown[at].number.saturating_sub(1) })
+            }
+        };
         if let Some(tag) = tag {
             ask["tag"] = json!(tag);
         }
