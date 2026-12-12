@@ -32,3 +32,7 @@ A fork is asked to write its answer in a block of its session's return that hold
 A fork is recorded as begun before its program starts and its stream is kept as it comes; an unended fork's spend is recorded as the engine starts; no fork begins once the engine is to stop.
 - replaced: Recording a fork's spend only once it ended, with nothing kept of its beginning, was on main; the owner changed it, because the engine's end lost the spend and the answer of a fork under way, and a spend recorded as less than it was shows the owner a cost that is not true.
 - rejected: an agent proposed the engine keeping the forks under way in memory, `stop` waiting for them and `stop --now` cutting them; the owner rejected it, because a fork's spend is still lost where the engine is killed or crashes, and `stop --now` waits a few seconds more.
+
+### decision a-fork-holds-its-sessions-line-only-where-it-begins-at-the-sessions-end
+A fork begins at the asked round's last message where its program can and the session went on or the work goes on, and holds its session's line only where it begins at the session's end.
+- replaced: A fork holding its session's line for its whole run, and refused where a round or a ping of the line was under way, was on main; the owner changed it, because the architect's session is under way almost always, so a fork of its rounds could never be asked.

@@ -16,15 +16,25 @@ use crate::works::{ACCOUNT, Pings, START, Trial};
 const RESETS_AFTER: u64 = 3_600_000;
 
 impl Trial {
-    /// Asks a fork of the run's last round that ran, while the loop takes what it is sent, as it does beside a page.
+    /// Asks a fork of the run's last round that ended, while the loop takes what it is sent, as it does beside a page.
     async fn fork(
         &mut self,
         work: WorkNumber,
         run: RunId,
         question: &str,
     ) -> Result<Option<Result<Forked, String>>, Refusal> {
+        self.fork_round(work, (run, None), question).await
+    }
+
+    /// Asks a fork of this round of the run, the run's last that ended where none is named, as [`Trial::fork`] does.
+    async fn fork_round(
+        &mut self,
+        work: WorkNumber,
+        (run, round): (RunId, Option<usize>),
+        question: &str,
+    ) -> Result<Option<Result<Forked, String>>, Refusal> {
         let handle = self.service.handle();
-        let ask = handle.fork(work, run, None, (question.to_string(), "found".to_string()));
+        let ask = handle.fork(work, run, round, (question.to_string(), "found".to_string()));
         tokio::pin!(ask);
         loop {
             tokio::select! {
@@ -60,6 +70,15 @@ impl Trial {
     pub(super) async fn first_run(&mut self, work: WorkNumber) -> RunId {
         while self.work(work).ran.is_empty() {
             self.step().await.expect("a round of the work runs");
+        }
+        self.work(work).ran[0].run
+    }
+
+    /// The run of a round of the work that ran and came back, once one did: a round that has ended is the one a fork is
+    /// asked of.
+    pub(super) async fn first_round_back(&mut self, work: WorkNumber) -> RunId {
+        while self.work(work).records.returned.is_empty() {
+            self.step().await.expect("a round of the work comes back");
         }
         self.work(work).ran[0].run
     }
@@ -119,7 +138,7 @@ async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked(
     while !trial.service.driver().limits().contains_key(ACCOUNT) {
         assert!(trial.step().await.is_some(), "the plan's round meets the limit");
     }
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     trial.account("second", AccountAct::Added);
     trial.account("second", AccountAct::Taken);
     trial.will_answer(Ok(answered(took())));
@@ -148,7 +167,7 @@ async fn a_fork_that_answered_is_kept_with_the_work_as_the_round_it_was_asked_of
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     assert!(trial.work(work).forked.is_empty());
     trial.will_answer(Ok(answered(took())));
     let asked = trial.fork(work, run, "Which words can be read two ways?").await;
@@ -182,7 +201,7 @@ async fn a_fork_that_ran_and_gave_no_answer_is_kept_with_what_it_took_and_says_w
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     trial.will_answer(Err(ForkFailed {
         why: "The fork wrote no answer.".to_string(),
         took: Some(took()),
@@ -212,7 +231,7 @@ async fn a_fork_refused_before_its_program_ran_is_kept_nowhere_and_the_next_one_
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     trial.will_answer(Err(ForkFailed::from("No account is in use.")));
     let refused = trial.fork(work, run, "Which words can be read two ways?").await;
     assert!(matches!(refused, Ok(Some(Err(_)))), "{refused:?}");
@@ -237,12 +256,71 @@ async fn a_fork_refused_before_its_program_ran_is_kept_nowhere_and_the_next_one_
     assert_eq!(trial.work(work).forked.len(), 1);
 }
 
+// Reads: the owner's background of the item, a fork of a round of a work that goes on is of a round that has ended. A
+// fork of a work that has not ended no longer waits for the line's lock, which a round under way held and so kept it
+// from a round not ended; so the request itself refuses a round with no end. The work's first round is asked as soon as
+// it is recorded as begun, before it has returned. Fails where the request is passed on to the carrier.
+#[tokio::test(start_paused = true)]
+async fn a_fork_of_a_round_that_has_not_ended_is_refused_and_asks_no_carrier() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    let run = trial.first_run(work).await;
+    let kept = trial.work(work);
+    let returned = kept.records.returned.iter().filter(|r| r.run == run).count();
+    assert_eq!(
+        returned, 0,
+        "the round has not come back: the test asks while it is under way"
+    );
+    trial.will_answer(Ok(answered(took())));
+    let asked = trial.fork(work, run, "Which words can be read two ways?").await;
+    assert!(
+        matches!(asked, Ok(Some(Err(_)))),
+        "a round under way is refused: {asked:?}"
+    );
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+}
+
+// Reads: where no round is named, the round asked is the run's last that has ended, not the last that ran: the run is
+// at its second round, which has begun and not come back, and the fork is of the first; a request that names the second
+// is refused, saying it has not ended, and asks no carrier. Fails where the round under way is asked, or the first is
+// not.
+#[tokio::test(start_paused = true)]
+async fn a_fork_with_no_round_named_is_of_the_runs_last_round_that_ended_and_the_round_under_way_is_refused() {
+    let mut trial = Trial::warm();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    let run = trial.first_round_back(work).await;
+    let second_under_way = |trial: &Trial| {
+        let kept = trial.work(work);
+        let back = kept.records.returned.iter().filter(|r| r.run == run).count();
+        back == 1 && kept.ran.iter().any(|r| r.run == run && r.round == 2)
+    };
+    while !second_under_way(&trial) {
+        trial.step().await.expect("the run's second round begins");
+    }
+    trial.will_answer(Ok(answered(took())));
+    let asked = trial.fork(work, run, "Which words can be read two ways?").await;
+    assert!(matches!(asked, Ok(Some(Ok(_)))), "{asked:?}");
+    let forks = trial.forks.asked.lock().expect("the forks asked").clone();
+    assert_eq!(forks.len(), 1);
+    assert_eq!((forks[0].run, forks[0].round), (run, 1), "the round that ended");
+    let named = trial
+        .fork_round(work, (run, Some(2)), "Which words can be read two ways?")
+        .await;
+    let Ok(Some(Err(why))) = named else {
+        panic!("a round under way is refused: {named:?}");
+    };
+    assert!(why.contains("Round 2") && why.contains("has not ended"), "{why}");
+    assert_eq!(trial.forks.asked.lock().expect("the forks asked").len(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_fork_of_a_work_that_has_ended_is_kept_with_it_too() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     trial.drive(work).await;
     trial.will_answer(Ok(answered(took())));
     let asked = trial.fork(work, run, "Which words can be read two ways?").await;
@@ -260,7 +338,7 @@ async fn a_fork_is_kept_as_begun_before_what_it_took_and_is_unended_until_that_i
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     trial.will_answer(Ok(answered(took())));
     trial
         .fork(work, run, "Which words can be read two ways?")
@@ -286,7 +364,7 @@ async fn a_fork_asked_once_the_engine_is_to_stop_is_refused_and_kept_nowhere() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     let (reply, _) = tokio::sync::oneshot::channel();
     trial.take(Message::Stop {
         at_once: false,
@@ -311,7 +389,7 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     trial.forks.script.lock().expect("the forks").waits = true;
     let handle = trial.service.handle();
     let mut ask = Box::pin(handle.fork(
@@ -400,7 +478,7 @@ async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known
     let mut trial = Trial::warm();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).unwrap();
-    let run = trial.first_run(work).await;
+    let run = trial.first_round_back(work).await;
     trial.forks.script.lock().expect("the forks").panics = true;
     let broken = trial.fork(work, run, "Which words can be read two ways?").await;
     let Ok(Some(Err(said))) = broken else {

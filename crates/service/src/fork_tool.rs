@@ -1,5 +1,5 @@
-//! The tool `fork`: a cell asks a fork of a round of the session of a work that has ended a question, and is given what
-//! the fork wrote in the block it named. The request is read here and the result is worded here, from the texts of
+//! The tool `fork`: a cell asks a fork of a round of the session of a work a question, and is given what the fork
+//! wrote in the block it named. The request is read here and the result is worded here, from the texts of
 //! `agents/tools/fork.toml`; the fork itself is asked as the command line asks it ([`crate::Handle::fork`]).
 
 use std::collections::BTreeMap;
@@ -9,8 +9,8 @@ use serde::Deserialize;
 
 use crate::{ForkFailed, Forked};
 
-/// What a call of the tool asks: the work, the run and the round of it whose session is forked (the run's last that ran
-/// where no round is named), the block of the session's return the answer is written in, and the question.
+/// What a call of the tool asks: the work, the run and the round of it whose session is forked (the run's last that
+/// ended where no round is named), the block of the session's return the answer is written in, and the question.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Request {
     pub work: u64,

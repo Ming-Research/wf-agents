@@ -2896,7 +2896,7 @@ impl Message {
 }
 
 /// A fork of a round's session asked by whoever plans the work (design document `testing`, 27): the round, the run's
-/// last that ran where none is named, the question, and the block of its return the fork writes its answer in.
+/// last that ended where none is named, the question, and the block of its return the fork writes its answer in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForkAsked {

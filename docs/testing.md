@@ -353,9 +353,14 @@ of each part.
     session's history to the prompt cache and the forks asked after it read it; what a fork cost is kept with the work,
     in what it spent. A fork names the block of the session's return that holds a text, `--into`, and writes its answer
     there, saying why where it has nothing to point out: one that wrote nothing in it is said to have written nothing.
-    A cell of the engineer flow asks the same by the tool `fork`, of a work that has ended, since a fork holds the lock
-    of its session's line and a round of a work under way would wait for it; the engine keeps each call and what it
-    gave as the datum `fork_runs`, which the test review reads beside what the change's evidence says of it. What a
+    A cell of the engineer flow asks the same by the tool `fork`, of any work, one that goes on, as the architect's
+    work does, as well as one that has ended: a fork of a work that has not ended begins at the round's last message,
+    reads nothing a round or a ping writes after it, and so holds nothing of its session's line, while the forks of one
+    line run one after another so that the first writes the session into the cache for the rest. Where a fork can begin
+    only at the session's end, it holds the line, and is refused while a round or a ping of the line is under way. A round
+    that has not ended is not forked, and the round asked where none is named is the run's last that ended. The
+    engine keeps each call and what it gave as the datum `fork_runs`, which the test review reads beside what the
+    change's evidence says of it. What a
     model reads of the tool's words and of the sentence that names the block can be tried only on a fork of a past round
     once the words are installed, since the engine runs a commit of main.
 

@@ -193,9 +193,14 @@ struct Inner {
     clock: Arc<dyn Clock>,
     /// A lock for each line of a work, which is each session's program one at a time: a keep-warm ping of a line never
     /// runs beside a round of it, a round waits for a ping of its line to end, and a ping that finds a round of its line
-    /// under way is given up; a fork of a session is the same. The rounds and pings of the work's other lines hold
-    /// locks of their own.
+    /// under way is given up. A fork holds it only where it begins at the session's end, which what a round or a ping
+    /// writes after would change ([`Inner::fork`]); one that begins at a round's last message reads nothing of what
+    /// comes after, and holds none. The rounds and pings of the work's other lines hold locks of their own.
     in_work: std::sync::Mutex<Locks>,
+    /// A lock for each line of a work that the forks of its sessions hold, each for its whole run, so that the forks
+    /// of one line run one after another: the first of a round's forks writes the session into the prompt cache for
+    /// those after it to read, and the number each takes is free while it holds it. No round and no ping takes it.
+    forks: std::sync::Mutex<Locks>,
     /// What the owner said to each round given and not yet ended that its hook is to give it, by the round; one
     /// telling of a round, or its end, at a time, so that what waits for its hook is known.
     said: std::sync::Mutex<Tellings>,
@@ -207,6 +212,14 @@ struct Inner {
 /// program.
 fn program_of(account: Option<&service::Account>) -> Option<&str> {
     account.map(|account| account.program.as_str())
+}
+
+/// Ends once whoever asked a fork has given it up, which is told by setting `cut`; never where the way to tell it was
+/// dropped, as no one is left to give it up.
+async fn given_up(mut cut: tokio::sync::watch::Receiver<bool>) {
+    if cut.wait_for(|cut| *cut).await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// The lock of each line of each work, by the work and the line's name.
@@ -519,6 +532,7 @@ impl Agents {
                 held: Held::new(),
                 clock,
                 in_work: std::sync::Mutex::new(BTreeMap::new()),
+                forks: std::sync::Mutex::new(BTreeMap::new()),
                 said: std::sync::Mutex::new(BTreeMap::new()),
                 tokens,
             }),
@@ -2077,6 +2091,13 @@ impl Inner {
         locks.entry((work, line.to_string())).or_default().clone()
     }
 
+    /// The lock the forks of the line of the work hold, made where it has none.
+    fn fork_lock(&self, work: WorkNumber, line: &str) -> Arc<tokio::sync::Mutex<()>> {
+        // default: recovers the map of fork locks from a poisoned lock, whose data is still sound.
+        let mut locks = self.forks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        locks.entry((work, line.to_string())).or_default().clone()
+    }
+
     /// Sends the session of the ping its keep-warm message, with the command line of the session's last round, which
     /// the cache keeps the session under, and gives what it took; or why it failed, with what it took. A session whose
     /// line has a round under way is not pinged, and a ping that has not ended by the time the cache lets the session
@@ -2346,12 +2367,17 @@ impl Inner {
     }
 
     /// Asks a fork of the session the fork's round ran in its question ([`Rounds::fork`]): on the command line of that
-    /// session's last round, forked ([`cli::forked`]), begun at the round's end where the session went on past it, or
-    /// refused where it cannot be; in the work's worktree, or, where the work has ended and its worktree is gone, a
-    /// checkout of its kept branch made at the worktree's place and taken away after; holding the session's line, so
-    /// that no round or ping of the line runs beside the fork, which refuses every tool but the return and so leaves
-    /// what the work's other lines run in the worktree as it is. What the fork was told, its stream and its answer are
-    /// kept beside the round's, its hooks' files are its own and taken away after.
+    /// session's last round, forked ([`cli::forked`]), begun at the round's last message where the session went on past
+    /// it or the work has not ended, or at the session's end where the program can fork only there or names no
+    /// message; refused where the session went on and it cannot begin at the round's end; in the work's worktree, or,
+    /// where the work has ended and its worktree is gone, a checkout of its kept branch made at the worktree's place
+    /// and taken away after. It takes its turn among the forks of its work's line first, held to its end, and waits
+    /// for it where another fork of the line is under way, unless whoever asked gives it up. A fork begun at a
+    /// message reads nothing a round or a ping writes after it, and holds nothing of the line, so the line's rounds and
+    /// pings run beside it; one begun at the session's end holds the line, so that none runs beside it, and is refused
+    /// where one is under way. The fork refuses every tool but the return, and so leaves what the work's other lines
+    /// run in the worktree as it is. What the fork was told, its stream and its answer are kept beside the round's, its
+    /// hooks' files are its own and taken away after.
     async fn fork(&self, fork: &Fork) -> Result<Forked, ForkFailed> {
         let of = crate::projects::of(&self.projects, &fork.item)?;
         let (outline, work) = (&*fork.outline, &*fork.kept);
@@ -2359,15 +2385,18 @@ impl Inner {
         let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
         let started = (work.records.started.iter()).find(|s| s.run == fork.run);
         let line = (started.and_then(|s| line_of(&s.cell))).ok_or("The round's cell runs in no session.")?;
-        let Ok(one) = self.lock(fork.work, &line).try_lock_owned() else {
-            return Err(format!(
-                "A round or a ping of the line {line} of {} is under way: ask the fork once it has ended.",
-                fork.work
-            )
-            .into());
+        // The forks of the line one after another, so that the first of a round's forks writes the session into the
+        // cache for the rest to read and no two take the same number; one whose asker gives it up while it waits
+        // begins nothing.
+        let turn = {
+            let waiting = self.fork_lock(fork.work, &line).lock_owned();
+            tokio::select! {
+                turn = waiting => turn,
+                () = given_up(fork.cut.clone()) => return Err("The fork was given up before its turn.".into()),
+            }
         };
         // Held until the fork has ended, and what it stood in is taken away.
-        let mut holding = Some(one);
+        let mut holding = Some(turn);
         let reads_only = (outline.lines.iter())
             .find(|l| l.name == line)
             .and_then(|l| l.reads_only)
@@ -2454,11 +2483,14 @@ impl Inner {
                 .map(|e| e.at)
         };
         let asked_end = end_of(fork.run, fork.round);
-        // Where the session went on past the round, the fork begins at the round's last message; what keeps it from
-        // that is found before anything is written.
-        let begins = match until {
-            None => None,
-            Some(_) if !using.program.forks_at_earlier_round() => {
+        // Where the session went on past the round, or the work has not ended and rounds and pings of the line may come
+        // while the fork runs, the fork begins at the round's last message, which what is written after it does not
+        // change; what keeps it from that is found before anything is written. Where nothing went on, the work has
+        // ended and the program can name no earlier message or the round names none, it begins at the session's end.
+        let forks_early = using.program.forks_at_earlier_round();
+        let begins = match (until, forks_early, fork.ended) {
+            (None, false, _) | (None, true, true) => None,
+            (Some(_), false, _) => {
                 return Err(format!(
                     "The session went on past run {} round {}, and the agents' program {} can fork a session only at \
                      its end: no fork can begin at that round's end.",
@@ -2468,7 +2500,7 @@ impl Inner {
                 )
                 .into());
             }
-            Some(_) => {
+            (until, true, _) => {
                 // default: a round with no end time is asked as of when it was asked.
                 let after = asked_end.unwrap_or(asked_at);
                 let reopened = (work::sessions::of_line(work, &line))
@@ -2487,11 +2519,31 @@ impl Inner {
                     return Err(format!("The session was {how}: no fork can begin at that round's end.").into());
                 }
                 let base = kept::base(&self.data, fork.work, fork.run, fork.round);
-                Some(last_message_of(&base, using.program.as_ref()).await?.ok_or(
-                    "The session went on past the round, and no stream of the round's tries names a message of it: no \
-                     fork can begin at its end.",
-                )?)
+                match (last_message_of(&base, using.program.as_ref()).await?, until) {
+                    (Some(message), _) => Some(message),
+                    (None, Some(_)) => {
+                        return Err(
+                            "The session went on past the round, and no stream of the round's tries names a \
+                             message of it: no fork can begin at its end."
+                                .into(),
+                        );
+                    }
+                    (None, None) => None,
+                }
             }
+        };
+        // A fork that begins at the session's end holds the line, so that no round or ping writes to the session
+        // beside it, to its end; with a round or a ping under way, it is refused. One that begins at a message holds
+        // nothing of it.
+        let _line = match begins {
+            Some(_) => None,
+            None => Some(self.lock(fork.work, &line).try_lock_owned().map_err(|_| {
+                format!(
+                    "A round or a ping of the line {line} of {} is under way, and this fork can begin only at the \
+                     session's end: ask it once they have ended.",
+                    fork.work
+                )
+            })?),
         };
         let no_account = &of.beside.cost.check.no_account;
         let credential = account::credential_of(
@@ -5081,7 +5133,8 @@ mod tests {
 
     /// The stand-in program of the fork tests in this directory: it keeps its arguments, where it ran and what it found
     /// there, the token, the directory and the git transports' variable it was given, and what it was sent on its
-    /// input, prints `stream`, and, where a file `hang` is in the directory, waits thirty seconds after it.
+    /// input, waits while a file `hold` is in the directory, prints `stream`, and, where a file `hang` is in the
+    /// directory, waits thirty seconds after it.
     fn write_program(data: &Path, stream: &[&str]) -> PathBuf {
         let program = data.join("program.sh");
         let printed: String = stream.iter().map(|line| format!("printf '%s\\n' '{line}'\n")).collect();
@@ -5091,6 +5144,7 @@ mod tests {
              printf '%s' \"$CLAUDE_CONFIG_DIR\" > '{0}/directory'\n\
              printf '%s' \"${{HOME-unset}}\" > '{0}/home'\n\
              printf '%s' \"${{GIT_ALLOW_PROTOCOL-unset}}\" > '{0}/protocol'\ncat > '{0}/input'\n\
+             while [ -f '{0}/hold' ]; do sleep 0.02; done\n\
              if [ -f '{0}/leave' ]; then sleep 30 >/dev/null 2>&1 & echo $! > '{0}/left'; fi\n{printed}\
              if [ -f '{0}/hang' ]; then sleep 30 >/dev/null 2>&1; fi\n",
             data.display()
@@ -6232,14 +6286,13 @@ mod tests {
         assert!(!failed.why.contains(".."), "{}", failed.why);
     }
 
-    #[tokio::test]
-    async fn a_fork_of_a_round_its_session_went_on_past_begins_at_that_rounds_last_message() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let data = std::path::absolute(dir.path()).expect("absolute");
-        let (agents, _repo, fork) = forking(&data);
-        // Run 7's round, asked of, ran in two tries, the first finding the session lost, and ended at 6, at a thousand
-        // seconds; two keep-warm pings followed, at 7 and 8, then run 8's round, on the same line in the same session,
-        // from 11, at four thousand seconds, to 12, at nine thousand.
+    /// The work of the fork tests whose session went on past run 7's round, which the fork asks of: run 7's round ran
+    /// in two tries, the first finding the session lost, and ended at 6, at a thousand seconds; two keep-warm pings
+    /// followed, at 7 and 8, then run 8's round, on the same line in the same session, from 11, at four thousand
+    /// seconds, to 12, at nine thousand. The streams of run 7's tries are kept in this directory: the first's is empty,
+    /// the second's names the session's messages, the last of its own `u-1`, a tool's result, and a subagent's after
+    /// it. Gives the work and the base of the round's files.
+    fn went_on_past(data: &Path) -> (Work, PathBuf) {
         let mut work = Work::default();
         for (run, at) in [(7, 1), (8, 9)] {
             work.records.push_started(decide::Started {
@@ -6311,7 +6364,7 @@ mod tests {
         .collect();
         // The first try's stream is empty; the second's names the session's messages, the last of its own a tool's
         // result, and a subagent's after it.
-        let base = kept::base(&data, WorkNumber(3), RunId(7), 1);
+        let base = kept::base(data, WorkNumber(3), RunId(7), 1);
         std::fs::create_dir_all(base.parent().expect("a directory")).expect("made");
         let named = [
             r#"{"type":"system","subtype":"init","claude_code_version":"9.9.9"}"#,
@@ -6325,6 +6378,20 @@ mod tests {
             std::fs::write(kept::at(&base, n).0, "Do the task.\n").expect("told");
             std::fs::write(kept::stream_at(&base, n), stream).expect("streamed");
         }
+        (work, base)
+    }
+
+    #[tokio::test]
+    async fn a_fork_of_a_round_its_session_went_on_past_begins_at_that_rounds_last_message() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let (work, base) = went_on_past(&data);
+        let reopened = |at, why| work::Session {
+            at: Seq(at),
+            line: "engineer".to_string(),
+            why,
+        };
         let asked = |work: &Work| Fork {
             kept: Arc::new(work.clone()),
             ..fork.clone()
@@ -6398,6 +6465,173 @@ mod tests {
         for what in ["message.md", "again.md"] {
             assert!(!kept(4, what).exists(), "{what}");
         }
+    }
+
+    /// Waits until the stand-in program has been started and has written its arguments, which it does before it
+    /// waits for the file `hold` to be taken away.
+    async fn until_started(data: &Path) {
+        let args = data.join("args");
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while !args.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the program was started");
+    }
+
+    /// The streams of run 7's only round, the last message of its own `u-1`, kept in this directory, with its
+    /// worktree there: the work of the fork tests that has not ended and whose session went on past nothing.
+    fn named_round(data: &Path) -> PathBuf {
+        let base = kept::base(data, WorkNumber(3), RunId(7), 1);
+        std::fs::create_dir_all(base.parent().expect("a directory")).expect("made");
+        let named = [
+            r#"{"type":"system","subtype":"init","claude_code_version":"9.9.9"}"#,
+            r#"{"type":"assistant","uuid":"a-1","parent_tool_use_id":null,"message":{}}"#,
+            r#"{"type":"user","uuid":"u-1","parent_tool_use_id":null,"message":{}}"#,
+            r#"{"type":"result","subtype":"success","uuid":"r-1"}"#,
+        ]
+        .join("\n");
+        std::fs::write(kept::at(&base, 1).0, "Do the task.\n").expect("told");
+        std::fs::write(kept::stream_at(&base, 1), named).expect("streamed");
+        base
+    }
+
+    /// The `--resume-session-at` the stand-in program was given, where it was given one.
+    fn begun_at(data: &Path) -> Option<String> {
+        let args = std::fs::read_to_string(data.join("args")).expect("its arguments");
+        let args: Vec<&str> = args.lines().collect();
+        let at = args.iter().position(|a| *a == "--resume-session-at")?;
+        args.get(at + 1).map(|a| a.to_string())
+    }
+
+    // A fork of a work that has not ended whose session went on past nothing begins at the asked round's last message,
+    // and holds nothing of the line while its program runs: the line's lock can be taken then, as a round or a
+    // keep-warm ping takes it, and the fork's own lock cannot, as another fork of the line would take it. Fails where
+    // it begins at the session's end, or holds the line to its end, which the program, held at a gate, shows. Tens of
+    // milliseconds.
+    #[tokio::test]
+    async fn a_fork_of_a_work_that_has_not_ended_begins_at_the_rounds_last_message_and_holds_no_line_while_it_runs() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        named_round(&data);
+        assert!(!fork.ended);
+        std::fs::write(data.join("hold"), "").expect("the gate is shut");
+        let inner = agents.inner.clone();
+        let running = tokio::spawn(async move { inner.fork(&fork).await });
+        until_started(&data).await;
+        let line = agents.inner.lock(WorkNumber(3), "engineer");
+        assert!(
+            line.try_lock().is_ok(),
+            "a round or a ping of the line can run beside the fork"
+        );
+        let forks = agents.inner.fork_lock(WorkNumber(3), "engineer");
+        assert!(forks.try_lock().is_err(), "another fork of the line waits for it");
+        std::fs::remove_file(data.join("hold")).expect("the gate is opened");
+        running.await.expect("the task").expect("the fork answers");
+        assert_eq!(begun_at(&data).as_deref(), Some("u-1"));
+        assert!(forks.try_lock().is_ok(), "the fork's turn is let go at its end");
+    }
+
+    // A fork of a work whose session went on past the round, a round of the line being under way, runs all the same: it
+    // begins at the asked round's last message, and the line's lock, which that round holds, is no concern of it.
+    // Fails where it is refused for the round under way. Tens of milliseconds.
+    #[tokio::test]
+    async fn a_fork_beside_a_round_under_way_that_the_session_went_on_to_begins_at_the_asked_rounds_last_message() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let (work, _) = went_on_past(&data);
+        let line = agents.inner.lock(WorkNumber(3), "engineer");
+        let _round = line.lock().await;
+        let asked = Fork {
+            kept: Arc::new(work),
+            ..fork
+        };
+        agents
+            .inner
+            .fork(&asked)
+            .await
+            .expect("the fork is asked beside the round");
+        assert_eq!(begun_at(&data).as_deref(), Some("u-1"));
+    }
+
+    // A fork that can begin only at the session's end is refused where a round of the line is under way, naming the
+    // line, and holds the line where it runs: here the stream names no message, so that the fork of a work that has not
+    // ended has none to begin at. Fails where it runs beside the round, or lets the line go at once. Tens of
+    // milliseconds.
+    #[tokio::test]
+    async fn a_fork_that_begins_at_the_sessions_end_holds_the_line_and_is_refused_where_a_round_is_under_way() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let line = agents.inner.lock(WorkNumber(3), "engineer");
+        let round = line.clone().lock_owned().await;
+        let refused = agents.inner.fork(&fork).await.expect_err("a fork beside a round");
+        assert!(refused.why.contains("line engineer"), "{}", refused.why);
+        assert!(refused.why.contains("under way"), "{}", refused.why);
+        assert!(!data.join("args").exists(), "no program was started");
+        drop(round);
+        std::fs::write(data.join("hold"), "").expect("the gate is shut");
+        let inner = agents.inner.clone();
+        let running = tokio::spawn(async move { inner.fork(&fork).await });
+        until_started(&data).await;
+        assert!(
+            line.try_lock().is_err(),
+            "the fork holds the line while its program runs"
+        );
+        std::fs::remove_file(data.join("hold")).expect("the gate is opened");
+        running.await.expect("the task").expect("the fork answers");
+        assert!(line.try_lock().is_ok(), "and lets it go at its end");
+        assert_eq!(begun_at(&data), None);
+    }
+
+    // The forks of one round asked together run one after another, each taking a number of its own and keeping its own
+    // files and answer, where without the order both took the first number and wrote the same files, or the second was
+    // refused. A fork given up while it waits for its turn begins nothing and takes no number. Fails where the second
+    // fork runs beside the first, is refused, takes the same number, or still begins after it was given up. Tens of
+    // milliseconds.
+    #[tokio::test]
+    async fn the_forks_of_one_line_run_one_after_another_each_with_a_number_of_its_own() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let base = named_round(&data);
+        let kept = |n: usize, what: &str| {
+            let name = base.file_name().expect("a name").to_string_lossy().to_string();
+            base.with_file_name(format!("{name}.fork.{n}.{what}"))
+        };
+        std::fs::write(data.join("hold"), "").expect("the gate is shut");
+        let spawn = |fork: Fork| {
+            let inner = agents.inner.clone();
+            tokio::spawn(async move { inner.fork(&fork).await })
+        };
+        let first = spawn(fork.clone());
+        until_started(&data).await;
+        let (cut_by, cut) = tokio::sync::watch::channel(false);
+        let given_up = spawn(Fork { cut, ..fork.clone() });
+        let second = spawn(fork.clone());
+        // Neither waiting fork has begun: the first holds the turn, and the number 2 is not taken.
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        assert!(kept(1, "message.md").is_file());
+        assert!(!kept(2, "message.md").exists(), "a fork that waits takes no number");
+        cut_by.send_replace(true);
+        // The fork given up is cut while it waits, not once the fork before it has ended, which waits for the gate.
+        let refused = tokio::time::timeout(std::time::Duration::from_secs(5), given_up)
+            .await
+            .expect("a fork given up is answered while it waits")
+            .expect("the task")
+            .expect_err("given up");
+        assert!(refused.why.contains("given up before its turn"), "{}", refused.why);
+        std::fs::remove_file(data.join("hold")).expect("the gate is opened");
+        first.await.expect("the task").expect("the first fork answers");
+        second.await.expect("the task").expect("the second fork answers");
+        for n in [1, 2] {
+            assert!(kept(n, "message.md").is_file(), "{n}");
+            assert!(kept(n, "answer").is_file(), "{n}");
+        }
+        assert!(!kept(3, "message.md").exists(), "the fork given up took no number");
     }
 
     /// The carrier of the engineer's flow's rounds, its data in this directory, and R2's first round of run 7 of work
