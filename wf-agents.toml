@@ -221,17 +221,16 @@ workflow = "measure.yml"
 runners = ["14900k"]
 # The build runs on every core of the machine's 32 threads.
 cores = 32
-# Not yet measured here; the first run sets it. A first slice is estimated at 15 to 20 minutes and the wait at the gate
-# for the jobs already running: three builds from nothing with the page, then six rounds of three sides of about 35 s
-# for the tests (the one build by the clock the study of `research/cold-build-measured.md` read here, 34.9 s) or 25 s
-# for the lint. So 40 minutes holds no third slice, and a second only where the first took under 20. The wait at the
-# gate counts in it; the job's log says how long it was (`measure-gate: the machine is quiet after N s of waiting`).
+# Each first six-round slice ran in a full `measure` job of under 20 minutes, including setup, the gate wait and cleanup
+# (`research/cold-build-measured.md`, The baseline). The budget leaves room for a second job of similar length.
+# The job's log says how long it waited at the gate
+# (`measure-gate: the machine is quiet after N s of waiting`).
 too_long = "40m"
 sides = ["base", "twin", "candidate"]
 reference = "base"
 twin = "twin"
-# Not yet measured here: 3 in a hundred as on the NUC, until the first run's twin says what the clock of this machine
-# swings by.
+# 3 in a hundred, as on the NUC. The swing of this machine's clock, from its twin, is in `research/cold-build-measured.md`,
+# The baseline.
 resolution = { clock = 0.03 }
 inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "cold-build", gate = "{gate}", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
 open = ["arguments"]
