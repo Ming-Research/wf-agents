@@ -18,8 +18,8 @@ then the name nextest gives it). It holds 3,231 tests; the growth sums to 74.6 G
 The two readings of main differ by 0.95 G over the listed tests (0.27%), and only one test by more than 5% and 20 M:
 `carry host::github::app::tests::no_call_is_made_without_the_installations_token_and_why_is_said` (345 M and 457 M).
 That test makes a 2048-bit RSA key with `openssl genrsa` in each run (`crates/carry/src/host/github/app/tests/
-stand_in.rs`), and the search for primes is random; PR 699 changed nothing on its path (`git diff --stat 319d1f80e^
-319d1f80e -- crates/carry/src/host/github/app crates/carry/src/host/github/app.rs` is empty). Its +203% is not PR 699's.
+stand_in.rs`). Key generation varies. The two readings of the same code already differ too much to attribute the
+reported rise to a change in the code. Leave this test out of estimates.
 
 ## How the data was counted, and how the fixes are measured
 
@@ -70,38 +70,39 @@ By test program (`awk` over `grown.tsv`; growth and its median for one test):
 | context::all | 75 | 1.2 G | 11.4 M |
 | the rest | 947 | 1.9 G | |
 
-Many tests grew by one fixed amount or twice it: 9.8 to 10.9 M. Of the 3,231 tests, 623 grew by 9.5 to 12.5 M and 181
-by 19 to 24 M, most of them in carry, carry_base, context, service and web. The claude tests that read the files beside
-the flows twice grew by 19.7 M from 19.0 M, and the codex tests that read them once by 9.8 M.
+Of the 3,231 tests, 623 grew by 9.5 to 12.5 M and 181 by 19 to 24 M. These ranges help pick tests to trace.
+Neither range tells how many times a test read or parsed a file. For example, 373 tests under `carry::host::github`
+fall in the first range. Count the ones that use a given reader by their calls, independent of the range.
 
 ## The causes, read from the code against these counts
 
-Each is "read" where the code and the counts show it, and "inferred" where only the code does. Only the check of a
-tool's texts in cause 1 is yet confirmed by removing it and measuring again (the section on it, below); the works that fix
-the others confirm them with `test-instructions`.
+Here "read" describes the code or a count in the data. A cause inferred from them is a guess until the same test
+is measured with and without that step. The comparison of the two ways to check a tool's texts is below.
 
-1. **One read of the files beside the flows doubled, from about 9.5 M to about 19.4 M** (read: the claude tests above).
+1. **A full parse may have grown dearer** (guess). The claude test of the flow's words in the table below grew from
+   19.0 M to 38.7 M in `grown.tsv`. On both commits `crates/claude/src/permissions/tests.rs` reads the files twice,
+   once through `of(false)` and once directly through `beside()`. Halving the test's count also halves all its other work.
    `flow::agents::read` reads and shapes every TOML file of `flow/agents/`. PR 699 added `tools/look.toml` and
    `tools/act.toml`: the keys of the files it reads went from 687 to 1,221, counted with Python's `tomllib`. The shaping is
    generic code compiled into `flow`, which CI builds unoptimised (`Cargo.toml`, `[profile.ci]`), so its cost follows
    the keys (inferred). Beside it, the check of a tool's texts against `TOOL_TEXTS` scans a list for each text
    (`crates/flow/src/agents.rs`, in `agents_of`): 267 texts of `look` against 267 names, about 35,000 comparisons a
-   read where there were about 110 (read); measured, it costs 0.25 to 0.30 M a read, about 1.5% of one (last section).
-   A test that reads the files once per process pays the doubling once:
-   `beside()` in `carry/src/acts.rs`, `carry_base/src/lib.rs`, `context/tests/all/support/mod.rs`, and others. Most of
-   carry's tests that read it use only the words for pull requests (`host/github/tests.rs`, `words()`).
+   read where there were about 110 (read). The change to a set saved 0.25 to 0.30 M per full parse in the run below.
+   In `crates/carry/src/host/github/tests.rs`, `words()` took only the pull-request part of a full parse.
+   The same `config` also gets the check's words through `crate::acts::words()`. That separate path reads the files
+   into memory through `flow::agents::writes` and parses a subset of them.
 2. **`every_table::an_unknown_key_in_any_table_beside_the_flows_is_named_once`, 1.51 G to 4.93 G** (read). It reads the
-   whole directory once for each table it plants a key in: 152 reads before, 242 after, each read twice as dear. Its
-   cost grows with the square of what is beside the flows.
+   whole directory once for each table it plants a key in, 152 reads before and 242 after. Both the number of tables
+   and the amount to parse per table grew.
 3. **`every_table::an_unknown_key_in_any_table_of_the_flows_files_is_named_once`, 2.50 G to 3.19 G** (read). One compile
    of the engineer's flow for each table: 166 before, 182 after, each compile 15.1 M before and 17.5 M after.
 4. **`agents::a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refused_naming_its_file_and_key`,
-   0.51 G to 1.05 G** (read). 55 whole reads, each twice as dear.
+   0.51 G to 1.05 G** (read). It tests removed and emptied texts by repeated whole reads.
 5. **The driver's tests compile the repository's deliver flow twice where they compiled it once** (read:
    `driver/tests/all/support/mod.rs`, `with_homes` compiles `deliver()` and `home_flow()`, both from `flow/deliver`;
-   `319d1f80e^` had `deliver()` alone). Each harness built, each `install`, and each scenario a test replays pays it
-   again. web, service and carry's real tests compile both since later changes (inferred from the same reading). #974
-   changed this (PR 758, e5211006d): the tests take both flows from the crate `repo_flows`, compiled once a process.
+   `8c1fbef11` added `deliver()` alone when missing). The web and service fixtures changed at a different time,
+   as the comparison below shows. Since #974 (PR 758, e5211006d) the tests take both flows from the crate
+   `repo_flows`, compiled once a process.
 6. **The engine reads the files beside the flows once for each flow it starts with** (read: `has` in
    `wf-agents/src/main.rs` reads them whole only for the reserved names of the system prompt). The program carries 5
    flows at 3233db431, 3 before PR 699. The tests of `wf-agents::all` start the engine as a program, whose instructions
@@ -131,10 +132,9 @@ base is main at 1c2b41e88. Every twin's interval held 1 within 0.01%. Medians, i
 | flow `every_table::an_unknown_key_in_any_table_beside_the_flows_is_named_once` | 242 | 4944.240 | 4872.933 | -71.307 | 0.29 |
 | store `store::round_trip::a_write_said_to_a_cell_loads_back_said_to_it` | 0 | 43.730 | 43.731 | +0.001 | |
 
-The reads are those of the causes above: the claude test reads twice, as its growth of two reads' doubling says, and
-the store test reads none, which makes it the control. The check by a list costs 0.25 to 0.30 M a read, about 1.5% of
-a read of about 19 M: the rest of the doubling is in reading and shaping the keys (inferred, cause 1). The set is still the better check,
-linear and with the same messages, but what Part 1 saves comes from reading less.
+The reads here count calls that check tool texts. The store test is the control. The set saved 0.25 to 0.30 M per
+such call, with the same messages. This comparison isolates the change of lookup on that base. It does not tell how
+much a full parse cost at either end of the December 8 comparison.
 
 The NUC's counts of these tests are of the order of the probe's at the head of 2026-12-08, on other commits: 4,944 M
 against 4,927 M, 1,026 M against 1,052 M, 38.3 M against 38.7 M, 31.4 M against 33.4 M, 32.3 M against 31.4 M and 43.7 M
@@ -169,9 +169,9 @@ The reads before are one a table (cause 2 and 3 gave 242 and 182 at the earlier 
 185). A table fails alone where a shape takes the key in and then refuses it for another reason, as a tool's file refuses
 a text the engine does not say; such a read stops where it stands, and its tables are read again in halves. The text is
 what the tables of free-form texts take in as their own, so fewer fail. The expected lists did not change: the same
-tables are missed (142 and 81 in both). A read costs the same however many keys it holds, so the reads are the cost; the
-planting of the keys for the files a read holds adds a few reads' worth (inferred). The test of emptied texts makes 32
-reads, 3 of them each of a whole file emptied, where it made 55.
+tables are missed (142 and 81 in both). The test of emptied texts makes 32 reads, 3 of them each of a whole file
+emptied, where it made 55. The instruction comparison must include the work of planting keys and the cost of each
+read, which may stop early.
 
 ### Where a test was seen to fail
 
@@ -188,36 +188,61 @@ On commits that were never on the branch (each its parent's tree with one change
 The same tests passed on the branch's head: https://github.com/Ming-Research/wf-agents/actions/runs/48949476050. The test of
 the tables of a block's words for the page was not changed by this work.
 
-### Where the second read of the tests that paid two is
+### What the tests that grew by 19 to 24 M did on December 8
 
-The tests that grew by 19 to 24 M in `grown.tsv`, 181 of them, by program: web 67, carry `agents` 30, driver 21, flow 12,
-context 9, service 8, carry `system` 6, and a few in other programs.
+These are paths in the code at the two commits of `grown.tsv`. The numbers in parentheses count tests in the range
+by name prefix. A path describes the named fixture, which may run more than once or be absent in another test.
 
-- context `engineer` (9): `compiled_as` took the support's one copy of the files beside the flows, and eight tests of
-  `engineer.rs` read the directory again for themselves: two reads in one process (read: the diff of 424d695b5). They
-  now take the one copy of `repo_flows`, so a process reads once. Not yet measured.
-- carry `agents::tests` (30) and carry `system::tests` (6): they took the crate's own copy of the files beside the flows
-  (`acts::beside()`), which read them whole. Where their second read was is not found by reading, so it is not said to
-  be gone. They now take the one copy of `repo_flows`; the measurement of the tests of these two groups says whether they
-  still pay two.
-- flow `agents` (12): the tests of the read itself. They read a copy of the files with a change, once or more, and that is
-  what they test; they stay.
-- web `routes` (67), driver (21), service `works` (8): no code in these paths reads the files beside the flows into
-  their shapes. The web page does it only in `web/src/given.rs`, once for each request of the page that asks it, and
-  none of these tests asks it (grep). What the 67 web tests, the 8 service tests and the 21 driver tests share is that
-  each opens the driver on three flows, of which the repository's `deliver` and `home` each hold every file under `flow/agents/`
-  (`Source` holds them since PR 699), and `driver::versions::keep` digests and stores every file of each flow it opens
-  (`crates/driver/src/versions.rs`, `work::version_of`, `store.keep_flow`). That is two flows with the bytes of the files
-  beside the flows, 244,185 bytes now, in place of the second read; it is a guess from the code, not a measurement. It is
-  confirmed or taken back by one measured probe, in which `keep` skips the files beside the flows; the work that does it
-  records the answer here, and changes `keep` only if the answer says so.
+At both commits `crates/flow/src/source.rs` reads the files beside a flow into its source where the directory exists
+(lines 94 and 114). Both versions of `crates/driver/src/versions.rs` digest the flow's files, copy each text and pass
+the files to the store (lines 116 and 117). Counting the tracked `.toml` and `.md` files under `flow/agents/` with
+`git ls-tree -rl` gives 39 files of 161,215 bytes at 8c1fbef11 and 44 of 234,487 bytes at 394b39c29.
+These are file sizes. How often a test processes those bytes needs its own evidence.
+
+| Group | 8c1fbef11 | 394b39c29 |
+|---|---|---|
+| web `routes` (67) | `crates/web/tests/all/routes/mod.rs:439` adds `deliver_flow()` to the test flow | Line 452 adds `home_flow()` in its place, also from `flow/deliver` |
+| service `works` (8) | `crates/service/tests/all/works/mod.rs:799` and `stopped.rs:336` add `deliver_flow()` to trial | `mod.rs:873` and `stopped.rs:423` add `home_flow()` in its place, also from `flow/deliver` |
+| `driver::all::driver` (21) | `crates/driver/tests/all/support/mod.rs:889,1087` adds a missing `deliver` | `with_homes` at lines 450–455 adds each missing flow of `deliver` and `home`, both from `flow/deliver` |
+| carry `agents::tests` (30) | `crates/carry/src/agents.rs:4059–4061` reads the engineer source and takes the words from `acts::beside()` | Same two operations at lines 4186–4188 |
+| carry `system::tests` (6) | `crates/carry/src/system/tests.rs:16–34` takes the words from `acts::beside()` and reads the engineer source separately | Same two operations, with `acts::beside()` still using a process-wide `OnceLock` |
+| context `engineer` (9) | `crates/context/tests/all/support/mod.rs:286` parses in `compiled_as` and `engineer.rs:133` parses again in `carried_on` | Both parses remain, at lines 286 and 134 |
+| flow `agents` (11) | `crates/flow/tests/all/agents.rs:2108` compares the full parse from held files with a full parse from disk | The same comparison at line 2159 needs both inputs |
+
+`Files::parse` in `crates/flow/src/compile.rs` also reads selected files into their shapes. It reads rules and waits
+at both commits. The later compiler also reads the tree, the questions and the acts. This is distinct from parsing
+all the words through `agents::from_files`.
+
+### What the current tests pay and what Part 1 saves
+
+PR 747 (c858c01c2) first put both repository flows together in the web and service fixtures above. PR 758 (e5211006d)
+gave them a shared compile in `repo_flows`. At 24471f7e5 the web fixture reads `crates/service/tests/trial/agents/`
+and the repository flow reads `flow/agents/`. These are different inputs. The context calls above now share the
+parse through `support::beside` and `support::words`. None of this measures the earlier growth.
+
+**Does each sample parse the same words twice?** Trace each path through the end of the test on the base and the
+change. For each call record its source, caller, flow, file count and text bytes. Separate directory reads, full
+parses, partial parses, version digests, copies and writes attempted. A second directory, a compiler reading a subset
+or a second digest cannot establish a second full parse. Reject that guess wherever the full trace shows fewer
+than two full parses of the same input. Keep comparisons of different inputs that the test requires.
+
+**What does keeping these files cost now?** On a separate probe of the current main base, omit just the repository
+files beside the flows from both the version calculation and the file copies passed to storage in `versions::keep`.
+Leave trial files and the installed flow intact. Compare with the unchanged base using `test-instructions` on the NUC.
+Use the same tests and assertions. A failed test gives no comparison. Unless the count is lower and the twin's
+interval includes 1, the run shows no saving. A fall measures the combined change, including the work of the store
+(`crates/store/src/flows.rs` tries `INSERT OR IGNORE` for each file). It cannot settle how much a digest cache saves.
+
+Keep that cost separate from the saving of Part 1, measured on the uninstrumented branch against its main base.
+Count each affected test once by its verified path. Give any unclassified tests separately. To attribute a rise to
+a step in the December 8 comparison, compare the cost with and without that step at **each** old commit under the
+same conditions, then subtract the earlier difference from the later one. Without that comparison the amount of
+the historical rise due to that step is unknown.
 
 ### The measurement that was not run
 
 Three requests of `test-instructions` on 2026-12-12 07:45 UTC (the heads at the time: 00fb11e2e and 49244d8a2) were
 refused with "Nothing was run": since PR 775 (2e9de6684) the engine tells a measurement's workflow by `{gate}` whether to
 take the machine's gate, and refuses a measurement that may run on a machine the installation's settings do not name
-`engine_only` unless an input of it holds `{gate}`. This installation's settings name no engine-only machine (they have no
-`engine_only` in any version), so the NUC is a machine that takes the gate to the engine; the declaration of
-`test-instructions` is written, as PR 775 says, for the NUC to be engine-only. The measurements of the changes above
-wait for the settings to name the NUC engine-only.
+`engine_only` unless an input of it holds `{gate}`. The declaration of `test-instructions` assumes an engine-only NUC.
+The refusal describes those requests. A later run must show that the engine accepts the measurement.
