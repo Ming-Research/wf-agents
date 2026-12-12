@@ -465,7 +465,12 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
     let new_tail = commit(&place.dir, "new.txt", "The new tail.\n");
     let main = hub.main_on_github();
     for (tail, name) in [(&old_tail, "lint"), (&new_tail, "proof")] {
-        hub.github().of_workflow("ci.yml", tail, vec![check(name, red())], None);
+        hub.github().of_workflow(
+            "ci.yml",
+            tail,
+            vec![check(name, red()), passed("test")],
+            Some(("test-results", fast::junit_green())),
+        );
         hub.github()
             .of_workflow("fast.yml", tail, vec![check(name, red())], None);
     }
