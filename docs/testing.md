@@ -34,6 +34,9 @@ of each part.
    default branch (decision hosted-checks-restore-builds-by-role). The workflow `work-builds.yml` warms those builds
    after a push to main. Running it by hand warms the selected ref from its own head. Only that workflow saves
    the builds. The requested commit can differ from the branch on which the engine dispatches a check.
+   Cargo still uses file times for the directory watched by the store's build script. Before building, the
+   hosted action records the names and content hashes of the migrations in the build directory. Only an
+   exact match lets it give the directory and its files the cached record's time on a fresh checkout.
 
    A fast run does only what the request needs (`docs/fast-checks.md`). The command `ci/fast_rust_tests.py` builds only
    the programs holding named Rust tests. The workflow installs Chromium only for names passed on to

@@ -163,7 +163,6 @@ jobs:
         env:
           TEST_STOP: ${{ inputs.test_stop }}
         run: |
-          cargo test --color never --locked --no-run --profile ci -p carry --test all -vv 2>&1 | awk '/Dirty|Compiling|Finished|^error/ { print substr($0,1,400) }'
           stop=()
           if [ -n "$TEST_STOP" ]; then
             [[ $TEST_STOP =~ ^[1-9][0-9]*$ ]] || { echo "test_stop is not a whole number of seconds: $TEST_STOP"; exit 1; }
