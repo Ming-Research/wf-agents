@@ -1180,6 +1180,40 @@ async fn a_log_the_network_keeps_from_being_read_holds_what_asked_and_is_read_by
     assert_eq!(hub.dispatched().len(), 1, "one run on {head}");
 }
 
+// Hold the final jobs reply on the stopped clock. The download must start in the same poll as the jobs read,
+// and the result must still include both the test and the skipped job, from one read of each.
+#[tokio::test]
+async fn a_completed_run_downloads_once_while_its_final_jobs_are_in_flight() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("test"), check("lint", Outcome::Skipped)],
+        Some(("test-results", junit_green())),
+    );
+    hub.github().delay_next_jobs(Duration::from_secs(20));
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
+        stopped_once_asked(&hub, 1).await;
+        until("the final jobs read", || !hub.github().jobs_looked().is_empty()).await;
+        assert!(
+            hub.github().calls().contains(&"artifact"),
+            "the download waited for the jobs"
+        );
+    });
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
+    assert!(
+        said.contains("tools::tests::a: passed") && said.contains("lint: did not run"),
+        "{said}"
+    );
+    assert_eq!(hub.github().jobs_looked().len(), 1);
+    assert_eq!(
+        hub.github().calls().iter().filter(|&&call| call == "artifact").count(),
+        1
+    );
+}
+
 // A run not complete in the time a run may take is cancelled, and said as what it found once GitHub has ended it: each
 // job as it ended, the one it cancelled said so, and no test's result known. The time passes on the stopped clock.
 #[tokio::test]
@@ -1205,6 +1239,7 @@ async fn a_run_past_its_time_is_cancelled_and_said_with_its_jobs_as_they_ended()
         hub.github().asked().contains(&Asked::Cancel(1000)),
         "the run is cancelled"
     );
+    assert!(!hub.github().calls().contains(&"artifact"), "no results for a timeout");
 }
 
 // A job in progress at the limit may finish before the cancel takes effect, as one did in 18 seconds: the run is waited
