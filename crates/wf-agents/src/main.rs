@@ -66,6 +66,10 @@ struct Cli {
     command: Command,
 }
 
+#[expect(
+    clippy::large_unopt_stack_frames,
+    reason = "Clap generates one parser for all commands. It runs once on the main thread before the engine starts."
+)]
 #[derive(Subcommand)]
 enum Command {
     /// With no command named, prints the whole reference at once: the program's description, then every command with

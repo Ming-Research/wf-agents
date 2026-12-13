@@ -50,8 +50,8 @@ build machine on 1 December 2026, in a work's directory where the lint had passe
    from main's, a source changed costs 6.0 to 6.5 and a test 9.1 to 10.4. Both projects with nothing kept, as
    `npm run typecheck` checks them: 9.7 to 11.0, where the page as one project took 8.4 to 9.7: the two projects'
    checks take 0.9 to 1.3 seconds more than the one's, and writing the declarations 0.2 to 0.3.
-5. Clippy: `cargo clippy --all-targets --keep-going -- -D warnings`, as the lint job runs it, with
-   `CARGO_INCREMENTAL=1`, on each crate that holds a file that changed since that crate's lint last passed in this
+5. Clippy: `cargo clippy --all-targets --keep-going -- -D warnings`, as the lint job runs it,
+   on each crate that holds a file that changed since that crate's lint last passed in this
    directory, or since the base where it has not passed here. Where a file every crate's check reads changed in that
    time (the workspace's manifest or lock, the toolchain, clippy's or Cargo's configuration), the crate is checked too;
    where that makes every crate, the whole workspace. A crate above a changed crate is not checked, nor is a crate the
@@ -477,7 +477,6 @@ def plan_page_types(change, root: Path, cache: Path) -> Step:
 def plan_clippy(change, root: Path, members: dict, since=None) -> Step:
     """Clippy of the crates that changed. `since` holds, for each crate whose lint passed in this directory, the files
     that changed since; a crate not in it is measured from the base, by `change`."""
-    environ = {"CARGO_INCREMENTAL": "1"}
     shared = None
     if change is None:
         chosen = set(members)
@@ -510,7 +509,7 @@ def plan_clippy(change, root: Path, members: dict, since=None) -> Step:
         what = ", ".join(sorted(chosen))
     # Where no crate has the name, a crate that carries the page says so as it is checked: its build fails.
     before = plan_page_build(root) if PAGE_CRATE in used_by(chosen & set(members), members) else None
-    step = Step("Clippy", argv=argv, environ=environ, what=what, before=before)
+    step = Step("Clippy", argv=argv, what=what, before=before)
     step.crates = chosen
     return step
 
