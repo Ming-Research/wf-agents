@@ -3914,6 +3914,10 @@ impl<A: Api> GitHub<A> {
         // A run cancelled judged nothing, and is passed over: the request asks for another.
         let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled).map(|r| r.id).collect();
         if asked.len() == cancelled.len() {
+            // The lookup can finish before the push. A stop during the rest of the push still rules out a new run.
+            if stop.was_told() {
+                return Ok(None);
+            }
             (self.api.dispatch(workflow, main, &plan.inputs).await).map_err(|failed| {
                 failed.said(|why| {
                     fill(
