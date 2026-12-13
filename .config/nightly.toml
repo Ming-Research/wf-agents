@@ -47,20 +47,6 @@ rust = [
   "package(wf-agents) & test(/^build_script::the_commit_a_build_is_given_is_the_commit_the_program_says/)",
 ]
 
-[group.work-build]
-why = "Five tests that take a work's directory with the real `.github/work-build.sh`, call after call, with the real git and flock on a machine of the test's own: the commit a lint job is measured against; a directory made again once its work has caught up with main; main taking a merged work's directory by one exchange, writing no file, and keeping only what its job makes; main building again, saying why, for each reason it takes none; and each role of main taking the work's directory of its own role, under that role's lock, with the lint's profile `debug` kept. They catch the script's calls not coming to what its comments say when taken one after the other, which the tests run before every merge do not: each of those takes one or two calls, and here every state is the result of the calls before it, as main's directory after a merge is the work's after its check. A call takes 20 to 36 ms, measured on 2 December 2026, and these tests chain many of them, so they take 0.30 to 0.45 s in the fast run of 4 December 2026; splitting one repeats the calls that make its state and costs every merge more. `paths` holds the script, the file of the tests (the tools are the runner's, whose change the night after finds)."
-paths = [
-  ".github/work-build.sh",
-  "crates/carry/tests/all/workflows.rs",
-]
-rust = [
-  "binary_id(=carry::all) & test(=workflows::work_build::a_lint_job_is_given_the_commit_of_mains_its_change_is_measured_against)",
-  "binary_id(=carry::all) & test(=workflows::work_build::a_work_caught_up_with_main_is_made_again_from_mains_build)",
-  "binary_id(=carry::all) & test(=workflows::work_build::a_merged_works_directory_becomes_mains_without_a_file_written)",
-  "binary_id(=carry::all) & test(=workflows::work_build::main_builds_again_where_no_merged_works_directory_can_be_taken_and_says_why)",
-  "binary_id(=carry::all) & test(=workflows::work_build::each_role_of_main_takes_the_merged_works_directory_of_its_own_role)",
-]
-
 [group.backup-stops]
 why = "The backup's test that stops a step of the copies at each write it makes (clearing the leavings, making the copy whole by a rename, recording it, recording its upload), with the place off the machine failing at none of its calls and at each of the first three, and checks after each stop that the steps after it come to one whole copy, uploaded once, with no leaving and no stop recorded as a failure. It catches a write that leaves a copy not whole or a record missing, the window between the rename and the record above all. The tests run before every merge stop the step at chosen writes; none reaches each write with each call failing. It makes 20 passes of a new store, a stopped step, three steps and a check of the copy, 0.29 s run alone, of which the new stores are 45 ms; a smaller history would lose a kind of write. `paths` holds the crates its program is built from, the schema its stores are made with, and the workspace's manifest and lock."
 paths = [

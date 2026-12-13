@@ -4,3 +4,10 @@
 # otherwise carry the page and the flows of the one built in before it.
 [env]
 WF_CHECKOUT = { value = ".", relative = true }
+
+# Hosted checkouts give unchanged files new timestamps.
+[unstable]
+checksum-freshness = true
+
+[build]
+fingerprint = "content"
