@@ -51,6 +51,40 @@ async fn a_wait_that_sees_nothing_change_costs_nothing_against_githubs_limit() {
     assert_eq!(counted(&hub), 3, "of {looks} looks");
 }
 
+// The earlier runs have been read while the trial push is still out. Withdraw the call before dispatch.
+#[tokio::test]
+async fn a_call_withdrawn_after_the_lookup_starts_no_run() {
+    let hub = Hub::new();
+    let commit = hub.main_on_github();
+    let given = hub.host.given();
+    let fast = &given.ci.as_ref().expect("a declaration").fast;
+    let request = Request {
+        work: WORK,
+        commit: &commit,
+        asking: hub.call(),
+        again: 0,
+        runs: super::super::fast::Runs::Own,
+        given: &given,
+    };
+    let held: Held<u8, ()> = Held::new();
+    let stop = held.hold(1, ()).expect("held");
+    let runs = hub
+        .host
+        .fast_runs(fast, request, &stop)
+        .await
+        .unwrap()
+        .expect("not stopped");
+    held.stop(1, ());
+    let asked = named(&["tools::tests::a"], &[]);
+    let said = hub
+        .host
+        .run_role(fast, request, &asked, None, runs, &stop)
+        .await
+        .unwrap();
+    assert_eq!(said, None);
+    assert!(hub.dispatched().is_empty());
+}
+
 // Eight requests wait at once for runs of the fast workflow they asked for. Once each has asked for its run, they look
 // at the runs together: forty looks take at least thirty polls, not the five they would take with each wait looking
 // for itself. GitHub counts no more of all their looks than the first, one for each run asked for, which changes the
@@ -79,7 +113,8 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
                 given: no_given(),
             };
             let stop = Stop::never();
-            host.run_role(fast, request, asked, None, &stop).await
+            let runs = host.fast_runs(fast, request, &stop).await?.expect("not stopped");
+            host.run_role(fast, request, asked, None, runs, &stop).await
         }
     };
     let poll = hub.host.config.fast_poll;
@@ -176,9 +211,8 @@ async fn a_run_is_looked_at_often_only_from_half_the_time_its_workflow_usually_t
     let asked = named(&["tools::tests::a"], &[]);
     let watching = async {
         stopped_once_asked(&hub, 1).await;
-        // The wait begins with its first look; half the usual time of the workflow, half a second, is counted from it.
-        until("a first look", || !hub.github().looked().is_empty()).await;
-        let half = hub.github().looked()[0].at + Duration::from_millis(500);
+        // The wait begins at dispatch. The first lookup can precede it by the time the push takes.
+        let half = tokio::time::Instant::now() + Duration::from_millis(500);
         // Ten looks from then on are enough to tell a fast poll from a slow one.
         until("ten looks after half the usual time", || {
             hub.github().looked().iter().filter(|look| look.at >= half).count() >= 10
