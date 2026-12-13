@@ -103,233 +103,32 @@ enum Command {
     /// owner's pages on the loopback address. Its agents run with the command line, its acts with git in the project's
     /// repository, as the installation's settings say; or, with a script, the agents, the acts and the tools follow
     /// it. It stops when the engine stops, saying why; started again, it goes on from the store.
-    Run(RunArgs),
-    /// Adds an item with its work, which is added paused: it begins nothing until it is let on with `wf-agents
-    /// resume`. Given --why and --waits-for, the pause says why it is kept, and the items it waits for to merge or be
-    /// cancelled, as `wf-agents pause` does. It says where it stands: --under the item of its own project that waits
-    /// for it, or --root where its project has no root yet.
-    Add(AddArgs),
-    /// Makes several changes of items at once, for one reason: in the order given, each judged against what those
-    /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
-    /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
-    /// continue-pull=PULL, no-longer-continues, account=ACCOUNT (every round of the item's work runs under that
-    /// account, of whichever agents' program it was added for, with that program's model of the item's level; where
-    /// its usage limit stands the work waits for it and takes no other account), no-account, hold-before-merge (the work
-    /// stops before the check that precedes the merge, and goes on once the owner lets it merge) and
-    /// no-hold-before-merge, cancel, merged-outside=PULL (the item's work was done and merged
-    /// outside the engine by that pull request, which the host of the item's project must say is merged into its main:
-    /// where the host could not answer for now, nothing is made and the refusal says in how many seconds to ask again)
-    /// and reopen. Every refusal is said at once, by the change's place among them. The changes together are judged by
-    /// what they leave: they are refused where an item is left with no item depending on it, or, where it has not
-    /// ended, none that has not ended (give it another parent in the same call).
-    Change {
-        #[command(flatten)]
-        why: Why,
-        #[arg(required = true, value_name = "ITEM:KIND[=VALUE]")]
-        changes: Vec<String>,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Puts an item at another level, among those the settings name and at most the highest an item may be at: its
-    /// work's rounds run on it from their next.
-    SetLevel {
-        item: u64,
-        level: String,
-        #[command(flatten)]
-        why: Why,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Gives an item another title, in the owner's language, as the page and the item's agents know it: its merge is
-    /// named by a line its work writes in the repository's language, never by its title. The title it had is kept, as
-    /// every change of an item is, with why: `wf-agents show` of its work says the latest, and with `history` each.
-    SetTitle {
-        item: u64,
-        title: String,
-        #[command(flatten)]
-        why: Why,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Makes an item depend on another, until its work ends: its work then waits for that one to merge as well, unless
-    /// that one is cancelled, when it waits for nothing. A work that has started finishes the round it has under way
-    /// and waits where it stands. Refused where that one depends on it already, by way of any items, and, for a work
-    /// whose merge is under way, where that one has not ended. The first dependency on that one is its main one, under
-    /// which the owner's page draws it whole; with --main, this one is, in place of the one before, as `wf-agents
-    /// set-main` makes it.
-    AddDependency {
-        item: u64,
-        /// The item it comes to depend on.
-        on: u64,
-        /// Makes the dependency the main one of the item it is on.
+    Run {
+        /// The data directory, which holds the store.
         #[arg(long)]
-        main: bool,
-        #[command(flatten)]
-        why: Why,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Makes an item's dependency on another that other's main one, in place of the one before, until the item's work
-    /// ends: the owner's page draws the other whole under the item, and a shadow of it under each other item that
-    /// depends on it. Every item some item depends on has exactly one main dependency. The store keeps it: the first
-    /// dependency on an item is its main one. Where the main one is taken away, or, of an item not cancelled, is of a
-    /// cancelled item while an item not cancelled depends on it, or, of a cancelled item, is of another project while
-    /// an item of its own depends on it, the earliest made of those left takes its place: of an item not cancelled, of
-    /// an item not cancelled and then of its own project first; of a cancelled item, of its own project and then of an
-    /// item not cancelled first. `wf-agents show` and `graph` say which dependency is the main one.
-    SetMain {
-        item: u64,
-        /// The item it depends on whose main dependency its own becomes.
-        on: u64,
-        #[command(flatten)]
-        why: Why,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Makes an item no longer depend on another, until its work ends.
-    RemoveDependency {
-        item: u64,
-        /// The item it no longer depends on.
-        on: u64,
-        #[command(flatten)]
-        why: Why,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Has an item carry a tag, which classifies it: a name with no space and no comma.
-    Tag {
-        item: u64,
-        tag: String,
-        #[command(flatten)]
-        why: Why,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Has an item no longer carry a tag.
-    Untag {
-        item: u64,
-        tag: String,
-        #[command(flatten)]
-        why: Why,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Reopens a cancelled item: its work is paused, and goes on from its records once it is let on with `wf-agents
-    /// resume`, making its place again on the branch it kept; the items that depend on it wait for it again, a work
-    /// that has started where it stands. Refused while an item that merged, or one whose merge is under way, depends on
-    /// it, or while its cancel still lets go of what its work held.
-    Reopen {
-        item: u64,
-        #[command(flatten)]
-        why: Why,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Says how many works are paused together and how many slots of each project are taken, how many items of each
-    /// project are in each state, and lists the items that have not ended, each with what its work does now, at most a
-    /// hundred from the first given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
-    /// characters, and says where more is: `wf-agents show` of the work.
-    List(ListArgs),
-    /// What changed in the plan since the mark the last call gave: each item added, each change of an item, each cancel
-    /// and reopen, with when and why, oldest first, and the mark to give next time. With no mark, from the start.
-    Changes {
-        /// The mark the last call gave.
+        data: PathBuf,
+        /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
+        /// Where none is given, the engine runs every flow the program carries, those of the source the program was
+        /// built from, which it takes out into the data directory's `flows/` as it starts, in the order of their names.
+        #[arg(long = "flow")]
+        flows: Vec<PathBuf>,
+        /// A script the agents, the engine's acts and the tools follow, in place of the real ones.
+        #[arg(long, conflicts_with = "settings")]
+        script: Option<PathBuf>,
+        /// The installation's settings; `install.toml` in the data directory where none is given.
         #[arg(long)]
-        since: Option<String>,
-        #[command(flatten)]
-        at: At,
-    },
-    /// The pull requests open on the hosts of the projects' repositories, each with its number, title, whether it is a
-    /// draft and when it was last updated, and the work that keeps it, what that work does now and how long ago
-    /// something last happened to it, or that no work keeps it; at most a hundred pull requests, and what is left out
-    /// is said by project, with the command that gives it. A project whose host could not say is said by itself with
-    /// why, and is never taken for one with no pull requests.
-    Pulls {
-        /// Only the pull requests of this project.
+        settings: Option<PathBuf>,
+        /// The port of the pages; 0 for any free one.
+        #[arg(long, default_value_t = PORT)]
+        port: u16,
+        /// Makes the data directory's store in it: given where it holds none, and refused where it holds one. Without
+        /// it a directory that holds no store is refused, so that a directory that is no data directory is never made
+        /// into one by being named; the directory itself, and git in it, are the owner's to make.
         #[arg(long)]
-        project: Option<String>,
-        /// Only the pull requests numbered this or more.
-        #[arg(long, value_name = "NUMBER")]
-        from: Option<u64>,
-        #[command(flatten)]
-        at: At,
+        new: bool,
     },
-    /// The items that could be let on now: paused, every item they depend on merged or cancelled, and every item their
-    /// pause waits for (`wf-agents pause --waits-for`) merged or cancelled. Those more open items wait for come first;
-    /// the choice is yours. How many more paused items wait for items that have not ended is said.
-    Candidates {
-        #[command(flatten)]
-        at: At,
-    },
-    /// Where a text is mentioned, ignoring case: in titles, in the blocks people wrote, and in why changes were made.
-    Search {
-        text: String,
-        /// The most hits to give.
-        #[arg(long, default_value_t = 20)]
-        limit: usize,
-        #[command(flatten)]
-        at: At,
-    },
-    /// The observations, the newest first: each with its number, when it was kept and where it came from (the item,
-    /// work, cell, run and round of one an agent reported, or the project that reported one an architect added), what
-    /// project it is of, its title, tags and the item that took it in where it has them, then its whole text. Those an
-    /// item that is not cancelled took in are left out unless --all. At most twenty are given; the line after them says
-    /// how many more there are and the command to give them.
-    Observations {
-        /// The number of the observation to give from, going down to the older ones; the newest where none is given.
-        #[arg(long, value_name = "NUMBER")]
-        from: Option<u64>,
-        /// The most observations to give.
-        #[arg(long, default_value_t = 20)]
-        limit: usize,
-        /// Only the observations that carry this tag.
-        #[arg(long)]
-        tag: Option<String>,
-        /// Only the observations of this project.
-        #[arg(long)]
-        project: Option<String>,
-        /// The observations an item took in as well.
-        #[arg(long)]
-        all: bool,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Adds an observation: what an architect came across, of the project whose items may take it in, and reported
-    /// by the project it came from, which may be the same; both among those the settings name. A fault of the flow or
-    /// the engine found in another project is added as of wf-agents. It is given a title and tags as it is added, or
-    /// later with `wf-agents change-observations`, and has the next number.
-    AddObservation(AddObservationArgs),
-    /// Makes several changes of observations at once, for one reason: in the order given, each judged against what
-    /// those before it make, all of them or none. Each is OBSERVATION:KIND or OBSERVATION:KIND=VALUE, the observation
-    /// its number with or without the O, the kind one of title=TEXT, tag=TAG, untag=TAG, taken-in-by=ITEM and delete.
-    /// An item of the project the observation is of, whose work is not cancelled, takes an observation in, whatever
-    /// it is doing; a deleted observation is listed no more, and its text and why stay in the records. Every refusal is
-    /// said at once, by the change's place.
-    ChangeObservations {
-        #[command(flatten)]
-        why: Why,
-        #[arg(required = true, value_name = "OBSERVATION:KIND[=VALUE]")]
-        changes: Vec<String>,
-        #[command(flatten)]
-        at: At,
-    },
-    /// What an item waits for and what waits for it: up, the items it depends on, each with those it depends on in
-    /// turn; down, the items that depend on it, likewise; to a depth. Each dependency that is the main one of the item
-    /// depended on is said to be.
-    Graph {
-        item: u64,
-        /// Only up: what it depends on.
-        #[arg(long, conflicts_with = "down")]
-        up: bool,
-        /// Only down: what depends on it.
-        #[arg(long)]
-        down: bool,
-        /// How many steps to walk.
-        #[arg(long, default_value_t = 3)]
-        depth: usize,
-        #[command(flatten)]
-        at: At,
-    },
+    #[command(flatten)]
+    Items(ItemCommand),
     /// The items the owner follows that have a talk between the owner and the architect, the items whose owner's words
     /// the architect has not answered first, the one that waited longest first, then the others, the newest talk first;
     /// an item that is not followed is left out. Each is a line with the item, its title, how many messages its talk
@@ -719,132 +518,327 @@ enum Command {
     },
 }
 
-// Give the longest argument lists their own parsers. Otherwise the unoptimized Clap parser for
-// all commands keeps their temporaries in one large stack frame.
-#[derive(Args)]
-struct RunArgs {
-    /// The data directory, which holds the store.
-    #[arg(long)]
-    data: PathBuf,
-    /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
-    /// Where none is given, the engine runs every flow the program carries, those of the source the program was
-    /// built from, which it takes out into the data directory's `flows/` as it starts, in the order of their names.
-    #[arg(long = "flow")]
-    flows: Vec<PathBuf>,
-    /// A script the agents, the engine's acts and the tools follow, in place of the real ones.
-    #[arg(long, conflicts_with = "settings")]
-    script: Option<PathBuf>,
-    /// The installation's settings; `install.toml` in the data directory where none is given.
-    #[arg(long)]
-    settings: Option<PathBuf>,
-    /// The port of the pages; 0 for any free one.
-    #[arg(long, default_value_t = PORT)]
-    port: u16,
-    /// Makes the data directory's store in it: given where it holds none, and refused where it holds one. Without
-    /// it a directory that holds no store is refused, so that a directory that is no data directory is never made
-    /// into one by being named; the directory itself, and git in it, are the owner's to make.
-    #[arg(long)]
-    new: bool,
-}
-
-#[derive(Args)]
-struct AddArgs {
-    #[arg(long)]
-    title: String,
-    /// The level of the item, among those the settings name; the settings' default level where none is given.
-    #[arg(long)]
-    level: Option<String>,
-    /// The project it belongs to, among those the settings name, whose repository its works run in.
-    #[arg(long)]
-    project: String,
-    /// The name of the flow its work runs on.
-    #[arg(long)]
-    flow: String,
-    /// An item it depends on, by number, of its own project or another; given once for each.
-    #[arg(long = "depends-on", value_name = "ITEM")]
-    depends_on: Vec<u64>,
-    /// The item of its own project it stands under, which comes to depend on it as it is added, in the same step;
-    /// given once for each. An item is added under at least one, or as a root: an item that only items of other
-    /// projects depend on stands at a root of its own project, and is refused.
-    #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
-    under: Vec<u64>,
-    /// Adds it as the root of its project's tree: only an item whose flow says its items stand at a root (`root =
-    /// true` in its `flow.toml`) may be one, only where the project has none, and no other may stand with no item
-    /// of its own project that depends on it.
-    #[arg(long)]
-    root: bool,
-    /// A tag it carries, which classifies it; given once for each.
-    #[arg(long = "tag", value_name = "TAG")]
-    tags: Vec<String>,
-    /// A branch its work continues: the work starts from that branch's head, not from the head of main.
-    #[arg(long = "continue-branch", value_name = "BRANCH", conflicts_with = "continue_pull")]
-    continue_branch: Option<String>,
-    /// A pull request its work continues, by number: the work starts from that pull request's head.
-    #[arg(long = "continue-pull", value_name = "PULL")]
-    continue_pull: Option<u64>,
-    /// A block written for it, with this text.
-    #[arg(long = "write", value_name = "BLOCK=TEXT")]
-    texts: Vec<String>,
-    /// A block written for it, with the content of this file.
-    #[arg(long = "write-file", value_name = "BLOCK=FILE")]
-    files: Vec<String>,
-    /// A block that is a choice, written for it with this value.
-    #[arg(long = "choose", value_name = "BLOCK=VALUE")]
-    choices: Vec<String>,
-    /// Why it is paused as it is added, in a sentence, such as what it waits for.
-    #[arg(long)]
-    why: Option<String>,
-    /// An item its pause waits for to merge or be cancelled, by number; given once for each.
-    #[arg(long = "waits-for", value_name = "ITEM")]
-    waits_for: Vec<u64>,
-    #[command(flatten)]
-    at: At,
-}
-
-#[derive(Args)]
-struct ListArgs {
-    /// Only the items that carry this tag.
-    #[arg(long)]
-    tag: Option<String>,
-    /// Only the items of this project.
-    #[arg(long)]
-    project: Option<String>,
-    /// The item to list from, the first where none is given.
-    #[arg(long, value_name = "ITEM")]
-    from: Option<u64>,
-    /// The items that ended, merged or cancelled, as well.
-    #[arg(long)]
-    all: bool,
-    /// Only the items the owner follows, those that ended among them: each says how many messages of its
-    /// conversation the owner has not read.
-    #[arg(long)]
-    followed: bool,
-    #[command(flatten)]
-    at: At,
-}
-
-#[derive(Args)]
-struct AddObservationArgs {
-    /// The project it is of.
-    #[arg(long)]
-    project: String,
-    /// The project that reported it.
-    #[arg(long = "reported-by", value_name = "PROJECT")]
-    reported_by: String,
-    /// Its title, in the owner's language, as long as an item's may be.
-    #[arg(long)]
-    title: Option<String>,
-    /// A tag it carries, a name with no space and no comma; given once for each. The same names classify items.
-    #[arg(long = "tag", value_name = "TAG")]
-    tags: Vec<String>,
-    /// What it says.
-    #[arg(long, conflicts_with = "file", required_unless_present = "file")]
-    text: Option<String>,
-    /// A file that holds what it says.
-    #[arg(long)]
-    file: Option<PathBuf>,
-    #[command(flatten)]
-    at: At,
+// Keep Clap's generated parser for items and observations in its own stack frame. Flattening
+// keeps these commands at the top level and in their original help order.
+#[derive(Subcommand)]
+enum ItemCommand {
+    /// Adds an item with its work, which is added paused: it begins nothing until it is let on with `wf-agents
+    /// resume`. Given --why and --waits-for, the pause says why it is kept, and the items it waits for to merge or be
+    /// cancelled, as `wf-agents pause` does. It says where it stands: --under the item of its own project that waits
+    /// for it, or --root where its project has no root yet.
+    Add {
+        #[arg(long)]
+        title: String,
+        /// The level of the item, among those the settings name; the settings' default level where none is given.
+        #[arg(long)]
+        level: Option<String>,
+        /// The project it belongs to, among those the settings name, whose repository its works run in.
+        #[arg(long)]
+        project: String,
+        /// The name of the flow its work runs on.
+        #[arg(long)]
+        flow: String,
+        /// An item it depends on, by number, of its own project or another; given once for each.
+        #[arg(long = "depends-on", value_name = "ITEM")]
+        depends_on: Vec<u64>,
+        /// The item of its own project it stands under, which comes to depend on it as it is added, in the same step;
+        /// given once for each. An item is added under at least one, or as a root: an item that only items of other
+        /// projects depend on stands at a root of its own project, and is refused.
+        #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
+        under: Vec<u64>,
+        /// Adds it as the root of its project's tree: only an item whose flow says its items stand at a root (`root =
+        /// true` in its `flow.toml`) may be one, only where the project has none, and no other may stand with no item
+        /// of its own project that depends on it.
+        #[arg(long)]
+        root: bool,
+        /// A tag it carries, which classifies it; given once for each.
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// A branch its work continues: the work starts from that branch's head, not from the head of main.
+        #[arg(long = "continue-branch", value_name = "BRANCH", conflicts_with = "continue_pull")]
+        continue_branch: Option<String>,
+        /// A pull request its work continues, by number: the work starts from that pull request's head.
+        #[arg(long = "continue-pull", value_name = "PULL")]
+        continue_pull: Option<u64>,
+        /// A block written for it, with this text.
+        #[arg(long = "write", value_name = "BLOCK=TEXT")]
+        texts: Vec<String>,
+        /// A block written for it, with the content of this file.
+        #[arg(long = "write-file", value_name = "BLOCK=FILE")]
+        files: Vec<String>,
+        /// A block that is a choice, written for it with this value.
+        #[arg(long = "choose", value_name = "BLOCK=VALUE")]
+        choices: Vec<String>,
+        /// Why it is paused as it is added, in a sentence, such as what it waits for.
+        #[arg(long)]
+        why: Option<String>,
+        /// An item its pause waits for to merge or be cancelled, by number; given once for each.
+        #[arg(long = "waits-for", value_name = "ITEM")]
+        waits_for: Vec<u64>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Makes several changes of items at once, for one reason: in the order given, each judged against what those
+    /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
+    /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
+    /// continue-pull=PULL, no-longer-continues, account=ACCOUNT (every round of the item's work runs under that
+    /// account, of whichever agents' program it was added for, with that program's model of the item's level; where
+    /// its usage limit stands the work waits for it and takes no other account), no-account, hold-before-merge (the work
+    /// stops before the check that precedes the merge, and goes on once the owner lets it merge) and
+    /// no-hold-before-merge, cancel, merged-outside=PULL (the item's work was done and merged
+    /// outside the engine by that pull request, which the host of the item's project must say is merged into its main:
+    /// where the host could not answer for now, nothing is made and the refusal says in how many seconds to ask again)
+    /// and reopen. Every refusal is said at once, by the change's place among them. The changes together are judged by
+    /// what they leave: they are refused where an item is left with no item depending on it, or, where it has not
+    /// ended, none that has not ended (give it another parent in the same call).
+    Change {
+        #[command(flatten)]
+        why: Why,
+        #[arg(required = true, value_name = "ITEM:KIND[=VALUE]")]
+        changes: Vec<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Puts an item at another level, among those the settings name and at most the highest an item may be at: its
+    /// work's rounds run on it from their next.
+    SetLevel {
+        item: u64,
+        level: String,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Gives an item another title, in the owner's language, as the page and the item's agents know it: its merge is
+    /// named by a line its work writes in the repository's language, never by its title. The title it had is kept, as
+    /// every change of an item is, with why: `wf-agents show` of its work says the latest, and with `history` each.
+    SetTitle {
+        item: u64,
+        title: String,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Makes an item depend on another, until its work ends: its work then waits for that one to merge as well, unless
+    /// that one is cancelled, when it waits for nothing. A work that has started finishes the round it has under way
+    /// and waits where it stands. Refused where that one depends on it already, by way of any items, and, for a work
+    /// whose merge is under way, where that one has not ended. The first dependency on that one is its main one, under
+    /// which the owner's page draws it whole; with --main, this one is, in place of the one before, as `wf-agents
+    /// set-main` makes it.
+    AddDependency {
+        item: u64,
+        /// The item it comes to depend on.
+        on: u64,
+        /// Makes the dependency the main one of the item it is on.
+        #[arg(long)]
+        main: bool,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Makes an item's dependency on another that other's main one, in place of the one before, until the item's work
+    /// ends: the owner's page draws the other whole under the item, and a shadow of it under each other item that
+    /// depends on it. Every item some item depends on has exactly one main dependency. The store keeps it: the first
+    /// dependency on an item is its main one. Where the main one is taken away, or, of an item not cancelled, is of a
+    /// cancelled item while an item not cancelled depends on it, or, of a cancelled item, is of another project while
+    /// an item of its own depends on it, the earliest made of those left takes its place: of an item not cancelled, of
+    /// an item not cancelled and then of its own project first; of a cancelled item, of its own project and then of an
+    /// item not cancelled first. `wf-agents show` and `graph` say which dependency is the main one.
+    SetMain {
+        item: u64,
+        /// The item it depends on whose main dependency its own becomes.
+        on: u64,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Makes an item no longer depend on another, until its work ends.
+    RemoveDependency {
+        item: u64,
+        /// The item it no longer depends on.
+        on: u64,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Has an item carry a tag, which classifies it: a name with no space and no comma.
+    Tag {
+        item: u64,
+        tag: String,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Has an item no longer carry a tag.
+    Untag {
+        item: u64,
+        tag: String,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Reopens a cancelled item: its work is paused, and goes on from its records once it is let on with `wf-agents
+    /// resume`, making its place again on the branch it kept; the items that depend on it wait for it again, a work
+    /// that has started where it stands. Refused while an item that merged, or one whose merge is under way, depends on
+    /// it, or while its cancel still lets go of what its work held.
+    Reopen {
+        item: u64,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Says how many works are paused together and how many slots of each project are taken, how many items of each
+    /// project are in each state, and lists the items that have not ended, each with what its work does now, at most a
+    /// hundred from the first given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
+    /// characters, and says where more is: `wf-agents show` of the work.
+    List {
+        /// Only the items that carry this tag.
+        #[arg(long)]
+        tag: Option<String>,
+        /// Only the items of this project.
+        #[arg(long)]
+        project: Option<String>,
+        /// The item to list from, the first where none is given.
+        #[arg(long, value_name = "ITEM")]
+        from: Option<u64>,
+        /// The items that ended, merged or cancelled, as well.
+        #[arg(long)]
+        all: bool,
+        /// Only the items the owner follows, those that ended among them: each says how many messages of its
+        /// conversation the owner has not read.
+        #[arg(long)]
+        followed: bool,
+        #[command(flatten)]
+        at: At,
+    },
+    /// What changed in the plan since the mark the last call gave: each item added, each change of an item, each cancel
+    /// and reopen, with when and why, oldest first, and the mark to give next time. With no mark, from the start.
+    Changes {
+        /// The mark the last call gave.
+        #[arg(long)]
+        since: Option<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The pull requests open on the hosts of the projects' repositories, each with its number, title, whether it is a
+    /// draft and when it was last updated, and the work that keeps it, what that work does now and how long ago
+    /// something last happened to it, or that no work keeps it; at most a hundred pull requests, and what is left out
+    /// is said by project, with the command that gives it. A project whose host could not say is said by itself with
+    /// why, and is never taken for one with no pull requests.
+    Pulls {
+        /// Only the pull requests of this project.
+        #[arg(long)]
+        project: Option<String>,
+        /// Only the pull requests numbered this or more.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<u64>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The items that could be let on now: paused, every item they depend on merged or cancelled, and every item their
+    /// pause waits for (`wf-agents pause --waits-for`) merged or cancelled. Those more open items wait for come first;
+    /// the choice is yours. How many more paused items wait for items that have not ended is said.
+    Candidates {
+        #[command(flatten)]
+        at: At,
+    },
+    /// Where a text is mentioned, ignoring case: in titles, in the blocks people wrote, and in why changes were made.
+    Search {
+        text: String,
+        /// The most hits to give.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The observations, the newest first: each with its number, when it was kept and where it came from (the item,
+    /// work, cell, run and round of one an agent reported, or the project that reported one an architect added), what
+    /// project it is of, its title, tags and the item that took it in where it has them, then its whole text. Those an
+    /// item that is not cancelled took in are left out unless --all. At most twenty are given; the line after them says
+    /// how many more there are and the command to give them.
+    Observations {
+        /// The number of the observation to give from, going down to the older ones; the newest where none is given.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<u64>,
+        /// The most observations to give.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Only the observations that carry this tag.
+        #[arg(long)]
+        tag: Option<String>,
+        /// Only the observations of this project.
+        #[arg(long)]
+        project: Option<String>,
+        /// The observations an item took in as well.
+        #[arg(long)]
+        all: bool,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Adds an observation: what an architect came across, of the project whose items may take it in, and reported
+    /// by the project it came from, which may be the same; both among those the settings name. A fault of the flow or
+    /// the engine found in another project is added as of wf-agents. It is given a title and tags as it is added, or
+    /// later with `wf-agents change-observations`, and has the next number.
+    AddObservation {
+        /// The project it is of.
+        #[arg(long)]
+        project: String,
+        /// The project that reported it.
+        #[arg(long = "reported-by", value_name = "PROJECT")]
+        reported_by: String,
+        /// Its title, in the owner's language, as long as an item's may be.
+        #[arg(long)]
+        title: Option<String>,
+        /// A tag it carries, a name with no space and no comma; given once for each. The same names classify items.
+        #[arg(long = "tag", value_name = "TAG")]
+        tags: Vec<String>,
+        /// What it says.
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        text: Option<String>,
+        /// A file that holds what it says.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Makes several changes of observations at once, for one reason: in the order given, each judged against what
+    /// those before it make, all of them or none. Each is OBSERVATION:KIND or OBSERVATION:KIND=VALUE, the observation
+    /// its number with or without the O, the kind one of title=TEXT, tag=TAG, untag=TAG, taken-in-by=ITEM and delete.
+    /// An item of the project the observation is of, whose work is not cancelled, takes an observation in, whatever
+    /// it is doing; a deleted observation is listed no more, and its text and why stay in the records. Every refusal is
+    /// said at once, by the change's place.
+    ChangeObservations {
+        #[command(flatten)]
+        why: Why,
+        #[arg(required = true, value_name = "OBSERVATION:KIND[=VALUE]")]
+        changes: Vec<String>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// What an item waits for and what waits for it: up, the items it depends on, each with those it depends on in
+    /// turn; down, the items that depend on it, likewise; to a depth. Each dependency that is the main one of the item
+    /// depended on is said to be.
+    Graph {
+        item: u64,
+        /// Only up: what it depends on.
+        #[arg(long, conflicts_with = "down")]
+        up: bool,
+        /// Only down: what depends on it.
+        #[arg(long)]
+        down: bool,
+        /// How many steps to walk.
+        #[arg(long, default_value_t = 3)]
+        depth: usize,
+        #[command(flatten)]
+        at: At,
+    },
 }
 
 /// Why a change is made, kept with it.
@@ -1006,14 +1000,14 @@ fn main() -> ExitCode {
             let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
             installing::run(&data, &settings, at.port)
         }
-        Command::Run(RunArgs {
+        Command::Run {
             data,
             flows,
             script,
             settings,
             port,
             new,
-        }) => {
+        } => {
             let carriers = match script {
                 Some(script) => running::With::Script(script),
                 // default: an omitted `--settings` is the `install.toml` of the data directory, as the option
@@ -1027,7 +1021,7 @@ fn main() -> ExitCode {
             };
             running::run(&data, &flows, carriers, port, new)
         }
-        Command::Add(AddArgs {
+        Command::Items(ItemCommand::Add {
             title,
             level,
             project,
@@ -1067,34 +1061,40 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Change { why, changes, at } => match talk::changes(&changes) {
+        Command::Items(ItemCommand::Change { why, changes, at }) => match talk::changes(&changes) {
             Ok(changes) => talk::ask(at.port, Asked::Change { why: why.why, changes }),
             Err(why) => {
                 eprintln!("{why}");
                 ExitCode::FAILURE
             }
         },
-        Command::SetLevel { item, level, why, at } => one(at, why, ChangeAsked::Level { item, level }),
-        Command::SetTitle { item, title, why, at } => one(at, why, ChangeAsked::Title { item, title }),
-        Command::AddDependency {
+        Command::Items(ItemCommand::SetLevel { item, level, why, at }) => {
+            one(at, why, ChangeAsked::Level { item, level })
+        }
+        Command::Items(ItemCommand::SetTitle { item, title, why, at }) => {
+            one(at, why, ChangeAsked::Title { item, title })
+        }
+        Command::Items(ItemCommand::AddDependency {
             item,
             on,
             main,
             why,
             at,
-        } => {
+        }) => {
             let mut changes = vec![ChangeAsked::DependsOn { item, on }];
             if main {
                 changes.push(ChangeAsked::Main { item, on });
             }
             talk::ask(at.port, Asked::Change { why: why.why, changes })
         }
-        Command::SetMain { item, on, why, at } => one(at, why, ChangeAsked::Main { item, on }),
-        Command::RemoveDependency { item, on, why, at } => one(at, why, ChangeAsked::NoLongerDependsOn { item, on }),
-        Command::Tag { item, tag, why, at } => one(at, why, ChangeAsked::Tag { item, tag }),
-        Command::Untag { item, tag, why, at } => one(at, why, ChangeAsked::Untag { item, tag }),
-        Command::Reopen { item, why, at } => one(at, why, ChangeAsked::Reopen { item }),
-        Command::List(ListArgs {
+        Command::Items(ItemCommand::SetMain { item, on, why, at }) => one(at, why, ChangeAsked::Main { item, on }),
+        Command::Items(ItemCommand::RemoveDependency { item, on, why, at }) => {
+            one(at, why, ChangeAsked::NoLongerDependsOn { item, on })
+        }
+        Command::Items(ItemCommand::Tag { item, tag, why, at }) => one(at, why, ChangeAsked::Tag { item, tag }),
+        Command::Items(ItemCommand::Untag { item, tag, why, at }) => one(at, why, ChangeAsked::Untag { item, tag }),
+        Command::Items(ItemCommand::Reopen { item, why, at }) => one(at, why, ChangeAsked::Reopen { item }),
+        Command::Items(ItemCommand::List {
             tag,
             project,
             from,
@@ -1111,22 +1111,22 @@ fn main() -> ExitCode {
                 followed,
             }),
         ),
-        Command::Changes { since, at } => talk::ask(at.port, Asked::Changes { since }),
-        Command::Pulls { project, from, at } => talk::ask(at.port, Asked::Pulls { project, from }),
-        Command::Candidates { at } => talk::ask(at.port, Asked::Candidates),
-        Command::Search { text, limit, at } => talk::ask(at.port, Asked::Search { text, limit }),
-        Command::Observations {
+        Command::Items(ItemCommand::Changes { since, at }) => talk::ask(at.port, Asked::Changes { since }),
+        Command::Items(ItemCommand::Pulls { project, from, at }) => talk::ask(at.port, Asked::Pulls { project, from }),
+        Command::Items(ItemCommand::Candidates { at }) => talk::ask(at.port, Asked::Candidates),
+        Command::Items(ItemCommand::Search { text, limit, at }) => talk::ask(at.port, Asked::Search { text, limit }),
+        Command::Items(ItemCommand::Observations {
             from,
             limit,
             tag,
             project,
             all,
             at,
-        } => {
+        }) => {
             let showing = talk::Showing { tag, project, all };
             talk::ask(at.port, Asked::Observations { from, limit, showing })
         }
-        Command::AddObservation(AddObservationArgs {
+        Command::Items(ItemCommand::AddObservation {
             project,
             reported_by,
             title,
@@ -1141,13 +1141,15 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::ChangeObservations { why, changes, at } => match talk::observation_changes(&changes) {
-            Ok(changes) => talk::ask(at.port, Asked::ChangeObservations { why: why.why, changes }),
-            Err(why) => {
-                eprintln!("{why}");
-                ExitCode::FAILURE
+        Command::Items(ItemCommand::ChangeObservations { why, changes, at }) => {
+            match talk::observation_changes(&changes) {
+                Ok(changes) => talk::ask(at.port, Asked::ChangeObservations { why: why.why, changes }),
+                Err(why) => {
+                    eprintln!("{why}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Command::Talks {
             from,
             limit,
@@ -1210,13 +1212,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Graph {
+        Command::Items(ItemCommand::Graph {
             item,
             down,
             up,
             depth,
             at,
-        } => {
+        }) => {
             let way = match (down, up) {
                 (true, _) => Some("down"),
                 (_, true) => Some("up"),
