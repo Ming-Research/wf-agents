@@ -66,10 +66,6 @@ struct Cli {
     command: Command,
 }
 
-#[expect(
-    clippy::large_unopt_stack_frames,
-    reason = "Clap generates one parser for all commands. It runs once on the main thread before the engine starts."
-)]
 #[derive(Subcommand)]
 enum Command {
     /// With no command named, prints the whole reference at once: the program's description, then every command with
@@ -107,86 +103,12 @@ enum Command {
     /// owner's pages on the loopback address. Its agents run with the command line, its acts with git in the project's
     /// repository, as the installation's settings say; or, with a script, the agents, the acts and the tools follow
     /// it. It stops when the engine stops, saying why; started again, it goes on from the store.
-    Run {
-        /// The data directory, which holds the store.
-        #[arg(long)]
-        data: PathBuf,
-        /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
-        /// Where none is given, the engine runs every flow the program carries, those of the source the program was
-        /// built from, which it takes out into the data directory's `flows/` as it starts, in the order of their names.
-        #[arg(long = "flow")]
-        flows: Vec<PathBuf>,
-        /// A script the agents, the engine's acts and the tools follow, in place of the real ones.
-        #[arg(long, conflicts_with = "settings")]
-        script: Option<PathBuf>,
-        /// The installation's settings; `install.toml` in the data directory where none is given.
-        #[arg(long)]
-        settings: Option<PathBuf>,
-        /// The port of the pages; 0 for any free one.
-        #[arg(long, default_value_t = PORT)]
-        port: u16,
-        /// Makes the data directory's store in it: given where it holds none, and refused where it holds one. Without
-        /// it a directory that holds no store is refused, so that a directory that is no data directory is never made
-        /// into one by being named; the directory itself, and git in it, are the owner's to make.
-        #[arg(long)]
-        new: bool,
-    },
+    Run(RunArgs),
     /// Adds an item with its work, which is added paused: it begins nothing until it is let on with `wf-agents
     /// resume`. Given --why and --waits-for, the pause says why it is kept, and the items it waits for to merge or be
     /// cancelled, as `wf-agents pause` does. It says where it stands: --under the item of its own project that waits
     /// for it, or --root where its project has no root yet.
-    Add {
-        #[arg(long)]
-        title: String,
-        /// The level of the item, among those the settings name; the settings' default level where none is given.
-        #[arg(long)]
-        level: Option<String>,
-        /// The project it belongs to, among those the settings name, whose repository its works run in.
-        #[arg(long)]
-        project: String,
-        /// The name of the flow its work runs on.
-        #[arg(long)]
-        flow: String,
-        /// An item it depends on, by number, of its own project or another; given once for each.
-        #[arg(long = "depends-on", value_name = "ITEM")]
-        depends_on: Vec<u64>,
-        /// The item of its own project it stands under, which comes to depend on it as it is added, in the same step;
-        /// given once for each. An item is added under at least one, or as a root: an item that only items of other
-        /// projects depend on stands at a root of its own project, and is refused.
-        #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
-        under: Vec<u64>,
-        /// Adds it as the root of its project's tree: only an item whose flow says its items stand at a root (`root =
-        /// true` in its `flow.toml`) may be one, only where the project has none, and no other may stand with no item
-        /// of its own project that depends on it.
-        #[arg(long)]
-        root: bool,
-        /// A tag it carries, which classifies it; given once for each.
-        #[arg(long = "tag", value_name = "TAG")]
-        tags: Vec<String>,
-        /// A branch its work continues: the work starts from that branch's head, not from the head of main.
-        #[arg(long = "continue-branch", value_name = "BRANCH", conflicts_with = "continue_pull")]
-        continue_branch: Option<String>,
-        /// A pull request its work continues, by number: the work starts from that pull request's head.
-        #[arg(long = "continue-pull", value_name = "PULL")]
-        continue_pull: Option<u64>,
-        /// A block written for it, with this text.
-        #[arg(long = "write", value_name = "BLOCK=TEXT")]
-        texts: Vec<String>,
-        /// A block written for it, with the content of this file.
-        #[arg(long = "write-file", value_name = "BLOCK=FILE")]
-        files: Vec<String>,
-        /// A block that is a choice, written for it with this value.
-        #[arg(long = "choose", value_name = "BLOCK=VALUE")]
-        choices: Vec<String>,
-        /// Why it is paused as it is added, in a sentence, such as what it waits for.
-        #[arg(long)]
-        why: Option<String>,
-        /// An item its pause waits for to merge or be cancelled, by number; given once for each.
-        #[arg(long = "waits-for", value_name = "ITEM")]
-        waits_for: Vec<u64>,
-        #[command(flatten)]
-        at: At,
-    },
+    Add(AddArgs),
     /// Makes several changes of items at once, for one reason: in the order given, each judged against what those
     /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
     /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
@@ -307,26 +229,7 @@ enum Command {
     /// project are in each state, and lists the items that have not ended, each with what its work does now, at most a
     /// hundred from the first given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
     /// characters, and says where more is: `wf-agents show` of the work.
-    List {
-        /// Only the items that carry this tag.
-        #[arg(long)]
-        tag: Option<String>,
-        /// Only the items of this project.
-        #[arg(long)]
-        project: Option<String>,
-        /// The item to list from, the first where none is given.
-        #[arg(long, value_name = "ITEM")]
-        from: Option<u64>,
-        /// The items that ended, merged or cancelled, as well.
-        #[arg(long)]
-        all: bool,
-        /// Only the items the owner follows, those that ended among them: each says how many messages of its
-        /// conversation the owner has not read.
-        #[arg(long)]
-        followed: bool,
-        #[command(flatten)]
-        at: At,
-    },
+    List(ListArgs),
     /// What changed in the plan since the mark the last call gave: each item added, each change of an item, each cancel
     /// and reopen, with when and why, oldest first, and the mark to give next time. With no mark, from the start.
     Changes {
@@ -395,28 +298,7 @@ enum Command {
     /// by the project it came from, which may be the same; both among those the settings name. A fault of the flow or
     /// the engine found in another project is added as of wf-agents. It is given a title and tags as it is added, or
     /// later with `wf-agents change-observations`, and has the next number.
-    AddObservation {
-        /// The project it is of.
-        #[arg(long)]
-        project: String,
-        /// The project that reported it.
-        #[arg(long = "reported-by", value_name = "PROJECT")]
-        reported_by: String,
-        /// Its title, in the owner's language, as long as an item's may be.
-        #[arg(long)]
-        title: Option<String>,
-        /// A tag it carries, a name with no space and no comma; given once for each. The same names classify items.
-        #[arg(long = "tag", value_name = "TAG")]
-        tags: Vec<String>,
-        /// What it says.
-        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
-        text: Option<String>,
-        /// A file that holds what it says.
-        #[arg(long)]
-        file: Option<PathBuf>,
-        #[command(flatten)]
-        at: At,
-    },
+    AddObservation(AddObservationArgs),
     /// Makes several changes of observations at once, for one reason: in the order given, each judged against what
     /// those before it make, all of them or none. Each is OBSERVATION:KIND or OBSERVATION:KIND=VALUE, the observation
     /// its number with or without the O, the kind one of title=TEXT, tag=TAG, untag=TAG, taken-in-by=ITEM and delete.
@@ -837,6 +719,134 @@ enum Command {
     },
 }
 
+// Give the longest argument lists their own parsers. Otherwise the unoptimized Clap parser for
+// all commands keeps their temporaries in one large stack frame.
+#[derive(Args)]
+struct RunArgs {
+    /// The data directory, which holds the store.
+    #[arg(long)]
+    data: PathBuf,
+    /// The directory of a flow's definition; given once for each flow, in the order the flow page lists them.
+    /// Where none is given, the engine runs every flow the program carries, those of the source the program was
+    /// built from, which it takes out into the data directory's `flows/` as it starts, in the order of their names.
+    #[arg(long = "flow")]
+    flows: Vec<PathBuf>,
+    /// A script the agents, the engine's acts and the tools follow, in place of the real ones.
+    #[arg(long, conflicts_with = "settings")]
+    script: Option<PathBuf>,
+    /// The installation's settings; `install.toml` in the data directory where none is given.
+    #[arg(long)]
+    settings: Option<PathBuf>,
+    /// The port of the pages; 0 for any free one.
+    #[arg(long, default_value_t = PORT)]
+    port: u16,
+    /// Makes the data directory's store in it: given where it holds none, and refused where it holds one. Without
+    /// it a directory that holds no store is refused, so that a directory that is no data directory is never made
+    /// into one by being named; the directory itself, and git in it, are the owner's to make.
+    #[arg(long)]
+    new: bool,
+}
+
+#[derive(Args)]
+struct AddArgs {
+    #[arg(long)]
+    title: String,
+    /// The level of the item, among those the settings name; the settings' default level where none is given.
+    #[arg(long)]
+    level: Option<String>,
+    /// The project it belongs to, among those the settings name, whose repository its works run in.
+    #[arg(long)]
+    project: String,
+    /// The name of the flow its work runs on.
+    #[arg(long)]
+    flow: String,
+    /// An item it depends on, by number, of its own project or another; given once for each.
+    #[arg(long = "depends-on", value_name = "ITEM")]
+    depends_on: Vec<u64>,
+    /// The item of its own project it stands under, which comes to depend on it as it is added, in the same step;
+    /// given once for each. An item is added under at least one, or as a root: an item that only items of other
+    /// projects depend on stands at a root of its own project, and is refused.
+    #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
+    under: Vec<u64>,
+    /// Adds it as the root of its project's tree: only an item whose flow says its items stand at a root (`root =
+    /// true` in its `flow.toml`) may be one, only where the project has none, and no other may stand with no item
+    /// of its own project that depends on it.
+    #[arg(long)]
+    root: bool,
+    /// A tag it carries, which classifies it; given once for each.
+    #[arg(long = "tag", value_name = "TAG")]
+    tags: Vec<String>,
+    /// A branch its work continues: the work starts from that branch's head, not from the head of main.
+    #[arg(long = "continue-branch", value_name = "BRANCH", conflicts_with = "continue_pull")]
+    continue_branch: Option<String>,
+    /// A pull request its work continues, by number: the work starts from that pull request's head.
+    #[arg(long = "continue-pull", value_name = "PULL")]
+    continue_pull: Option<u64>,
+    /// A block written for it, with this text.
+    #[arg(long = "write", value_name = "BLOCK=TEXT")]
+    texts: Vec<String>,
+    /// A block written for it, with the content of this file.
+    #[arg(long = "write-file", value_name = "BLOCK=FILE")]
+    files: Vec<String>,
+    /// A block that is a choice, written for it with this value.
+    #[arg(long = "choose", value_name = "BLOCK=VALUE")]
+    choices: Vec<String>,
+    /// Why it is paused as it is added, in a sentence, such as what it waits for.
+    #[arg(long)]
+    why: Option<String>,
+    /// An item its pause waits for to merge or be cancelled, by number; given once for each.
+    #[arg(long = "waits-for", value_name = "ITEM")]
+    waits_for: Vec<u64>,
+    #[command(flatten)]
+    at: At,
+}
+
+#[derive(Args)]
+struct ListArgs {
+    /// Only the items that carry this tag.
+    #[arg(long)]
+    tag: Option<String>,
+    /// Only the items of this project.
+    #[arg(long)]
+    project: Option<String>,
+    /// The item to list from, the first where none is given.
+    #[arg(long, value_name = "ITEM")]
+    from: Option<u64>,
+    /// The items that ended, merged or cancelled, as well.
+    #[arg(long)]
+    all: bool,
+    /// Only the items the owner follows, those that ended among them: each says how many messages of its
+    /// conversation the owner has not read.
+    #[arg(long)]
+    followed: bool,
+    #[command(flatten)]
+    at: At,
+}
+
+#[derive(Args)]
+struct AddObservationArgs {
+    /// The project it is of.
+    #[arg(long)]
+    project: String,
+    /// The project that reported it.
+    #[arg(long = "reported-by", value_name = "PROJECT")]
+    reported_by: String,
+    /// Its title, in the owner's language, as long as an item's may be.
+    #[arg(long)]
+    title: Option<String>,
+    /// A tag it carries, a name with no space and no comma; given once for each. The same names classify items.
+    #[arg(long = "tag", value_name = "TAG")]
+    tags: Vec<String>,
+    /// What it says.
+    #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+    text: Option<String>,
+    /// A file that holds what it says.
+    #[arg(long)]
+    file: Option<PathBuf>,
+    #[command(flatten)]
+    at: At,
+}
+
 /// Why a change is made, kept with it.
 #[derive(Args)]
 struct Why {
@@ -996,14 +1006,14 @@ fn main() -> ExitCode {
             let settings = settings.unwrap_or_else(|| data.join(carry::settings::FILE));
             installing::run(&data, &settings, at.port)
         }
-        Command::Run {
+        Command::Run(RunArgs {
             data,
             flows,
             script,
             settings,
             port,
             new,
-        } => {
+        }) => {
             let carriers = match script {
                 Some(script) => running::With::Script(script),
                 // default: an omitted `--settings` is the `install.toml` of the data directory, as the option
@@ -1017,7 +1027,7 @@ fn main() -> ExitCode {
             };
             running::run(&data, &flows, carriers, port, new)
         }
-        Command::Add {
+        Command::Add(AddArgs {
             title,
             level,
             project,
@@ -1034,7 +1044,7 @@ fn main() -> ExitCode {
             why,
             waits_for,
             at,
-        } => {
+        }) => {
             let written = talk::Written {
                 texts: &texts,
                 files: &files,
@@ -1084,14 +1094,14 @@ fn main() -> ExitCode {
         Command::Tag { item, tag, why, at } => one(at, why, ChangeAsked::Tag { item, tag }),
         Command::Untag { item, tag, why, at } => one(at, why, ChangeAsked::Untag { item, tag }),
         Command::Reopen { item, why, at } => one(at, why, ChangeAsked::Reopen { item }),
-        Command::List {
+        Command::List(ListArgs {
             tag,
             project,
             from,
             all,
             followed,
             at,
-        } => talk::ask(
+        }) => talk::ask(
             at.port,
             Asked::List(talk::Listing {
                 tag,
@@ -1116,7 +1126,7 @@ fn main() -> ExitCode {
             let showing = talk::Showing { tag, project, all };
             talk::ask(at.port, Asked::Observations { from, limit, showing })
         }
-        Command::AddObservation {
+        Command::AddObservation(AddObservationArgs {
             project,
             reported_by,
             title,
@@ -1124,7 +1134,7 @@ fn main() -> ExitCode {
             text,
             file,
             at,
-        } => match talk::new_observation(project, reported_by, title, tags, text, file.as_deref()) {
+        }) => match talk::new_observation(project, reported_by, title, tags, text, file.as_deref()) {
             Ok(observation) => talk::ask(at.port, Asked::AddObservation(observation)),
             Err(why) => {
                 eprintln!("{why}");
