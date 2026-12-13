@@ -161,9 +161,9 @@ jobs:
         id: rust
         if: ${{ steps.names.outputs.named == 'true' }}
         env:
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
           TEST_STOP: ${{ inputs.test_stop }}
         run: |
+          cargo test --locked --no-run --profile ci -p carry --test all -vv 2>&1 | grep -E ' (Dirty|Compiling|Finished) '
           stop=()
           if [ -n "$TEST_STOP" ]; then
             [[ $TEST_STOP =~ ^[1-9][0-9]*$ ]] || { echo "test_stop is not a whole number of seconds: $TEST_STOP"; exit 1; }
