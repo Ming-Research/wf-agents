@@ -20,7 +20,7 @@ A cell takes each datum in a kind it chooses: latest, last worked from and lates
 
 ### decision compaction-keeps-the-sessions-history
 The engine counts compactions, keeps the record of what reached the session and adds only the reminders from the tools the round can request.
-- replaced: The hook repeated the whole message and the next round filled from the top on main. The owner changed it because both copies took space the agent needed for its work.
+- replaced: Repeating the whole message at compaction and filling the next round from the top was on main; the owner changed it, because both copies took space the agent needed for its work.
 
 ### decision a-held-version-is-told-where-to-be-found
 The system prompt says that an earlier version came in a message or in the session's return without a number, and that the tool `version` gives it again.
