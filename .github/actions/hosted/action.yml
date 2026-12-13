@@ -60,6 +60,7 @@ runs:
     - if: inputs.role != 'page'
       shell: bash
       run: |
+        python3 -I "$GITHUB_ACTION_PATH/migrations.py"
         rustc --version
         # Only a whole lint of a known tree provides a base. A missing commit means a whole lint.
         if [[ -f target/lint-base ]]; then

@@ -183,6 +183,10 @@ jobs:
       - name: Test the fast check of the lint
         id: fast_lint_test
         run: python3 ci/fast_lint_test.py
+      - name: Test the migration cache
+        id: migrations_test
+        if: hashFiles('.github/actions/hosted/migrations.py') != ''
+        run: python3 .github/actions/hosted/migrations_test.py
       - name: Test the harness of the measurements
         id: measure_test
         run: python3 ci/measure_test.py
@@ -216,6 +220,7 @@ jobs:
             ${{ steps.fast_rust_tests_test.outcome }} Test the fast check of Rust tests
             ${{ steps.fast_page_tests_test.outcome }} Test the fast check of the page tests
             ${{ steps.fast_lint_test.outcome }} Test the fast check of the lint
+            ${{ steps.migrations_test.outcome }} Test the migration cache
             ${{ steps.measure_test.outcome }} Test the harness of the measurements
             ${{ steps.measure_rust_build_test.outcome }} Test the measurement of the Rust build
             ${{ steps.measure_test_instructions_test.outcome }} Test the measurement of the instructions of tests
