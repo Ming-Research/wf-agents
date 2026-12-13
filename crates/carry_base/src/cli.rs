@@ -39,10 +39,11 @@ pub struct Words {
 
 /// The files a round's hooks read and write, as the program is given them: `calls` the one a hook of a program whose
 /// stream tells no call appends a line to for each call ([`program::Hooks::calls`]). A hook marks each compaction
-/// with one byte in `marks`. It gives the session no input.
-pub fn hooks<'a>(marks: &'a Path, words: &'a Words, calls: &'a Path) -> program::Hooks<'a> {
+/// with one byte in `marks`. Only a round with tools can have a reminder of how to request missing details.
+pub fn hooks<'a>(marks: &'a Path, words: &'a Words, calls: &'a Path, after_compaction: &'a str) -> program::Hooks<'a> {
     program::Hooks {
         marks,
+        after_compaction,
         waiting: &words.waiting,
         given: &words.given,
         calls,
@@ -1003,7 +1004,7 @@ mod tests {
     impl Words {
         /// The shell command of Claude's hook after each use of a tool, which gives what waits in these files.
         fn command(&self) -> String {
-            claude::start::words_command(&hooks(Path::new(""), self, Path::new("")))
+            claude::start::words_command(&hooks(Path::new(""), self, Path::new(""), ""))
         }
     }
 

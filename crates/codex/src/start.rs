@@ -117,12 +117,13 @@ pub fn calls_command(hooks: &Hooks) -> String {
     )
 }
 
-/// The SessionStart hook adds one byte to the count on compaction. It prints nothing on any start.
+/// On compaction alone, count it and print only the tools' reminder, if any.
 pub fn compacted_command(hooks: &Hooks) -> String {
     format!(
         "input=$(cat); case \"$input\" in *'\"source\":\"compact\"'* | *'\"source\": \"compact\"'*) \
-         printf x >> {} ;; esac",
-        quote(hooks.marks),
+         printf x >> {marks}{hint} ;; esac",
+        marks = quote(hooks.marks),
+        hint = hooks.reminder(),
     )
 }
 
@@ -434,6 +435,7 @@ mod tests {
         let (marks, waiting, given, calls) = hooks();
         let files = Hooks {
             marks: &marks,
+            after_compaction: "",
             waiting: &waiting,
             given: &given,
             calls: &calls,
@@ -471,7 +473,7 @@ mod tests {
         ]
     }
 
-    // Each start uses its fixture list, based on t9 with a count alone for SessionStart on compaction.
+    // Each start uses its fixture list, based on t9 with a count alone for a compaction with no reminder.
     // Each gives the program one message, a fork its first message and its question together. Fails where
     // a start is changed and no longer the list the program was seen to take, or a fork is said to give two messages,
     // which the carrier would then wait for two results of.
@@ -584,14 +586,16 @@ mod tests {
         );
     }
 
-    // Run the hook with t9's inputs. A startup or resume must not count, and no start may inject a message.
+    // Run the hook with t9's inputs. A startup or resume must not count. On compaction the reminder, including
+    // quotes and shell punctuation, must reach the program literally with nothing else.
     #[test]
-    fn the_hook_marks_only_compactions_and_never_adds_a_message() {
+    fn the_hook_marks_only_compactions_and_prints_only_the_tools_reminder() {
         let dir = tempfile::tempdir().expect("a directory");
         let [marks, waiting, given_, calls] =
             ["marks", "waiting.json", "given", "calls.jsonl"].map(|n| dir.path().join(n));
         let files = Hooks {
             marks: &marks,
+            after_compaction: "If a detail's missing, use `query`. 100% $name \"quoted\"",
             waiting: &waiting,
             given: &given_,
             calls: &calls,
@@ -605,8 +609,13 @@ mod tests {
         }
         let input = given("a_with", "SessionStart.1");
         assert!(String::from_utf8_lossy(&input).contains("\"source\":\"compact\""));
-        assert_eq!(ran(&command, &input), "");
-        assert_eq!(std::fs::read(&marks).expect("marked"), b"x");
+        assert_eq!(ran(&command, &input), files.after_compaction);
+        let silent = Hooks {
+            after_compaction: "",
+            ..files
+        };
+        assert_eq!(ran(&compacted_command(&silent), &input), "");
+        assert_eq!(std::fs::read(&marks).expect("marked"), b"xx");
     }
 
     // A text a `-c` value gives is a TOML string that reads back as the text, whatever it holds.
@@ -628,6 +637,7 @@ mod tests {
         let (marks, waiting, given, calls) = hooks();
         let files = Hooks {
             marks: &marks,
+            after_compaction: "A tool's `name` with \"quotes\".",
             waiting: &waiting,
             given: &given,
             calls: &calls,

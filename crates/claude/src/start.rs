@@ -71,9 +71,13 @@ fn quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
 }
 
-/// The SessionStart hook matches only compaction. It adds one byte to the count and prints nothing.
+/// The SessionStart hook matches only compaction. It counts it and prints only the tools' reminder, if any.
 pub fn compacted_command(hooks: &Hooks) -> String {
-    format!("printf x >> {}", quote(hooks.marks))
+    format!(
+        "printf x >> {marks}{hint}",
+        marks = quote(hooks.marks),
+        hint = hooks.reminder()
+    )
 }
 
 /// The hook's shell command after each use of a tool: it moves the file the owner's words wait in aside, as the first
@@ -289,6 +293,7 @@ mod tests {
         fn hooks(&self) -> Hooks<'_> {
             Hooks {
                 marks: &self.marks,
+                after_compaction: "",
                 waiting: &self.waiting,
                 given: &self.given,
                 calls: &self.calls,

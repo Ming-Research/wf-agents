@@ -35,7 +35,7 @@ async fn a_compaction_in_a_round_that_is_stopped_is_still_recorded() {
     real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
-    // Stop after the hook marked the compaction. Its output is empty even when it ran.
+    // Stop after the hook marked the compaction. The plan has no tool to give a reminder of.
     let base = real.data.join(format!("rounds/{}/{}-1", work.0, plan.0));
     real.wait(|_| std::fs::read(base.with_extension("compacted")).is_ok_and(|marks| marks == b"x"))
         .await;

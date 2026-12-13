@@ -1,7 +1,7 @@
 //! When a line goes on in its session and when it begins a new one, with the command line: a round ending with more
 //! context than the installation's number has the line go on in its session, which every round's command line gives
 //! the program that number to compact, unless the line is not compacted and begins a new session there instead; a
-//! compaction is counted without adding input, and the sessions are recorded with why they began.
+//! compaction is counted and adds only the tools' reminder, and the sessions are recorded with why they began.
 
 use service::Act;
 
@@ -92,7 +92,7 @@ async fn a_line_that_is_not_compacted_gives_the_program_the_most_it_takes_and_be
 }
 
 #[tokio::test]
-async fn a_compaction_within_a_round_is_counted_without_adding_input() {
+async fn a_compaction_within_a_round_is_counted_and_prints_only_the_tools_reminder() {
     let fake = Fake {
         compacts: true,
         ..Fake::default()
@@ -103,8 +103,13 @@ async fn a_compaction_within_a_round_is_counted_without_adding_input() {
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert!(calls[1].of("Build"), "{}", calls[1].stdin);
-    let output = std::fs::read(real.calls_dir().join("2.again")).expect("the hook ran");
-    assert!(output.is_empty(), "the hook printed {} bytes", output.len());
+    // Only the build can ask for a tool in this flow, and it can ask only for a query.
+    let output = |n| std::fs::read_to_string(real.calls_dir().join(format!("{n}.again"))).expect("the hook ran");
+    assert_eq!(output(1), "");
+    assert_eq!(
+        output(2),
+        "For missing records, request read-only SQL via `query` in `tools`."
+    );
     let kept = real.work(work);
     assert!(
         (kept.spent.values().filter(|spent| spent.took.uncached_tokens > 0)).all(|spent| spent.compactions == 1),

@@ -2,6 +2,7 @@
 # that agents may see, each with its columns' names; what a table and its columns hold is read from the table
 # `table_descriptions`, which the engine makes on each query's connection. The engine gives a result as
 # `{"rows": [...]}`, each row an object by the column names, with `cut` where rows are left out.
+after_compaction = "For missing records, request read-only SQL via `query` in `tools`."
 words = '''
 `query`: one read-only SQL query on the engine's records, as `{"sql": "..."}`. {store}
   It gives `{"rows": [...]}`, each row an object keyed by column name. Rows beyond a query's bounds are left out: then

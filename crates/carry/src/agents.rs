@@ -47,7 +47,8 @@
 //! loop before the program is given it, so that it is recorded. A session the program no longer has is begun again
 //! under its id, and that is said to the loop at once, so that it is recorded with why. Where the program compacts the
 //! session during the round, a hook marks the compaction. The round counts it and tells the loop. The session
-//! continues from the program's summary. After each use of a tool another hook gives it what the owner said to the round
+//! continues from the program's summary and a reminder from the tools it can request. After each use of a tool
+//! another hook gives the session what the owner said to the round
 //! while it runs, where the runner put it in the round's files (`cli::Words`).
 //!
 //! The program's environment ends with the variables the flows give every agent's program (`agents/refused.toml`), so
@@ -1074,6 +1075,7 @@ impl Inner {
                 // What the owner says to the round while it runs waits beside it, for the hook after the next use of a
                 // tool.
                 let words = words(&base);
+                let reminder = of.beside.after_compaction(&round.cell.tools);
                 let mut tried = false;
                 loop {
                     // Build just this try's message. A refused resume changes the next try to a fresh entry.
@@ -1112,7 +1114,7 @@ impl Inner {
                         system: &system,
                         form: &form,
                         permissions: &permissions,
-                        hooks: &cli::hooks(&compacted, &words, &calls),
+                        hooks: &cli::hooks(&compacted, &words, &calls, &reminder),
                         dir: &own_files(&base, &n.to_string()),
                         compact_at: self.compact_at(using.program.as_ref(), anew_at_limit, &on.level)?,
                         session: id.as_deref(),
@@ -2167,7 +2169,7 @@ impl Inner {
             system: &system,
             form: &form,
             permissions: &permissions,
-            hooks: &cli::hooks(&compacted, &words, &calls_at),
+            hooks: &cli::hooks(&compacted, &words, &calls_at, ""),
             dir: &own_files(&base, "ping"),
             compact_at: self
                 .compact_at(using.program.as_ref(), anew_at_limit, &on.level)
@@ -2720,7 +2722,7 @@ impl Inner {
             system: &made.system,
             form: &made.form,
             permissions: &made.permissions,
-            hooks: &cli::hooks(&compacted, &words, &calls_at),
+            hooks: &cli::hooks(&compacted, &words, &calls_at, ""),
             dir: &at("files"),
             compact_at: self.fork_compact_at(using.program.as_ref()),
             session: made.id.as_deref(),

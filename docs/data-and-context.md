@@ -129,9 +129,11 @@ the owner's pauses, when a work is at its end.
 15. A new session, including a replacement for one the program lost, starts empty. Its first round is filled with
     all that its cell's data ask for, from the top. What every cell is given alike comes first (principle cache-order).
 
-    A compaction continues the same session. Its hook marks the compaction and gives no input. The next round
-    follows the same rules as any continuation. New versions and results still reach the cell, and the agent can
-    request an earlier version with the tool `version` (decision compaction-keeps-the-sessions-history).
+    A compaction continues the same session. The hook counts it. During a round it prints just the reminders
+    (`after_compaction`) of the tools the cell may request, in their order on one line. A ping or fork has none.
+    For example, `version` can retrieve the original block text and `query` can read the work's records with SQL.
+    This helps only when the agent knows what was missed. New versions and results still reach the next round
+    as in any continuation (decision compaction-keeps-the-sessions-history).
 
 16. Whether a cell runs is never the manager's matter, and what is filled is never the engine's. The one thing the walk
     reads of a kind is the bound of a datum taken as its new entries, since it says how far a run is told of the datum,

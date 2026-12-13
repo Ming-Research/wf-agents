@@ -362,7 +362,38 @@ fn the_files_of_an_older_flow_may_still_name_the_compaction_message() {
     let mut files = agents::read_files(&root).unwrap();
     let text = files.get_mut("agents/message/message.toml").unwrap();
     text.insert_str(0, "compacted = 'Given again.'\n");
-    agents::from_files(&root, &files).expect("a stored flow still reads");
+    for tool in ["query", "version"] {
+        let text = files.get_mut(&format!("agents/tools/{tool}.toml")).unwrap();
+        *text = text
+            .lines()
+            .filter(|line| !line.starts_with("after_compaction ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let older = agents::from_files(&root, &files).expect("a stored flow still reads");
+    assert_eq!(older.after_compaction(&["query".into(), "version".into()]), "");
+}
+
+// Only tools the cell can request contribute a reminder. Hold the actual text and order of each flow to one line.
+#[test]
+fn a_compaction_mentions_only_the_tools_this_round_can_ask_for() {
+    let root = beside();
+    let read = agents::read(&root).unwrap();
+    let query = "For missing records, request read-only SQL via `query` in `tools`.";
+    let version = "For original text, request `version` in `tools` by input block and version number.";
+    assert_eq!(read.after_compaction(&[]), "");
+    assert_eq!(read.after_compaction(&["look".into()]), "");
+    assert_eq!(read.after_compaction(&["query".into()]), query);
+    assert_eq!(read.after_compaction(&["version".into()]), version);
+    for name in ["engineer", "study", "architect"] {
+        let source = fs::read_to_string(root.join(name).join("flow.toml")).unwrap();
+        let flow: flow::source::FlowFile = toml::from_str(&source).unwrap();
+        assert_eq!(
+            read.after_compaction(&flow.tools),
+            format!("{query} {version}"),
+            "{name}"
+        );
+    }
 }
 
 // What the installation held of a project is the project's now: the command that checks it where its repository is the

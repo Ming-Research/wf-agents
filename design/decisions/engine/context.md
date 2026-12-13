@@ -19,7 +19,7 @@ A cell takes each datum in a kind it chooses: latest, last worked from and lates
 - rejected: an agent proposed giving the latest new entries up to the bound, the rest read one by one with `version`; the owner rejected it, because the entries left out had to be read one by one before the datum counted as dealt with, so the work grew with the backlog.
 
 ### decision compaction-keeps-the-sessions-history
-The engine counts compactions and continues from the program's summary, keeping the record of versions already given or written without adding a message.
+The engine counts compactions, keeps the record of what reached the session and adds only the reminders from the tools the round can request.
 - replaced: The hook repeated the whole message and the next round filled from the top on main. The owner changed it because both copies took space the agent needed for its work.
 
 ### decision a-held-version-is-told-where-to-be-found
