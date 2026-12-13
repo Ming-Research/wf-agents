@@ -68,6 +68,8 @@ async fn a_push_githubs_server_fails_to_take_is_held_and_one_it_rejects_for_a_re
         let head = hub.committed().await;
         hub.github().refuse_pushes(said);
         let failed = hub.named_failed(&run).await.expect_err(said);
+        assert_eq!(hub.github().looked().len(), 1, "the lookup ran beside the push");
+        assert!(hub.dispatched().is_empty(), "the refused push must stop the dispatch");
         assert!(failed.why.contains("was refused"), "{said}: {failed:?}");
         let expected = held.then_some(Obstacle::Fault);
         assert_eq!(failed.hindrance.map(|h| h.obstacle), expected, "{said}: {failed:?}");

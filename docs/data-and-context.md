@@ -395,6 +395,13 @@ new session lacks it.
     code, it found nothing in half its runs. It watches nothing the implementation writes but their dialogue, so the
     implementation owes its answer there (41, 42) and the answer runs the testing again on the new head.
 
+    Independent testing runs its own tests and reproduces disputed results. For other tests it can use `query` on
+    the work's `test_runs` in `contents`, without adding past logs to its input. Both implementation and testing cite
+    the original runs in `evidence` and `tests` respectively. The test review accepts a recorded result only for a
+    deterministic test on the same commit with the same test, command, inputs and environment. Each side of the change
+    needs its own evidence, including why an expected failure occurred. Missing or inconclusive evidence needs a run.
+    The check before the merge still checks the commit to land.
+
 39. Where the two sides do not agree, the owner may rule. On a judge's dialogue the owner writes the verdict in the
     judge's place: the dialogue's points written before it are new to no cell from then on (9), and the verdict stands
     until something the judge watches is new to it; the judge then judges again, and raises nothing the owner ruled

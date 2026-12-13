@@ -145,11 +145,16 @@ struct Notes<'a> {
     red: &'a FirstRed,
 }
 
-/// The run of the checks the project runs first, beside the full workflows: its place among the parts that go on
-/// together, the runs of its call GitHub listed before any full workflow was asked for, and what it notes.
+/// The call to make and what GitHub already has for it. Keep the two together from lookup to dispatch.
+pub(super) struct FastRuns {
+    call: String,
+    listed: Vec<Run>,
+}
+
+/// The checks the project runs first, looked up before asking for any full workflow.
 struct FirstRun<'a> {
     part: usize,
-    listed: Vec<Run>,
+    runs: FastRuns,
     notes: Notes<'a>,
 }
 
@@ -1808,13 +1813,12 @@ impl<A: Api> GitHub<A> {
         self.place_anew(declared, earlier, part, stop).await
     }
 
-    /// [`GitHub::place_run`] for one run, whose call's runs GitHub listed already: the run of the checks the project runs
-    /// first, which a round of the check looks up before it asks for anything, and which is the part `part`.
+    /// [`GitHub::place_run`] for a fast workflow whose runs GitHub listed already.
     async fn place_listed(
         &self,
         declared: &[String],
         listed: Vec<Run>,
-        part: usize,
+        part: Option<usize>,
         stop: &Stop,
     ) -> Result<Option<Pick>, Failed> {
         if let Some(machine) = machine_found(&listed, declared) {
@@ -1824,7 +1828,7 @@ impl<A: Api> GitHub<A> {
                 earlier: vec![Some(listed)],
             }));
         }
-        self.place_anew(declared, vec![Some(listed)], Some(part), stop).await
+        self.place_anew(declared, vec![Some(listed)], part, stop).await
     }
 
     /// Places runs none of whose calls has a run on a machine already, as [`GitHub::place_run`] says, given the runs of
@@ -2146,6 +2150,20 @@ impl<A: Api> GitHub<A> {
             .map_or(Ok(&ci.full), Err))
     }
 
+    /// Looks up the fast runs of this call without placing or starting one. None if told to stop.
+    pub(super) async fn fast_runs(
+        &self,
+        fast: &CiFast,
+        request: Request<'_>,
+        stop: &Stop,
+    ) -> Result<Option<FastRuns>, Failed> {
+        let call = self.call(request, &fast.workflow);
+        let found = self
+            .runs_for(&fast.workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
+            .await?;
+        Ok(found.map(|(listed, _, _)| FastRuns { call, listed }))
+    }
+
     /// Runs the fast workflow on the commit, pushed already, and says what became of it; none where it was told to
     /// stop. The workflow is run by its file on main, so that no work chooses what runs on the project's machines, and
     /// GitHub always has that file and that branch.
@@ -2155,10 +2173,11 @@ impl<A: Api> GitHub<A> {
         request: Request<'_>,
         named: &Named,
         base: Option<Base>,
+        runs: FastRuns,
         stop: &Stop,
     ) -> Result<Option<String>, Failed> {
         let Some(ran) = self
-            .execute_fast_on(fast, request, named, None, None, base, stop)
+            .execute_fast_on(fast, request, named, None, None, base, runs, stop)
             .await?
         else {
             return Ok(None);
@@ -2318,7 +2337,16 @@ impl<A: Api> GitHub<A> {
         // The commit of main it stands on is read before the run is asked, so that no program is started while
         // the run is waited on: a test that stops the clock once the run is asked relies on that.
         let base = self.base_of(request.commit).await;
-        self.execute_fast_on(fast, request, named, judging, first, base, stop)
+        let (runs, first) = match first {
+            Some(FirstRun { part, runs, notes }) => (runs, Some((part, notes))),
+            None => {
+                let Some(runs) = self.fast_runs(fast, request, stop).await? else {
+                    return Ok(None);
+                };
+                (runs, None)
+            }
+        };
+        self.execute_fast_on(fast, request, named, judging, first, base, runs, stop)
             .await
     }
 
@@ -2331,23 +2359,16 @@ impl<A: Api> GitHub<A> {
         request: Request<'_>,
         named: &Named,
         judging: Option<&Judging<'_>>,
-        first: Option<FirstRun<'_>>,
+        first: Option<(usize, Notes<'_>)>,
         base: Option<Base>,
+        runs: FastRuns,
         stop: &Stop,
     ) -> Result<Option<Vec<Ran>>, Failed> {
         let commit = request.commit;
         let mut ran = Vec::new();
-        let call = self.call(request, &fast.workflow);
-        let (part, notes, pick) = match first {
-            Some(FirstRun { part, listed, notes }) => {
-                let pick = self.place_listed(&fast.runners, listed, part, stop).await?;
-                (Some(part), Some(notes), pick)
-            }
-            None => {
-                let runs = [(fast.workflow.as_str(), call.as_str())];
-                (None, None, self.place_run(&fast.runners, &runs, None, stop).await?)
-            }
-        };
+        let FastRuns { call, listed } = runs;
+        let (part, notes) = first.unzip();
+        let pick = self.place_listed(&fast.runners, listed, part, stop).await?;
         let Some(Pick { placed, earlier }) = pick else {
             return Ok(None);
         };
@@ -2770,14 +2791,10 @@ impl<A: Api> GitHub<A> {
         };
         let (red, seen) = tokio::sync::watch::channel(Vec::new());
         // What the round before found of the checks is read before any full workflow is asked for.
-        let call = self.call(first, &fast.workflow);
-        let Some((listed, _, _)) = self
-            .runs_for(&fast.workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
-            .await?
-        else {
+        let Some(runs) = self.fast_runs(fast, first, stop).await? else {
             return Ok(None);
         };
-        if let Some(before) = (listed.iter()).filter(|run| !run.cancelled).min_by_key(|run| run.id) {
+        if let Some(before) = runs.listed.iter().filter(|run| !run.cancelled).min_by_key(|run| run.id) {
             let Some(jobs) = self.jobs_of(before.id, Duration::ZERO, stop).await? else {
                 return Ok(None);
             };
@@ -2785,7 +2802,7 @@ impl<A: Api> GitHub<A> {
         }
         let beside = FirstRun {
             part: full.workflows.len(),
-            listed,
+            runs,
             notes: Notes {
                 checks: &full.first_checks,
                 red: &red,
@@ -3897,6 +3914,10 @@ impl<A: Api> GitHub<A> {
         // A run cancelled judged nothing, and is passed over: the request asks for another.
         let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled).map(|r| r.id).collect();
         if asked.len() == cancelled.len() {
+            // The lookup can finish before the push. A stop during the rest of the push still rules out a new run.
+            if stop.was_told() {
+                return Ok(None);
+            }
             (self.api.dispatch(workflow, main, &plan.inputs).await).map_err(|failed| {
                 failed.said(|why| {
                     fill(
@@ -4173,10 +4194,26 @@ impl<A: Api> GitHub<A> {
                 () = stop.told() => return Ok(None),
             }
         };
-        // A run is given back only once its jobs have ended: one GitHub has not ended is read as it stands.
-        let jobs = match unended {
-            true => self.jobs_of(run.id, Duration::ZERO, stop).await?,
-            false => self.ended_jobs(run.id, plan.limit, fast, stop).await?,
+        let cut_short = cancelled_at.is_some() && (unended || run.cancelled);
+        let cut_for_time = cut_short && !for_first;
+        // Once GitHub ends the run, its files and final jobs can be read together. Act on a red job as soon as
+        // the jobs settle. Keep a download that finishes first, but never judge it before the jobs.
+        let download = self.api.artifact(run.id, plan.results);
+        tokio::pin!(download);
+        let mut downloaded = None;
+        let jobs = if unended {
+            self.jobs_of(run.id, Duration::ZERO, stop).await?
+        } else {
+            let ending = self.ended_jobs(run.id, plan.limit, fast, stop);
+            tokio::pin!(ending);
+            tokio::select! {
+                biased;
+                jobs = &mut ending => jobs?,
+                files = &mut download, if !cut_for_time => {
+                    downloaded = Some(files);
+                    ending.await?
+                }
+            }
         };
         let Some(jobs) = jobs else {
             return Ok(None);
@@ -4194,14 +4231,19 @@ impl<A: Api> GitHub<A> {
         // A run that ended cancelled by the engine for its time, or that GitHub had not ended then, found nothing: no
         // result is known. One the engine cancelled beside a check the project runs first that failed is read as it ended.
         let mut steps = Vec::new();
-        let cut_short = cancelled_at.is_some() && (unended || run.cancelled);
-        let cut_for_time = cut_short && !for_first;
         let results = if cut_for_time {
             let unended = if unended { words.over_limit_unended.as_str() } else { "" };
             let limit = super::span(plan.limit);
             Err(fill(&words.over_limit, &[("limit", &limit), ("unended", unended)]))
         } else {
-            match self.api.artifact(run.id, plan.results).await {
+            let files = match downloaded {
+                Some(files) => files,
+                None => tokio::select! {
+                    () = stop.told() => return Ok(None),
+                    files = download => files,
+                },
+            };
+            match files {
                 Ok(Some(files)) => {
                     // The seconds of the steps are read whether or not the tests' results are, as a run that only linted
                     // has none of the tests'; a file of seconds that cannot be read fails the reading of the artifact, as a

@@ -568,8 +568,12 @@ impl Api for Gh {
     }
 
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<File>>, Failed> {
-        let dir = std::env::temp_dir().join(format!("wf-agents-artifact-{}", uuid::Uuid::new_v4().simple()));
-        let (run, dir_text) = (run.to_string(), dir.to_string_lossy().into_owned());
+        // A stop or a failed jobs lookup can drop the download at any await. Drop its files with it.
+        let dir = tempfile::Builder::new()
+            .prefix("wf-agents-artifact-")
+            .tempdir()
+            .map_err(|why| format!("cannot create a directory for the artifact of run {run}: {why}"))?;
+        let (run, dir_text) = (run.to_string(), dir.path().to_string_lossy().into_owned());
         // The artifact of this name and the artifacts the run's other jobs upload under it, `<name>-<job>`. Where the
         // download is of several, `gh` puts each in a directory of its own, named by the artifact, and where it is of
         // one, in the directory itself: [`artifact_files`] reads either.
@@ -589,15 +593,12 @@ impl Api for Gh {
         ];
         let ran = self.run(&args).await;
         let files = match ran {
-            Ok(()) => artifact_files(&dir, name).map_err(Failed::from),
+            Ok(()) => artifact_files(dir.path(), name).map_err(Failed::from),
             Err(why) if why.why.contains("no artifact") || why.why.contains("no valid artifact") => Ok(Vec::new()),
             // The credential gave no token, and said of what kind its failure is.
             Err(why) if why.kind.is_some() => Err(why),
             Err(why) => Err(told_by_the_command(why.why)),
         };
-        // default: the removal of the temporary download directory is a best-effort clean-up with nothing to say about
-        // the run, and the download's own failure is returned.
-        let _ = tokio::fs::remove_dir_all(&dir).await;
         let files = files?;
         Ok((!files.is_empty()).then_some(files))
     }

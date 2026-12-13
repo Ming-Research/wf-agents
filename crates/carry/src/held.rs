@@ -513,6 +513,11 @@ impl Stop {
         }
     }
 
+    /// Whether the round or call has already been told to stop.
+    pub(crate) fn was_told(&self) -> bool {
+        *self.told.borrow()
+    }
+
     /// Comes once the round or the call is to stop, and at once each time after; never, where it is not.
     pub(crate) async fn told(&self) {
         // Each wait looks at its own copy of where it is told, so that waits that go on together do not share a place in
