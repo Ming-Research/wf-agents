@@ -280,11 +280,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
             assert_eq!(said.as_deref(), held, "{name} {key}");
         }
     }
-    for (said, key) in [
-        (&read.message.compacted, "compacted"),
-        (&read.message.said, "said"),
-        (&read.message.hurried, "hurried"),
-    ] {
+    assert!(message.get("compacted").is_none());
+    for (said, key) in [(&read.message.said, "said"), (&read.message.hurried, "hurried")] {
         assert_eq!(said, message[key].as_str().unwrap(), "{key}");
     }
     assert_eq!(read.results.none, raw("message/results.toml")["none"].as_str().unwrap());
@@ -357,6 +354,46 @@ fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_kee
     assert!(read.tools["query"].kept);
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
     assert_eq!(not_kept, ["look", "version"]);
+}
+
+#[test]
+fn the_files_of_an_older_flow_may_still_name_the_compaction_message() {
+    let root = beside();
+    let mut files = agents::read_files(&root).unwrap();
+    let text = files.get_mut("agents/message/message.toml").unwrap();
+    text.insert_str(0, "compacted = 'Given again.'\n");
+    for tool in ["query", "version"] {
+        let text = files.get_mut(&format!("agents/tools/{tool}.toml")).unwrap();
+        *text = text
+            .lines()
+            .filter(|line| !line.starts_with("after_compaction ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let older = agents::from_files(&root, &files).expect("a stored flow still reads");
+    assert_eq!(older.after_compaction(&["query".into(), "version".into()]), "");
+}
+
+// Only tools the cell can request contribute a reminder. Hold the actual text and order of each flow to one line.
+#[test]
+fn a_compaction_mentions_only_the_tools_this_round_can_ask_for() {
+    let root = beside();
+    let read = agents::read(&root).unwrap();
+    let query = "`tools.query` runs read-only SQL.";
+    let version = "`tools.version` gets text by block and version number.";
+    assert_eq!(read.after_compaction(&[]), "");
+    assert_eq!(read.after_compaction(&["look".into()]), "");
+    assert_eq!(read.after_compaction(&["query".into()]), query);
+    assert_eq!(read.after_compaction(&["version".into()]), version);
+    for name in ["engineer", "study", "architect"] {
+        let source = fs::read_to_string(root.join(name).join("flow.toml")).unwrap();
+        let flow: flow::source::FlowFile = toml::from_str(&source).unwrap();
+        assert_eq!(
+            read.after_compaction(&flow.tools),
+            format!("{query} {version}"),
+            "{name}"
+        );
+    }
 }
 
 // What the installation held of a project is the project's now: the command that checks it where its repository is the

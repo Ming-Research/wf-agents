@@ -16,15 +16,13 @@ use crate::{account, strict};
 /// The name of the file of a start's own that holds the form of return made strict, as `--output-schema` takes it.
 pub const FORM: &str = "form.json";
 
-/// The name of the file of a start's own that holds the line's system prompt, which the hook at a compaction gives
-/// the session again.
+/// The name of the file of a start's own that holds the line's system prompt.
 pub const SYSTEM: &str = "system.md";
 
 /// How long a hook may run, in seconds.
 const HOOK_SECONDS: u32 = 30;
 
-/// The most characters of what a hook prints that the program adds to the session: the line's system prompt and the
-/// round's whole message, given again at a compaction, and the owner's words.
+/// The most characters of what a hook prints that the program adds to the session, such as the owner's words.
 pub const CONTEXT_CAP: u32 = 1_000_000;
 
 /// The arguments every start of the program is given, after `exec` and the start's own command: its stream as JSON,
@@ -119,16 +117,13 @@ pub fn calls_command(hooks: &Hooks) -> String {
     )
 }
 
-/// The hook's command at the start of a session: where the program compacted it, which its input says, it marks the
-/// compaction in one file, by adding a byte to it, and gives the session again, at once, the line's system prompt and
-/// then the round's whole message, as a session that begins is told them; at any other start it prints nothing.
-pub fn compacted_command(hooks: &Hooks, system: &Path) -> String {
+/// On compaction alone, count it and print only the tools' reminder, if any.
+pub fn compacted_command(hooks: &Hooks) -> String {
     format!(
         "input=$(cat); case \"$input\" in *'\"source\":\"compact\"'* | *'\"source\": \"compact\"'*) \
-         printf x >> {marks}; cat {system}; printf '\\n\\n'; cat {again} ;; esac",
+         printf x >> {marks}{hint} ;; esac",
         marks = quote(hooks.marks),
-        system = quote(system),
-        again = quote(hooks.again),
+        hint = hooks.reminder(),
     )
 }
 
@@ -279,14 +274,9 @@ fn hook(event: &str, matcher: Option<&str>, command: &str) -> Vec<String> {
 
 /// The hooks of a start, the one before each use of a tool given as `before`.
 fn hooks(round: &RoundStart, before: &str) -> Vec<String> {
-    let system = own(round, SYSTEM);
     [
         hook("PostModelRequest", None, &calls_command(round.hooks)),
-        hook(
-            "SessionStart",
-            Some("compact"),
-            &compacted_command(round.hooks, &system),
-        ),
+        hook("SessionStart", Some("compact"), &compacted_command(round.hooks)),
         hook("PostToolUse", None, &words_command(round.hooks)),
         hook("PreToolUse", None, before),
     ]
@@ -337,8 +327,7 @@ pub fn arguments(round: &RoundStart, before: &str) -> Vec<String> {
 }
 
 /// The files a session's start names, written before it starts: the form of return made strict, or, where it cannot
-/// be, as it is, which the service refuses in its own words; and the line's system prompt, for the hook at a
-/// compaction.
+/// be, as it is, which the service refuses in its own words, and the line's system prompt.
 pub fn files(round: &RoundStart) -> Vec<(PathBuf, Vec<u8>)> {
     // default: a form that is no JSON, or cannot be made strict, is written as it is, which the service refuses in its
     // own words, as the doc says.
@@ -425,10 +414,9 @@ mod tests {
     use super::*;
 
     /// The files a round's hooks read and write, by the names the fixture lists give them.
-    fn hooks() -> (PathBuf, PathBuf, PathBuf, PathBuf, PathBuf) {
-        let [marks, again, waiting, given, calls] =
-            ["<MARKS>", "<AGAIN>", "<WAITING>", "<GIVEN>", "<CALLS>"].map(PathBuf::from);
-        (marks, again, waiting, given, calls)
+    fn hooks() -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        let [marks, waiting, given, calls] = ["<MARKS>", "<WAITING>", "<GIVEN>", "<CALLS>"].map(PathBuf::from);
+        (marks, waiting, given, calls)
     }
 
     /// The permissions of a line, as the fixture lists give them.
@@ -444,10 +432,10 @@ mod tests {
 
     /// What each fixture list is of: its name, and the start it is.
     fn starts() -> Vec<(&'static str, Start)> {
-        let (marks, again, waiting, given, calls) = hooks();
+        let (marks, waiting, given, calls) = hooks();
         let files = Hooks {
             marks: &marks,
-            again: &again,
+            after_compaction: "",
             waiting: &waiting,
             given: &given,
             calls: &calls,
@@ -485,9 +473,8 @@ mod tests {
         ]
     }
 
-    // Each start's arguments are those of its fixture list, which t9 ran under the program, each list taken and its
-    // call ended by a turn's end (`research/codex-trials/report.md`, t9 check f); and each gives the program one
-    // message, a fork its first message and its question together, which t9's fork answered with one turn. Fails where
+    // Each start uses its fixture list, based on t9 with a count alone for a compaction with no reminder.
+    // Each gives the program one message, a fork its first message and its question together. Fails where
     // a start is changed and no longer the list the program was seen to take, or a fork is said to give two messages,
     // which the carrier would then wait for two results of.
     #[test]
@@ -599,25 +586,21 @@ mod tests {
         );
     }
 
-    // The hook at a session's start, run by `sh` on what the program gave it in t9, prints and marks nothing as a
-    // session begins or is gone on in, and once the program compacted the session marks it once and prints the line's
-    // system prompt and then the round's whole message. Fails where it gives them again at every start, or misses the
-    // compaction as the program writes it.
+    // Run the hook with t9's inputs. A startup or resume must not count. On compaction the reminder, including
+    // quotes and shell punctuation, must reach the program literally with nothing else.
     #[test]
-    fn the_hook_at_a_sessions_start_gives_the_system_prompt_and_message_again_only_after_a_compaction() {
+    fn the_hook_marks_only_compactions_and_prints_only_the_tools_reminder() {
         let dir = tempfile::tempdir().expect("a directory");
-        let [marks, again, waiting, given_, calls, system] =
-            ["marks", "again.md", "waiting.json", "given", "calls.jsonl", "system.md"].map(|n| dir.path().join(n));
-        std::fs::write(&system, "The system prompt.").expect("written");
-        std::fs::write(&again, "The round's message.").expect("written");
+        let [marks, waiting, given_, calls] =
+            ["marks", "waiting.json", "given", "calls.jsonl"].map(|n| dir.path().join(n));
         let files = Hooks {
             marks: &marks,
-            again: &again,
+            after_compaction: "If a detail's missing, use `query`. 100% $name \"quoted\"",
             waiting: &waiting,
             given: &given_,
             calls: &calls,
         };
-        let command = compacted_command(&files, &system);
+        let command = compacted_command(&files);
         for (run, source) in [("n1", "startup"), ("r1", "resume")] {
             let input = given(run, "SessionStart-all.1");
             assert!(String::from_utf8_lossy(&input).contains(&format!("\"source\":\"{source}\"")));
@@ -626,8 +609,13 @@ mod tests {
         }
         let input = given("a_with", "SessionStart.1");
         assert!(String::from_utf8_lossy(&input).contains("\"source\":\"compact\""));
-        assert_eq!(ran(&command, &input), "The system prompt.\n\nThe round's message.");
-        assert_eq!(std::fs::read(&marks).expect("marked"), b"x");
+        assert_eq!(ran(&command, &input), files.after_compaction);
+        let silent = Hooks {
+            after_compaction: "",
+            ..files
+        };
+        assert_eq!(ran(&compacted_command(&silent), &input), "");
+        assert_eq!(std::fs::read(&marks).expect("marked"), b"xx");
     }
 
     // A text a `-c` value gives is a TOML string that reads back as the text, whatever it holds.
@@ -646,10 +634,10 @@ mod tests {
     // back. Microseconds.
     #[test]
     fn each_hook_reads_as_toml_back_to_its_command() {
-        let (marks, again, waiting, given, calls) = hooks();
+        let (marks, waiting, given, calls) = hooks();
         let files = Hooks {
             marks: &marks,
-            again: &again,
+            after_compaction: "A tool's `name` with \"quotes\".",
             waiting: &waiting,
             given: &given,
             calls: &calls,
@@ -670,7 +658,7 @@ mod tests {
         };
         let commands = [
             ("PostModelRequest", calls_command(&files)),
-            ("SessionStart", compacted_command(&files, &own(&start, SYSTEM))),
+            ("SessionStart", compacted_command(&files)),
             ("PostToolUse", words_command(&files)),
             ("PreToolUse", refusing_command(&reads)),
         ];

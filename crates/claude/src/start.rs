@@ -71,11 +71,13 @@ fn quote(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
 }
 
-/// The hook's shell command at the start of a session the program compacted: it marks the compaction in one file, by
-/// adding a byte to it, so that the compactions are counted, and gives the session again, at once, what another file
-/// holds, which is the round's whole message as a session that begins is told it.
+/// The SessionStart hook matches only compaction. It counts it and prints only the tools' reminder, if any.
 pub fn compacted_command(hooks: &Hooks) -> String {
-    format!("printf x >> {} && cat {}", quote(hooks.marks), quote(hooks.again))
+    format!(
+        "printf x >> {marks}{hint}",
+        marks = quote(hooks.marks),
+        hint = hooks.reminder()
+    )
 }
 
 /// The hook's shell command after each use of a tool: it moves the file the owner's words wait in aside, as the first
@@ -108,8 +110,8 @@ pub fn words_of(given: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The settings the engine gives the program, as JSON. Its hooks: at the start of a session it compacted, and after
-/// each use of a tool, the program adds what the hook's command prints to the session. And its own memory off
+/// The settings the engine gives the program, as JSON. Its hooks mark a compaction and give the owner's words
+/// after each use of a tool. And its own memory off
 /// (`autoMemoryEnabled`, which its settings' schema says keeps it from reading or writing its auto-memory directory):
 /// a session holds what the engine gives it and what its agent reads, and the program's own memory, which its own
 /// system prompt would tell the agent to write, would hold what the engine never sees, against the rule the agents are
@@ -273,17 +275,15 @@ mod tests {
     /// The files a round's hooks read and write, as the carrier keeps them beside the round.
     struct Files {
         marks: PathBuf,
-        again: PathBuf,
         waiting: PathBuf,
         given: PathBuf,
         calls: PathBuf,
     }
 
     impl Files {
-        fn of(marks: &str, again: &str) -> Files {
+        fn of(marks: &str) -> Files {
             Files {
                 marks: PathBuf::from(marks),
-                again: PathBuf::from(again),
                 waiting: PathBuf::from("rounds/1/2-3.words.json"),
                 given: PathBuf::from("rounds/1/2-3.given"),
                 calls: PathBuf::from("rounds/1/2-3.calls"),
@@ -293,7 +293,7 @@ mod tests {
         fn hooks(&self) -> Hooks<'_> {
             Hooks {
                 marks: &self.marks,
-                again: &self.again,
+                after_compaction: "",
                 waiting: &self.waiting,
                 given: &self.given,
                 calls: &self.calls,
@@ -361,11 +361,11 @@ mod tests {
     fn the_command_line_begins_a_session_and_goes_on_in_it() {
         let session = "6a1f3c2e-8d4b-4e7a-9c5f-2b8e1d0a7f43";
         let permissions = program::Permissions::of(true, &[], Path::new("/x/W"), Path::new("/x/T"), &[]);
-        let files = Files::of("rounds/1/2-3.compacted", "rounds/1/2-3.again.md");
+        let files = Files::of("rounds/1/2-3.compacted");
         let head = |begin| round("claude-haiku-5-5", None, &permissions, &files.hooks(), session, begin);
         let hooks = json!({ "autoMemoryEnabled": false, "cleanupPeriodDays": 365_000, "hooks": {
             "SessionStart": [{ "matcher": "compact", "hooks": [{ "type": "command",
-                "command": "printf x >> 'rounds/1/2-3.compacted' && cat 'rounds/1/2-3.again.md'" }] }],
+                "command": "printf x >> 'rounds/1/2-3.compacted'" }] }],
             "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command",
                 "command": words_command(&files.hooks()) }] }],
         } });
@@ -412,7 +412,7 @@ mod tests {
     #[test]
     fn a_round_runs_on_the_model_it_was_given_and_at_its_effort_where_it_has_one() {
         let session = "6a1f3c2e-8d4b-4e7a-9c5f-2b8e1d0a7f43";
-        let files = Files::of("compacted", "again.md");
+        let files = Files::of("compacted");
         let permissions = program::Permissions::of(false, &[], Path::new("/x/W"), Path::new("/x/T"), &[]);
         let args = round(
             "claude-opus-5-5",
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_fork_is_given_every_argument_of_its_sessions_round_but_a_hook_that_refuses_each_tool_and_the_fork() {
-        let files = Files::of("compacted", "again.md");
+        let files = Files::of("compacted");
         let permissions =
             program::Permissions::of(false, &[], Path::new("/x/W"), Path::new("/x/T"), &["cargo".to_string()]);
         let session = "00000000-0000-0000-0000-000000000000";

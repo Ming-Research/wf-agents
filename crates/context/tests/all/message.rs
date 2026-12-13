@@ -721,7 +721,7 @@ fn a_session_reopened_is_filled_from_the_top_and_holds_no_return() {
 }
 
 #[test]
-fn a_session_compacted_during_a_round_holds_only_what_that_round_handed_in() {
+fn compaction_repeats_neither_the_request_given_before_it_nor_the_plan_returned_after_it() {
     let mut sim = support::small();
     sim.writes("request", "Greet the user.");
     let round = sim.round().expect("the plan is entered");
@@ -733,14 +733,13 @@ fn a_session_compacted_during_a_round_holds_only_what_that_round_handed_in() {
         matters: true,
         value: None,
     }]);
-    sim.returns(&round, came, 1);
+    sim.returns(&round, came, 2);
     let round = sim.round().expect("the build is entered");
     let entered = sim.enter(&round, false);
     let request = sim.version("request");
-    // The request filled before the compaction is filled again, after what the work is; the plan handed in after it is
-    // held.
-    assert_eq!(entered.fills[0], part("work", &work()));
-    assert_eq!(entered.fills[1], whole("request", request));
+    assert!(!entered.fills.contains(&part("work", &work())));
+    assert!(!entered.fills.contains(&whole("request", request)));
+    assert!(!entered.text.contains("Greet the user."));
     assert!(!entered.fills.contains(&whole("plan", sim.version("plan"))));
     assert!(
         entered.text.starts_with(&kept(&[("plan", sim.number("plan"))])),

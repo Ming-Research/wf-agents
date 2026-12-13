@@ -118,9 +118,8 @@ impl Permissions {
 pub struct Hooks<'a> {
     /// The file a compaction of the session within the round is marked in, by a byte added to it.
     pub marks: &'a Path,
-    /// The file whose text is given the session again at once as a compaction within the round ends: the round's whole
-    /// message as a session that begins is told it.
-    pub again: &'a Path,
+    /// A single line from the tool definitions. Empty for a ping, a fork, or a round with no such tools.
+    pub after_compaction: &'a str,
     /// The file the owner's words to the round wait in, as the hook after a use of a tool gives them
     /// ([`Program::words`]).
     pub waiting: &'a Path,
@@ -130,6 +129,17 @@ pub struct Hooks<'a> {
     /// The file a hook of a program whose stream tells no call of the model appends a line to for each call, which the
     /// carrier reads into the round's stream as the lines come, in the order they come ([`Reader::line`]).
     pub calls: &'a Path,
+}
+
+impl Hooks<'_> {
+    /// What a shell hook does after marking a compaction. Print the reminder literally, with a fixed format,
+    /// so even a tool description that includes a quote or a percent sign remains plain text.
+    pub fn reminder(&self) -> String {
+        match self.after_compaction {
+            "" => String::new(),
+            text => format!(" && printf '%s' '{}'", text.replace('\'', "'\\''")),
+        }
+    }
 }
 
 /// What a round's start of the program is made of.

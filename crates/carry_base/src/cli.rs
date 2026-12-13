@@ -22,16 +22,6 @@ use crate::account::{self, Credential};
 use crate::cost;
 use crate::settings::Agents;
 
-/// The files of what a round's program does when it compacts the session within the round, which leaves the session
-/// holding only a summary of what it was told: the compaction is marked in one file, by a byte added to it, so that the
-/// compactions are counted, and the session is given again, at once, what another file holds, which is the round's
-/// whole message as a session that begins is told it. The program's hook does both, where it has hooks.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Compacted {
-    pub marks: PathBuf,
-    pub again: PathBuf,
-}
-
 /// What the owner says to a round while it runs, given to its session right after the next use of one of the
 /// program's own tools: the runner puts it in one file ([`Words::put`]), as the program's hook prints it, and the hook
 /// the program runs after each use of a tool moves that file aside, as the first `<given>.<n>.json` there is none of,
@@ -48,11 +38,12 @@ pub struct Words {
 }
 
 /// The files a round's hooks read and write, as the program is given them: `calls` the one a hook of a program whose
-/// stream tells no call appends a line to for each call ([`program::Hooks::calls`]).
-pub fn hooks<'a>(compacted: &'a Compacted, words: &'a Words, calls: &'a Path) -> program::Hooks<'a> {
+/// stream tells no call appends a line to for each call ([`program::Hooks::calls`]). A hook marks each compaction
+/// with one byte in `marks`. Only a round with tools can have a reminder of how to request missing details.
+pub fn hooks<'a>(marks: &'a Path, words: &'a Words, calls: &'a Path, after_compaction: &'a str) -> program::Hooks<'a> {
     program::Hooks {
-        marks: &compacted.marks,
-        again: &compacted.again,
+        marks,
+        after_compaction,
         waiting: &words.waiting,
         given: &words.given,
         calls,
@@ -1013,11 +1004,7 @@ mod tests {
     impl Words {
         /// The shell command of Claude's hook after each use of a tool, which gives what waits in these files.
         fn command(&self) -> String {
-            let compacted = Compacted {
-                marks: PathBuf::new(),
-                again: PathBuf::new(),
-            };
-            claude::start::words_command(&hooks(&compacted, self, Path::new("")))
+            claude::start::words_command(&hooks(Path::new(""), self, Path::new(""), ""))
         }
     }
 

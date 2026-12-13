@@ -1040,6 +1040,16 @@ pub struct WorkWords {
 }
 
 impl Agents {
+    /// The reminders of the tools the cell can ask for. A flow that gave none adds nothing after compaction.
+    pub fn after_compaction(&self, tools: &[String]) -> String {
+        tools
+            .iter()
+            .filter_map(|name| self.tools.get(name)?.after_compaction.as_deref())
+            .flat_map(str::split_whitespace)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// The path of a file of these, from the directory that holds the flows, with that directory's name before it, as
     /// a part names the file it comes from.
     pub fn source(&self, path: &str) -> String {
@@ -2666,6 +2676,8 @@ pub enum ToldAs {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Tool {
     pub words: String,
+    /// A short reminder of how to request missing details, given only after compaction in a round with this tool.
+    pub after_compaction: Option<String>,
     /// The names its words use that the tool itself defines, such as the keys of what it gives and the SQL function it
     /// points to: the Flow page counts them as defined among the names between backticks in the texts sent to agents.
     /// Nothing is filled in for them, as for the settings that `names` in `agents/installation.toml` lists.
@@ -3275,8 +3287,9 @@ impl ResultGiven {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Message {
     pub parts: Vec<MessagePart>,
-    /// What a session compacted during a round is told before the round's message is given again, whole.
-    pub compacted: String,
+    /// Older flows kept the introduction to the message their hook repeated. Accept it when reading those files.
+    #[serde(rename = "compacted")]
+    _compacted: Option<String>,
     /// What the owner says to a round while it runs, as its session is given it after its next use of a tool: `{entry}`
     /// the owner's version of the cell's words, `{block}` their name, `{number}` the version's place, `{do}` what the
     /// cell does when its words are new.
