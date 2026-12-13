@@ -28,21 +28,8 @@ name: fast
 # the other programs still run. The files are in a directory of the artifact named by the job, `test`, so that the
 # engine reads each as the job's: a failed job whose own tests say why is not given the end of its log.
 #
-# It runs on the owner's own machine, which keeps for each work of the engine (`work`) a checkout of the repository, the
-# compiled target and the page's dependencies, whichever runner takes a run, so that only what the work changed is built
-# again; a run with no work has those of its runner (.github/work-build.sh, work-builds.yml). A work's directory begins
-# as a copy of main's whole build, and every step that builds or tests runs in a box where the directory stands at one
-# path, so that the copy is good there and the work's first run compiles only what it changed. Each job takes one of the
-# work's two: the two jobs of a run go on at once, and two runs of one work take turns. Each step a run need not take is
-# left out, because the agents wait for this workflow on every change.
-#
-# It runs only by hand, which only someone who may write to the repository can ask for: the repository is public, and
-# a trigger by a pull request would run anyone's code on the owner's machine.
-#
-# GitHub runs a workflow asked for by hand by the file of it on the branch it is asked on. The engine always asks on
-# the main branch and gives the commit to test, so that this file, as main holds it, is what runs on the owner's
-# machine, and never a work's own copy of it; a branch made before this file was there is run the same way. The
-# run's name holds the value only that one request knows (`call`), by which the engine finds the run it asked for.
+# Each hosted job restores the build of its role. The workflow on main can also run an older commit.
+# The engine finds the run by its call and the machine in the run name.
 run-name: fast ${{ inputs.call }} on ${{ inputs.runner }}
 
 on:
@@ -55,10 +42,9 @@ on:
         description: A value only the request that asks for this run knows, which the run's name holds
         required: true
       runner:
-        description: The machine the engine picked for the run, the label of the runners its jobs run on, which the run's name holds
-        # The default is there only so that an engine installed before PR694 can dispatch this workflow; it is removed once the installed engine is at or after PR694.
+        description: The machine name used by the engine to find this run
         required: false
-        default: '14900k'
+        default: 'github'
       tests:
         description: >-
           The tests to run, each name followed by a line break, so that a name may hold spaces; each runs to its end.
@@ -78,7 +64,7 @@ on:
         required: false
         default: ''
       work:
-        description: The number of the engine's work the run is for, whose build the machine keeps; empty for none
+        description: Accepted for calls made with the previous project declaration
         required: false
         default: ''
 
@@ -92,48 +78,29 @@ jobs:
   # Only when named: the full CI runs it once, at the merge, and a work runs it here while it fixes what that found.
   lint:
     if: ${{ contains(fromJSON(inputs.checks || '[]'), 'lint') }}
-    runs-on: [self-hosted, "${{ inputs.runner }}"]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
-    # Every step that runs a script runs it in the box of the work's directory, where every work's directory stands at
-    # one path (.github/work-build.sh), but for the two that take the directory and give it back.
-    defaults:
-      run:
-        shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}
     steps:
-      # Only the script, at the commit of this file: the commit tested may be older than it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
-          path: workflow
-          sparse-checkout: .github
+          ref: ${{ inputs.commit }}
           persist-credentials: false
-      - name: Take the work's checkout
-        shell: bash
+          fetch-depth: 0
+      - name: Supply the setup action for a commit that predates it
+        if: hashFiles('.github/actions/hosted/action.yml') == ''
         env:
-          NAME: ${{ inputs.work || runner.name }}
-          COMMIT: ${{ inputs.commit }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash workflow/.github/work-build.sh take "$NAME" lint "$COMMIT"
-      # The page's packages, installed only where their lock is not the one `node_modules` was installed from.
-      - name: Install the page's packages where their lock changed
-        working-directory: ${{ env.CHECKOUT }}/client
+          WORKFLOW: ${{ github.workflow_sha }}
         run: |
-          echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
-          [ "$(node --version)" = v24.21.0 ]
-          lock=$(git rev-parse HEAD:client/package-lock.json)
-          if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
-            npm ci
-            echo "$lock" > node_modules/.wf-lock
-          fi
-      # Of the lint, only what the change needs (`ci/fast_lint.py` says what each step checks and why). The change is
-      # measured against LINT_BASE, which `take` gives: the merge base of the commit tested and the commit main's lint
-      # directory stands at, a commit of main. Every commit of main passed the whole lint before it merged, so a finding
-      # in a file the change did not touch was there at the base too. Without main's directory there is no base, and the
-      # command checks everything.
+          git fetch --depth=1 --no-tags origin "$WORKFLOW"
+          git restore --source=FETCH_HEAD --worktree -- :/.github/actions/hosted
+      - uses: ./.github/actions/hosted
+        id: tools
+        with:
+          role: lint
       - name: Lint
-        working-directory: ${{ env.CHECKOUT }}
         run: |
           rustc --version
           python3 -I ci/fast_lint.py --results "$RUNNER_TEMP/lint-results/lint" ${LINT_BASE:+--base "$LINT_BASE"}
@@ -145,40 +112,30 @@ jobs:
           name: test-results-lint
           path: ${{ runner.temp }}/lint-results
           if-no-files-found: ignore
-      - name: Give the work's checkout back
-        if: ${{ always() }}
-        shell: bash
-        run: bash workflow/.github/work-build.sh release lint
 
-  # The tests named, in one job: they are few, so that the build of the page and the compiling are paid once.
   test:
     if: ${{ inputs.tests != '' }}
-    runs-on: [self-hosted, "${{ inputs.runner }}"]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
-    # Every step that runs a script runs it in the box of the work's directory, where every work's directory stands at
-    # one path (.github/work-build.sh), but for the two that take the directory and give it back.
-    defaults:
-      run:
-        shell: bash ${{ github.workspace }}/workflow/.github/work-build.sh box {0}
     steps:
-      # Only the script, as the job `lint` says.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
         with:
-          path: workflow
-          sparse-checkout: .github
+          ref: ${{ inputs.commit }}
           persist-credentials: false
-      - name: Take the work's checkout
-        shell: bash
+      - name: Supply the setup action for a commit that predates it
+        if: hashFiles('.github/actions/hosted/action.yml') == ''
         env:
-          NAME: ${{ inputs.work || runner.name }}
-          COMMIT: ${{ inputs.commit }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash workflow/.github/work-build.sh take "$NAME" test "$COMMIT"
-      # The names given: one a line when the input holds a line break, as the engine gives them; else split at white
-      # space. Each is trimmed, as the engine trims a name, listed in the log, and written one a line for the step that
-      # runs the Rust tests.
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          git fetch --depth=1 --no-tags origin "$WORKFLOW"
+          git restore --source=FETCH_HEAD --worktree -- :/.github/actions/hosted
+      - uses: ./.github/actions/hosted
+        id: tools
+        with:
+          role: test
       - name: Read the names
         id: names
         env:
@@ -200,43 +157,9 @@ jobs:
           # A run that names no test says so, and reports no test.
           if [ $named = false ]; then echo '<testsuites/>' > "$results/none.xml"; fi
           echo "named=$named" >> "$GITHUB_OUTPUT"
-      # The project's machine has the tools: rustup installs the toolchain rust-toolchain.toml pins when it is missing,
-      # and whoever changes a version here installs it there first (its runners share a home, and installing at once
-      # they collide). The page's packages are installed only where their lock is not the one `node_modules` was
-      # installed from, and the browser the page's tests draw in only where it was not installed for that lock: main's
-      # build installs both, so that no request installs them.
-      - name: Install the page's packages where their lock changed
-        if: ${{ steps.names.outputs.named == 'true' }}
-        working-directory: ${{ env.CHECKOUT }}/client
-        run: |
-          echo "$HOME/.cargo/bin:/opt/node/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
-          rustc --version
-          cargo nextest --version | grep -q '0.9.146'
-          [ "$(node --version)" = v24.21.0 ]
-          lock=$(git rev-parse HEAD:client/package-lock.json)
-          if [ "$(cat node_modules/.wf-lock 2>/dev/null)" != "$lock" ]; then
-            npm ci
-            echo "$lock" > node_modules/.wf-lock
-          fi
-          # Marked apart: a full check installs the packages without the browser, and leaves only `.wf-lock`.
-          if [ "$(cat node_modules/.wf-browser 2>/dev/null)" != "$lock" ]; then
-            npx --no-install playwright install --only-shell chromium
-            echo "$lock" > node_modules/.wf-browser
-          fi
-      # The Rust tests named, by `ci/fast_rust_tests.py`, with the cargo profile ci (Cargo.toml) and nextest's
-      # profile ci (.config/nextest.toml): it finds in the sources the test program that holds each name, builds only
-      # those programs, runs only the tests named, each to its end, and writes their JUnit into the results, a test
-      # program that did not compile as a testsuite with no testcase and an error. Before it builds, the page is built
-      # where a package it builds uses the crate that carries the page and the page's build is not of its sources as
-      # they are, by the rule the lint builds it by (`ci/fast_lint.py --page-for`). Where the engine gave the line of
-      # the history of tests' times (`test_stop`, in seconds), a test still running at it is stopped and fails under its
-      # own name. The command writes the names that are no Rust test's, or that no test program holds, to the file
-      # `others`, which the step of the page's tests reads; the step says whether that file holds any.
       - name: Test
         id: rust
         if: ${{ steps.names.outputs.named == 'true' }}
-        working-directory: ${{ env.CHECKOUT }}
         env:
           TEST_STOP: ${{ inputs.test_stop }}
         run: |
@@ -259,9 +182,13 @@ jobs:
       # file of each name in the sources, runs only those files with only the named tests selected, in the browser only
       # where a file is a browser test's, and writes their JUnit into the results as `page.xml`. A name that no page test
       # has is said, and no test is reported for it.
-      - name: Test the page
+      - name: Install Chromium for the requested page tests
         if: ${{ !cancelled() && steps.rust.outputs.others == 'true' }}
-        working-directory: ${{ env.CHECKOUT }}
+        id: browser
+        working-directory: client
+        run: npx --no-install playwright install --only-shell chromium
+      - name: Test the page
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: |
           python3 -I ci/fast_page_tests.py --tests "$RUNNER_TEMP/names/others" \
             --results "$RUNNER_TEMP/test-results/test" --root client
@@ -271,7 +198,3 @@ jobs:
         with:
           name: test-results
           path: ${{ runner.temp }}/test-results
-      - name: Give the work's checkout back
-        if: ${{ always() }}
-        shell: bash
-        run: bash workflow/.github/work-build.sh release test

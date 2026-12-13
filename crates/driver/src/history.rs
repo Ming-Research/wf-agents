@@ -2874,13 +2874,13 @@ impl Sample {
     /// The rise for each character of its message.
     fn jump_per_char(&self) -> Option<f64> {
         let jump = self.jump()? as f64;
-        (self.measures.given > 0).then(|| jump / self.measures.given as f64)
+        (self.measures.given > 0).then_some(jump / self.measures.given as f64)
     }
 
     /// The growth of its context over the round for each thousand characters of its message; none where it was given
     /// none.
     fn added_per_thousand_chars(&self) -> Option<f64> {
-        (self.measures.given > 0).then(|| self.measures.added as f64 * 1_000.0 / self.measures.given as f64)
+        (self.measures.given > 0).then_some(self.measures.added as f64 * 1_000.0 / self.measures.given as f64)
     }
 }
 

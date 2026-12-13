@@ -2223,7 +2223,7 @@ fn an_answer_to_the_questions_of_a_cell_since_skipped_runs_the_cell_in_charge() 
     );
     let entered = sim.enter(&again, sim.begins(&again));
     assert!(
-        entered.situation.new.contains(&"r1_questions".to_string()),
+        entered.situation.new.iter().any(|entry| entry == "r1_questions"),
         "{:?}",
         entered.situation.new
     );

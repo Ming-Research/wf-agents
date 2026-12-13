@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(once("T5"), 4, "{read:#?}");
         // The block's name is held by the first run's started, finished, put-in and written entries and by its content.
         assert_eq!(once("t5_words"), 5, "{read:#?}");
-        assert!(read.contains(&"started T2 [BlockId(\"t2_words\")] [Changed { block: BlockId(\"t2_words\"), was: None, worked: None, behind: false }]".to_string()), "{}", test_support::short(&read));
+        assert!(read.iter().any(|entry| entry == "started T2 [BlockId(\"t2_words\")] [Changed { block: BlockId(\"t2_words\"), was: None, worked: None, behind: false }]"), "{}", test_support::short(&read));
         assert!(
             !read.iter().any(|n| n.contains("T4") || n.contains("t4_words")),
             "{}",

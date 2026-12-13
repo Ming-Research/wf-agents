@@ -21,17 +21,9 @@ A pull request not made by the engine runs the full workflow once, when opened a
 - replaced: Running the full workflow on each push of a pull request outside the engine was on main; the owner changed it, because 83 of the 240 runs for 100 such merges were superseded or cancelled, which with 24 reruns is 14% to 18% of the 612 full runs counted.
 - rejected: an agent proposed that the engine check and merge these branches in its own turn, running the full workflows once on the commit to merge; the owner rejected it, because it needs a new entry in the engine, and each merge would wait for a turn and a check of 5 to 10 minutes.
 
-### decision a-work-has-a-checkout-and-a-build-of-its-own
-Each work's jobs build in a checkout of its own, cloned by the file system from main's whole build (the job stops where it cannot clone) and seen at one path in a box; one job runs all the Rust tests.
-- replaced: A checkout and a build of each runner's was on main; the owner changed it, because works land on runners at random, and a run on a runner that last built another work compiled a median of 44 s, against 11 s for the same work (data: `research/build-per-work-measured.md`).
-- replaced: Hard links, a list of the files copied instead and a check after the fact was on main; the owner changed it, because the list was found by trial and may miss files under another tool version, and the check found a write too late; the file system's copy on write should keep works apart.
-- replaced: The Rust tests split over three jobs was on main; the owner changed it, because all three run on the one machine and each compiles every test binary, 133 s together against 67 s for the longest (data: `research/build-per-work-measured.md`).
-- rejected: an agent proposed that the three jobs share one compile; the owner rejected it, because it is a stopgap beside a build of each work's own.
-- rejected: an agent proposed starting a new work's directory from main's third-party crates alone; the owner rejected it, because its first request then cost 142 s against 1 to 5 s for each later one (data: `research/build-per-work-measured.md`).
-
-### decision after-a-merge-main-takes-the-build-its-check-made
-After a merge, main's directory for each role becomes the merged work's, a lot's last, that its full check built at the merged tree, kept to what main's job makes; where none is, main builds again.
-- replaced: Main's build compiling each merge again was on main; the owner changed it, because it compiled again the change the check had just built: 321 processor seconds for the tests and 50 for the lint after one merge (data: `research/build-per-work-measured.md`).
+### decision hosted-checks-restore-builds-by-role
+GitHub hosts the fast, full and nightly checks. Their jobs restore separate lint and test archives that pushes to main warm. A manual warm builds only its own ref.
+- replaced: A local checkout per work was on main; the owner changed it, because concurrent checks queued on one machine and shared its disk, and the engine had to schedule and clean up the copies.
 
 ### decision the-carriers-modules-that-use-nothing-above-them-are-a-crate-beneath-carry
 The crate `carry_base` beneath `carry` holds the modules of the carriers that, with their tests, use nothing of the carriers outside it, and `carry` names its public modules again as its own.

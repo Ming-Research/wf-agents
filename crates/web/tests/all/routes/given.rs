@@ -246,8 +246,11 @@ async fn where_no_declaration_was_read_the_page_checks_no_project_setting_and_sa
     let given = given_with(Some(&repository)).await;
     assert_eq!(given["unchecked"], json!(null), "{given}");
     let names = named(&given);
-    assert!(names.contains(&"project.no_such_setting".to_string()), "{names:?}");
-    assert!(!names.contains(&"project.research".to_string()), "{names:?}");
+    assert!(
+        names.iter().any(|entry| entry == "project.no_such_setting"),
+        "{names:?}"
+    );
+    assert!(!names.iter().any(|entry| entry == "project.research"), "{names:?}");
 }
 
 #[tokio::test]

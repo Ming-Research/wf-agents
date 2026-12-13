@@ -297,20 +297,36 @@ fn every_set_of_words_gives_tools_rules_and_directories_the_program_can_read_and
                     "the allowed {rule} is for a tool the round lacks: {at}"
                 );
             }
-            assert_eq!(has(Ability::Shell), p.tools.contains(&"Bash".to_string()), "{at}");
-            assert_eq!(has(Ability::Shell), p.allowed.contains(&"Bash".to_string()), "{at}");
+            assert_eq!(has(Ability::Shell), p.tools.iter().any(|entry| entry == "Bash"), "{at}");
             assert_eq!(
-                has(Ability::Files),
-                p.allowed.contains(&"Edit(//x/W/**)".to_string()),
+                has(Ability::Shell),
+                p.allowed.iter().any(|entry| entry == "Bash"),
                 "{at}"
             );
-            assert_eq!(has(Ability::Files), p.directories.contains(&"/x/W".to_string()), "{at}");
-            assert_eq!(has(Ability::Web), p.tools.contains(&"WebFetch".to_string()), "{at}");
-            assert_eq!(has(Ability::Web), p.tools.contains(&"WebSearch".to_string()), "{at}");
+            assert_eq!(
+                has(Ability::Files),
+                p.allowed.iter().any(|entry| entry == "Edit(//x/W/**)"),
+                "{at}"
+            );
+            assert_eq!(
+                has(Ability::Files),
+                p.directories.iter().any(|entry| entry == "/x/W"),
+                "{at}"
+            );
+            assert_eq!(
+                has(Ability::Web),
+                p.tools.iter().any(|entry| entry == "WebFetch"),
+                "{at}"
+            );
+            assert_eq!(
+                has(Ability::Web),
+                p.tools.iter().any(|entry| entry == "WebSearch"),
+                "{at}"
+            );
             assert_eq!(has(Ability::Subagents), p.tools.iter().any(|t| t == "Agent"), "{at}");
             assert_eq!(
                 has(Ability::TempFiles),
-                p.directories.contains(&"/x/T".to_string()),
+                p.directories.iter().any(|entry| entry == "/x/T"),
                 "{at}"
             );
             assert_eq!(
@@ -320,10 +336,10 @@ fn every_set_of_words_gives_tools_rules_and_directories_the_program_can_read_and
             );
             assert_eq!(
                 has(Ability::TempFiles),
-                p.allowed.contains(&"Edit(//x/T/**)".to_string()),
+                p.allowed.iter().any(|entry| entry == "Edit(//x/T/**)"),
                 "{at}"
             );
-            let reads = p.tools.contains(&"Read".to_string());
+            let reads = p.tools.iter().any(|entry| entry == "Read");
             assert_eq!(reads, has(Ability::Files) || has(Ability::TempFiles), "{at}");
             // A refusal is the same whatever the words, so that no word takes one back.
             let wanted = of(reads_only).refused;
@@ -372,10 +388,10 @@ fn what_files_lets_the_agents_edit_does_not_move_with_the_shell() {
             assert!(path.starts_with("//"), "{rule} is not an absolute path: {may:?}");
         }
         assert!(edits.iter().any(|r| *r == "Edit(//x/W/**)"), "{may:?}: {edits:?}");
-        assert!(p.directories.contains(&"/x/W".to_string()), "{may:?}: {p:?}");
+        assert!(p.directories.iter().any(|entry| entry == "/x/W"), "{may:?}: {p:?}");
         // Written as the temporary directory is, with the rule and the directory of the same path.
         if may.contains(&Ability::TempFiles) {
-            assert!(edits.iter().any(|r| *r == "Edit(//x/T/**)") && p.directories.contains(&"/x/T".to_string()));
+            assert!(edits.iter().any(|r| *r == "Edit(//x/T/**)") && p.directories.iter().any(|entry| entry == "/x/T"));
         }
     }
 }
