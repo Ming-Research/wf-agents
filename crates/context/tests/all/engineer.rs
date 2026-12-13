@@ -434,45 +434,46 @@ fn words_to_a_work_that_has_ended_are_refused_and_go_to_no_cell() {
     assert_eq!(sim.versions("i1_words").len(), entries, "nothing is written");
 }
 
-// A compaction of the engineer's session during the implementation's round runs no cell: the round given again in the
-// compacted session, and the implementation's next round in it, are each given the entries of the design tree that the
-// reading of the tree handed in, and the reading does not run again (design document `data-and-context`, 25). Runs in
-// memory in milliseconds; the one test that a reopened session of the engineer flow is given the entries and reads the
-// tree again in no cell of its own.
+// A compaction alone changes nothing the implementation is given when its tool answers. Compare the messages
+// byte for byte, including fresh results, then check that a genuinely new session still gets the tree and plan.
 #[test]
-fn a_compacted_session_of_the_implementation_is_given_the_entries_and_runs_no_reading_of_the_tree() {
+fn the_next_round_after_compaction_gets_the_same_input_as_an_ordinary_continuation() {
     let (mut sim, round) = until("I1");
     tried(&mut sim, &round);
-    sim.anew("engineer", engine::Why::Compacted);
-    // The round given again in the compacted session, which holds nothing.
-    let again = sim.enter(&round, true);
-    assert_eq!(again.situation.data["tree_entries"], Stands::Lacks);
-    assert!(
-        again.text.contains(ENTRIES),
-        "{}",
-        test_support::cut(&again.text, 2_000)
-    );
-    // The round asks for a tool, and the run entered for its result is the implementation's, not the reading's.
-    let ask = engine::Ask::Tool {
-        name: "query".to_string(),
-        input: "SELECT 1".to_string(),
+    let continued = |mut sim: Sim, compactions| {
+        let ask = engine::Ask::Tool {
+            name: "query".to_string(),
+            input: "SELECT 1".to_string(),
+        };
+        sim.returns(&round, Came::asks(vec![ask]), compactions);
+        let call = *sim.calls().last().expect("the call");
+        sim.done(call, "a fresh result");
+        let next = sim.round().expect("a round is given");
+        assert_eq!(next.cell.as_str(), "I1");
+        let entered = sim.enter(&next, sim.begins(&next));
+        assert!(entered.text.contains("a fresh result"));
+        let anew = sim.enter(&next, true);
+        for body in [
+            ENTRIES,
+            "Greet the user by name.",
+            "Greet by name.",
+            "Add the name to the greeting.",
+            "The greeting names the user.",
+        ] {
+            assert!(!entered.text.contains(body), "repeated {body}");
+            assert!(anew.text.contains(body), "fresh session missing {body}");
+        }
+        let readings = sim
+            .work
+            .records
+            .started
+            .iter()
+            .filter(|s| s.cell.as_str() == "R0")
+            .count();
+        assert_eq!(readings, 1, "the reading of the tree ran again");
+        entered.text
     };
-    sim.returns(&round, Came::asks(vec![ask]), 0);
-    let call = *sim.calls().last().expect("the call");
-    sim.done(call, "1");
-    let next = sim.round().expect("a round is given");
-    assert_eq!(next.cell.as_str(), "I1");
-    let entered = sim.enter(&next, sim.begins(&next));
-    assert_eq!(entered.situation.data["tree_entries"], Stands::Lacks);
-    assert!(
-        entered.text.contains(ENTRIES),
-        "{}",
-        test_support::cut(&entered.text, 2_000)
-    );
-    let readings = (sim.work.records.started.iter())
-        .filter(|s| s.cell.as_str() == "R0")
-        .count();
-    assert_eq!(readings, 1, "the reading of the tree ran again");
+    assert_eq!(continued(sim.clone(), 0), continued(sim, 2));
 }
 
 // A work that passed the reading of the tree on a flow before the reading handed in the entries, as one under way as

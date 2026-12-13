@@ -18,8 +18,12 @@ A cell takes each datum in a kind it chooses: latest, last worked from and lates
 - replaced: Giving a datum in one of three kinds, its latest, the last worked from and the latest, or all, was on main; the owner changed it, because a work that never ends, given a record of entries or a cell's questions whole, would be given more each round.
 - rejected: an agent proposed giving the latest new entries up to the bound, the rest read one by one with `version`; the owner rejected it, because the entries left out had to be read one by one before the datum counted as dealt with, so the work grew with the backlog.
 
+### decision compaction-keeps-the-sessions-history
+The engine counts compactions and continues from the program's summary, keeping the record of versions already given or written without adding a message.
+- replaced: The hook repeated the whole message and the next round filled from the top on main. The owner changed it because both copies took space the agent needed for its work.
+
 ### decision a-held-version-is-told-where-to-be-found
-The system prompt says that a version the session holds is in the message that gave it or in the session's own return that handed it in, with no number, and that the tool `version` gives it again.
+The system prompt says that an earlier version came in a message or in the session's return without a number, and that the tool `version` gives it again.
 - rejected: the owner proposed naming in the heading the cell and the round that handed a version in; the owner rejected it, because it names another cell against principle an-agent-knows-only-its-task, and an agent counts rounds unreliably.
 
 ### decision the-entries-a-block-names-are-given-whole

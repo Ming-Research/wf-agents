@@ -746,8 +746,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 spent,
                 failed,
             });
-            // A ping that compacted its session reopened it, as a round's compaction does: the line's next round is
-            // filled from the top, and no cell runs for it.
+            // Count a ping's compactions as a round's. Neither starts a session or runs a cell.
             for _ in 0..compactions {
                 let at = work.tick();
                 work.sessions.push(Session {

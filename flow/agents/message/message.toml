@@ -13,10 +13,6 @@
 # may say in `held` what is sent in its place where the session holds it already. The data come before what the cell
 # is to do with them, and what ran it, with what to do for each, comes last.
 
-# What a session compacted during a round is told before the round's message is given to it again, whole: a
-# compaction counts as the session reopened.
-compacted = "Your session was compacted during this round. Here is everything the round was told, again and in full, as for a session that is just beginning. Carry on with the round's work."
-
 # What the owner says to a round while it runs, given to its session right after its next use of one of its program's
 # own tools, as the owner's version of the cell's words reads: `{entry}` the version, `{block}` the datum's name,
 # `{number}` its version, and `{do}` what the cell does when its words are new, as the part `new` below says it.

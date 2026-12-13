@@ -3275,8 +3275,9 @@ impl ResultGiven {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Message {
     pub parts: Vec<MessagePart>,
-    /// What a session compacted during a round is told before the round's message is given again, whole.
-    pub compacted: String,
+    /// Older flows kept the introduction to the message their hook repeated. Accept it when reading those files.
+    #[serde(rename = "compacted")]
+    _compacted: Option<String>,
     /// What the owner says to a round while it runs, as its session is given it after its next use of a tool: `{entry}`
     /// the owner's version of the cell's words, `{block}` their name, `{number}` the version's place, `{do}` what the
     /// cell does when its words are new.

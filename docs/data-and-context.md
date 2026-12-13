@@ -118,16 +118,20 @@ the owner's pauses, when a work is at its end.
 
 ## The context manager
 
-13. The context of a session holds data: what was put into it, what the agent fetched for itself, and what the cells
-    that ran in it wrote. The context manager keeps, for each session, which versions of which data its context has.
-    What a round hands in counts: it is in the context of the session the round ran in.
+13. For each session the context manager reads which versions reached it and which it wrote. The manager calls
+    these versions held. That tells the manager what it has already given, even when the program has summarized
+    the session and the summary may have left out details.
 
 14. The context manager chooses no cell. Each time the engine runs a cell for a round, the manager compares the data
     the cell watches and reads with what the session has and fills in what is missing, each by its kind (17), in the
     order the cell names them.
 
-15. A session that is reopened has nothing, and its record is emptied. The next round in it is filled with all that
-    its cell's data ask for, from the top. What every cell is given alike comes first (principle cache-order).
+15. A new session, including a replacement for one the program lost, starts empty. Its first round is filled with
+    all that its cell's data ask for, from the top. What every cell is given alike comes first (principle cache-order).
+
+    A compaction continues the same session. Its hook marks the compaction and gives no input. The next round
+    follows the same rules as any continuation. New versions and results still reach the cell, and the agent can
+    request an earlier version with the tool `version` (decision compaction-keeps-the-sessions-history).
 
 16. Whether a cell runs is never the manager's matter, and what is filled is never the engine's. The one thing the walk
     reads of a kind is the bound of a datum taken as its new entries, since it says how far a run is told of the datum,
@@ -135,7 +139,7 @@ the owner's pauses, when a work is at its end.
 
 An example. The cell that implements writes a doubt about the plan, in the dialogue it holds with the plan's writer
 (36), in a session they share. The doubt is new to the writer, which watches that dialogue, so the writer runs next.
-The doubt is already in the session's context, since the session wrote it, so nothing is filled. Had the session been
+The session wrote the doubt, so nothing is filled. Had the session been
 reopened after the doubt was written, the writer would run next all the same, and the doubt would be filled, since the
 new session lacks it.
 
@@ -177,9 +181,9 @@ new session lacks it.
     sees what changed in its first round, however its session began (decision
     a-datum-is-given-in-a-kind-its-cell-chooses).
 
-    A version the session holds already is not sent again; the heading says only that it is held. The system prompt says
-    where its text is: in the message that gave it, or in the session's own return that handed it in, where it carries
-    no number; and that the tool `version` gives it again (decision a-held-version-is-told-where-to-be-found).
+    The manager omits the text of a version the session has already received or written. A heading may still name
+    it. The system prompt says where the text came from and that the tool `version` gives it again (decision
+    a-held-version-is-told-where-to-be-found).
 
     Any other version of a datum a cell is given, the cell asks for with the tool `version`, by the datum's name and the
     version's number among the datum's, the number a round is told it by, and is given it in the next round as a
@@ -257,8 +261,8 @@ new session lacks it.
     itself, as the rules say. The tree runs no cell: a changed tree reaches the next cell that enters the session as the
     files that changed (23), and the entries given before stay as the session took them.
 
-26. A session reopened while a round is under way is no case of its own. The round did not end and consumed nothing
-    (8): the cell whose round did not end runs again, and is filled with all its data.
+26. A compaction during a round neither ends it nor consumes any data (8). If the program loses the session, a new
+    one begins with the round's full input.
 
 ## Data that more than one cell may write
 

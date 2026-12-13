@@ -291,7 +291,7 @@ impl Sim {
     }
 
     /// The round ends with this, having reached the model, its session compacted so many times during it: each
-    /// compaction told as the session reopened while the round is under way, as the carrier tells it.
+    /// compaction recorded while the round is under way, as the carrier tells it.
     pub fn returns(&mut self, round: &Given, came: Came, compactions: u32) {
         for _ in 0..compactions {
             let line = self.line(round);

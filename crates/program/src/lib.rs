@@ -118,9 +118,6 @@ impl Permissions {
 pub struct Hooks<'a> {
     /// The file a compaction of the session within the round is marked in, by a byte added to it.
     pub marks: &'a Path,
-    /// The file whose text is given the session again at once as a compaction within the round ends: the round's whole
-    /// message as a session that begins is told it.
-    pub again: &'a Path,
     /// The file the owner's words to the round wait in, as the hook after a use of a tool gives them
     /// ([`Program::words`]).
     pub waiting: &'a Path,

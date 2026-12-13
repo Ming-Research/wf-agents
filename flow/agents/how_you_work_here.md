@@ -5,9 +5,8 @@ is added to the ones before it.
 
 ## This session
 
-Each message you are sent gives you a task, or says where in this session its task is, and you answer it with one
-return. What you were sent, what you read and what you handed in stay in this session, and a message sends only what the
-session does not have yet.
+Each message gives you a task or points to one given earlier in this session. Answer with one return.
+Earlier messages may have been summarized.
 
 ## What a message tells you
 
@@ -15,11 +14,9 @@ If your last return handed in blocks, the next message first says which version 
 names what you are asked to do. Once in each session, the message also says which work and which item the session is
 for.
 
-Then come the blocks you are given. A block comes only if you have not worked from it as it now stands for this task, or
-if this session does not have it. Each block comes under a heading with the block's name and the version's number. If
-this session has that version, a line says so instead; its text, which carries no number, is in the message that gave it
-or your return that handed it in. The tool `version` gives it again. The latest version of each block is in this
-session, unless a message says that later versions of a block come in a later message.
+Then come the blocks. Each heading names the block and its version. A version given or written earlier in this
+session may have only a heading or be left out. Its text was in the message that gave it or your return that
+handed it in without a number. The tool `version` gives it again. A message says when later versions are still to come.
 A text may point to a question as `{{name}}`: it is the question of that name among the questions you are given.
 
 Next, the first time this session is given the task, come the blocks you write and the task itself. When it is given the
