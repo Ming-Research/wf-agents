@@ -1001,11 +1001,22 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
 fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
     let text = workflow("fast.yml");
     let test = under(&block(&text, "jobs"), "test");
-    let step = (test.iter()).position(|l| l.trim() == "- name: Test the page");
-    let condition = test[step.expect("the step of the page's tests") + 1].trim();
+    let browser = test
+        .iter()
+        .position(|l| l.trim() == "id: browser")
+        .expect("the browser setup");
     assert_eq!(
-        condition,
+        test[browser - 1].trim(),
         "if: ${{ !cancelled() && steps.rust.outputs.others == 'true' }}"
+    );
+    let page = test
+        .iter()
+        .position(|l| l.trim() == "- name: Test the page")
+        .expect("the page tests");
+    assert!(browser < page);
+    assert_eq!(
+        test[page + 1].trim(),
+        "if: ${{ !cancelled() && steps.browser.outcome == 'success' }}"
     );
     let script = fast_script("ci/fast_page_tests.py");
     let dir = tempfile::tempdir().expect("a directory");

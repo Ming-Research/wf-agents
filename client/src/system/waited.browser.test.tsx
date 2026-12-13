@@ -26,9 +26,9 @@ describe('the Waited part of the System view', () => {
   afterEach(() => host.remove());
 
   /// The part drawn over three weeks in a host of this width, with the weeks' table in it.
-  function drawn(width = 1100) {
+  function drawn(width = '1100px') {
     host = document.createElement('div');
-    host.style.width = `${width}px`;
+    host.style.width = width;
     document.body.append(host);
     const now = Date.now();
     const root = createRoot(host);
@@ -58,7 +58,8 @@ describe('the Waited part of the System view', () => {
   });
 
   it('stands the tiles of each row side by side in a window wide enough for the row', () => {
-    const root = drawn(1600);
+    // Let Chromium size the wide host to the text in its system font.
+    const root = drawn('max-content');
     const rows = [...host.querySelectorAll<HTMLElement>('.tiles')];
     expect(rows.map((row) => row.querySelectorAll('.tile').length)).toEqual([5, 4]);
     for (const row of rows) {

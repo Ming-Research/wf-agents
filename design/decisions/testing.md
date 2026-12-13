@@ -23,7 +23,7 @@ A pull request not made by the engine runs the full workflow once, when opened a
 
 ### decision hosted-checks-restore-builds-by-role
 GitHub hosts the fast, full and nightly checks. Their jobs restore separate lint and test archives that pushes to main warm. A manual warm builds only its own ref.
-- replaced: Each work had a checkout copied from main on one machine, and main took its build after a merge. The owner changed it because concurrent jobs shared that machine's disk and queued for its runners, and keeping a checkout for each work needed its own scheduling and cleanup.
+- replaced: A local checkout per work was on main; the owner changed it, because concurrent checks queued on one machine and shared its disk, and the engine had to schedule and clean up the copies.
 
 ### decision the-carriers-modules-that-use-nothing-above-them-are-a-crate-beneath-carry
 The crate `carry_base` beneath `carry` holds the modules of the carriers that, with their tests, use nothing of the carriers outside it, and `carry` names its public modules again as its own.
