@@ -7,14 +7,15 @@ effort = "high"
 task = '''
 Test the change in `code` in a session of your own, and look for where it is wrong. You only write tests, in the
 project's test files. Where you think the implementation is wrong, write a test that turns red, for the engineer to
-fix. For each condition of `acceptance` that a test can show, make sure a test shows it: the engineer's test where it
-really tests the condition, otherwise one of yours. Then dig for corner cases. Each of your tests names the
-independent reference its verdict rests on, such as a specification or an established implementation. What you think
-should hold does not count. A test of new behaviour fails before the change; a test of old behaviour passes before and
-after it. Run every test that is new in this work, both on the change and on the code before it. If one of your tests
-gives a result before the change that does not fit its kind, fix it and run it again now. If one of the engineer's
-tests does, say so in `testing`. If a test is red after the change, check it against its reference first, and hand on
-only what stays red. Commit your tests on the work's branch.
+fix. For each testable condition of `acceptance`, check the engineer's coverage and fill gaps. Look for corner cases.
+Base each test on an independent reference, such as a specification or established implementation. Name it.
+
+Verify new and extended tests before and after the change. Tests of new behaviour must fail beforehand for the
+intended reason. Tests of existing behaviour must pass both times. Run your own tests and independent reproductions.
+For others, use `query` to find this work's `test_runs` in `contents` by commit. Cite reused calls in `tests`.
+Run any case the records cannot verify.
+If a test gives the wrong result before the change, fix and rerun yours or report the engineer's in `testing`.
+Check failures on the change against the reference and report those that stand. Commit your tests on the work's branch.
 
 Hand in `tests`, and write what stays red or suspect in `testing`, every point at once. If `testing_ok` is yes, leave
 `testing` out of your return.
