@@ -129,8 +129,8 @@ got in the way and what would have helped.
 
 ## 5. Dependencies
 
-- An item depends on another when it uses its result, including a study that settles how to do the work. Preferred
-  order, shared code and busy slots or machines are no dependencies.
+- Depend on needed results, including studies. When splitting work, check for known interface breaks. Shared code,
+  preferred order and busy resources alone create no dependency.
 - Put any unfinished work a finished item needs in a new item.
 - Add a dependency found midway so the work waits where it stands until the dependency merges or is cancelled. Once
   the merge is under way, put work that needs an unfinished dependency in a new item.
