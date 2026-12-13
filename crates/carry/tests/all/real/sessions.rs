@@ -106,10 +106,7 @@ async fn a_compaction_within_a_round_is_counted_and_prints_only_the_tools_remind
     // Only the build can ask for a tool in this flow, and it can ask only for a query.
     let output = |n| std::fs::read_to_string(real.calls_dir().join(format!("{n}.again"))).expect("the hook ran");
     assert_eq!(output(1), "");
-    assert_eq!(
-        output(2),
-        "For missing records, request read-only SQL via `query` in `tools`."
-    );
+    assert_eq!(output(2), "`tools.query` runs read-only SQL.");
     let kept = real.work(work);
     assert!(
         (kept.spent.values().filter(|spent| spent.took.uncached_tokens > 0)).all(|spent| spent.compactions == 1),

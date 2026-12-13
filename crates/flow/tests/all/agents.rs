@@ -379,8 +379,8 @@ fn the_files_of_an_older_flow_may_still_name_the_compaction_message() {
 fn a_compaction_mentions_only_the_tools_this_round_can_ask_for() {
     let root = beside();
     let read = agents::read(&root).unwrap();
-    let query = "For missing records, request read-only SQL via `query` in `tools`.";
-    let version = "For original text, request `version` in `tools` by input block and version number.";
+    let query = "`tools.query` runs read-only SQL.";
+    let version = "`tools.version` gets text by block and version number.";
     assert_eq!(read.after_compaction(&[]), "");
     assert_eq!(read.after_compaction(&["look".into()]), "");
     assert_eq!(read.after_compaction(&["query".into()]), query);
