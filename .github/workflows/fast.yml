@@ -161,6 +161,7 @@ jobs:
         id: rust
         if: ${{ steps.names.outputs.named == 'true' }}
         env:
+          CARGO_LOG: cargo::core::compiler::fingerprint=info
           TEST_STOP: ${{ inputs.test_stop }}
         run: |
           stop=()
