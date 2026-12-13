@@ -614,7 +614,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(tools.contains(&"wait".to_string()), "{tools:?}");
+        assert!(tools.iter().any(|entry| entry == "wait"), "{tools:?}");
     }
 
     /// What of a value a JSON schema of the engine's form refuses, by where: each keyword the form uses (types, enums,

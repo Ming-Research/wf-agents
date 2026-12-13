@@ -244,9 +244,7 @@ jobs:
   page:
     needs: scope
     runs-on: ubuntu-24.04
-    # Not where only the design tree changed, and not for a fork's pull request: its code must not run on the owner's
-    # machine, which `scope` and `tree` do not stop, as they run on GitHub's; nor for a work's branch, whose run the
-    # engine asks for by hand.
+    # Only a change outside the design tree needs this job. The engine dispatches its own branches.
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
     timeout-minutes: 10
     defaults:

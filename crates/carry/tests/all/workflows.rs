@@ -376,7 +376,7 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
 // The full workflow runs when the engine asks for it by hand, and once for a pull request into `main` that is neither a
 // work's nor a fork's: when it is opened as ready for review, or made ready for review. A draft runs nothing, and nor
 // does a push to a pull request or to `main`: the engine reads only the runs it asked for, which the pull request of a
-// work's branch would only repeat; a fork's code must not run on the owner's machine; nothing reads a push to `main`;
+// work's branch would only repeat; forks run only the public checks; nothing reads a push to `main`;
 // and a pull request checked at each push runs rounds that the next push makes useless.
 #[test]
 fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor_a_fork() {
@@ -2127,7 +2127,7 @@ fn the_whole_rebuild_workflow_takes_the_gate_once_in_the_step_it_names_measure_a
         ["nightly.yml"],
         "the full workflow with every group lists the tests; the whole rebuild's cases are measurements"
     );
-    assert!(names("workflows").contains(&"whole-rebuild.yml".to_string()));
+    assert!(names("workflows").iter().any(|entry| entry == "whole-rebuild.yml"));
     assert!(root().join(".github/workflows/whole-rebuild.yml").is_file());
 
     let script = script_of("whole-rebuild.yml", "wait_for_a_quiet_machine");

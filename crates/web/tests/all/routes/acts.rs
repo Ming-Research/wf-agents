@@ -516,7 +516,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     for _ in 0..100 {
         pass(250).await;
         work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
-        if unread_kinds(&work).contains(&"reply".to_string()) {
+        if unread_kinds(&work).iter().any(|entry| entry == "reply") {
             break;
         }
     }
