@@ -293,10 +293,9 @@ fn session(round: &RoundStart, before: &str) -> Vec<String> {
             format!("model_reasoning_effort={}", toml_string(effort)),
         ]);
     }
-    args.extend([
-        "-c".to_string(),
-        format!("model_auto_compact_token_limit={}", round.compact_at),
-    ]);
+    if let Some(limit) = round.compact_at {
+        args.extend(["-c".to_string(), format!("model_auto_compact_token_limit={limit}")]);
+    }
     args.extend(["--output-schema".to_string(), own(round, FORM).display().to_string()]);
     args.extend(hooks(round, before));
     args.push("--dangerously-bypass-hook-trust".to_string());
@@ -449,13 +448,25 @@ mod tests {
             permissions,
             hooks: &files,
             dir: Path::new("<DIR>"),
-            compact_at: 230_000,
+            compact_at: Some(230_000),
             session,
             begin,
             message: "<MESSAGE>",
         };
         let new = start(&writes, Begin::New, None);
         let resume = start(&writes, Begin::Resume, Some("<SESSION>"));
+        assert_eq!(program::Program::deferred_compaction(&crate::Codex), None);
+        for mut native in [
+            start(&writes, Begin::New, None),
+            start(&writes, Begin::Resume, Some("<SESSION>")),
+        ] {
+            native.compact_at = None;
+            assert!(
+                !arguments(&native, "before")
+                    .iter()
+                    .any(|arg| arg.starts_with("model_auto_compact_token_limit="))
+            );
+        }
         let reading = start(&reads, Begin::New, None);
         vec![
             ("new", round(&new)),
@@ -651,7 +662,7 @@ mod tests {
             permissions: &reads,
             hooks: &files,
             dir: Path::new("<DIR>"),
-            compact_at: 230_000,
+            compact_at: Some(230_000),
             session: None,
             begin: Begin::New,
             message: "<MESSAGE>",

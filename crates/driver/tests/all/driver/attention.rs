@@ -1516,7 +1516,7 @@ fn a_model() -> driver::Policy {
         samples: 2,
         program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _, _| None),
+        new_session_at: Box::new(|_, _, _| None),
         model: Box::new(|_, _, _| Some("opus".to_string())),
         changed: None,
         warm: Default::default(),

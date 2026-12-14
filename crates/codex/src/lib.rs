@@ -30,8 +30,7 @@ pub mod strict;
 /// The name the installation's settings and the records give the program.
 pub const NAME: &str = "codex";
 
-/// The least and the most context, in tokens, the program is given as where it compacts a session
-/// (`model_auto_compact_token_limit`): under the smallest window of its models, 272,000 tokens, and within the largest.
+/// The bounds of a requested limit. Codex may compact earlier according to the model's own window.
 const COMPACT_RANGE: (u64, u64) = (50_000, 1_000_000);
 
 /// Codex's command line.
@@ -215,6 +214,10 @@ impl program::Program for Codex {
 
     fn compact_range(&self) -> (u64, u64) {
         COMPACT_RANGE
+    }
+
+    fn deferred_compaction(&self) -> Option<u64> {
+        None
     }
 
     fn price_shape(&self) -> PriceShape {

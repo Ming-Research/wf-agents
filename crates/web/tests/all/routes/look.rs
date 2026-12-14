@@ -51,7 +51,7 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
         program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
         model: Box::new(|_, _, _| Some(opus().model)),
-        compact_at: Box::new(|_, _, _| None),
+        new_session_at: Box::new(|_, _, _| None),
         changed: None,
         warm: Default::default(),
     };

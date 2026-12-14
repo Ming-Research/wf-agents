@@ -46,18 +46,21 @@ async fn a_round_ending_with_more_context_than_the_installations_number_has_its_
     );
 }
 
-// A line whose file says `anew_at_limit` is not compacted: each round of it gives the program the most it takes as
-// where it compacts the session, `claude`'s 1,000,000 tokens, and the engine begins a new session of the line once a
-// run of it ends with the context at the installation's number, so that the build begins a session of its own. The
-// reviewer's line, which says nothing of it, gives the installation's number. Fails where a line that is not compacted
-// is given the installation's number, or where no new session begins at that number.
+// Claude delays compaction on a line that starts fresh. Its next run starts at the session
+// limit, while the reviewer's ordinary session gets the separate compaction override.
 #[tokio::test]
 async fn a_line_that_is_not_compacted_gives_the_program_the_most_it_takes_and_begins_a_new_session_at_the_number() {
     let fake = Fake {
         context: Some(600_000),
         ..Fake::default()
     };
-    let mut real = Real::open(On::AnewAtLimit, fake, None, "true");
+    let mut real = Real::open_as(On::AnewAtLimit, fake, None, "true", |before| {
+        for table in before.settings.agents.programs.values_mut() {
+            for limit in table.new_session_at.values_mut() {
+                *limit = 550_000;
+            }
+        }
+    });
     let work = real.add().await;
     real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
@@ -78,7 +81,7 @@ async fn a_line_that_is_not_compacted_gives_the_program_the_most_it_takes_and_be
     let kept = real.work(work);
     let limit = work::Why::Limit {
         context: 600_000,
-        limit: 500_000,
+        limit: 550_000,
     };
     let engineer: Vec<&work::Why> = (kept.sessions.iter())
         .filter(|s| s.line == "engineer")

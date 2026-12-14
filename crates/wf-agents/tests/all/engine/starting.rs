@@ -705,17 +705,18 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
     let settings = carry::Settings::read(&text, &programs).unwrap_or_else(|why| panic!("{why}"));
     let codex = settings.program_named(codex::NAME).expect("the Codex table is given");
     for (level, model, at) in [
-        ("1", "gpt-6-luna", 230_000),
-        ("2", "gpt-6.1-terra", 430_000),
-        ("3", "gpt-6.2-sol", 430_000),
-        ("4", "gpt-6.2-astra", 230_000),
+        ("1", "gpt-6-luna", 244_800),
+        ("2", "gpt-6.1-terra", 450_000),
+        ("3", "gpt-6.2-sol", 450_000),
+        ("4", "gpt-6.2-astra", 244_800),
     ] {
         assert_eq!(
             codex.models.get(level).map(String::as_str),
             Some(model),
             "level {level}"
         );
-        assert_eq!(settings.compact_at(codex::NAME, level), Ok(at), "level {level}");
+        assert_eq!(settings.compact_at(codex::NAME, level), Ok(None), "level {level}");
+        assert_eq!(codex.new_session_at[level], at);
         assert!(codex.prices.contains_key(model), "{model} is priced");
     }
 }

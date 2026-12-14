@@ -1,6 +1,6 @@
 // One agents' program's table of the Levels section: for each level the model its rounds run on, what the engine counts a
-// million tokens of it at (for a program that reports no cost of its rounds), and the context at which its session is
-// compacted. The head line says whether the program is the one the rounds run with and whether it reports what a round
+// million tokens of it at (for a program that reports no cost of its rounds), and the separate limits for compaction
+// and a new session. The head line says whether the program is the one the rounds run with and whether it reports what a round
 // costs. Each box marks itself where it is not the file's, and a value that is wrong is said under the tables.
 
 import { useState } from 'react';
@@ -13,12 +13,8 @@ import {
 } from '../../works/words';
 import type { ProgramFacts } from '../api';
 import { ViewTable } from '../parts';
-import { Stepper } from './controls';
 import { highestAt } from './levels';
-import { type Changeable, keyText, problem, type Range, type SectionProps } from './model';
-
-/// How much a click on a stepper of the context at which a session is compacted moves it.
-const COMPACT_STEP = 50_000;
+import { type Changeable, keyText, problem, type SectionProps } from './model';
 
 /// What a program's table of the Levels section needs besides the keys.
 interface ProgramProps extends SectionProps {
@@ -26,12 +22,6 @@ interface ProgramProps extends SectionProps {
   /// How the program stands among the accounts: it is the one the rounds run with, it has accounts but is not that,
   /// it has none; none while the accounts are not read.
   standing: 'using' | 'holds' | 'none' | null;
-}
-
-/// A context as the page says it, in thousands of tokens: `500k`, `1M`.
-export function tokensShort(n: number): string {
-  if (n >= 1_000_000) return `${n / 1_000_000}M`;
-  return `${n / 1_000}k`;
 }
 
 /// The model a key of a program's prices is of, where the key is such a price: the program, the model and which price.
@@ -63,6 +53,8 @@ export function programKeys(program: string, levels: string[], keys: Changeable[
     out.push(...pricesOf(program, model === undefined ? '' : valueOf(model), byKey).filter((c) => !out.includes(c)));
     const compact = byKey.get(`agents.programs.${program}.compact_at.${keyText(level)}`);
     if (compact !== undefined) out.push(compact);
+    const fresh = byKey.get(`agents.programs.${program}.new_session_at.${keyText(level)}`);
+    if (fresh !== undefined) out.push(fresh);
   }
   return out;
 }
@@ -189,12 +181,7 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
     const model = c === undefined ? '' : valueOf(c).trim();
     if (model !== '' && !firstUse.has(model)) firstUse.set(model, level);
   }
-  const range: Range = {
-    min: program.compactRange[0],
-    max: program.compactRange[1],
-    minFrom: SETTINGS_PROGRAM_WORDS.contextRange(p, ...program.compactRange),
-    maxFrom: SETTINGS_PROGRAM_WORDS.contextRange(p, ...program.compactRange),
-  };
+  const range = SETTINGS_PROGRAM_WORDS.contextRange(p, ...program.compactRange);
   return (
     <div className="program-levels" aria-label={WORDS.programLevels(p)} role="group">
       <div className="program-head">
@@ -208,15 +195,16 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
         )}
         <span className="muted small">{program.priced ? WORDS.reportsNoCost : WORDS.reportsCost}</span>
       </div>
-      <ViewTable heads={[WORDS.level, WORDS.model, WORDS.prices, WORDS.compactsAt]} shares={[8, 30, 40, 22]} label={`${p} levels`}>
+      <ViewTable heads={[WORDS.level, WORDS.model, WORDS.prices, WORDS.compactsAt, WORDS.newSessionAt]} shares={[8, 24, 32, 18, 18]} label={`${p} levels`}>
         {page.levels.map((level, at) => {
           const model = byKey.get(`agents.programs.${p}.models.${keyText(level)}`);
           const compact = byKey.get(`agents.programs.${p}.compact_at.${keyText(level)}`);
+          const fresh = byKey.get(`agents.programs.${p}.new_session_at.${keyText(level)}`);
           const modelValue = model === undefined ? '' : valueOf(model);
           const prices = pricesOf(p, modelValue, byKey);
           // The level whose row has this model's prices; a level with no model has none.
           const first = firstUse.get(modelValue.trim());
-          const rowUnsaved = [model, compact, ...prices].some((c) => c !== undefined && valueOf(c) !== c.value);
+          const rowUnsaved = [model, compact, fresh, ...prices].some((c) => c !== undefined && valueOf(c) !== c.value);
           const above = roundsAt >= 0 && at > roundsAt;
           const wrongOf = (c: Changeable) => (valueOf(c) === c.value ? null : problem(c, valueOf(c), named));
           return (
@@ -251,18 +239,22 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
                   —
                 </td>
               )}
-              <td>
-                {compact !== undefined && (
-                  <Stepper
-                    c={compact}
-                    value={valueOf(compact)}
-                    step={COMPACT_STEP}
-                    range={range}
-                    drawn={(v) => (v.trim() === '' ? WORDS.toGive : Number.isFinite(Number(v)) ? tokensShort(Number(v)) : v)}
-                    onChange={(v) => set(compact.key, v)}
-                  />
-                )}
-              </td>
+              {[compact, fresh].map((c, i) => (
+                <td key={i}>
+                  {c !== undefined && (
+                    <input
+                      className={`field session-limit${valueOf(c) === c.value ? '' : ' unsaved'}`}
+                      aria-label={c.key}
+                      aria-invalid={wrongOf(c) !== null}
+                      inputMode="numeric"
+                      placeholder={c === compact ? WORDS.modelDefault : WORDS.toGive}
+                      title={wrongOf(c) ?? `${c === compact ? WORDS.compactTip : WORDS.newSessionTip} ${range}`}
+                      value={valueOf(c)}
+                      onChange={(e) => set(c.key, e.target.value)}
+                    />
+                  )}
+                </td>
+              ))}
             </tr>
           );
         })}

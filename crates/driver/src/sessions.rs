@@ -11,11 +11,8 @@
 //! project's files reaches the line only in a new session. No line begins one for the account its rounds run under: the
 //! session lives in the one directory of the program's, and the service takes a session made under another account, so
 //! the line goes on in it, its next round writing its context to that account's cache. Nor for the context its session
-//! holds, where the line's file says nothing of it: the agents' program compacts the session at the installation's own
-//! number, given it on every round's command line, and the line goes on in it (decision
-//! `a-session-is-compacted-at-the-installations-number`). A line whose file says `anew_at_limit` is not compacted: it
-//! begins a new session once the context its session last told reaches that number for the level its rounds run at
-//! ([`Policy::compact_at`]). That limit waits while a run of the line has not ended, as one rewriting a return that was
+//! holds, where the line's file says nothing of it. Compaction stays in the same session. A line that
+//! sets `anew_at_limit` starts fresh once the context last reported reaches [`Policy::new_session_at`]. That limit waits while a run of the line has not ended, as one rewriting a return that was
 //! sent back, or a cell of the line waits for the results of the calls its run asked for: the run goes on in the
 //! session that holds what it did. Nor does the limit end a session whose last round was of a cell given the datum
 //! [`SESSION`]: that cell reads what a new session begins with, and a new session for the size its own reading reached
@@ -76,11 +73,9 @@ pub struct Policy {
     /// cannot run.
     #[allow(clippy::type_complexity)]
     pub model: Box<dyn Fn(&str, &Item, &CellSpec) -> Option<String> + Send>,
-    /// The installation's number for the level a round of the cell, for the item, runs at with the agents' program of this
-    /// name: the context, in tokens, at which the program compacts a session, and at which a line whose file says
-    /// `anew_at_limit` begins a new one instead; none where the cell cannot run.
+    /// The context at which a line marked `anew_at_limit` starts a fresh session, in tokens.
     #[allow(clippy::type_complexity)]
-    pub compact_at: Box<dyn Fn(&str, &Item, &CellSpec) -> Option<u64> + Send>,
+    pub new_session_at: Box<dyn Fn(&str, &Item, &CellSpec) -> Option<u64> + Send>,
     /// Whether a new session of the cell's line, in the work, for the item, would begin with another system prompt or
     /// form of return now than the line's session of this number began with, as the carriers kept them, or with one
     /// that cannot be made: no where the session began with none kept. None where the carriers keep no sessions.
@@ -107,10 +102,10 @@ impl Policy {
         (self.model)(self.program_of(item)?, item, cell)
     }
 
-    /// The context at which the program compacts the session of a round of the cell, for the item; none where it cannot
+    /// The threshold for starting a new session for this item and cell. None where it cannot
     /// run or no program is known.
-    pub fn compact_at_for(&self, item: &Item, cell: &CellSpec) -> Option<u64> {
-        (self.compact_at)(self.program_of(item)?, item, cell)
+    pub fn new_session_at_for(&self, item: &Item, cell: &CellSpec) -> Option<u64> {
+        (self.new_session_at)(self.program_of(item)?, item, cell)
     }
 
     /// How the sessions of the work of this item are kept warm: as the program its rounds run with says; none where
@@ -259,8 +254,8 @@ fn line_of_run<'a>(flow: &'a Compiled, tally: &Tally, run: RunId) -> Option<&'a 
 /// with another system prompt or form of return than its session began with, or with one that cannot be made, the
 /// record holding the context of the session it leaves where one was told; or, of a line whose file says
 /// `anew_at_limit`, where its session reached the installation's number ([`at_limit`]). One whose rounds ran under
-/// another account goes on, and the session of any other line past the installation's context is compacted by the
-/// agents' program and goes on (decision `a-session-is-compacted-at-the-installations-number`). The work's sessions are
+/// another account goes on. Ordinary lines continue after compaction
+/// (decision `a-session-is-compacted-at-the-installations-number`). The work's sessions are
 /// read through its tally, caught up with it.
 pub fn due(
     flow: &Compiled,
@@ -335,7 +330,7 @@ fn at_limit(
     if !flow.lines.get(line).is_some_and(|l| l.anew_at_limit) {
         return None;
     }
-    let limit = policy.compact_at_for(item, cell)?;
+    let limit = policy.new_session_at_for(item, cell)?;
     let context = tally.context_before(line, session, work.tick())?;
     if context < limit {
         return None;

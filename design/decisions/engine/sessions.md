@@ -9,7 +9,8 @@ No line's session is forked from another line's, or from a session of another wo
 - rejected: the owner proposed keeping a session that holds the whole tree, and forking it to pick the entries for each work that starts on the same tree; the owner rejected it, because a larger project's tree would overflow that session, and the research would lose the reading R0 leaves in its own.
 
 ### decision a-session-is-compacted-at-the-installations-number
-Rounds give the program their level's `compact_at` to compact at; of a line saying `anew_at_limit`, the most it takes, and the engine begins the line's new session at `compact_at`, writing `session`.
+Ordinary lines use their program's compaction policy unless the level sets `compact_at`. Lines with `anew_at_limit` start fresh between runs at `new_session_at`.
+- replaced: One number for compaction and a fresh session was on main. The owner changed it because a model can set its own compaction point while the engine still needs a limit between runs.
 - replaced: A limit lowered to a level worked out from the history of the line's own sessions was on main; the owner changed it, because judging by history is for watching the system's health, and the limit is the owner's number.
 - rejected: an agent proposed starting a line's session anew earlier, since each call of a round reads its whole context from the cache; the owner rejected it, because a large session is normal, and how the program calls its tools within a round is not the system's concern.
 - replaced: The engine starting a new session for a session past its size was on main; the owner changed it, because the line then went back to its loading cell and through many cells again, while a compacted session goes on in its own cell.
@@ -38,7 +39,8 @@ A fork begins at the asked round's last message where its program can and the se
 - replaced: A fork holding its session's line for its whole run, and refused where a round or a ping of the line was under way, was on main; the owner changed it, because the architect's session is under way almost always, so a fork of its rounds could never be asked.
 
 ### decision a-fork-compacts-at-its-programs-most
-A fork is given the most its program takes as where it compacts, not its round's point, so that it begins at its round's end with no compaction before its first request.
+Forks and lines that start fresh ask the program to delay compaction where it can. Codex keeps its model policy and Claude takes its maximum.
+- replaced: Giving Codex the largest setting was on main. The owner changed it because Codex caps it at the model's own limit and the setting hid which policy applied.
 - replaced: A fork given its round's compaction point was on main; the owner changed it, because a round that ended near that point had the fork compact its session before its first request, so it answered from a summary (data: `research/fork-before-compaction.md`).
 - rejected: an agent proposed giving a fork its round's point plus a fixed margin; the owner rejected it, because it is one more number to set and the engine does not know each model's window, so a margin either passes the window or still compacts first.
 - rejected: an agent proposed giving a fork its round's end context plus an estimate of the new messages; the owner rejected it, because it needs an estimate of tokens and the program's own count differs from the engine's record by about 20,000 in the case that showed the fault.
