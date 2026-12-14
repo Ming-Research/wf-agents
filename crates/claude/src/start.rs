@@ -157,7 +157,9 @@ pub fn arguments(round: &RoundStart) -> Vec<String> {
     args.extend(["--settings".to_string(), settings(round.hooks)]);
     args.extend(fixed_arguments());
     args.extend(Permissions::from(round.permissions).arguments());
-    args.extend(["--autocompact".to_string(), round.compact_at.to_string()]);
+    if let Some(limit) = round.compact_at {
+        args.extend(["--autocompact".to_string(), limit.to_string()]);
+    }
     let flag = match round.begin {
         Begin::New => "--session-id",
         Begin::Resume => "--resume",
@@ -319,7 +321,7 @@ mod tests {
             permissions,
             hooks,
             dir: Path::new("rounds/1"),
-            compact_at: 500_000,
+            compact_at: Some(500_000),
             session: Some(session),
             begin,
             message: "",

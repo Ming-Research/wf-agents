@@ -3,7 +3,7 @@
 // draft against the file, so that a control that holds a value no section named still shows in the list and is saved.
 // The functions here are the page's pure parts; the views that draw them are in this directory.
 
-import { SETTINGS_KEY_WORDS as keyWords, SETTINGS_PROJECT_WORDS } from '../../works/words';
+import { SETTINGS_KEY_WORDS as keyWords, SETTINGS_LEVEL_WORDS, SETTINGS_PROGRAM_WORDS, SETTINGS_PROJECT_WORDS } from '../../works/words';
 import type { Change as Shape, Fallback, SettingsPage, SettingsTable } from '../api';
 
 /// A key the page changes: its tables and itself joined by dots, what it may be, and its value as the box shows it.
@@ -58,9 +58,11 @@ export function changeables(page: SettingsPage): Changeable[] {
               {
                 key: joined(t.name, k.key),
                 change: k.change,
-                // default: a key the file leaves out has in its box what runs, else what the engine takes, or nothing;
-                // `leftOut` and `running` go with it, so nothing is said as written that is not.
-                value: unquoted(k.written ?? k.running ?? (k.default?.kind === 'value' ? k.default.value : '')),
+                // A cleared optional count must stay empty while the old number is still running.
+                value: k.written === null && k.change.kind === 'count' && k.default?.kind === 'unset'
+                  ? ''
+                  // default: other absent keys show the running value, then the declared default, else an empty box.
+                  : unquoted(k.written ?? k.running ?? (k.default?.kind === 'value' ? k.default.value : '')),
                 running: k.running,
                 leftOut: k.written === null,
                 ...(k.takes === undefined ? {} : { takes: k.takes }),
@@ -111,7 +113,7 @@ export function opened(keys: Changeable[], valueOf: (c: Changeable) => string, p
 }
 
 /// What a key may be one of: the levels the file names.
-export type Named = { levels: string[] };
+export type Named = { levels: string[]; programs?: SettingsPage['programs'] };
 
 /// The values a key that is one of what the file names may take, picked in a select; none for a key typed in a box.
 export function choicesOf(c: Changeable, named: Named): string[] | null {
@@ -130,9 +132,16 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
   switch (c.change.kind) {
     case 'name':
       return value.trim() !== '' && !/[\n\r]/.test(value) ? null : keyWords.isName(c.key);
-    case 'count':
+    case 'count': {
+      if (value === '' && c.default?.kind === 'unset') return null;
       if (!/^\d+$/.test(value)) return keyWords.isCount(c.key);
+      const limits = /^agents\.programs\.([^.]+)\.(compact_at|new_session_at)\.[^.]+$/.exec(c.key);
+      const program = limits && named.programs?.find((p) => p.name === limits[1]);
+      if (program && (Number(value) < program.compactRange[0] || Number(value) > program.compactRange[1])) {
+        return `${c.key} — ${SETTINGS_PROGRAM_WORDS.contextRange(program.name, ...program.compactRange)}`;
+      }
       return c.least !== undefined && Number(value) < c.least ? keyWords.isCountLeast(c.key, c.least) : null;
+    }
     case 'level':
       return named.levels.includes(value) ? null : keyWords.isLevel(c.key, named.levels);
     case 'price':
@@ -166,7 +175,8 @@ export function namesOf(text: string): string[] | null {
 }
 
 /// A key's value as the route is sent it.
-export function sent(c: Changeable, text: string): string | number | string[] {
+export function sent(c: Changeable, text: string): string | number | string[] | null {
+  if (text === '' && c.change.kind === 'count' && c.default?.kind === 'unset') return null;
   if (numeric(c)) return Number(text);
   // default: a text that is no list of names is a problem the page shows and the save refuses, so only a list reaches here.
   if (c.change.kind === 'names') return namesOf(text) ?? [];
@@ -243,7 +253,7 @@ export function sectionOf(key: string): SectionId {
     key === 'agents.highest_level' ||
     key === 'items.highest_level' ||
     key.startsWith('agents.levels.') ||
-    /^agents\.programs\.[^.]+\.(models\.|compact_at\.|prices\.)/.test(key)
+    /^agents\.programs\.[^.]+\.(models\.|compact_at\.|new_session_at\.|prices\.)/.test(key)
   ) {
     return 'levels';
   }
@@ -299,13 +309,18 @@ export function pendings(changed: Changeable[], valueOf: (c: Changeable) => stri
   const add = (c: Changeable, label: string) => {
     if (seen.has(c.key)) return;
     seen.add(c.key);
-    const was = c.leftOut && c.default?.kind === 'value' && c.value !== '' ? `${c.value} (default)` : shown(c.value);
+    const display = (text: string) => {
+      if (text === '' && c.key.includes('.compact_at.')) return SETTINGS_LEVEL_WORDS.modelDefault;
+      if (text === '' && c.key.includes('.new_session_at.')) return SETTINGS_LEVEL_WORDS.keepSession;
+      return shown(text);
+    };
+    const was = c.leftOut && c.default?.kind === 'value' && c.value !== '' ? `${c.value} (default)` : display(c.value);
     const missing = missingOf(c, valueOf(c));
     out.push({
       key: c.key,
       label,
       from: was,
-      to: shown(valueOf(c)),
+      to: display(valueOf(c)),
       when: atOnce(c) ? 'saved' : 'restart',
       ...(missing === undefined ? {} : { missing: `${label}: ${missing}` }),
     });

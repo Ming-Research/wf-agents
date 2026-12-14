@@ -674,13 +674,8 @@ fn the_version_the_program_says_is_its_own_and_there_is_no_version_command() {
     assert!(!other.status.success(), "a `version` command exists");
 }
 
-// The installation's sample, its Codex table taken in as the sample says (the first `#` of each of its lines taken
-// out, and each price written in place of `<dollars>`), reads under the programs the binary registers, each level given the model and the context to compact at the sample gives it. The
-// reference is the sample's own word that its Codex table is there to be used, and `docs/installing.md`, which sends an
-// installation's settings to it. Fails where the sample's Codex numbers are outside what Codex takes, a model it names
-// is one Codex does not, or a model lacks the prices a program that reports no cost needs: an owner following the
-// sample would then have an engine that refuses to start, or where a line that says what a setting is reads as TOML
-// once its first `#` is taken out, as the sample's words say of every line. Microseconds.
+// Take the Codex table in as described in install.sample.toml. Each model must have prices.
+// A new installation should let Codex compact and keep the session at every level.
 #[test]
 fn the_samples_codex_table_taken_in_reads_under_codex() {
     let sample = include_str!("../../../../carry/install.sample.toml");
@@ -704,18 +699,19 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
     .expect("two programs");
     let settings = carry::Settings::read(&text, &programs).unwrap_or_else(|why| panic!("{why}"));
     let codex = settings.program_named(codex::NAME).expect("the Codex table is given");
-    for (level, model, at) in [
-        ("1", "gpt-6-luna", 230_000),
-        ("2", "gpt-6.1-terra", 430_000),
-        ("3", "gpt-6.2-sol", 430_000),
-        ("4", "gpt-6.2-astra", 230_000),
+    for (level, model) in [
+        ("1", "gpt-6-luna"),
+        ("2", "gpt-6.1-terra"),
+        ("3", "gpt-6.2-sol"),
+        ("4", "gpt-6.2-astra"),
     ] {
         assert_eq!(
             codex.models.get(level).map(String::as_str),
             Some(model),
             "level {level}"
         );
-        assert_eq!(settings.compact_at(codex::NAME, level), Ok(at), "level {level}");
+        assert_eq!(settings.compact_at(codex::NAME, level), Ok(None), "level {level}");
+        assert!(!codex.new_session_at.contains_key(level));
         assert!(codex.prices.contains_key(model), "{model} is priced");
     }
 }

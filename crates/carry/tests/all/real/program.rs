@@ -277,7 +277,10 @@ fn arguments(round: &RoundStart) -> Vec<String> {
         "--form".to_string(),
         wrapped.to_string(),
         "--compact-at".to_string(),
-        round.compact_at.to_string(),
+        round
+            .compact_at
+            .expect("the stand-in has an explicit limit")
+            .to_string(),
         "--calls".to_string(),
         round.hooks.calls.display().to_string(),
         "--first".to_string(),
@@ -638,6 +641,7 @@ fn beside_claude(before: &mut Before) -> String {
         models: [("1", "small"), ("2", "large")]
             .map(|(level, model)| (level.to_string(), model.to_string()))
             .into(),
+        new_session_at: [("1".to_string(), 50_000), ("2".to_string(), 60_000)].into(),
         compact_at: [("1", 50_000), ("2", 60_000)]
             .map(|(level, at)| (level.to_string(), at))
             .into(),
@@ -1155,6 +1159,7 @@ async fn the_sentence_that_says_how_to_get_an_accounts_token_is_the_program_in_u
     let mut table = settings.program_named(claude::NAME).expect("claude's table").clone();
     table.command = "/the/stand-in".to_string();
     table.compact_at = table.compact_at.keys().map(|level| (level.clone(), 50_000)).collect();
+    table.new_session_at.clone_from(&table.compact_at);
     table.warm_minutes = 5;
     settings.agents.programs.insert(NAME.to_string(), table);
     let programs =

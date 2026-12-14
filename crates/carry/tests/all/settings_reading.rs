@@ -13,12 +13,13 @@ const SAMPLE: &str = include_str!("../../install.sample.toml");
 const PLANTED: &str = "zz_planted";
 
 /// The tables whose keys are names the owner gives, not fields: a planted key there is a name with the wrong shape.
-const NAMED: [&str; 5] = [
+const NAMED: [&str; 6] = [
     "projects",
     "agents.levels",
     "agents.programs",
     "agents.programs.claude.models",
     "agents.programs.claude.compact_at",
+    "agents.programs.claude.new_session_at",
 ];
 
 fn places(value: &toml::Value, at: &mut Vec<String>, into: &mut Vec<Vec<String>>) {
@@ -381,7 +382,7 @@ fn the_table_lists_the_programs_and_the_levels_the_page_gives_a_table_over_and_n
         for (nth, at) in blanks.iter().enumerate() {
             let wanted = match &parts[..*at] {
                 ["agents", "programs"] => Some(Listed::Programs),
-                ["agents", "programs", "_", "models" | "compact_at"] => Some(Listed::Levels),
+                ["agents", "programs", "_", "models" | "compact_at" | "new_session_at"] => Some(Listed::Levels),
                 _ => None,
             };
             let listed = key.listed.get(nth).copied().flatten();
@@ -449,7 +450,14 @@ fn a_key_left_out_reads_as_its_default_in_the_table_or_is_refused_where_the_tabl
         );
         let read = serde_json::to_value(reading.settings.expect("it reads")).expect("JSON");
         let got = leaf.iter().try_fold(&read, |at, step| at.get(step));
-        assert_eq!(got, Some(&wanted), "{said} left out");
+        if matches!(
+            key.path,
+            "agents.programs._.compact_at._" | "agents.programs._.new_session_at._"
+        ) {
+            assert!(got.is_none() && wanted.is_null(), "{said} left out");
+        } else {
+            assert_eq!(got, Some(&wanted), "{said} left out");
+        }
     }
 }
 

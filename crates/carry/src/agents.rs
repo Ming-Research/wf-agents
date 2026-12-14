@@ -1470,29 +1470,17 @@ impl Inner {
         command
     }
 
-    /// The context at which this program, which the call runs with, is told to compact a session of a line, for a
-    /// round or a keep-warm ping of it at this level: the installation's number of the level for the program;
-    /// or, of a line whose file says `anew_at_limit`, the most the program takes, so that the program compacts the
-    /// session no sooner than its model's window makes it, and the engine begins a new session of the line at the
-    /// installation's number instead (decision `a-session-is-compacted-at-the-installations-number`). A round and a
-    /// ping of one session are given the same, so that neither compacts what the other goes on in; a fork is given
-    /// [`Inner::fork_compact_at`] whatever its line says.
-    fn compact_at(&self, program: &dyn Program, anew_at_limit: bool, level: &str) -> Result<u64, String> {
-        if anew_at_limit {
-            let (_, most) = program.compact_range();
-            return Ok(most);
+    /// Rounds and pings defer compaction only where the line and the level both opt into a fresh session.
+    fn compact_at(&self, program: &dyn Program, anew_at_limit: bool, level: &str) -> Result<Option<u64>, String> {
+        if anew_at_limit
+            && self
+                .settings
+                .program_named(program.name())
+                .is_some_and(|table| table.new_session_at.contains_key(level))
+        {
+            return Ok(program.deferred_compaction());
         }
         self.settings.compact_at(program.name(), level)
-    }
-
-    /// The context at which the program is told to compact a fork's session: the most it takes (decision
-    /// `a-fork-compacts-at-its-programs-most`). A fork goes on in a copy of its session, so its compaction touches
-    /// no other call's, and a round that ended near the level's number must find room in it, not compact before the
-    /// fork's first request. Unlike a line that says `anew_at_limit`, whose new session the engine begins at the
-    /// installation's number before the program reaches its window, a fork relies on the program holding a number
-    /// above its model's window to the window.
-    fn fork_compact_at(&self, program: &dyn Program) -> u64 {
-        program.compact_range().1
     }
 
     /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
@@ -2724,7 +2712,7 @@ impl Inner {
             permissions: &made.permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at, ""),
             dir: &at("files"),
-            compact_at: self.fork_compact_at(using.program.as_ref()),
+            compact_at: using.program.deferred_compaction(),
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",

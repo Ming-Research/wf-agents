@@ -284,7 +284,7 @@ fn policy(model: &str) -> Policy {
         samples: 1,
         program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _, _| Some(COMPACT_AT)),
+        new_session_at: Box::new(|_, _, _| Some(COMPACT_AT)),
         model: Box::new(move |_, _, _| Some(model.clone())),
         changed: None,
         warm: Default::default(),
@@ -1815,7 +1815,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         samples: 1,
         program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _, _| None),
+        new_session_at: Box::new(|_, _, _| None),
         changed: None,
         warm: Default::default(),
         model: Box::new(|_, item, _| {

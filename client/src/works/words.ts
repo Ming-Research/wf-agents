@@ -2049,7 +2049,7 @@ export const SHARED_PARTS_WORDS = {
 export const SETTINGS_PROGRAM_WORDS = {
   /// What a box of the context at which a session is compacted says of what its program takes, on pointing at it.
   contextRange: (program: string, least: number, most: number): string =>
-    `${program} compacts a session within ${least} and ${most} tokens`,
+    `${program} settings accept ${least} to ${most} tokens.`,
 };
 
 /// What a project added on the page and not named yet is called.
@@ -2176,7 +2176,14 @@ export const SETTINGS_LEVEL_WORDS = {
   whatFor: 'What it is for',
   model: 'Model',
   prices: 'Price in · cached · out ($ a million tokens)',
-  compactsAt: 'Compacts at (tokens)',
+  compactsAt: 'Compact at',
+  newSessionAt: 'New session',
+  newSessionWhat: 'new session at',
+  modelDefault: 'Model default',
+  keepSession: 'Continue',
+  sessionLimits: 'Both limits are in tokens. Clear Compact at to use the model default. Clear New session to let the architect continue after compaction.',
+  compactTip: 'Ordinary sessions keep going after compaction. The model may compact earlier.',
+  newSessionTip: 'Only lines that allow a fresh session use this limit. They start fresh at the next safe round. The model may compact earlier.',
   /// What the head of the column of items' highest level says on pointing at it.
   itemsHead: 'items.highest_level: the highest level an item may be put at',
   /// What the head of the column of rounds' highest level says on pointing at it.
@@ -2231,7 +2238,7 @@ export const SETTINGS_LEVEL_WORDS = {
   /// owner gives the table here and in the box of its command, and saves them together.
   noTable: 'no table in the file',
   noTableTitle: (program: string): string =>
-    `The file has no table of ${program}: give its command (in Others), the model and the context of each level, and the prices of each model, and save them together`,
+    `The file has no table of ${program}: give its command (in Others), the model of each level, and the prices of each model, and save them together`,
   /// What stands in a box of a table the file leaves out until the owner gives its value.
   toGive: 'to give',
   /// The entry of a model's pick that opens a box to type another model in, and what takes the box away.

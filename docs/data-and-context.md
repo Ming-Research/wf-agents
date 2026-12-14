@@ -129,6 +129,8 @@ the owner's pauses, when a work is at its end.
 15. A new session, including a replacement for one the program lost, starts empty. Its first round is filled with
     all that its cell's data ask for, from the top. What every cell is given alike comes first (principle cache-order).
 
+    Only lines with `anew_at_limit` and a `new_session_at` limit start fresh between runs. Otherwise a level
+    can override when the program compacts with `compact_at`. Without it the program decides.
     A compaction continues the same session. The hook counts it. During a round it prints just the reminders
     (`after_compaction`) of the tools the cell may request, in their order on one line. A ping or fork has none.
     For example, `version` can retrieve the original block text and `query` can read the work's records with SQL.

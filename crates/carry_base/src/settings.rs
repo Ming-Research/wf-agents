@@ -520,7 +520,7 @@ impl Agents {
 }
 
 /// What is the installation's of an agents' program, as a table `[agents.programs.<name>]` names it: the command that
-/// starts it, the model of each level and the context at which a session on it is compacted, when a session that waits
+/// starts it, the model and session limits of each level, when a session that waits
 /// is kept warm, and, for a program that reports no cost, what each model's tokens cost. Each is checked against what
 /// the program itself takes ([`program::Program`]), so that one program's numbers never stand for another's.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -529,13 +529,12 @@ pub struct Program {
     pub command: String,
     /// The model of each level, by the level's name, as the program takes a model's name.
     pub models: BTreeMap<String, String>,
-    /// The context at which the program compacts a line's session, in tokens, by the level's name: a round is given the
-    /// number of the level it runs at, since each level's model has a context window of its own. No line drawn from the
-    /// line's history lowers it, and the engine begins no new session for a session's size (decision
-    /// `a-session-is-compacted-at-the-installations-number`), but for a line whose file says `anew_at_limit`: the
-    /// engine begins a new session of that line at this number, and its rounds give the program the most it takes.
-    /// Each within the range the program takes.
+    /// Overrides for ordinary sessions. A missing level uses the model's own compaction policy.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub compact_at: BTreeMap<String, u64>,
+    /// Lines marked `anew_at_limit` start fresh between runs at this count. Omit a level to keep its session.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub new_session_at: BTreeMap<String, u64>,
     /// How long after a session's last call a line that waits has it sent a keep-warm ping, in minutes: before the
     /// program's prompt cache lets it go, time for the ping and a few tries again a minute apart. How many keep-warm
     /// pings a wait is worth is not set here: it follows from the prices of the session's model, as the work's own
@@ -595,10 +594,14 @@ impl Program {
             }
         }
         let (least, most) = program.compact_range();
-        for level in levels.keys().filter(|level| !self.compact_at.contains_key(*level)) {
-            wrong.push(format!(
-                "{key}.compact_at: level {level:?} has no context at which a session is compacted"
-            ));
+        for (level, at) in &self.new_session_at {
+            if !levels.contains_key(level) {
+                wrong.push(format!("{key}.new_session_at.{level}: there is no level {level:?}"));
+            } else if !(least..=most).contains(at) {
+                wrong.push(format!(
+                    "{key}.new_session_at.{level}: set a new session between {least} and {most} tokens"
+                ));
+            }
         }
         for (level, at) in &self.compact_at {
             if !levels.contains_key(level) {
@@ -1292,23 +1295,20 @@ impl Settings {
         })
     }
 
-    /// The context at which the program of this name compacts the session of a round at this level, as its table gives it;
-    /// or why there is none, in words, which settings that were read never say of one of their levels.
-    pub fn compact_at(&self, program: &str, level: &str) -> Result<u64, String> {
-        (self.program_named(program))
-            .and_then(|table| table.compact_at.get(level).copied())
-            .ok_or_else(|| {
-                format!(
-                    "agents.programs.{program}.compact_at: level {level:?} has no context at which a session is compacted"
-                )
-            })
+    /// The optional override for ordinary rounds of a known program and level.
+    pub fn compact_at(&self, program: &str, level: &str) -> Result<Option<u64>, String> {
+        let table = self
+            .program_named(program)
+            .filter(|p| p.models.contains_key(level))
+            .ok_or_else(|| format!("agents.programs.{program}.models: no model for level {level:?}"))?;
+        Ok(table.compact_at.get(level).copied())
     }
 
-    /// The context at which the program of this name compacts the session of a round of this cell, for an item at this
-    /// level, as its table gives it for the level the round runs at; or why there is none, in words.
-    fn compact_at_of(&self, program: &str, item_level: Option<&str>, cell: &CellSpec) -> Result<u64, String> {
-        let level = self.levels()?.of_round(item_level, cell.levels_above)?.level;
-        self.compact_at(program, &level)
+    /// The limit the driver checks between runs of a line that starts fresh.
+    fn new_session_at_of(&self, program: &str, item_level: Option<&str>, cell: &CellSpec) -> Option<u64> {
+        // default: an invalid level stops the round with its own error. It cannot trigger a fresh session.
+        let (level, _) = self.model_of(program, item_level, cell).ok()?;
+        self.program_named(program)?.new_session_at.get(&level).copied()
     }
 
     /// The level a round of this cell, for an item at this level, runs at, and the model of that level of the program
@@ -1322,16 +1322,9 @@ impl Settings {
         Ok((level, model))
     }
 
-    /// When a line begins a new session, where the program or the model its session's rounds ran on is not the one
-    /// its rounds run on now, or where the session of a line that is not compacted reached the number of the level its
-    /// rounds run at; the model a try ran on, as its program among those registered names it; and how its sessions are
-    /// kept warm while it waits, for each program that keeps a session in its prompt cache, in the shape its service
-    /// prices tokens in. The program and the number are those of the program the item's rounds run with, which the
-    /// driver says as it asks for them: the one of the account the item is pinned to, else of the account in use. The
-    /// policy names no program of its own ([`Policy::program`] is the driver's to set). The session of any other line
-    /// past the installation's context
-    /// is compacted by the agents' program, not replaced. Whether a new session would begin with another system prompt
-    /// or form is what the agents that keep the sessions say (`carry::Agents`): none here.
+    /// The driver asks for the model and optional session limit of the program each item runs
+    /// with, and the prices of keeping sessions warm. It chooses the program from the item's
+    /// account. The carrier checks whether the session's system prompt or return form changed.
     pub fn policy(&self, programs: &Programs) -> Policy {
         let settings = self.clone();
         let numbers = self.clone();
@@ -1365,12 +1358,8 @@ impl Settings {
                     .ok()
                     .map(|(_, model)| model)
             }),
-            compact_at: Box::new(move |program, item, cell| {
-                numbers
-                    .compact_at_of(program, item.level.as_deref(), cell)
-                    // default: the number of a cell that cannot run is none, as the field's doc says, and its round
-                    // says why it cannot run as it fails.
-                    .ok()
+            new_session_at: Box::new(move |program, item, cell| {
+                numbers.new_session_at_of(program, item.level.as_deref(), cell)
             }),
             changed: None,
             warm,
@@ -1652,10 +1641,16 @@ mod tests {
         );
     }
 
-    // Each level has its own context at which a session is compacted, within what the program takes, and a round is
-    // given its level's; a level without one, one for no level, and the one number for every level that settings held
-    // before are refused by their keys. Fails where one number stands for every level, as when the context of a model
-    // with a smaller window than another's was the other's. Microseconds each.
+    // Clearing a whole table must work just like clearing its last level.
+    #[test]
+    fn a_compaction_override_alone_never_starts_a_new_session() {
+        let table = "[agents.programs.claude.new_session_at]\n1 = 500_000\n2 = 500_000\n3 = 500_000\n4 = 500_000\n";
+        assert!(SAMPLE.contains(table));
+        let read = Settings::read(&SAMPLE.replace(table, ""), &programs()).expect("compaction alone");
+        assert!(claude(&read).new_session_at.is_empty());
+        assert_eq!(read.compact_at("claude", "2"), Ok(Some(500_000)));
+    }
+
     #[test]
     fn each_level_has_its_own_context_to_compact_at_and_one_number_for_all_is_refused() {
         let of = |at: &str| SAMPLE.replace("2 = 500000", &format!("2 = {at}"));
@@ -1671,10 +1666,16 @@ mod tests {
             match Settings::read(&of(at), &programs()) {
                 Ok(settings) if read => {
                     assert_eq!(
-                        settings.compact_at("claude", "2").map(|n| n.to_string()),
+                        settings
+                            .compact_at("claude", "2")
+                            .map(|n| n.expect("explicit limit").to_string()),
                         Ok(at.to_string())
                     );
-                    assert_eq!(settings.compact_at("claude", "1"), Ok(500_000), "each level its own");
+                    assert_eq!(
+                        settings.compact_at("claude", "1"),
+                        Ok(Some(500_000)),
+                        "each level its own"
+                    );
                 }
                 Ok(_) => panic!("{at} is no context the program compacts at"),
                 Err(why) if read => panic!("{at}: {why}"),
@@ -1682,10 +1683,17 @@ mod tests {
             }
         }
         let without = SAMPLE.replace("2 = 500000\n", "");
-        assert_eq!(
-            Settings::read(&without, &programs()).expect_err("refused"),
-            "agents.programs.claude.compact_at: level \"2\" has no context at which a session is compacted"
-        );
+        let native = Settings::read(&without, &programs()).expect("a model may compact on its own");
+        assert_eq!(native.compact_at("claude", "2"), Ok(None));
+        assert_eq!(claude(&native).new_session_at["2"], 500_000);
+        for bad in ["2 = 0", "2 = 1000001", "5 = 500000"] {
+            let bad = SAMPLE.replace("2 = 500_000", bad);
+            assert!(
+                Settings::read(&bad, &programs())
+                    .expect_err("invalid session limit")
+                    .contains("new_session_at")
+            );
+        }
         let extra = SAMPLE.replace("4 = 500000", "4 = 500000\n5 = 500000");
         assert_eq!(
             Settings::read(&extra, &programs()).expect_err("refused"),
@@ -1961,8 +1969,8 @@ mod tests {
             (other.program.as_str(), other.model.as_str()),
             ("uncached", "claude-sonnet-5-5")
         );
-        assert_eq!(settings.compact_at("uncached", "1"), Ok(5));
-        assert_ne!(settings.compact_at("claude", "1"), Ok(5));
+        assert_eq!(settings.compact_at("uncached", "1"), Ok(Some(5)));
+        assert_ne!(settings.compact_at("claude", "1"), Ok(Some(5)));
         assert_eq!(
             settings.program_named("uncached").map(|table| table.command.as_str()),
             Some("uncached")
@@ -2912,7 +2920,7 @@ mod tests {
             "agents.programs.uncached.compact_at.1: uncached compacts a session within 1 and 10 tokens"
         );
         let read = Settings::read(&table(5), &both).expect("a program that keeps no cache pings at no time");
-        assert_eq!(read.compact_at("uncached", "1"), Ok(5));
+        assert_eq!(read.compact_at("uncached", "1"), Ok(Some(5)));
         let warm = read.policy(&Programs::new(both)).warm;
         assert!(warm.contains_key("claude"), "Claude's own cache");
         assert!(!warm.contains_key("uncached"), "a program that keeps no cache");

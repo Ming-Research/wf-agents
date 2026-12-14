@@ -273,11 +273,11 @@ The architect's rules say so, in their section 10.
 
 ### The session
 
-The architect's line is not compacted. When its context reaches the installation's limit, the engine begins a new
-session and writes `session`, so the line goes through L1 again: it reads the project, the policy and the notes, and K1
-then goes on with what is waiting. The line's file says so (`anew_at_limit`), and the engine begins a new session for
-that line at the limit instead of having the program compact it (decision
-a-session-is-compacted-at-the-installations-number).
+The architect's line allows a fresh session with `anew_at_limit`. Without a `new_session_at` limit the
+architect continues through compaction like any other line. With a limit the engine checks it between runs.
+When the context reaches it, the engine starts a fresh session and writes `session`. L1 reads the project,
+policy and notes again before K1 goes on. The program can still compact during a round
+(decision a-session-is-compacted-at-the-installations-number).
 
 What a new session begins with grows with the project: the system prompt holds its rules, constitution and principles,
 and L1 reads the project again. Where a session begun anew at the limit reaches the limit too after at most one turn of

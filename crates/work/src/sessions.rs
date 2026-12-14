@@ -112,10 +112,7 @@ pub struct RanOn {
 pub enum Why {
     /// The context of the line's session, as its latest round or keep-warm ping that told one ended, reached the
     /// installation's number for the level its rounds run at, in tokens, and the line's file says that its session is
-    /// not compacted but begun anew there (`anew_at_limit`). The session of any other line is compacted by the agents'
-    /// program at that number (decision `a-session-is-compacted-at-the-installations-number`); the records kept before
-    /// hold sessions begun for a size past a limit the engine held every line to, which are read and shown as they
-    /// were.
+    /// begun anew there (`anew_at_limit`). This records the actual limit used then, including for older flows.
     Limit { context: u64, limit: u64 },
     /// The line's rounds run with another agents' program than the one its session was begun with, which keeps
     /// nothing of it: the program it was begun with, by its name.
