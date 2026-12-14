@@ -367,8 +367,8 @@ pub struct LineFile {
     /// they work in holds main's latest commit. A line whose work has a branch leaves it out.
     #[serde(default)]
     pub follows_main: bool,
-    /// Start fresh between runs at the level's `new_session_at`. The program may still compact
-    /// during a round. Other lines keep their session and may set a compaction override.
+    /// Allow a level to start fresh between runs at `new_session_at`. Without a limit, the line
+    /// keeps its session through compaction. The program can still compact during a round.
     #[serde(default)]
     pub anew_at_limit: bool,
     /// How many levels above its item's level the line's file writes, as written; none where it is left out. It is not

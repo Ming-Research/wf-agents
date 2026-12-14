@@ -181,7 +181,10 @@ pub fn keys() -> Vec<Key> {
             key("agents.programs._.compact_at._", Count, Default::Unset),
             PROGRAM_LEVEL,
         ),
-        listed(required("agents.programs._.new_session_at._", Count), PROGRAM_LEVEL),
+        listed(
+            key("agents.programs._.new_session_at._", Count, Default::Unset),
+            PROGRAM_LEVEL,
+        ),
         listed(
             by_default("agents.programs._.warm_minutes", Count, json!(warm_minutes())),
             PROGRAM,

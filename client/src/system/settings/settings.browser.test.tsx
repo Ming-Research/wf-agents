@@ -575,7 +575,7 @@ describe("the Settings view's Levels section", () => {
         expect(box.getBoundingClientRect().right).toBeLessThanOrEqual(room.right + 0.5);
         expect(box.getBoundingClientRect().left).toBeGreaterThanOrEqual(room.left - 0.5);
       }
-      expect([...row.querySelectorAll<HTMLInputElement>('.session-limit')].map((box) => box.placeholder)).toEqual(['Model default', 'to give']);
+      expect([...row.querySelectorAll<HTMLInputElement>('.session-limit')].map((box) => box.placeholder)).toEqual(['Model default', 'Continue']);
       expect(row.querySelector('select')?.selectedOptions[0].textContent).toBe('to give');
     }
     expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);

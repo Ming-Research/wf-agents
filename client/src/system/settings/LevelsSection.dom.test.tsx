@@ -442,7 +442,11 @@ describe("the Settings view's Levels section: a table for each agents' program",
     ]);
     const fresh = box(codex, 'agents.programs.codex.new_session_at.1');
     expect(fresh.value).toBe('244800');
+    type(fresh, '49999');
+    expect(fresh.getAttribute('aria-invalid')).toBe('true');
+    expect(save(page).disabled).toBe(true);
     type(fresh, '210500');
+    expect(fresh.getAttribute('aria-invalid')).toBe('false');
     expect(fresh.className).toContain('unsaved');
     expect(listed(page)).toEqual([expect.stringMatching(/codex, level 1 new session at.*244800.*210500/)]);
   });
@@ -464,6 +468,26 @@ describe("the Settings view's Levels section: a table for each agents' program",
       { key: 'agents.programs.claude.compact_at.1', value: null },
       { key: 'agents.programs.codex.compact_at.1', value: 210500 },
     ]);
+  });
+
+  it('keeps a cleared limit blank after saving even while the old limit is still running', async () => {
+    const data = fixtureSettingsWithCodex();
+    const limit = data.tables.find((t) => t.name === 'agents.programs.codex.new_session_at')!.keys[0];
+    limit.running = limit.written;
+    limit.written = null;
+    const s = settingsSource(data);
+    const page = draw(s.source);
+    await settle();
+    const fresh = box(programs(page)[1], 'agents.programs.codex.new_session_at.1');
+    expect(fresh.value).toBe('');
+    expect(fresh.placeholder).toBe('Continue');
+    expect(dock(page)).toBeNull();
+    const other = box(programs(page)[1], 'agents.programs.codex.new_session_at.2');
+    type(other, '');
+    expect(listed(page).join(' ')).toContain('Continue');
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent[0].set).toEqual([{ key: 'agents.programs.codex.new_session_at.2', value: null }]);
   });
 
   // A level no round runs at is dimmed in each program's table: its number only, as in the table of levels.
@@ -592,12 +616,12 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(claude.querySelector('.program-head')?.textContent).not.toContain('no table in the file');
     const tag = [...codex.querySelectorAll('.program-head .settings-tag')].find((t) => t.textContent === 'no table in the file');
     expect(tag?.getAttribute('title')).toBe(
-      'The file has no table of codex: give its command (in Others), the model and new session limit of each level, and the prices of each model, and save them together',
+      'The file has no table of codex: give its command (in Others), the model of each level, and the prices of each model, and save them together',
     );
     for (const level of ['1', '2', '3']) {
       const pick = box(codex, `agents.programs.codex.models.${level}`) as unknown as HTMLSelectElement;
       expect(pick.selectedOptions[0].textContent).toBe('to give');
-      expect(box(codex, `agents.programs.codex.new_session_at.${level}`).placeholder).toBe('to give');
+      expect(box(codex, `agents.programs.codex.new_session_at.${level}`).placeholder).toBe('Continue');
     }
     expect(box(page, 'agents.programs.codex.command').value).toBe('');
     expect(dock(page)).toBeNull();

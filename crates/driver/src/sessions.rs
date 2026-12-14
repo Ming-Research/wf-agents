@@ -12,7 +12,8 @@
 //! session lives in the one directory of the program's, and the service takes a session made under another account, so
 //! the line goes on in it, its next round writing its context to that account's cache. Nor for the context its session
 //! holds, where the line's file says nothing of it. Compaction stays in the same session. A line that
-//! sets `anew_at_limit` starts fresh once the context last reported reaches [`Policy::new_session_at`]. That limit waits while a run of the line has not ended, as one rewriting a return that was
+//! sets `anew_at_limit` starts fresh only where the level sets a [`Policy::new_session_at`] limit and the last context
+//! reaches it. That limit waits while a run of the line has not ended, as one rewriting a return that was
 //! sent back, or a cell of the line waits for the results of the calls its run asked for: the run goes on in the
 //! session that holds what it did. Nor does the limit end a session whose last round was of a cell given the datum
 //! [`SESSION`]: that cell reads what a new session begins with, and a new session for the size its own reading reached

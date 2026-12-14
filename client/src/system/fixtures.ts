@@ -375,7 +375,7 @@ export function fixtureSettings(): SettingsPage {
       {
         name: 'agents.programs.claude.new_session_at',
         leftOut: false,
-        keys: ['1', '2', '3'].map((l) => setting(l, '500000', count)),
+        keys: ['1', '2', '3'].map((l) => setting(l, '500000', count, { default: { kind: 'unset' } })),
       },
       {
         name: 'agents.programs.claude.models',
@@ -456,7 +456,7 @@ export function fixtureSettingsWithCodex(): SettingsPage {
     {
       name: 'agents.programs.codex.new_session_at',
       leftOut: false,
-      keys: models.map((_, i) => setting(String(i + 1), i === 0 ? '244800' : '450000', count)),
+      keys: models.map((_, i) => setting(String(i + 1), i === 0 ? '244800' : '450000', count, { default: { kind: 'unset' } })),
     },
     ...models.map((m, i) => ({
       name: `agents.programs.codex.prices.${/^[A-Za-z0-9_-]+$/.test(m) ? m : JSON.stringify(m)}`,
@@ -494,7 +494,7 @@ export function fixtureSettingsWithUnwrittenCodex(): SettingsPage {
     {
       name: 'agents.programs.codex.new_session_at',
       leftOut: true,
-      keys: page.levels.map((level) => absent(level, { kind: 'count' })),
+      keys: page.levels.map((level) => ({ ...absent(level, { kind: 'count' }), default: { kind: 'unset' as const } })),
     },
   );
   return page;

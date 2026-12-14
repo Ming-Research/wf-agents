@@ -1,8 +1,7 @@
 // The rows the sections that still list their keys as the file writes them draw them with: the key, the box its value is
 // typed or picked in, and what the engine runs with, in a table of their own, and what is wrong with the values typed.
 
-import { SETTINGS_CONTROL_WORDS, SETTINGS_PROGRAM_WORDS } from '../../works/words';
-import type { ProgramFacts } from '../api';
+import { SETTINGS_CONTROL_WORDS } from '../../works/words';
 import { atOnce, type Changeable } from './model';
 
 /// How many parts of the width of a table of keys each of its columns takes: the key, its box, what the engine runs with.
@@ -35,14 +34,6 @@ export function KeyRow({ c, value, choices, title, onChange }: {
       </td>
     </tr>
   );
-}
-
-/// What a box of the context at which a session is compacted says of what its program takes, on pointing at it; none for
-/// any other key.
-export function compactTitle(c: Changeable, programs: ProgramFacts[]): string | undefined {
-  const at = /^agents\.programs\.([^.]+)\.compact_at\.[^.]+$/.exec(c.key);
-  const facts = at === null ? undefined : programs.find((p) => p.name === at[1]);
-  return facts === undefined ? undefined : SETTINGS_PROGRAM_WORDS.contextRange(facts.name, ...facts.compactRange);
 }
 
 /// The box a key's value is typed in, or the select it is picked in among `choices`.

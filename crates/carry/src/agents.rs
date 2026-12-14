@@ -1470,10 +1470,14 @@ impl Inner {
         command
     }
 
-    /// Rounds and keep-warm pings of a line use the same policy. Only ordinary lines take the
-    /// owner's compaction override. The driver alone checks the limit for starting a new session.
+    /// Rounds and pings defer compaction only where the line and the level both opt into a fresh session.
     fn compact_at(&self, program: &dyn Program, anew_at_limit: bool, level: &str) -> Result<Option<u64>, String> {
-        if anew_at_limit {
+        if anew_at_limit
+            && self
+                .settings
+                .program_named(program.name())
+                .is_some_and(|table| table.new_session_at.contains_key(level))
+        {
             return Ok(program.deferred_compaction());
         }
         self.settings.compact_at(program.name(), level)

@@ -188,7 +188,9 @@ warm_minutes = 55
 3 = "claude-opus-5-5"
 4 = "claude-fable-5-1"
 
-# Only lines with `anew_at_limit` start a new session at this many tokens. The engine checks between runs.
+# Only lines with `anew_at_limit` can start a fresh session at this many tokens. The engine checks between runs.
+# Leave out a level to keep its session through compaction. To preserve an earlier installation's restart policy,
+# copy its per-level compaction numbers to this table before upgrading.
 [agents.programs.claude.new_session_at]
 1 = 500_000
 2 = 500_000
@@ -219,14 +221,9 @@ warm_minutes = 55
 # 3 = "gpt-6.2-sol"
 # 4 = "gpt-6.2-astra"
 #
-## These limits for a fresh session are 90% of the example models' windows. Check them when changing models.
-## Ordinary sessions use the model's own compaction policy. To ask for earlier compaction, set the level
-## under [agents.programs.codex.compact_at]. Codex may cap the override below the number you give it.
-# [agents.programs.codex.new_session_at]
-# 1 = 244800
-# 2 = 450000
-# 3 = 450000
-# 4 = 244800
+## Codex uses each model's compaction policy and keeps the session. To ask for earlier compaction, set a
+## level in [agents.programs.codex.compact_at]. To start fresh between runs on lines with `anew_at_limit`,
+## set the level in [agents.programs.codex.new_session_at] instead. Both tables are optional.
 #
 ## `codex` reports no cost of its rounds, so each level's model has its prices here, in dollars a million tokens, as
 ## OpenAI's page of API prices gives them: a token sent fresh (`input`), one read from the prompt cache (`cached`) and

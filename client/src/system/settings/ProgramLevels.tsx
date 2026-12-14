@@ -247,7 +247,8 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
                       aria-label={c.key}
                       aria-invalid={wrongOf(c) !== null}
                       inputMode="numeric"
-                      placeholder={c === compact ? WORDS.modelDefault : WORDS.toGive}
+                      placeholder={c === compact ? WORDS.modelDefault : WORDS.keepSession}
+                      // default: explain the setting and its range when there is no error to show.
                       title={wrongOf(c) ?? `${c === compact ? WORDS.compactTip : WORDS.newSessionTip} ${range}`}
                       value={valueOf(c)}
                       onChange={(e) => set(c.key, e.target.value)}

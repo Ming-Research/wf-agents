@@ -450,7 +450,10 @@ fn a_key_left_out_reads_as_its_default_in_the_table_or_is_refused_where_the_tabl
         );
         let read = serde_json::to_value(reading.settings.expect("it reads")).expect("JSON");
         let got = leaf.iter().try_fold(&read, |at, step| at.get(step));
-        if key.path == "agents.programs._.compact_at._" {
+        if matches!(
+            key.path,
+            "agents.programs._.compact_at._" | "agents.programs._.new_session_at._"
+        ) {
             assert!(got.is_none() && wanted.is_null(), "{said} left out");
         } else {
             assert_eq!(got, Some(&wanted), "{said} left out");

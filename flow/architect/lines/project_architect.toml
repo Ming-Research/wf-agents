@@ -3,7 +3,8 @@
 # it changes items through `act` and no file (decision a-work-that-follows-main-has-no-branch).
 follows_main = true
 reads_only = true
-# At the level's new_session_at the engine starts fresh between runs and writes `session`.
+# The architect continues through compaction unless the level sets new_session_at.
+# At that limit the engine starts fresh between runs and writes `session`.
 # L1 reads the project again before K1 continues (decision a-session-is-compacted-at-the-installations-number).
 anew_at_limit = true
 rules = ["general", "architect"]

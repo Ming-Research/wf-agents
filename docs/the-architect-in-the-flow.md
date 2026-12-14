@@ -273,7 +273,8 @@ The architect's rules say so, in their section 10.
 
 ### The session
 
-The architect's line sets `anew_at_limit`. The engine checks the level's `new_session_at` between runs.
+The architect's line allows a fresh session with `anew_at_limit`. Without a `new_session_at` limit the
+architect continues through compaction like any other line. With a limit the engine checks it between runs.
 When the context reaches it, the engine starts a fresh session and writes `session`. L1 reads the project,
 policy and notes again before K1 goes on. The program can still compact during a round
 (decision a-session-is-compacted-at-the-installations-number).

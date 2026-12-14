@@ -532,8 +532,8 @@ pub struct Program {
     /// Overrides for ordinary sessions. A missing level uses the model's own compaction policy.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub compact_at: BTreeMap<String, u64>,
-    /// At a round boundary, lines marked 'anew_at_limit' start fresh at this level's token count.
-    #[serde(default)]
+    /// Lines marked `anew_at_limit` start fresh between runs at this count. Omit a level to keep its session.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub new_session_at: BTreeMap<String, u64>,
     /// How long after a session's last call a line that waits has it sent a keep-warm ping, in minutes: before the
     /// program's prompt cache lets it go, time for the ping and a few tries again a minute apart. How many keep-warm
@@ -594,11 +594,6 @@ impl Program {
             }
         }
         let (least, most) = program.compact_range();
-        for level in levels.keys().filter(|level| !self.new_session_at.contains_key(*level)) {
-            wrong.push(format!(
-                "{key}.new_session_at: level {level:?} needs a token count for starting a new session"
-            ));
-        }
         for (level, at) in &self.new_session_at {
             if !levels.contains_key(level) {
                 wrong.push(format!("{key}.new_session_at.{level}: there is no level {level:?}"));
@@ -1071,22 +1066,7 @@ impl Settings {
         // follows says why the text is no TOML.
         let table: Option<toml::Table> = toml::from_str(text).ok();
         let (mut faults, covered) = retired(table.as_ref(), programs);
-        let mut read = flow::strict::text::<Settings>(text);
-        // A file from before the split used the same numbers for both decisions. Keep them for
-        // that file only. Once it names a new-session table, every level must be explicit.
-        if let Some(settings) = &mut read.value {
-            for (name, program) in &mut settings.agents.programs {
-                let written = table
-                    .as_ref()
-                    .and_then(|t| t.get("agents"))
-                    .and_then(|a| a.get("programs"))
-                    .and_then(|p| p.get(name.as_str()))
-                    .and_then(|p| p.get("new_session_at"));
-                if written.is_none() && program.new_session_at.is_empty() {
-                    program.new_session_at.clone_from(&program.compact_at);
-                }
-            }
-        }
+        let read = flow::strict::text::<Settings>(text);
         // A key the settings are told of is not said again as one they do not have, nor a table of them that holds only
         // such keys, as `[sessions]` of old settings, which the settings no longer have a table for. A table that holds
         // such keys and others says the others, each with its place.
@@ -1326,7 +1306,8 @@ impl Settings {
 
     /// The limit the driver checks between runs of a line that starts fresh.
     fn new_session_at_of(&self, program: &str, item_level: Option<&str>, cell: &CellSpec) -> Option<u64> {
-        let level = self.levels().ok()?.of_round(item_level, cell.levels_above).ok()?.level;
+        // default: an invalid level stops the round with its own error. It cannot trigger a fresh session.
+        let (level, _) = self.model_of(program, item_level, cell).ok()?;
         self.program_named(program)?.new_session_at.get(&level).copied()
     }
 
@@ -1341,16 +1322,9 @@ impl Settings {
         Ok((level, model))
     }
 
-    /// When a line begins a new session, where the program or the model its session's rounds ran on is not the one
-    /// its rounds run on now, or where the session of a line that is not compacted reached the number of the level its
-    /// rounds run at; the model a try ran on, as its program among those registered names it; and how its sessions are
-    /// kept warm while it waits, for each program that keeps a session in its prompt cache, in the shape its service
-    /// prices tokens in. The program and the number are those of the program the item's rounds run with, which the
-    /// driver says as it asks for them: the one of the account the item is pinned to, else of the account in use. The
-    /// policy names no program of its own ([`Policy::program`] is the driver's to set). The session of any other line
-    /// past the installation's context
-    /// is compacted by the agents' program, not replaced. Whether a new session would begin with another system prompt
-    /// or form is what the agents that keep the sessions say (`carry::Agents`): none here.
+    /// The driver asks for the model and optional session limit of the program each item runs
+    /// with, and the prices of keeping sessions warm. It chooses the program from the item's
+    /// account. The carrier checks whether the session's system prompt or return form changed.
     pub fn policy(&self, programs: &Programs) -> Policy {
         let settings = self.clone();
         let numbers = self.clone();
@@ -1667,15 +1641,14 @@ mod tests {
         );
     }
 
-    // An old table provided both limits. Once split, clearing an override must leave the session limit alone.
+    // Clearing a whole table must work just like clearing its last level.
     #[test]
-    fn a_legacy_table_keeps_both_limits() {
+    fn a_compaction_override_alone_never_starts_a_new_session() {
         let table = "[agents.programs.claude.new_session_at]\n1 = 500_000\n2 = 500_000\n3 = 500_000\n4 = 500_000\n";
         assert!(SAMPLE.contains(table));
-        let legacy = SAMPLE.replace(table, "").replace("2 = 500000", "2 = 430000");
-        let read = Settings::read(&legacy, &programs()).expect("old settings");
-        assert_eq!(claude(&read).new_session_at["2"], 430_000);
-        assert_eq!(read.compact_at("claude", "2"), Ok(Some(430_000)));
+        let read = Settings::read(&SAMPLE.replace(table, ""), &programs()).expect("compaction alone");
+        assert!(claude(&read).new_session_at.is_empty());
+        assert_eq!(read.compact_at("claude", "2"), Ok(Some(500_000)));
     }
 
     #[test]
@@ -1713,7 +1686,7 @@ mod tests {
         let native = Settings::read(&without, &programs()).expect("a model may compact on its own");
         assert_eq!(native.compact_at("claude", "2"), Ok(None));
         assert_eq!(claude(&native).new_session_at["2"], 500_000);
-        for bad in ["", "2 = 0", "2 = 1000001", "5 = 500000"] {
+        for bad in ["2 = 0", "2 = 1000001", "5 = 500000"] {
             let bad = SAMPLE.replace("2 = 500_000", bad);
             assert!(
                 Settings::read(&bad, &programs())

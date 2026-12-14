@@ -2180,9 +2180,10 @@ export const SETTINGS_LEVEL_WORDS = {
   newSessionAt: 'New session',
   newSessionWhat: 'new session at',
   modelDefault: 'Model default',
-  sessionLimits: 'Limits are in tokens. Clear Compact at to use the model default. New session applies only to lines that start fresh, such as the architect.',
+  keepSession: 'Continue',
+  sessionLimits: 'Both limits are in tokens. Clear Compact at to use the model default. Clear New session to let the architect continue after compaction.',
   compactTip: 'Ordinary sessions keep going after compaction. The model may compact earlier.',
-  newSessionTip: 'The engine starts fresh at the next safe round. Check this limit when you change the model.',
+  newSessionTip: 'Only lines that allow a fresh session use this limit. They start fresh at the next safe round. The model may compact earlier.',
   /// What the head of the column of items' highest level says on pointing at it.
   itemsHead: 'items.highest_level: the highest level an item may be put at',
   /// What the head of the column of rounds' highest level says on pointing at it.
@@ -2237,7 +2238,7 @@ export const SETTINGS_LEVEL_WORDS = {
   /// owner gives the table here and in the box of its command, and saves them together.
   noTable: 'no table in the file',
   noTableTitle: (program: string): string =>
-    `The file has no table of ${program}: give its command (in Others), the model and new session limit of each level, and the prices of each model, and save them together`,
+    `The file has no table of ${program}: give its command (in Others), the model of each level, and the prices of each model, and save them together`,
   /// What stands in a box of a table the file leaves out until the owner gives its value.
   toGive: 'to give',
   /// The entry of a model's pick that opens a box to type another model in, and what takes the box away.
