@@ -130,3 +130,38 @@ fn after_every_call_the_store_holds_what_the_driver_shows() {
     assert!(kinds.iter().all(|n| *n > 0), "an entry of a kind is missing: {kinds:?}");
     assert!(r.cancelled().is_some());
 }
+
+/// Changes in place, with a connection of its own and behind the driver, the first thing written for the work: a row
+/// that a save does not read, as a save reads only where each table of the work ends.
+fn change_the_first_thing_written(h: &H, work: WorkNumber) {
+    let db = rusqlite::Connection::open(&h.db.path).expect("the database opens");
+    let changed = db
+        .execute(
+            "UPDATE written SET matters = 1 - matters \
+             WHERE work = ?1 AND at = (SELECT min(at) FROM written WHERE work = ?1)",
+            [work.0],
+        )
+        .expect("the row is changed");
+    assert_eq!(changed, 1, "the work has a thing written to change");
+}
+
+#[test]
+#[should_panic(expected = "the store holds otherwise than the driver of work")]
+fn a_work_changed_in_the_store_behind_the_driver_is_found_by_the_next_call_that_changes_it() {
+    let mut h = H::new();
+    let (_, work) = h.add(new_item("a", &[], "judged"));
+    h.on(work, wrote("request", Outsider::Person, None));
+    change_the_first_thing_written(&h, work);
+    h.on(work, wrote("request", Outsider::Person, None));
+}
+
+#[test]
+#[should_panic(expected = "the test ended with the store holding other than the driver of work")]
+fn a_work_changed_in_the_store_behind_the_driver_that_no_call_touches_is_found_when_the_test_ends() {
+    let mut h = H::new();
+    let (_, changed) = h.add(new_item("a", &[], "judged"));
+    let (_, other) = h.add(new_item("b", &[], "judged"));
+    h.on(changed, wrote("request", Outsider::Person, None));
+    change_the_first_thing_written(&h, changed);
+    h.on(other, wrote("request", Outsider::Person, None));
+}

@@ -2,10 +2,11 @@
 //! everything outside the driver and checks, after every call, what must always hold.
 //!
 //! What the harness checks after every call that the driver took:
-//! - a store opened on the same file, apart from the driver's, holds every item and every work the driver shows,
-//!   exactly (principle `state-from-records`), and the main dependencies the driver shows: one of each item some item
-//!   depends on, of an item that depends on it, and of a cancelled one only where every item that depends on it is
-//!   cancelled, and none of any other item;
+//! - a store opened on the same file, apart from the driver's, holds every item the driver shows, and every work it
+//!   shows that a call changed since a check last found it equal (the driver's revision of the work is not the one
+//!   found equal then), exactly (principle `state-from-records`), and the main dependencies the driver shows: one of
+//!   each item some item depends on, of an item that depends on it, and of a cancelled one only where every item that
+//!   depends on it is cancelled, and none of any other item;
 //! - no call leaves a main dependency going round that did not before, by walking what each item depends on apart from
 //!   the store's own working out;
 //! - what the driver gives to be done, that store already says is to be done;
@@ -27,7 +28,11 @@
 //!   than the project has slots, so more are under way only where its slots were made fewer under them; the driver
 //!   says how many each project has and how many of each are taken; no work waits for a slot while one of its project
 //!   is free; and the driver counts the works that stand paused in a batch, by who pressed it, as the store's records
-//!   give them.
+//!   give them, which are the works' records the driver holds, found equal to the store's as above.
+//!
+//! When the test ends, the harness reads every work whole from the store once more and holds it equal to the driver's,
+//! so that a work no call changed is held to the store too; it does not, where the test turned `checking` off (a
+//! driver another opened on the same file leaves behind on purpose), or the driver stopped, or the test failed.
 //!
 //! When the driver says it stopped, the harness checks that what it says was kept is what the store holds.
 
@@ -1210,6 +1215,11 @@ pub struct H {
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
     /// What held every work at once as the last check found it, which what the driver says changed since is held to.
     pub held_before: std::cell::RefCell<Option<driver::HeldAll>>,
+    /// Of each work, the driver's revision ([`Driver::revision`]) at which the check last found what the store holds of it
+    /// equal to what the driver holds. A work whose revision is still that one is the same as it was then, and is not
+    /// read from the store again; each call that changes a work gives it a revision never given before, and a driver
+    /// opened anew gives every work one.
+    pub verified: std::cell::RefCell<BTreeMap<WorkNumber, u64>>,
     /// The home of each item a test adds with no place, by the item ([`H::home_new`]): the root of its project for the
     /// first such item of a project, and a home of its own under that root for each later one, paused for good with a
     /// reason so that its work, which waits for the item, never ends. Its own, so that no item stands under a home that
@@ -1261,6 +1271,26 @@ pub enum Outcome<T> {
     Done(T),
     /// It was stopped, keeping what it was asked or not.
     Stopped { kept: bool },
+}
+
+/// The end of a test: where the checks stood after each call, what the store holds of every work, not only of those a
+/// call changed, is what the driver holds ([`H::verified`] reads the others only where a call changed them).
+impl Drop for H {
+    fn drop(&mut self) {
+        let Some(driver) = &self.driver else {
+            return;
+        };
+        if std::thread::panicking() || !self.checking || self.dead() || driver.fault().is_some() {
+            return;
+        }
+        let numbers: Vec<WorkNumber> = driver.works().map(|k| k.head.number).collect();
+        for number in numbers {
+            self.holds_what_the_driver_does(
+                number,
+                "the test ended with the store holding other than the driver of work",
+            );
+        }
+    }
 }
 
 impl H {
@@ -1337,6 +1367,7 @@ impl H {
             fork_tool: None,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             held_before: std::cell::RefCell::new(None),
+            verified: std::cell::RefCell::new(BTreeMap::new()),
             homes: BTreeMap::new(),
             home_works: BTreeSet::new(),
         }
@@ -1528,7 +1559,10 @@ impl H {
 
     /// Tells the driver what happened at this time, which it must take unless its store stops it.
     pub fn try_on(&mut self, now: Time, work: WorkNumber, event: Event) -> Outcome<Vec<Todo>> {
-        let before = self.reader.load(work).ok();
+        // What the store held of the work is read before the call only where the store may stop it, which is to be told
+        // kept or not by what it holds after.
+        let armed = self.plan() != Plan::Never;
+        let before = if armed { self.reader.load(work).ok() } else { None };
         match self.dm().happened(now, work, event.clone()) {
             Ok(todos) => {
                 if matches!(event, Event::Resumed) {
@@ -1542,6 +1576,7 @@ impl H {
                 Outcome::Done(todos)
             }
             Err(Failed::Stopped { fault, kept }) => {
+                assert!(armed, "the driver was stopped by a store that no plan fails: {fault:?}");
                 self.stopped(&fault);
                 // What the driver says was kept is what the store holds: the work grew in the store exactly when
                 // the thing that happened was kept.
@@ -2151,28 +2186,35 @@ impl H {
     /// What must hold after every call the driver took.
     pub fn check(&self) {
         let d = self.d();
-        // The works that stand paused in a batch, by who pressed it, are counted from what the store holds.
+        let heads: Vec<WorkHead> = d.works().map(|k| k.head.clone()).collect();
+        assert_eq!(
+            self.reader.works().expect("the works are read"),
+            heads,
+            "the store holds other works"
+        );
+        // The works that stand paused in a batch, by who pressed it, are counted from the records of the works: each
+        // of them is the store's, found equal to it below or at a check before (`verified`). A work is decided only
+        // where it stands paused in a batch.
         let batches: BTreeMap<u64, Time> = (self.reader.pause_batches().expect("the batches are read").into_iter())
             .map(|batch| (batch.n, batch.time))
             .collect();
         let mut together = driver::PausedTogether::default();
-        let listed = self.kept_works();
-        for (head, work) in &listed {
-            let flow = (self.flows.iter())
-                .find(|f| f.name == head.flow)
-                .expect("the work's flow");
-            if matches!(
-                decide::decide(&flow.flow, &work.records),
-                Decision::Ended(_) | Decision::Fault(_)
-            ) {
-                continue;
-            }
-            let Some(pause) = decide::pause(&work.records) else {
+        for kept in d.works() {
+            let Some(pause) = decide::pause(&kept.work.records) else {
                 continue;
             };
             let Some(batch) = pause.batch else {
                 continue;
             };
+            let flow = (self.flows.iter())
+                .find(|f| f.name == kept.head.flow)
+                .expect("the work's flow");
+            if matches!(
+                decide::decide(&flow.flow, &kept.work.records),
+                Decision::Ended(_) | Decision::Fault(_)
+            ) {
+                continue;
+            }
             let at = *batches
                 .get(&batch)
                 .expect("a pause of a batch is of a batch the store holds");
@@ -2188,15 +2230,6 @@ impl H {
             d.paused_together(),
             "the store holds other works paused together than the driver"
         );
-        let heads: Vec<WorkHead> = d.works().map(|k| k.head.clone()).collect();
-        assert_eq!(
-            listed.iter().map(|(head, _)| head.clone()).collect::<Vec<_>>(),
-            heads,
-            "the store holds other works"
-        );
-        let mut kept_by_number: BTreeMap<WorkNumber, (WorkHead, Work)> = (listed.into_iter())
-            .map(|(head, work)| (head.number, (head, work)))
-            .collect();
         let items: Vec<Item> = d.works().map(|k| k.item.clone()).collect();
         assert_eq!(
             self.reader.items().expect("the items are read"),
@@ -2278,11 +2311,21 @@ impl H {
                 );
             }
         }
+        // What is pending, and what holds every work at once, as the driver says them, and what each work does next
+        // in that room: each worked out once for the check, which changes nothing of the driver, and read for each work.
+        let pending = d.pending();
+        let at_once = d.at_once();
+        let mut decisions: BTreeMap<WorkNumber, Decision> = (d.works())
+            .map(|k| {
+                let number = k.head.number;
+                (number, d.view_at(number, &at_once).expect("the work is shown").decision)
+            })
+            .collect();
         // How the work of each item ended, if it has.
         let ends: BTreeMap<ItemNumber, Option<End>> = (d.works())
             .map(|k| {
-                let end = match self.decision(k.head.number) {
-                    Decision::Ended(end) => Some(end),
+                let end = match &decisions[&k.head.number] {
+                    Decision::Ended(end) => Some(*end),
                     _ => None,
                 };
                 (k.head.item, end)
@@ -2349,25 +2392,20 @@ impl H {
                 );
             }
         }
-        // What is pending, and what holds every work at once, as the driver says them: worked out once for the check,
-        // which changes nothing of the driver, and read for each work.
-        let pending = d.pending();
-        let at_once = d.at_once();
         for kept in d.works() {
             let number = kept.head.number;
-            // What the store holds, read through the moves as the driver read the work.
-            let (_, mut stored) = kept_by_number.remove(&number).expect("the store holds the work");
-            stored.read_through(&kept.work.readings);
-            assert_eq!(
-                &stored, kept.work,
-                "the store holds otherwise than the driver of work {}",
-                number.0
-            );
+            let shown = decisions.remove(&number).expect("the work is shown");
+            // What the store holds, read through the moves as the driver read the work: read of a work that is new or
+            // changed since it was last found equal to what the driver holds.
+            let revision = d.revision(number).expect("the driver shows the work");
+            if self.verified.borrow().get(&number) != Some(&revision) {
+                self.holds_what_the_driver_does(number, "the store holds otherwise than the driver of work");
+                self.verified.borrow_mut().insert(number, revision);
+            }
             assert!(under_way(kept.work) <= 1, "work {} has two rounds under way", number.0);
             // A work on a version not installed, or on none kept, has ended there and is decided by no flow installed:
             // it stands ended, and nothing of it is to be done (decision a-work-that-ended-stays-on-its-version).
             if !kept.on.installed() {
-                let shown = d.view_at(number, &at_once).expect("the work is shown").decision;
                 assert!(
                     matches!(shown, Decision::Ended(_)),
                     "work {} is on no version installed: {shown:?}",
@@ -2382,7 +2420,6 @@ impl H {
                 );
                 continue;
             }
-            let shown = d.view_at(number, &at_once).expect("the work is shown").decision;
             if !self.faulty.contains(&number) {
                 self.agrees_with_what_is_pending(&pending, number, (kept.flow, kept.work), &shown);
             }
@@ -2523,6 +2560,15 @@ impl H {
             d.attention_afresh(),
             "what needs the planner, as it was kept, is not what the works' records give"
         );
+    }
+
+    /// What the store holds of the work is what the driver holds, read through the moves as the driver read it. The
+    /// message says how it differs, before the work's number.
+    fn holds_what_the_driver_does(&self, number: WorkNumber, otherwise: &str) {
+        let kept = self.d().work(number).expect("the driver shows the work");
+        let mut stored = self.reader.load(number).expect("the work loads");
+        stored.read_through(&kept.work.readings);
+        assert_eq!(&stored, kept.work, "{otherwise} {}", number.0);
     }
 
     /// What the work does next agrees with what is to be done for it: after a call, no run is left to start and none

@@ -473,6 +473,8 @@ fn a_work_whose_records_the_engine_cannot_read_as_it_starts_is_held_at_fault_and
     h.let_on(a);
     h.let_on(b);
     let (opened, _) = open_with_plan(&h.db, Plan::Untimed { work: a }, Time(h.clock));
+    // The driver opened pauses a work in the store beside the harness's, which is not the one tested from here on.
+    h.checking = false;
     let (mut driver, todos) = opened.expect("the driver opens, though the records of one work cannot be read");
     assert!(driver.fault().is_none());
     // The work whose records cannot be read is held at fault: not paused, as there is nothing to decide of it; the work

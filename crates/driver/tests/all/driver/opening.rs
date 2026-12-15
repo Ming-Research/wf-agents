@@ -233,8 +233,10 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
     assert!(n >= 3, "opening asked the store only {n} times");
     for at in 1..=n {
         // What a failed opening wrote stays: each opening is tried on a store of its own, with the same works going on.
-        let (h, wa, wb) = going();
+        let (mut h, wa, wb) = going();
         let pending = h.d().pending();
+        // The drivers opened on the store pause the works in it beside the harness's, which is not the one tested.
+        h.checking = false;
         let (store, calls) = Failing::new(h.db.open());
         calls.lock().expect("the calls are noted").plan = Plan::Fail {
             op: None,

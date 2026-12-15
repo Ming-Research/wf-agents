@@ -1666,6 +1666,8 @@ fn what_the_opening_causes_and_an_observation_of_the_engine_are_told() {
     let before = told(&h, ours);
     let now = h.now();
     let (opened, _) = open_on_flows(&h.db, Plan::Untimed { work: wa }, h.flows.clone(), now);
+    // The driver opened pauses a work in the store beside the harness's, which is not the one tested from here on.
+    h.checking = false;
     let (mut driver, _) = opened.expect("the driver opens, though the records of one work cannot be held");
     let decision = driver.view(wa).expect("the work is there").decision;
     assert!(matches!(decision, Decision::Fault(_)), "{decision:?}");
