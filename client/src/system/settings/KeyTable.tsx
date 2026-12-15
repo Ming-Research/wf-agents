@@ -21,7 +21,7 @@ export function SessionLimit({ c, value, wrong, hint, help, onChange }: {
       inputMode="numeric"
       placeholder={hint}
       // default: explain the setting when there is no error to show.
-      title={wrong ?? help}
+      title={wrong ?? (c.running === null ? help : `${SETTINGS_CONTROL_WORDS.untilRestart(c.running)} ${help}`)}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     />

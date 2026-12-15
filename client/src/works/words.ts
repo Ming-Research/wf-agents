@@ -2421,6 +2421,7 @@ export const SETTINGS_CONTROL_WORDS = {
   more: 'More',
   leftOut: KEY_LEFT_OUT,
   /// What the column of what the engine runs with says on pointing, and what stands after the value.
+  untilRestart: (value: string): string => `The engine still uses ${value} tokens until it restarts.`,
   runsNow: 'The engine runs with this now: a save here gives it at once',
   runsLater: 'The engine reads the file as it starts, and runs with what it read until it starts again',
   writtenWithModel: 'written with the model',

@@ -10,7 +10,7 @@ No line's session is forked from another line's, or from a session of another wo
 
 ### decision a-session-is-compacted-at-the-installations-number
 All programs share `new_session_at` per level. A line with `anew_at_limit` starts fresh between runs only at that limit. Otherwise the session continues through compaction.
-- replaced: A separate limit for each program was on main. The owner changed it because switching programs also changed whether the architect had to read the project again.
+- replaced: A separate limit for each program was on main; the owner changed it, because switching programs also changed whether the architect had to read the project again.
 - replaced: One number for compaction and a fresh session was on main; the owner changed it, because a model can compact its session without making the architect load the project again.
 - replaced: A limit lowered to a level worked out from the history of the line's own sessions was on main; the owner changed it, because judging by history is for watching the system's health, and the limit is the owner's number.
 - rejected: an agent proposed starting a line's session anew earlier, since each call of a round reads its whole context from the cache; the owner rejected it, because a large session is normal, and how the program calls its tools within a round is not the system's concern.

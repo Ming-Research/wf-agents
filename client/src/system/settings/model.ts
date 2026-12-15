@@ -137,12 +137,11 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
       if (!/^\d+$/.test(value)) return keyWords.isCount(c.key);
       const compact = /^agents\.programs\.([^.]+)\.compact_at\.[^.]+$/.exec(c.key);
       const shared = c.key.endsWith('.new_session_at');
-      for (const program of named.programs ?? []) {
-        if (shared ? !named.configured?.has(program.name) : compact?.[1] !== program.name) continue;
-        if (Number(value) < program.compactRange[0] || Number(value) > program.compactRange[1]) {
-          return `${c.key} — ${SETTINGS_PROGRAM_WORDS.contextRange(program.name, ...program.compactRange)}`;
-        }
-      }
+      const outside = named.programs?.find((p) => {
+        const applies = shared ? named.configured?.has(p.name) : compact?.[1] === p.name;
+        return applies && (Number(value) < p.compactRange[0] || Number(value) > p.compactRange[1]);
+      });
+      if (outside) return `${c.key} — ${SETTINGS_PROGRAM_WORDS.contextRange(outside.name, ...outside.compactRange)}`;
       return c.least !== undefined && Number(value) < c.least ? keyWords.isCountLeast(c.key, c.least) : null;
     }
     case 'level':

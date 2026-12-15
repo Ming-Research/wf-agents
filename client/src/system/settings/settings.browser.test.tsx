@@ -515,7 +515,7 @@ describe("the Settings view's Levels section", () => {
     expect(faint).toBeGreaterThan(0);
     const [, , third] = [...table.querySelectorAll('tbody tr')];
     const cells = [...third.querySelectorAll('td')];
-    expect(cells.map((c) => Number.parseFloat(getComputedStyle(c).opacity))).toEqual([faint, 1, 1, 1, 1, faint]);
+    expect(cells.map((c) => Number.parseFloat(getComputedStyle(c).opacity))).toEqual([faint, 1, 1, 1, 1, faint, 1]);
   });
 
   // Two programs stand side by side from 1200 pixels and one above the other below it, and the page stays in the window.
