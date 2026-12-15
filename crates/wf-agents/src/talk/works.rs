@@ -1468,20 +1468,28 @@ mod tests {
             Some(service::Actor::Owner),
         );
         assert!(
-            lines.contains(&"    answered 1, by the session assistant".to_string()),
+            lines
+                .iter()
+                .any(|entry| entry == "    answered 1, by the session assistant"),
             "{lines:?}"
         );
         assert!(
-            lines.contains(&"    remark, 1970-01-01 00:00 UTC, by the owner: Take 1.".to_string()),
+            lines
+                .iter()
+                .any(|entry| entry == "    remark, 1970-01-01 00:00 UTC, by the owner: Take 1."),
             "{lines:?}"
         );
         let lines = said(None, None);
         assert!(
-            lines.contains(&"    answered 1, by someone who was not kept".to_string()),
+            lines
+                .iter()
+                .any(|entry| entry == "    answered 1, by someone who was not kept"),
             "{lines:?}"
         );
         assert!(
-            lines.contains(&"    remark, 1970-01-01 00:00 UTC, by someone who was not kept: Take 1.".to_string()),
+            lines
+                .iter()
+                .any(|entry| entry == "    remark, 1970-01-01 00:00 UTC, by someone who was not kept: Take 1."),
             "{lines:?}"
         );
         let mut first = first_of(1, &[]);

@@ -1,7 +1,5 @@
-//! When a line goes on in its session and when it begins a new one, with the command line: a round ending with more
-//! context than the installation's number has the line go on in its session, which every round's command line gives
-//! the program that number to compact, unless the line is not compacted and begins a new session there instead; a
-//! compaction is counted and given the round's whole message again; and the sessions are recorded with why they began.
+//! Rounds use the compaction override unless a line starts fresh at its own limit.
+//! A compaction is counted and adds only the tools' reminder.
 
 use service::Act;
 
@@ -46,18 +44,49 @@ async fn a_round_ending_with_more_context_than_the_installations_number_has_its_
     );
 }
 
-// A line whose file says `anew_at_limit` is not compacted: each round of it gives the program the most it takes as
-// where it compacts the session, `claude`'s 1,000,000 tokens, and the engine begins a new session of the line once a
-// run of it ends with the context at the installation's number, so that the build begins a session of its own. The
-// reviewer's line, which says nothing of it, gives the installation's number. Fails where a line that is not compacted
-// is given the installation's number, or where no new session begins at that number.
+// A line can opt into fresh sessions in the flow while the level leaves the limit unset.
 #[tokio::test]
-async fn a_line_that_is_not_compacted_gives_the_program_the_most_it_takes_and_begins_a_new_session_at_the_number() {
+async fn a_line_without_a_session_limit_keeps_its_session_and_the_model_default() {
     let fake = Fake {
         context: Some(600_000),
         ..Fake::default()
     };
-    let mut real = Real::open(On::AnewAtLimit, fake, None, "true");
+    let mut real = Real::open_as(On::AnewAtLimit, fake, None, "true", |before| {
+        for table in before.settings.agents.programs.values_mut() {
+            table.new_session_at.clear();
+            table.compact_at.clear();
+        }
+    });
+    let work = real.add().await;
+    real.act(work, Act::Resume { why: None });
+    real.until(|real| ended(&real.decision(work))).await;
+    let calls = real.calls();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[1].session().0, "--resume");
+    assert_eq!(calls[1].session().1, calls[0].session().1);
+    assert!(
+        calls
+            .iter()
+            .all(|call| !call.args.iter().any(|arg| arg == "--autocompact"))
+    );
+    assert!(real.work(work).sessions.iter().all(|s| s.line != "engineer"));
+}
+
+// Claude delays compaction on a line that starts fresh. Its next run starts at the session
+// limit, while the reviewer's ordinary session gets the separate compaction override.
+#[tokio::test]
+async fn a_line_that_starts_fresh_defers_compaction_and_uses_its_own_limit() {
+    let fake = Fake {
+        context: Some(600_000),
+        ..Fake::default()
+    };
+    let mut real = Real::open_as(On::AnewAtLimit, fake, None, "true", |before| {
+        for table in before.settings.agents.programs.values_mut() {
+            for limit in table.new_session_at.values_mut() {
+                *limit = 550_000;
+            }
+        }
+    });
     let work = real.add().await;
     real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
@@ -78,7 +107,7 @@ async fn a_line_that_is_not_compacted_gives_the_program_the_most_it_takes_and_be
     let kept = real.work(work);
     let limit = work::Why::Limit {
         context: 600_000,
-        limit: 500_000,
+        limit: 550_000,
     };
     let engineer: Vec<&work::Why> = (kept.sessions.iter())
         .filter(|s| s.line == "engineer")
@@ -92,7 +121,7 @@ async fn a_line_that_is_not_compacted_gives_the_program_the_most_it_takes_and_be
 }
 
 #[tokio::test]
-async fn a_compaction_within_a_round_is_counted_and_given_the_rounds_whole_message_again() {
+async fn a_compaction_within_a_round_is_counted_and_prints_only_the_tools_reminder() {
     let fake = Fake {
         compacts: true,
         ..Fake::default()
@@ -103,31 +132,26 @@ async fn a_compaction_within_a_round_is_counted_and_given_the_rounds_whole_messa
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert!(calls[1].of("Build"), "{}", calls[1].stdin);
-    // What the hook gave the build's session again is the whole message, as a session that begins is told it.
-    let again = std::fs::read_to_string(real.calls_dir().join("2.again")).expect("the hook ran");
-    assert!(
-        again.starts_with("Your session was compacted during this round."),
-        "{again}"
-    );
-    for part in ["\n# Build\n", "## Your task\n\nBuild", "## What this cell returns"] {
-        assert!(again.contains(part), "{part} is missing from:\n{again}");
-    }
+    // Only the build can ask for a tool in this flow, and it can ask only for a query.
+    let output = |n| std::fs::read_to_string(real.calls_dir().join(format!("{n}.again"))).expect("the hook ran");
+    assert_eq!(output(1), "");
+    assert_eq!(output(2), "`tools.query` runs read-only SQL.");
     let kept = real.work(work);
     assert!(
         (kept.spent.values().filter(|spent| spent.took.uncached_tokens > 0)).all(|spent| spent.compactions == 1),
         "{:?}",
         kept.spent
     );
-    // Each compaction is recorded as the session reopened, which the loop is told while the round is under way.
+    // The loop records each compaction while the round is under way.
     let compactions: u32 = kept.spent.values().map(|spent| spent.compactions).sum();
-    let reopened = (kept.sessions.iter()).filter(|s| s.why == work::Why::Compacted).count();
+    let recorded = (kept.sessions.iter()).filter(|s| s.why == work::Why::Compacted).count();
     assert!(compactions > 0);
-    assert_eq!(reopened, compactions as usize, "{:?}", kept.sessions);
+    assert_eq!(recorded, compactions as usize, "{:?}", kept.sessions);
     let build = real.run_of(work, "build");
     let base = real.data.join(format!("rounds/{}/{}-1", work.0, build.0));
     assert!(
         !base.with_extension("again.md").exists(),
-        "what was given again is not kept beside the round"
+        "no input for compaction belongs beside the round"
     );
 }
 

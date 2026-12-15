@@ -329,11 +329,10 @@ fn a_kind_of_entries_the_tree_rules_lack_makes_no_prompt_and_is_said() {
     );
 }
 
-// A version a session holds is found where its text is, and a version a return handed in carries no number in its text:
-// the prompt says where the text is, and that the tool `version` gives it again, and does not say a version is found
-// by its number. Fails on the sentence that said every version was found by its block's name and its number.
+// The prompt says where the text of an earlier version came from and how to get it again. A return carries no
+// number and a summary need not include the text.
 #[test]
-fn the_prompt_says_where_the_text_of_a_version_the_session_holds_is() {
+fn the_prompt_says_where_an_earlier_version_came_from_and_how_to_get_it_again() {
     let (flow, agents) = (engineer(), beside());
     let parts = system::parts(
         &agents,
@@ -345,7 +344,7 @@ fn the_prompt_says_where_the_text_of_a_version_the_session_holds_is() {
     )
     .unwrap();
     let sent = sent(&parts, &agents).split_whitespace().collect::<Vec<_>>().join(" ");
-    let told = "its text, which carries no number, is in the message that gave it or your return that handed it in. \
+    let told = "Its text was in the message that gave it or your return that handed it in without a number. \
                 The tool `version` gives it again.";
     assert!(sent.contains(told), "{sent}");
     assert!(!sent.contains("by its block's name and its number"), "{sent}");

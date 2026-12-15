@@ -135,16 +135,12 @@ esac
         );
         assert!(calls.contains(&upload), "{calls:?}");
         assert!(
-            calls.contains(
-                &"release view database-backups --repo owner/name --json assets --jq .assets[].name".to_string()
-            ),
+            calls.iter().any(|call| call == "release view database-backups --repo owner/name --json assets --jq .assets[].name"),
             "{calls:?}"
         );
         assert!(
-            calls.contains(
-                &"release delete-asset database-backups store-0000000000002.sqlite.gz --repo owner/name --yes"
-                    .to_string()
-            ),
+            calls.iter().any(|call| call
+                == "release delete-asset database-backups store-0000000000002.sqlite.gz --repo owner/name --yes"),
             "{calls:?}"
         );
         assert!(

@@ -367,10 +367,8 @@ pub struct LineFile {
     /// they work in holds main's latest commit. A line whose work has a branch leaves it out.
     #[serde(default)]
     pub follows_main: bool,
-    /// The line's session is not compacted: once the context it holds reaches the installation's number for the
-    /// level its rounds run at (`compact_at`), the engine begins a new session of the line, and the agents' program is
-    /// given the most context it takes, so that it does not compact the session first. A line whose session the program
-    /// compacts at that number leaves it out.
+    /// Allow a level to start fresh between runs at `new_session_at`. Without a limit, the line
+    /// keeps its session through compaction. The program can still compact during a round.
     #[serde(default)]
     pub anew_at_limit: bool,
     /// How many levels above its item's level the line's file writes, as written; none where it is left out. It is not

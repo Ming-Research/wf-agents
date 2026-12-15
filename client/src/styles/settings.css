@@ -523,6 +523,13 @@ td.unsaved-row,
   gap: var(--space-4);
 }
 
+.field.session-limit {
+  min-width: 0;
+  width: 100%;
+  max-width: var(--model-pick);
+  font-variant-numeric: tabular-nums;
+}
+
 .price-boxes {
   display: flex;
   align-items: center;

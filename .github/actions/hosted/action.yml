@@ -1,0 +1,81 @@
+name: Prepare a hosted check
+description: Restore the tools and build for this checkout. Checks never publish a build.
+inputs:
+  role:
+    description: lint, test or page
+    required: true
+outputs:
+  key:
+    description: The build of this source tree
+    value: ${{ steps.build.outputs.key }}
+  hit:
+    description: Whether the exact build was restored
+    value: ${{ steps.restore.outputs.cache-hit }}
+  node-key:
+    description: The page packages for this lock
+    value: ${{ steps.packages.outputs.cache-primary-key }}
+  node-hit:
+    description: Whether the page packages were restored
+    value: ${{ steps.packages.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '24.21.0'
+        package-manager-cache: false
+
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      id: packages
+      with:
+        path: client/node_modules
+        key: node-24.21.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('client/package*.json', 'client/.npmrc') }}
+    - if: steps.packages.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: client
+      run: npm ci
+
+    - if: inputs.role != 'page'
+      id: build
+      shell: bash
+      env:
+        ROLE: ${{ inputs.role }}
+        SETTINGS: ${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.lock', 'Cargo.toml') }}
+      run: |
+        prefix="rust-v1-$RUNNER_OS-$RUNNER_ARCH-$ROLE-${SETTINGS:?}-"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "key=$prefix$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+        echo 'CARGO_INCREMENTAL=0' >> "$GITHUB_ENV"
+    - if: inputs.role != 'page'
+      id: restore
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          target
+        key: ${{ steps.build.outputs.key }}
+        restore-keys: ${{ steps.build.outputs.prefix }}
+
+    - if: inputs.role != 'page'
+      shell: bash
+      run: |
+        python3 -I "$GITHUB_ACTION_PATH/migrations.py"
+        rustc --version
+        # Only a whole lint of a known tree provides a base. A missing commit means a whole lint.
+        if [[ -f target/lint-base ]]; then
+          base=$(cat target/lint-base)
+          if [[ $base =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "LINT_BASE=$base" >> "$GITHUB_ENV"
+          fi
+        fi
+
+    - if: inputs.role == 'test'
+      shell: bash
+      run: |
+        archive="$RUNNER_TEMP/nextest.tar.gz"
+        curl --fail --silent --show-error --location --retry 3 -o "$archive" \
+          https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.146/cargo-nextest-0.9.146-x86_64-unknown-linux-gnu.tar.gz
+        echo "682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428  $archive" | sha256sum --check
+        tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest
+        cargo nextest --version | grep -F '0.9.146'

@@ -57,14 +57,9 @@ test_too_long = "200ms"
 [ci.fast]
 # Builds and runs only the tests and checks it is given.
 workflow = "fast.yml"
-# The machines it may run on, in the order of preference: the engine picks one for each run, the one where the work's build
-# is kept where that has an idle runner, else the first with an idle runner, and gives it as the input `runner`, which the
-# workflow runs on and names its run with. Only the owner's fast machine: a request there waits seconds for a runner, and
-# a machine without main's build builds each work's first run from nothing (`research/nuc-fast-check-measured.md`).
-runners = ["14900k"]
+# Each job restores its build from the default branch on a fresh GitHub runner.
+runners = ["github"]
 checks = ["lint"]
-# The input that takes the number of the work a run is for, whose checkout and build the owner's machine keeps.
-work_input = "work"
 # A run not complete by then is cancelled, and said as what it found. Its time waiting for a runner does not count, so
 # this fits a job of at most 20 minutes and the jobs before and after it.
 too_long = "25m"
@@ -72,11 +67,8 @@ too_long = "25m"
 [ci.full]
 # Every job required to merge, run once before the merge.
 workflows = ["ci.yml"]
-# The machines it may run on, as for the fast workflow.
-runners = ["14900k"]
+runners = ["github"]
 too_long = "2h"
-# As for the fast workflow: the check before a merge builds in the work's checkout and build.
-work_input = "work"
 
 # The workflows the project's schedule runs on main, such as the checks not worth running before every merge. The engine
 # never runs them: it reads each one's latest runs on main when it starts and once an hour. A run that failed makes main
@@ -279,11 +271,10 @@ delete_branch = true
 # The paths that govern the project's agents and the store's tables, which the owner changes: where a work's change
 # against main touches one, the work says why each such change is needed (`flow/agents/return/fields/protected_changes.toml`)
 # or takes it back, and the engine asks the owner whether the change stays (`flow/agents/asks.toml`). A path ending in `/`
-# is a directory and everything in it. The declaration is listed, since it names commands the engine runs. The script
-# the workflows run on the owner's machine is listed with them: it makes and removes the directories the checks build
-# in. The schema defines the store's tables, so a change to a table is the owner's to see before it merges.
+# is a directory and everything in it. The declaration is listed, since it names commands the engine runs. The workflows and
+# their actions govern the checks before a merge. The schema defines the store's tables, so a change to a table is the owner's to see before it merges.
 [protected]
-paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", ".github/work-build.sh", "wf-agents.toml", "db/schema.sql"]
+paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", ".github/workflows/", ".github/actions/", "wf-agents.toml", "db/schema.sql"]
 
 # What a work says of a change under one of those paths, besides why it is needed: each path it names is one of them,
 # and the agents that may change the work are told its words where they are told the paths

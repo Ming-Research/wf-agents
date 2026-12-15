@@ -284,7 +284,7 @@ class Plans(unittest.TestCase):
             members = fl.read_members(root)
             step = fl.plan_clippy(["crates/low/src/lib.rs", "docs/notes.md"], root, members)
             self.assertEqual(step.argv[5:], ["-p", "low", "--", "-D", "warnings"])
-            self.assertEqual(step.environ, {"CARGO_INCREMENTAL": "1"})
+            self.assertNotIn("CARGO_INCREMENTAL", step.environ)
             self.assertIsNone(step.before)
             for shared in ("Cargo.lock", ".cargo/config.toml", "clippy.toml"):
                 self.assertIn("--workspace", fl.plan_clippy([shared], root, members).argv)

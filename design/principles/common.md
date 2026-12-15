@@ -63,7 +63,7 @@ Nothing is taken or shown as other than it is: what is unknown, missing or faile
 Why: A misspelled setting that is silently ignored makes the owner believe it is in force; a wrong data directory looked like an empty view; a missing cost would read as no cost; a work sat at a cell with no visible reason and the owner had to guess. (Article 2)
 
 ### principle measure-speed-and-cost
-Where one way is taken over another for being faster or cheaper, the choice rests on a measurement of the real system, and the measured number is given as its reason.
+A choice justified by speed or cost cites figures measured on the real system. This requirement alone does not warrant a new measurement.
 Why: A number lets a later change judge whether the reason still holds, and a guess does not. Measured, a mid-round query saved only about three seconds and was dropped, and a fork that missed the cache cost $0.57 more than a $0.03 ping. (Article 3)
 
 ### principle numbers-say-what-they-number

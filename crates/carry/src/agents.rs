@@ -46,9 +46,9 @@
 //! program begins the session under its id, everything from the top, and what each try's message fills is said to the
 //! loop before the program is given it, so that it is recorded. A session the program no longer has is begun again
 //! under its id, and that is said to the loop at once, so that it is recorded with why. Where the program compacts the
-//! session during the round, a hook it is given marks the compaction, which the round counts among what it took and
-//! says to the loop as the session reopened, and gives the session the round's whole message again, as a session that
-//! holds nothing is sent it. After each use of a tool another hook gives the session what the owner said to the round
+//! session during the round, a hook marks the compaction. The round counts it and tells the loop. The session
+//! continues from the program's summary and a reminder from the tools it can request. After each use of a tool
+//! another hook gives the session what the owner said to the round
 //! while it runs, where the runner put it in the round's files (`cli::Words`).
 //!
 //! The program's environment ends with the variables the flows give every agent's program (`agents/refused.toml`), so
@@ -105,8 +105,7 @@
 //! next, and so on, the stream written as it comes, and a message told again, as to a try after one whose program took
 //! nothing in, kept as a second name of the file an earlier try of the round keeps it in, so that it is stored once;
 //! `.entered.json`, `.entered.2.json` and on what each try runs on and fills into its session, kept before its message;
-//! `.compacted` holds a byte for each compaction of the session during the round, and `.again.md`, while the program
-//! runs and never past the round's tries, what the hook gives again; `.words.json` what the owner said that waits for
+//! `.compacted` holds a byte for each compaction of the session during the round. `.words.json` holds what waits for
 //! the hook, `.given.1.json` and on what the hook gave, and `.said.json` the versions of the owner's words each says.
 //! The program's process group is stopped as the process of the engine ends, however it ends ([`process`]), and is
 //! written in `.pgid` there while the program runs; a group left named there all the same by a process of the engine
@@ -137,7 +136,7 @@ use work::{Back, Fill, Measures, RanOn, Spent, Took, Why, Work};
 
 use crate::account::Credential;
 use crate::catch_up::{self, CaughtUp};
-use crate::cli::{self, Calls, Compacted, InSession, Words};
+use crate::cli::{self, Calls, InSession, Words};
 use crate::commit_lines::{self, Whose};
 use crate::guard::{Crossing, Guard};
 use crate::held::{Failing, Held, Stop};
@@ -1013,12 +1012,7 @@ impl Inner {
             };
             Ok((of_session(system::Begun::System)?, of_session(system::Begun::Form)?))
         };
-        // A compaction within the round is marked, and the round's whole message, as a session that holds nothing is
-        // sent it, is given again.
-        let compacted = Compacted {
-            marks: base.with_extension("compacted"),
-            again: base.with_extension("again.md"),
-        };
+        let compacted = base.with_extension("compacted");
         // Where a hook of a program whose stream tells no call appends a line for each call, which the stream takes in.
         let calls = base.with_extension("calls");
         // The session the program lost is begun again under its id, and that is recorded once for the round.
@@ -1031,8 +1025,7 @@ impl Inner {
                 (None, left.stream, String::new(), left.compactions)
             }
             Begun::Anew(credential, under, on) => {
-                // What the round is sent in the session as it stands, and in one that holds nothing: one begun under
-                // the round, or compacted during it.
+                // Gather the inputs of either start. A session the program lost must still be able to begin anew.
                 let (written_work, written_item) = (round.work.to_string(), round.item.number.to_string());
                 let about = context::For {
                     work: &written_work,
@@ -1079,22 +1072,25 @@ impl Inner {
                     named: &declared.filling.named,
                     results: &results,
                 };
-                let enter = |anew| context::enter(flow, &of.beside, work, round.run, round.number, &carried, anew);
-                let (going_on, anew) = (enter(false)?, enter(true)?);
-                let again = format!("{}\n\n{}", of.beside.message.compacted, anew.text);
-                write(&compacted.again, again.as_bytes()).await?;
-                // It is the hook's while the program runs, and is not kept past the round's tries, however they end.
-                let again = Removed(compacted.again.clone());
                 // What the owner says to the round while it runs waits beside it, for the hook after the next use of a
                 // tool.
                 let words = words(&base);
+                let reminder = of.beside.after_compaction(&round.cell.tools);
                 let mut tried = false;
-                let ran = loop {
-                    // A session begun under its id holds nothing: it is sent everything from the top.
-                    let entered = if begin == Begin::New { &anew } else { &going_on };
+                loop {
+                    // Build just this try's message. A refused resume changes the next try to a fresh entry.
+                    let entered = context::enter(
+                        flow,
+                        &of.beside,
+                        work,
+                        round.run,
+                        round.number,
+                        &carried,
+                        begin == Begin::New,
+                    )?;
                     // The round takes what its last try took, so it counts that try's compactions alone: an earlier
                     // try's, or a try's before the engine stopped, are not its.
-                    cleared(&compacted.marks).await?;
+                    cleared(&compacted).await?;
                     cleared(&calls).await?;
                     let (n, told_at, stream_at) = attempt(&base).await?;
                     // What the try runs on is said before its message is written, which makes the try one that was
@@ -1118,7 +1114,7 @@ impl Inner {
                         system: &system,
                         form: &form,
                         permissions: &permissions,
-                        hooks: &cli::hooks(&compacted, &words, &calls),
+                        hooks: &cli::hooks(&compacted, &words, &calls, &reminder),
                         dir: &own_files(&base, &n.to_string()),
                         compact_at: self.compact_at(using.program.as_ref(), anew_at_limit, &on.level)?,
                         session: id.as_deref(),
@@ -1225,11 +1221,11 @@ impl Inner {
                     };
                     // What the hook wrote for the calls after the program's last line is the try's too.
                     kept.calls_in();
-                    // Each compaction of the try is a reopening of the session, told while the round is still under
+                    // Each compaction of the try is recorded while the round is still under
                     // way, however the try ended; and so is what the calls of a try whose program ran came to. A round
                     // the guard stopped printed no result: what it took is its calls at their models' prices. So is
                     // what a try took whose program ended of itself with no result to say it, as one that crashed.
-                    let compactions = marked(&compacted.marks).await?;
+                    let compactions = marked(&compacted).await?;
                     let got_enough = crossed.is_some() && guard.stops();
                     // So is what a try took that was stopped, and what it took is what its stream says.
                     let ran_to_its_end = ran.is_ok();
@@ -1292,9 +1288,7 @@ impl Inner {
                         continue;
                     }
                     break (Some(status), stream, stderr, compactions);
-                };
-                drop(again);
-                ran
+                }
             }
         };
         // What the round committed is handed in with its return, where its line may change the work and the return asks
@@ -1476,29 +1470,17 @@ impl Inner {
         command
     }
 
-    /// The context at which this program, which the call runs with, is told to compact a session of a line, for a
-    /// round or a keep-warm ping of it at this level: the installation's number of the level for the program;
-    /// or, of a line whose file says `anew_at_limit`, the most the program takes, so that the program compacts the
-    /// session no sooner than its model's window makes it, and the engine begins a new session of the line at the
-    /// installation's number instead (decision `a-session-is-compacted-at-the-installations-number`). A round and a
-    /// ping of one session are given the same, so that neither compacts what the other goes on in; a fork is given
-    /// [`Inner::fork_compact_at`] whatever its line says.
-    fn compact_at(&self, program: &dyn Program, anew_at_limit: bool, level: &str) -> Result<u64, String> {
-        if anew_at_limit {
-            let (_, most) = program.compact_range();
-            return Ok(most);
+    /// Rounds and pings defer compaction only where the line and the level both opt into a fresh session.
+    fn compact_at(&self, program: &dyn Program, anew_at_limit: bool, level: &str) -> Result<Option<u64>, String> {
+        if anew_at_limit
+            && self
+                .settings
+                .program_named(program.name())
+                .is_some_and(|table| table.new_session_at.contains_key(level))
+        {
+            return Ok(program.deferred_compaction());
         }
         self.settings.compact_at(program.name(), level)
-    }
-
-    /// The context at which the program is told to compact a fork's session: the most it takes (decision
-    /// `a-fork-compacts-at-its-programs-most`). A fork goes on in a copy of its session, so its compaction touches
-    /// no other call's, and a round that ended near the level's number must find room in it, not compact before the
-    /// fork's first request. Unlike a line that says `anew_at_limit`, whose new session the engine begins at the
-    /// installation's number before the program reaches its window, a fork relies on the program holding a number
-    /// above its model's window to the window.
-    fn fork_compact_at(&self, program: &dyn Program) -> u64 {
-        program.compact_range().1
     }
 
     /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
@@ -1704,7 +1686,7 @@ impl Inner {
                 teller.answered();
             }
         }
-        // default: the file is taken away only where it was kept, and a file that is not there is what is wanted.
+        // default: older carriers left a copy of the message here. There is nothing to clean up for a newer try.
         let _ = tokio::fs::remove_file(base.with_extension("again.md")).await;
         // A try past a signal the run guard stops a round on, which printed no result, failed for it, as the engine
         // that ended would have stopped it.
@@ -2161,26 +2143,21 @@ impl Inner {
         let dir = git::worktree(&place).map_err(failed)?;
         let base =
             kept::base(&self.data, ping.work, run, number).with_file_name(format!("ping-{line}-{}", ping.session));
-        let compacted = Compacted {
-            marks: base.with_extension("compacted"),
-            again: base.with_extension("again.md"),
-        };
+        let compacted = base.with_extension("compacted");
         let words = Words {
             waiting: base.with_extension("words.json"),
             given: base.with_extension("given"),
         };
         let calls_at = base.with_extension("calls");
-        cleared(&compacted.marks).await.map_err(failed)?;
+        cleared(&compacted).await.map_err(failed)?;
         cleared(&calls_at).await.map_err(failed)?;
-        // A ping's compaction gives the session nothing again: its next round is filled from the top.
-        write(&compacted.again, b"").await.map_err(failed)?;
         let start = using.program.ping(&RoundStart {
             model: &on.model,
             effort: on.effort.as_deref(),
             system: &system,
             form: &form,
             permissions: &permissions,
-            hooks: &cli::hooks(&compacted, &words, &calls_at),
+            hooks: &cli::hooks(&compacted, &words, &calls_at, ""),
             dir: &own_files(&base, "ping"),
             compact_at: self
                 .compact_at(using.program.as_ref(), anew_at_limit, &on.level)
@@ -2239,15 +2216,10 @@ impl Inner {
         let _ = tokio::fs::remove_file(&calls_at).await;
         timer.abort();
         *usage = stream.usage().cloned();
-        let marks = marked(&compacted.marks)
-            .await
-            .map_err(|why| (why, Spent::not_known()))?;
+        let marks = marked(&compacted).await.map_err(|why| (why, Spent::not_known()))?;
         // default: the marks of this ping are taken away after it, and the next try's `cleared` refuses a file that is
         // there and cannot be taken away.
-        let _ = tokio::fs::remove_file(&compacted.marks).await;
-        // default: the marks of this ping are taken away after it, and the next try's `cleared` refuses a file that is
-        // there and cannot be taken away.
-        let _ = tokio::fs::remove_file(&compacted.again).await;
+        let _ = tokio::fs::remove_file(&compacted).await;
         // What the calls it could not read cost is not known, stopped or ended.
         let priced = || {
             let spent = stream.spent();
@@ -2716,17 +2688,12 @@ impl Inner {
                 .await
                 .map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        let compacted = Compacted {
-            marks: at("compacted"),
-            again: at("again.md"),
-        };
+        let compacted = at("compacted");
         let words = Words {
             waiting: at("words.json"),
             given: at("given"),
         };
         let calls_at = at("calls");
-        // A fork's compaction gives the session nothing again.
-        write(&compacted.again, b"").await?;
         let of = crate::projects::of(&self.projects, &fork.item)?;
         // The question, and after it where the answer is written.
         let question = format!(
@@ -2743,9 +2710,9 @@ impl Inner {
             system: &made.system,
             form: &made.form,
             permissions: &made.permissions,
-            hooks: &cli::hooks(&compacted, &words, &calls_at),
+            hooks: &cli::hooks(&compacted, &words, &calls_at, ""),
             dir: &at("files"),
-            compact_at: self.fork_compact_at(using.program.as_ref()),
+            compact_at: using.program.deferred_compaction(),
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",
@@ -2797,7 +2764,7 @@ impl Inner {
         let mut cut = crate::held::Stop::told_by(fork.cut.clone());
         let ran = process::streamed(command, Some(start.stdin), None, &mut cut, Some(got_enough), &mut each).await;
         calls_in(&mut stream, &mut lines, &mut unread);
-        for file in [&compacted.marks, &compacted.again, &words.waiting, &calls_at] {
+        for file in [&compacted, &words.waiting, &calls_at] {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
             let _ = tokio::fs::remove_file(file).await;
         }
@@ -3536,17 +3503,6 @@ async fn keep_told(base: &Path, n: usize, at: &Path, told: &str) -> Result<(), S
         }
     }
     write(at, told.as_bytes()).await
-}
-
-/// A file that is removed as this is dropped, however the scope that holds it is left.
-struct Removed(PathBuf);
-
-impl Drop for Removed {
-    fn drop(&mut self) {
-        // default: with no runtime to take the checkout away in, the checkout stays and the next fork takes it as one
-        // an earlier fork could not take away.
-        let _ = std::fs::remove_file(&self.0);
-    }
 }
 
 /// The stream of a try as it comes: read, and each line kept that is kept with the round ([`cli::Stream::line`]),

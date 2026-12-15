@@ -9,8 +9,8 @@
 //! summary, and the cache holds nothing of what was cut ([`compacted_before_its_first_call`]), as it holds nothing of a
 //! session after the cache's lifetime, which keep-warm pings keep from happening while a line waits
 //! ([`crate::warm`]). The try's stream says it where its program says it compacted before its first call
-//! (`compacted_first`); its first prompt may then be longer than what the session held, for the program gives the
-//! session the round's whole message again after a compaction, and a large message outweighs what the compaction cut.
+//! (`compacted_first`). In older records the first prompt could grow after compaction because the hook gave the
+//! round's message again. Keep reading the stream's record of compaction even for those prompts.
 //! A try kept before that was kept, or of a program whose stream does not say, is told by the size of its first
 //! prompt alone. Of a miss, [`Cause`] says why, from the records alone (principle `state-from-records`). A miss
 //! after what comes before the session's messages in the prompt changed since the call before (the model, the account,

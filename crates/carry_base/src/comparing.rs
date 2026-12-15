@@ -385,7 +385,7 @@ impl Piece<'_> {
     fn ratio(&self, side: &str, reference: &str, round: u32, metric: usize) -> Option<f64> {
         let base = self.runs.get(reference)?.get(&round)?.values[metric];
         let of = self.runs.get(side)?.get(&round)?.values[metric];
-        (base > 0.0).then(|| of / base)
+        if base > 0.0 { Some(of / base) } else { None }
     }
 
     fn value(&self, side: &str, round: u32, metric: usize) -> Option<f64> {

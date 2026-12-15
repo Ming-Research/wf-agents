@@ -559,7 +559,7 @@ describe("the Settings view's Levels section", () => {
   });
 
   // The table of a program the file has none of stands whole: the tag in its head line inside the head, and the pick and the
-  // stepper of each level, which say they are still to be given, inside their cells. Only a browser lays the cells out.
+  // session limits of each level, which say they are still to be given, inside their cells. Only a browser lays the cells out.
   it('draws the table of a program the file has none of whole, its tag in its head and its boxes inside their cells', async () => {
     const { section } = await levelsAt(1280, fixtureSettingsWithUnwrittenCodex());
     const codex = section.querySelectorAll<HTMLElement>('.program-levels')[1];
@@ -570,12 +570,12 @@ describe("the Settings view's Levels section", () => {
     const rows = [...codex.querySelectorAll('tbody tr')];
     expect(rows).toHaveLength(3);
     for (const row of rows) {
-      for (const box of [row.querySelector<HTMLElement>('select')!, row.querySelector<HTMLElement>('.stepper')!]) {
+      for (const box of [row.querySelector<HTMLElement>('select')!, ...row.querySelectorAll<HTMLElement>('.session-limit')]) {
         const room = box.closest('td')!.getBoundingClientRect();
         expect(box.getBoundingClientRect().right).toBeLessThanOrEqual(room.right + 0.5);
         expect(box.getBoundingClientRect().left).toBeGreaterThanOrEqual(room.left - 0.5);
       }
-      expect(row.querySelector('.stepper-value')?.textContent).toBe('to give');
+      expect([...row.querySelectorAll<HTMLInputElement>('.session-limit')].map((box) => box.placeholder)).toEqual(['Model default', 'Continue']);
       expect(row.querySelector('select')?.selectedOptions[0].textContent).toBe('to give');
     }
     expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
@@ -583,12 +583,12 @@ describe("the Settings view's Levels section", () => {
 
   // A program that reports cost has a dash in the price cell of each row, and the rows have the same cells in both tables:
   // no cell stands over its neighbours.
-  it('gives every row of both programs’ tables four cells of the same widths, the dash of a program that reports cost one in each', async () => {
+  it('gives every row of both programs’ tables five cells of the same widths, the dash of a program that reports cost one in each', async () => {
     const { section } = await levelsAt(1280);
     for (const program of section.querySelectorAll<HTMLElement>('.program-levels')) {
       const rows = [...program.querySelectorAll('tbody tr')];
       const widths = rows.map((r) => [...r.querySelectorAll('td')].map((c) => Math.round(c.getBoundingClientRect().width)));
-      expect(widths.every((w) => w.length === 4)).toBe(true);
+      expect(widths.every((w) => w.length === 5)).toBe(true);
       expect(new Set(widths.map((w) => w.join(','))).size).toBe(1);
       expect(rows.every((r) => r.querySelectorAll('td')[2].rowSpan === 1)).toBe(true);
     }

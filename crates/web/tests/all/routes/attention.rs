@@ -1218,7 +1218,7 @@ async fn a_thing_that_comes_to_stand_by_time_alone_wakes_a_held_request_once() {
     // The merge is under way, and nothing waits for the runner yet: all that stands is in the mark.
     pass(60_000).await;
     let first = get_json(&router, "/api/v1/attention").await;
-    assert!(!kinds(&first).contains(&"queued".to_string()), "{first}");
+    assert!(!kinds(&first).iter().any(|entry| entry == "queued"), "{first}");
     let marked = mark(&first);
     let asking = router.clone();
     let held =

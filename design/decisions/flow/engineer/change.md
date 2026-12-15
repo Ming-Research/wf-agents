@@ -19,6 +19,10 @@ T2 judges whether a change needs adversarial testing by the project's design tre
 - rejected: an agent proposed an optional text setting in the project's declaration, which the engine writes into T2's message where it has a value; the owner rejected it, because it adds a new engine rule, an optional setting, where a project's design tree already holds its own rules.
 - rejected: an agent proposed a required text setting in the project's declaration, which names its threshold or says it has none; the owner rejected it, because a project that leaves it out is refused, while a project that writes none should be judged by the general list.
 
+### decision independent-testing-can-use-recorded-results
+Independent testing runs its own tests and reproductions but can verify other deterministic tests from complete records of identical runs in the same work.
+- replaced: Running every new test again in independent testing was on main; the owner changed it, because an independent check of the test and its outcome can use the original run when the commit, test, command, inputs and environment match.
+
 ### decision no-list-of-the-codes-own-decisions
 A choice the code needs that the plan does not make goes to the plan's writer in `plan_doubts` and into the plan; the implementation hands in no list of such decisions beside the plan.
 - replaced: The implementation handing in a `decisions` block of what the code decided beyond the plan, and the code review judging it, was on main; the owner changed it, because when the plan and what was done differ, the plan should be put right, not a list of departures hung beside it.

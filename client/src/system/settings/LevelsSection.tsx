@@ -1,6 +1,6 @@
 // The Levels section of the Settings view: a table of the levels (the highest level of items and of rounds, what the lines
 // above their item run at, what each level's rounds took in the last 7 days, what each level is for) over a table for each
-// agents' program (its model, its prices where it reports no cost, and the context its session is compacted at, for each
+// agents' program (its model, its prices where it reports no cost, and its session limits, for each
 // level), the programs side by side where the window is wide. What is typed goes to the draft of the frame; a value that is
 // wrong is said under the tables, by its key.
 
@@ -33,11 +33,12 @@ export function levelsLabels(page: SectionProps['page'], keys: SectionProps['key
   for (const program of page.programs) {
     for (const c of programKeys(program.name, page.levels, keys, valueOf)) {
       const price = priceOf(c.key);
-      const level = /\.(?:models|compact_at)\.([^.]+)$/.exec(c.key);
+      const level = /\.(?:models|compact_at|new_session_at)\.([^.]+)$/.exec(c.key);
       if (price !== null) {
         labels.push({ key: c.key, label: WORDS.priceLabel(price.model, PRICES[price.price as keyof typeof PRICES]) });
       } else if (level !== null) {
-        const what = c.key.includes('.models.') ? WORDS.modelWhat : WORDS.compactsWhat;
+        const what = c.key.includes('.models.') ? WORDS.modelWhat
+          : c.key.includes('.new_session_at.') ? WORDS.newSessionWhat : WORDS.compactsWhat;
         labels.push({ key: c.key, label: WORDS.programLevelLabel(program.name, level[1], what) });
       }
     }
@@ -76,6 +77,7 @@ export function LevelsSection(props: SectionProps) {
     <>
       <LevelsTable {...props} week={week} />
       <div className="program-tables">
+        <div className="muted small">{WORDS.sessionLimits}</div>
         {tables.length === 2 ? (
           <SettingsTwo first={tables[0]} second={tables[1]} widthKey="settings-levels-programs" />
         ) : (

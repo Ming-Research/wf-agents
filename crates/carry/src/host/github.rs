@@ -1187,8 +1187,6 @@ impl<A: Api> GitHub<A> {
             // before the merge pushes: a commit named only to be run, such as one that shows a new test red on the code
             // before the change, must not land on the work's branch.
             let trying = trial_branch(branch, asking);
-            (self.push_to(&commit, &format!("refs/heads/{trying}"), false).await)
-                .map_err(crate::acts::failing::told)?;
             let request = fast::Request {
                 work: branch.work,
                 commit: &commit,
@@ -1202,7 +1200,20 @@ impl<A: Api> GitHub<A> {
             // newest commit main and the work's commit have in common, so that what is measured against it is the
             // change alone and not what other works merged into main since. Where it cannot be read, a measurement is
             // refused before anything runs, with what git said, and the fast workflow runs and is kept with none.
-            let base = self.base_read(&commit).await;
+            // The lookup reads runs on main by the call and commit. Neither it nor the local base needs the trial
+            // branch. Wait for the push to succeed before using either answer or placing a run.
+            let reference = format!("refs/heads/{trying}");
+            let (pushed, base, earlier) = tokio::join!(
+                self.push_to(&commit, &reference, false),
+                self.base_read(&commit),
+                async {
+                    match fast {
+                        Some(fast) => self.fast_runs(fast, request, named, stop).await,
+                        None => Ok(None),
+                    }
+                },
+            );
+            pushed.map_err(crate::acts::failing::told)?;
             let base = match measure.is_empty() {
                 // default: a request that names no measurement runs on where the commit of main its commit stands on
                 // cannot be read, and its fast run is kept with no base, as every fast run of a commit that stands on no
@@ -1212,7 +1223,10 @@ impl<A: Api> GitHub<A> {
             };
             // The fast workflow first, then each measurement in the order named.
             if let Some(fast) = fast {
-                match self.run_role(fast, request, named, base.clone(), stop).await? {
+                let Some(runs) = earlier? else {
+                    return Ok(None);
+                };
+                match self.run_role(fast, request, named, base.clone(), runs, stop).await? {
                     Some(one) => said.push(one),
                     None => return Ok(None),
                 }

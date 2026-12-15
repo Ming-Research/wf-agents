@@ -284,7 +284,7 @@ fn policy(model: &str) -> Policy {
         samples: 1,
         program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _, _| Some(COMPACT_AT)),
+        new_session_at: Box::new(|_, _, _| Some(COMPACT_AT)),
         model: Box::new(move |_, _, _| Some(model.clone())),
         changed: None,
         warm: Default::default(),
@@ -1711,7 +1711,7 @@ fn through(s: &mut S, events: &[(usize, Event)]) {
 }
 
 #[test]
-fn a_compaction_within_a_round_counts_as_the_session_reopened_and_goes_on_under_its_id() {
+fn a_compaction_within_a_round_is_recorded_and_the_session_goes_on_under_its_id() {
     let mut s = S::new();
     s.hands_in(100, true);
     let (build, cell) = s.round();
@@ -1815,7 +1815,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         samples: 1,
         program: Some("claude".to_string()),
         model_of: Box::new(|_, model| model.to_string()),
-        compact_at: Box::new(|_, _, _| None),
+        new_session_at: Box::new(|_, _, _| None),
         changed: None,
         warm: Default::default(),
         model: Box::new(|_, item, _| {
@@ -2296,7 +2296,7 @@ fn a_ping_that_failed_is_tried_again_a_minute_after_and_none_past_the_caches_lif
 }
 
 #[test]
-fn a_session_a_ping_compacted_counts_as_reopened() {
+fn a_compaction_during_a_ping_is_recorded() {
     let mut s = S::warmed(warm("opus"));
     s.hands_in(100, true);
     s.asks(100);
@@ -3545,7 +3545,7 @@ fn a_ping_that_compacted_the_session_while_the_work_rests_runs_no_cell() {
     s.driver
         .happened(Time(s.clock), s.work, pinged(compacted, None))
         .unwrap();
-    // The compaction is recorded as the session reopened, and runs no cell: the work rests as it did.
+    // Recording the compaction runs no cell. The work rests as it did.
     assert_eq!(s.sessions(), [("engineer".to_string(), Why::Compacted)]);
     let round = (s.driver.pending().iter()).any(|t| matches!(t.effect, Effect::Round { .. }) && t.work == s.work);
     assert!(!round, "a round is to be done for the compaction");

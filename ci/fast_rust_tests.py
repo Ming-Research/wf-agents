@@ -43,8 +43,7 @@ A name that two programs hold runs in each, and is said: nothing else in the nam
 How the tests are built and run (principle 1). The programs are put in as few runs of nextest as Cargo's options
 allow: Cargo takes one set of target options (`--lib`, `--bin NAME`, `--test NAME`) for every package of a run, so
 the packages that need the same set share one run. Each run selects only the named tests of each program, by
-nextest's `binary_id(=...) & test(=...)`. Cargo runs with `CARGO_INCREMENTAL=1`, as a build in CI turns incremental
-compilation off. Where a run's build fails, each of its programs is built alone, by `cargo test --no-run`, to learn
+nextest's `binary_id(=...) & test(=...)`. Cargo inherits the same build settings as the workflow that warms its cache. Where a run's build fails, each of its programs is built alone, by `cargo test --no-run`, to learn
 which compile; those are run, and each of the others is written as a test suite with no test case and an error, named
 as nextest names the program, with the compiler's first error, or the error of a crate it depends on.
 
@@ -934,8 +933,7 @@ def own_seconds() -> float:
 
 
 class Session:
-    """Cargo and nextest as the tool runs them: in the workspace's root, through the wrappers, with incremental
-    compilation on. `queries` is the processor time of what the tool asked itself (rustc, for the host)."""
+    """Cargo and nextest as the tool runs them: in the workspace's root, through the wrappers. `queries` is the processor time of what the tool asked itself (rustc, for the host)."""
 
     def __init__(self, root: Path, environ: dict, logs: Path):
         self.root = root
@@ -951,7 +949,6 @@ class Session:
         self.env = dict(environ)
         self.env.update(
             {
-                "CARGO_INCREMENTAL": "1",
                 "RUSTC_WRAPPER": str(write_wrapper(own / "rustc", "rustc")),
                 INNER_VAR: environ.get("RUSTC_WRAPPER", ""),
                 CARGO_VAR: cargo,

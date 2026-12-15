@@ -118,9 +118,8 @@ impl Permissions {
 pub struct Hooks<'a> {
     /// The file a compaction of the session within the round is marked in, by a byte added to it.
     pub marks: &'a Path,
-    /// The file whose text is given the session again at once as a compaction within the round ends: the round's whole
-    /// message as a session that begins is told it.
-    pub again: &'a Path,
+    /// A single line from the tool definitions. Empty for a ping, a fork, or a round with no such tools.
+    pub after_compaction: &'a str,
     /// The file the owner's words to the round wait in, as the hook after a use of a tool gives them
     /// ([`Program::words`]).
     pub waiting: &'a Path,
@@ -130,6 +129,17 @@ pub struct Hooks<'a> {
     /// The file a hook of a program whose stream tells no call of the model appends a line to for each call, which the
     /// carrier reads into the round's stream as the lines come, in the order they come ([`Reader::line`]).
     pub calls: &'a Path,
+}
+
+impl Hooks<'_> {
+    /// What a shell hook does after marking a compaction. Print the reminder literally, with a fixed format,
+    /// so even a tool description that includes a quote or a percent sign remains plain text.
+    pub fn reminder(&self) -> String {
+        match self.after_compaction {
+            "" => String::new(),
+            text => format!(" && printf '%s' '{}'", text.replace('\'', "'\\''")),
+        }
+    }
 }
 
 /// What a round's start of the program is made of.
@@ -148,10 +158,8 @@ pub struct RoundStart<'a> {
     /// A directory of this start's own, which no other start uses, for the files it names ([`Start::files`]): the
     /// carrier makes it as it writes them.
     pub dir: &'a Path,
-    /// The context, in tokens, at which the program compacts the session, as the engine sets it: the number of the
-    /// level the call runs at for a round and a ping, the most the program takes for a fork and for a line that is not
-    /// compacted (`Inner::compact_at` and `Inner::fork_compact_at` in the carry crate).
-    pub compact_at: u64,
+    /// An explicit compaction request in tokens. None leaves compaction to the program's model.
+    pub compact_at: Option<u64>,
     /// The session's id, where it has one: the one the engine works out for it where the engine names sessions, else
     /// the one its tries recorded; none of a session the program is to begin and name.
     pub session: Option<&'a str>,
@@ -549,6 +557,11 @@ pub trait Program: Send + Sync {
     fn cache_ms(&self) -> Option<u64>;
     /// The contexts, in tokens, the program takes as where it compacts a session: the least and the most.
     fn compact_range(&self) -> (u64, u64);
+    /// For a fork or a line that starts fresh, defer compaction as far as the program permits.
+    /// A program whose models already do so needs no override.
+    fn deferred_compaction(&self) -> Option<u64> {
+        Some(self.compact_range().1)
+    }
     /// How the service prices a model's tokens in the program's calls, from what a token sent fresh costs.
     fn price_shape(&self) -> PriceShape;
     /// Whether the program reports what its rounds cost. One that does not is priced from the installation's settings,

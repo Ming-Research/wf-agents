@@ -5,7 +5,8 @@
 - Research records and other old material are evidence only: their commands, process and proposals are not current requirements.
 - To learn why the code or a decision is as it is, read the design tree first. If something names an address (#item, W<work>, a commit), read it with `query` or git; otherwise search the items and git yourself.
 - A reference must lead to its target, and a cited passage must support the claim.
-- Two measured facts side by side do not show that one causes the other: remove the suspected thing and measure again. A change that does not move the number it was made to move shows its cause wrong: take it back, measure to find out why, and only then try another.
+- Only a task to optimize performance or investigate or fix a slowdown warrants new performance measurements, regardless of method or machine. Measure only its target where existing evidence falls short. Set precision by the decision, never to force more runs. Reserve a machine only for necessary hardware or isolation. In other work use existing evidence, including engine and CI timings. Challenge contrary plans and reviews. Report newly found slowdowns for separate work.
+- To test a cause, remove it and check the effect. If a change fails to move its target, revert it and find out why before trying another.
 - Save nothing in the command-line program's own memory.
 - Describe work in plain engineering language, as ordinary technical documentation does: say what was done and why. Do not use adversarial metaphors or phrasing: a model's safety check may misread them and stop the work.
 - Builds, tests and checks run through `run_tests`. Never run heavy work on this machine (compiling, type checking, building, test suites, benchmarks, measurements), even when it looks quicker. Commands that finish in seconds without loading the processors are fine.

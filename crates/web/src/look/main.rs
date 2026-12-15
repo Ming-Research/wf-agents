@@ -503,19 +503,15 @@ mod tests {
     fn a_red_with_no_reading_that_passed_or_no_line_read_is_said_as_not_known_and_never_as_none() {
         let lines = red_said(&[came(None, 'c')], None);
         assert!(
-            lines.contains(
-                &"- test t of u: not known, as no reading of it passed before it first failed, on cccccccccccc."
-                    .to_string()
-            ),
+            lines.iter().any(|line| line
+                == "- test t of u: not known, as no reading of it passed before it first failed, on cccccccccccc."),
             "{lines:?}"
         );
         let lines = red_said(&[came(Some('a'), 'c')], None);
         assert!(
-            lines.contains(
-                &"- test t of u: after aaaaaaaaaaaa, its last pass, to cccccccccccc, its first failure; commits not \
-                  known: main's commits were not read yet."
-                    .to_string()
-            ),
+            lines.iter().any(|line| line
+                == "- test t of u: after aaaaaaaaaaaa, its last pass, to cccccccccccc, its first failure; commits not \
+                  known: main's commits were not read yet."),
             "{lines:?}"
         );
         for line in &lines {

@@ -2,10 +2,9 @@
 //! runs in, which versions of which data that session holds, and what is to be filled into it, as a function of the
 //! flow and the work's records alone.
 //!
-//! What a session holds is read from what was filled into it, as each try of a round recorded it, and from what its
-//! rounds handed in, since the session last held nothing: since it began, since the agents' program lost it and it was
-//! begun again under its id, or since a round of it was compacted, which counts as the session reopened and leaves it
-//! holding only what that round then handed in. Only a round whose program put its message into the session put
+//! What the manager calls held is what reached the session or was handed in there since it began or the program
+//! lost it. A compaction leaves that history intact. It says nothing about which words the summary kept.
+//! Only a round whose program put its message into the session put
 //! anything into it: one that reached the model, and one whose program said it had taken the message in
 //! (`work::sessions::wrote_into`). A version is held by what it is, never by its content: a new version is new, though
 //! it says what an earlier one said, as a person saying the same twice, or a datum changed and changed back.
@@ -113,8 +112,7 @@ pub struct Entered {
 }
 
 /// What the round of this number of the run is sent, in the session it runs in as that session stood when the round
-/// began; or, `anew`, in a session that holds nothing, as one begun again under the round, or compacted during it,
-/// does.
+/// began, or, `anew`, in a fresh session, including a replacement for one the program lost during the round.
 pub fn enter(
     flow: &Compiled,
     words: &Agents,
@@ -1111,9 +1109,8 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Hel
     };
     // The session the round runs in is the latest of the line's sessions with an id of their own recorded before the
     // round began (`work::sessions::number_at`), read back from the latest session recorded, as the engine records each
-    // at the next place: where it began, none where the line had begun none, which reads every session. It last held
-    // nothing there, or where it was reopened under its id since, begun again or compacted, a compaction during a round
-    // leaving it what that round then handed in.
+    // at the next place. Only loss of the session starts its delivery history over under the same id. Compactions
+    // within a round or a ping leave the earlier deliveries in that history.
     let mut start = Seq(0);
     let mut top = Seq(0);
     for s in work.sessions.back().filter(|s| s.line == line && s.at < began) {
@@ -1121,7 +1118,9 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Hel
             start = s.at;
             break;
         }
-        top = top.max(s.at);
+        if s.why == work::Why::Lost {
+            top = top.max(s.at);
+        }
     }
     top = top.max(start);
     // Each round of the line that began in the session before this one, with its number among its run's rounds and

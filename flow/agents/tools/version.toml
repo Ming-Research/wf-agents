@@ -3,6 +3,7 @@
 # run by the engine. The version is given as a message gives a datum given `latest`, whole as far as a message gives a
 # version whole (`[bound] content_bytes` of `../message/given.toml`), and past that cut, with the file that holds it
 # whole.
+after_compaction = "`tools.version` gets text by block and version number."
 words = '''
 `version`: gives a version of a datum this cell is given, as `{"block": "...", "version": n}`, numbered as your messages
   number its versions.'''

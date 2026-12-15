@@ -28,6 +28,7 @@ function withFourLevels(page: SettingsPage = fixtureSettings()): SettingsPage {
   page.tables.push({ name: 'agents.levels.4', leftOut: false, keys: [key('desc', '"The hardest studies"', name)] });
   page.tables.find((t) => t.name === 'agents.programs.claude.models')?.keys.push(key('4', '"claude-fable-5-2"', name));
   page.tables.find((t) => t.name === 'agents.programs.claude.compact_at')?.keys.push(key('4', '500000', count));
+  page.tables.find((t) => t.name === 'agents.programs.claude.new_session_at')?.keys.push(key('4', '500000', count));
   return page;
 }
 
@@ -368,7 +369,8 @@ describe("the Settings view's Levels section: a table for each agents' program",
       'Level',
       'Model',
       'Price in · cached · out ($ a million tokens)',
-      'Compacts at (tokens)',
+      'Compact at',
+      'New session',
     ]);
   });
 
@@ -409,7 +411,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     await settle();
     const [claude, codex] = programs(page);
     for (const row of programRows(claude)) {
-      expect(cells(row)).toHaveLength(4);
+      expect(cells(row)).toHaveLength(5);
       expect(cells(row)[2].textContent).toBe('—');
       expect(cells(row)[2].hasAttribute('rowspan')).toBe(false);
       expect(cells(row)[2].title).toBe('claude reports what each round costs, so no prices are set');
@@ -420,7 +422,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(box(codex, 'agents.programs.codex.prices."gpt-6.2-sol".input').getAttribute('inputmode')).toBe('decimal');
   });
 
-  it('gives a level its model as a pick of the models the file names, whose width is cut, and the context as a stepper of 50,000 in thousands', async () => {
+  it('gives a level its model as a pick of the models the file names, whose width is cut, and accepts an exact session limit', async () => {
     const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
     await settle();
     const [claude, codex] = programs(page);
@@ -438,28 +440,54 @@ describe("the Settings view's Levels section: a table for each agents' program",
       'gpt-6.2-sol',
       'Other…',
     ]);
-    const stepper = codex.querySelector('[aria-label="agents.programs.codex.compact_at.1"]')!;
-    expect(stepper.querySelector('.stepper-value')?.textContent).toBe('230k');
-    act(() => (stepper.querySelector('[aria-label="More"]') as HTMLButtonElement).click());
-    expect(stepper.querySelector('.stepper-value')?.textContent).toBe('280k');
-    expect(stepper.className).toContain('unsaved');
-    expect(listed(page)).toEqual([expect.stringMatching(/codex, level 1 compacts at.*230000.*280000/)]);
+    const fresh = box(codex, 'agents.programs.codex.new_session_at.1');
+    expect(fresh.value).toBe('244800');
+    type(fresh, '49999');
+    expect(fresh.getAttribute('aria-invalid')).toBe('true');
+    expect(save(page).disabled).toBe(true);
+    type(fresh, '210500');
+    expect(fresh.getAttribute('aria-invalid')).toBe('false');
+    expect(fresh.className).toContain('unsaved');
+    expect(listed(page)).toEqual([expect.stringMatching(/codex, level 1 new session at.*244800.*210500/)]);
   });
 
-  it('stops the stepper at the program’s range and says on pointing at the end what the program takes', async () => {
-    const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
+  it('saves an override and clears another to the model default without changing either session limit', async () => {
+    const s = settingsSource(fixtureSettingsWithCodex());
+    const page = draw(s.source);
     await settle();
-    const [claude] = programs(page);
-    // Claude's context at 500,000 within 100,000 and 1,000,000: ten steps up, eight down.
-    const stepper = claude.querySelector('[aria-label="agents.programs.claude.compact_at.1"]')!;
-    const press = (label: string) => act(() => (stepper.querySelector(`[aria-label="${label}"]`) as HTMLButtonElement).click());
-    for (let i = 0; i < 10; i += 1) press('More');
-    expect(stepper.querySelector('.stepper-value')?.textContent).toBe('1M');
-    const more = stepper.querySelector('[aria-label="More"]') as HTMLButtonElement;
-    expect(more.disabled).toBe(true);
-    expect(more.title).toBe(
-      'No higher than 1000000: claude compacts a session within 100000 and 1000000 tokens',
-    );
+    const [claude, codex] = programs(page);
+    const compact = box(codex, 'agents.programs.codex.compact_at.1');
+    expect(compact.placeholder).toBe('Model default');
+    expect(compact.value).toBe('');
+    type(compact, '210500');
+    type(box(claude, 'agents.programs.claude.compact_at.1'), '');
+    expect(listed(page).join(' ')).toContain('Model default');
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent[0].set).toEqual([
+      { key: 'agents.programs.claude.compact_at.1', value: null },
+      { key: 'agents.programs.codex.compact_at.1', value: 210500 },
+    ]);
+  });
+
+  it('keeps a cleared limit blank after saving even while the old limit is still running', async () => {
+    const data = fixtureSettingsWithCodex();
+    const limit = data.tables.find((t) => t.name === 'agents.programs.codex.new_session_at')!.keys[0];
+    limit.running = limit.written;
+    limit.written = null;
+    const s = settingsSource(data);
+    const page = draw(s.source);
+    await settle();
+    const fresh = box(programs(page)[1], 'agents.programs.codex.new_session_at.1');
+    expect(fresh.value).toBe('');
+    expect(fresh.placeholder).toBe('Continue');
+    expect(dock(page)).toBeNull();
+    const other = box(programs(page)[1], 'agents.programs.codex.new_session_at.2');
+    type(other, '');
+    expect(listed(page).join(' ')).toContain('Continue');
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent[0].set).toEqual([{ key: 'agents.programs.codex.new_session_at.2', value: null }]);
   });
 
   // A level no round runs at is dimmed in each program's table: its number only, as in the table of levels.
@@ -588,13 +616,12 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(claude.querySelector('.program-head')?.textContent).not.toContain('no table in the file');
     const tag = [...codex.querySelectorAll('.program-head .settings-tag')].find((t) => t.textContent === 'no table in the file');
     expect(tag?.getAttribute('title')).toBe(
-      'The file has no table of codex: give its command (in Others), the model and the context of each level, and the prices of each model, and save them together',
+      'The file has no table of codex: give its command (in Others), the model of each level, and the prices of each model, and save them together',
     );
     for (const level of ['1', '2', '3']) {
       const pick = box(codex, `agents.programs.codex.models.${level}`) as unknown as HTMLSelectElement;
       expect(pick.selectedOptions[0].textContent).toBe('to give');
-      const context = codex.querySelector(`[aria-label="agents.programs.codex.compact_at.${level}"] .stepper-value`);
-      expect(context?.textContent).toBe('to give');
+      expect(box(codex, `agents.programs.codex.new_session_at.${level}`).placeholder).toBe('Continue');
     }
     expect(box(page, 'agents.programs.codex.command').value).toBe('');
     expect(dock(page)).toBeNull();
@@ -614,9 +641,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     type(box(page, 'agents.programs.codex.command'), 'codex');
     type(box(codex, 'agents.programs.codex.models.1'), OTHER);
     type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6-luna');
-    const context = codex.querySelector('[aria-label="agents.programs.codex.compact_at.1"]') as HTMLElement;
-    act(() => (context.querySelector('button[aria-label="More"]') as HTMLButtonElement).click());
-    expect(context.querySelector('.stepper-value')?.textContent).toBe('100k');
+    type(box(codex, 'agents.programs.codex.new_session_at.1'), '100000');
     const price = 'agents.programs.codex.prices.gpt-6-luna';
     expect(save(page).disabled, 'the prices of the model are still to be given').toBe(true);
     for (const [name, value] of [['input', '1.25'], ['cached', '0.125'], ['output', '10']]) type(box(codex, `${price}.${name}`), value);
@@ -628,7 +653,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(sent).toEqual(
       [
         { key: 'agents.programs.codex.command', value: 'codex' },
-        { key: 'agents.programs.codex.compact_at.1', value: 100000 },
+        { key: 'agents.programs.codex.new_session_at.1', value: 100000 },
         { key: 'agents.programs.codex.models.1', value: 'gpt-6-luna' },
         { key: `${price}.cached`, value: 0.125 },
         { key: `${price}.input`, value: 1.25 },
