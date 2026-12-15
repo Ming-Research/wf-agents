@@ -273,6 +273,17 @@ pub struct Orphan {
 /// How each item's work has ended, none for one that has not.
 pub type Ends = BTreeMap<ItemNumber, Option<End>>;
 
+/// The items cancelled for the main dependency, as the store reads them: those an act leaves ended as cancelled, and
+/// those whose cancel stands while their work has not ended, `unended`, which an act leaves as they are. Whether an
+/// item's cancel stands is not whether its work has ended ([`Ends`]): the store asks the first alone.
+pub fn cancelled(ended: &Ends, unended: &BTreeSet<ItemNumber>) -> BTreeSet<ItemNumber> {
+    (ended.iter())
+        .filter(|(_, end)| **end == Some(End::Cancelled))
+        .map(|(item, _)| *item)
+        .chain(unended.iter().copied())
+        .collect()
+}
+
 /// An item as the one definition of an item at a root reads it ([`parentless`]): its number, its project, the items it
 /// depends on, whether it has ended, and whether it is on a flow whose items stand at a root (`root = true` in its
 /// `flow.toml`), each of numbers and projects of any kind.

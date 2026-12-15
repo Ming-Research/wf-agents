@@ -1008,6 +1008,22 @@ fn only_an_item_of_its_own_project_is_a_parent_of_an_item() {
     assert_eq!(parentless(&unnamed), BTreeSet::from([2]));
 }
 
+// An item is cancelled for the main dependency as the store reads it: where the act leaves it ended as cancelled, and
+// where its cancel stands and its work has not ended, which no act changes. Another end, or none, is not cancelled.
+// Fails where either source is left out, or an end that is not a cancel is taken.
+#[test]
+fn an_item_is_cancelled_where_the_act_leaves_it_cancelled_or_its_cancel_stands_with_its_work_going() {
+    let mut ended = over(&[(1, End::Cancelled), (2, End::Merged), (3, End::MergedOutside)]);
+    ended.insert(ItemNumber(4), None);
+    ended.insert(ItemNumber(5), None);
+    let standing = BTreeSet::from([ItemNumber(5)]);
+    assert_eq!(
+        cancelled(&ended, &standing),
+        BTreeSet::from([ItemNumber(1), ItemNumber(5)])
+    );
+    assert_eq!(cancelled(&ended, &BTreeSet::new()), BTreeSet::from([ItemNumber(1)]));
+}
+
 // An act is refused for what it leaves at a root and did not before it: an item that stood at a root already is left
 // alone, and so is an item the act moves from one parent to another. Fails where an item at a root before is named, or
 // an item with a parent in the end is.

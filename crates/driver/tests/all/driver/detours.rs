@@ -6,7 +6,8 @@
 
 use std::collections::BTreeSet;
 
-use driver::{Asked, Detour, NewItem, NotMain};
+use driver::changes::Refused;
+use driver::{Asked, Detour, NewItem, NotMade, NotMain, Unchangeable};
 use store::{ItemChange, Storage};
 
 use super::*;
@@ -361,4 +362,56 @@ fn an_item_may_come_to_depend_on_an_item_that_reaches_the_one_it_depends_on_only
         .expect("m reaches c only through p, and c is cancelled");
     assert_eq!(changed, [true]);
     assert_eq!(h.d().main_dependent(t), Some(m));
+}
+
+// An item is cancelled for its main dependency from the cancel of its work, whether or not a round of the work is still
+// under way: the store reads the cancel that stands, and the driver, which holds an act to what the store leaves, must
+// read it the same way. x has no item to wait for, so its round begins at once, and it is cancelled before the round
+// ends: its work has not ended while its item is cancelled. A cancelled item stands under a dependent of its own project
+// before one of another, so f of another project is refused as the main one of x, beside a of x's own project. Fails
+// where the act is made and said to have changed the main one, and the store leaves a, because the driver judged x by
+// how its work stands and not by its cancel.
+#[test]
+fn a_dependency_of_another_project_made_the_main_one_of_an_item_cancelled_with_its_round_under_way_is_refused() {
+    let mut h = H::with(vec![short()]);
+    h.checking = false;
+    let (x, a) = below(&mut h, "x", "a", &[]);
+    let (f, _) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("f", &[x], "short")
+    });
+    let work = h
+        .d()
+        .works()
+        .find(|k| k.item.number == x)
+        .expect("x has a work")
+        .head
+        .number;
+    assert_eq!(rounds(&h.let_on(work)).len(), 1, "the round of x begins");
+    // The round is not stopped yet, so the work has not ended, and nothing is released.
+    h.changes(vec![(x, Asked::Cancel)]).expect("x is cancelled");
+    assert_eq!(h.d().main_dependent(x), Some(a));
+    let main_f = (f, Asked::Item(ItemChange::Main(x)));
+    assert_eq!(
+        refused(&mut h, vec![main_f]),
+        Failed::NotMain(vec![NotMain {
+            of: x,
+            asked: f,
+            instead: Some(a),
+        }])
+    );
+    // The work has not ended, so the item is not reopened, which the cancel that stands does not change.
+    assert_eq!(
+        refused(&mut h, vec![(x, Asked::Reopen)]),
+        Failed::NotChanged {
+            asked: 1,
+            refused: vec![NotMade {
+                at: 0,
+                item: x,
+                why: Refused::Unchangeable(Unchangeable::NotCancelled),
+            }],
+        }
+    );
+    assert_eq!(h.d().main_dependent(x), Some(a));
+    h.check();
 }

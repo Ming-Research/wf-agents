@@ -9,11 +9,11 @@
 use std::collections::BTreeMap;
 
 use decide::{BlockId, CellId};
-use driver::NewItem;
 use driver::batch::{
     Adding, BatchAct, BatchRefused, Batched, Changing, Hearer, Named, Observing, OutOfReach, Refusal, Twice,
 };
 use driver::entries::ARCHITECTS;
+use driver::{Asked, NewItem};
 use engine::{Ask, Question, Way};
 use flow::{Compiled, Source, compile};
 use store::{BatchOutcome, ItemChange, NewObservation, ObservationChange, Observations, PullClose, Selection, Storage};
@@ -946,6 +946,79 @@ fn another_projects_item_is_depended_on_and_never_drawn_under_an_item_of_the_pro
     }];
     let batched = h.act_batch(keeper, call, "Draw the goodbye under the greeting.", acts);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::MainOfOther(other))]);
+}
+
+// The batch is held to the same cancels as the store: an item of another project cancelled while a round of its work is
+// under way is cancelled for its main dependency, so it stays under the cancelled item of its own project that depends
+// on it, as one cancelled and ended does, though an open item of this project comes to depend on it. The dependency is
+// made and draws nothing under the project's item. Fails where the batch is refused as drawing x under the project,
+// which the driver predicts where it reads x by how its work stands and not by its cancel.
+#[test]
+fn a_dependency_on_another_projects_item_cancelled_with_its_round_under_way_is_made_as_the_store_leaves_it() {
+    let mut h = H::with(vec![plain(), deliver(), keeper(), splitting(), short()]);
+    // The calls that make the items are checked by other tests: the batch checks all the store holds, once.
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let (home, _) = of_another_project(&mut h, "Say goodbye");
+    let (x, x_work) = h.add(NewItem {
+        project: "two".to_string(),
+        under: vec![home],
+        ..new_item("Say it in full", &[], "short")
+    });
+    assert_eq!(rounds(&h.let_on(x_work)).len(), 1, "the round of x begins");
+    // The round of x is not stopped, so its work has not ended while its item is cancelled.
+    h.changes(vec![(x, Asked::Cancel), (home, Asked::Cancel)])
+        .expect("x and its home are cancelled");
+    let call = asks(&mut h, keeper);
+    h.checking = true;
+    assert_eq!(h.d().main_dependent(x), Some(home));
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(own),
+        change: Changing::DependsOn(Named::Item(x)),
+    }];
+    let batched = h.act_batch(keeper, call, "The greeting waits for the full goodbye.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert!(item(&h, own).depends_on.contains(&x));
+    assert_eq!(h.d().main_dependent(x), Some(home));
+}
+
+// An item cancelled while a round of its work is under way is not reopened by a batch: its work has not ended, so the
+// cancel that stands is not one an act ends, and the main dependency the batch leaves is read from that cancel as the
+// store reads it. Fails where the reopen is taken, which would leave the item open in the batch's copies while the
+// store still holds the cancel.
+#[test]
+fn a_batch_does_not_reopen_an_item_cancelled_with_its_round_under_way() {
+    let mut h = H::with(vec![plain(), deliver(), keeper(), splitting(), short()]);
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (x, x_work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Greet the user", &[], "short")
+    });
+    assert_eq!(rounds(&h.let_on(x_work)).len(), 1, "the round of x begins");
+    h.changes(vec![(x, Asked::Cancel)]).expect("x is cancelled");
+    let call = asks(&mut h, keeper);
+    h.checking = true;
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(x),
+        change: Changing::Reopen,
+    }];
+    let batched = h.act_batch(keeper, call, "Take it up again.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [(
+            Some(0),
+            BatchRefused::Failed(Failed::NotChanged {
+                asked: 1,
+                refused: vec![driver::NotMade {
+                    at: 0,
+                    item: x,
+                    why: driver::changes::Refused::Unchangeable(driver::Unchangeable::NotCancelled),
+                }],
+            })
+        )]
+    );
 }
 
 // The architect writes the blocks people write and no other: the step an outside item stands for is written by the

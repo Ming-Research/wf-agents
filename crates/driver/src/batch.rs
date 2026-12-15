@@ -2261,10 +2261,7 @@ impl OnCopies<'_> {
         let mut items: Vec<Item> = driver.works.values().map(|held| held.item.clone()).collect();
         let (mut ended, mut chosen) = (driver.ends(), Vec::new());
         self.leave(leaves, &mut items, &mut ended, &mut chosen);
-        let cancelled: BTreeSet<ItemNumber> = (ended.iter())
-            .filter(|(_, end)| **end == Some(End::Cancelled))
-            .map(|(item, _)| *item)
-            .collect();
+        let cancelled = changes::cancelled(&ended, &driver.cancelled_unended());
         let mut wanted = driver.mains.clone();
         wanted.extend(chosen.iter().copied());
         let mains = store::settled(&items, &cancelled, &wanted, &chosen);

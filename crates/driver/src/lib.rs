@@ -2355,7 +2355,8 @@ impl Driver {
         self.released.get(&(item, project.map(str::to_string))).copied()
     }
 
-    /// Every item as changes of it are judged: how its work stands and how far it has gone ([`Planned`]).
+    /// Every item as changes of it are judged: how its work stands and how far it has gone ([`Planned`]). Whether the
+    /// work has ended is asked here, not whether the item's cancel stands ([`Driver::cancelled_unended`]).
     fn planned(&self) -> BTreeMap<ItemNumber, Planned> {
         (self.works.values())
             .map(|held| {
@@ -2392,7 +2393,9 @@ impl Driver {
         self.root_level = Some(level);
     }
 
-    /// How each item's work has ended, none for one that has not, as they stand.
+    /// How each item's work has ended, none for one that has not, as they stand. It answers whether the work has ended,
+    /// which is not whether the item's cancel stands ([`Driver::cancelled_unended`]): an item cancelled while a round of
+    /// its work is under way has none, as the owner's page reads it too.
     fn ends(&self) -> BTreeMap<ItemNumber, Option<End>> {
         (self.works.values())
             .map(|held| {
@@ -2402,6 +2405,17 @@ impl Driver {
                 };
                 (held.item.number, end)
             })
+            .collect()
+    }
+
+    /// The items whose cancel stands, a cancel with no reopen after it, while their work has not ended: a round of it is
+    /// still under way. The store reads an item as cancelled from its cancel alone, so these are cancelled for the main
+    /// dependency though [`Driver::ends`] gives them none ([`changes::cancelled`]). No act changes one: a reopen is
+    /// judged by how the work stands ([`Driver::planned`]), which is not ended for them.
+    fn cancelled_unended(&self) -> BTreeSet<ItemNumber> {
+        (self.works.values())
+            .filter(|held| !matches!(held.standing, Standing::Ended(_)) && held.work.records.cancelled().is_some())
+            .map(|held| held.item.number)
             .collect()
     }
 
@@ -2448,10 +2462,7 @@ impl Driver {
         let mut items = before.clone();
         let (mut ended, mut chosen) = (standing.clone(), Vec::new());
         act(&mut items, &mut ended, &mut chosen);
-        let cancelled: BTreeSet<ItemNumber> = (ended.iter())
-            .filter(|(_, end)| **end == Some(End::Cancelled))
-            .map(|(item, _)| *item)
-            .collect();
+        let cancelled = changes::cancelled(&ended, &self.cancelled_unended());
         let mut wanted = self.mains.clone();
         wanted.extend(chosen.iter().copied());
         let mains = store::settled(&items, &cancelled, &wanted, &chosen);
