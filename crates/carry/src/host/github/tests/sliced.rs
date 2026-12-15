@@ -10,7 +10,7 @@ use std::ops::RangeInclusive;
 use driver::load::Seen;
 use store::{HoldEnd, MachineHold};
 
-use super::fast::{FASTER, TWIN, hosted, measured, measuring, timings, uploaded};
+use super::fast::{FASTER, Standing, TWIN, hosted, measured, measuring, timings, uploaded};
 use super::*;
 use crate::host::Named;
 use crate::host::github::machines::Idle;
@@ -102,9 +102,14 @@ pub(super) fn in_three_slices(hub: &Hub, head: &str) {
 /// The slice each run asked for was given, in the order asked: the input `slice` of `compare`, `{first} {rounds}
 /// {pieces}`.
 fn slices_asked(hub: &Hub) -> Vec<String> {
+    slice_inputs_asked(hub, "slice")
+}
+
+/// The named input sent with each slice that takes it, in dispatch order.
+fn slice_inputs_asked(hub: &Hub, input: &str) -> Vec<String> {
     (hub.dispatched().into_iter())
         .filter_map(|asked| match asked {
-            Asked::Dispatch { inputs, .. } => inputs.into_iter().find(|(name, _)| name == "slice"),
+            Asked::Dispatch { inputs, .. } => inputs.into_iter().find(|(name, _)| name == input),
             _ => None,
         })
         .map(|(_, value)| value)
@@ -743,22 +748,45 @@ async fn a_piece_ended_unresolved_before_the_last_look_leaves_the_measurement_st
 
 // The second slice may take only what the first left of the time the declaration gives the slices together: with 7
 // seconds for all and 4 taken by the first slice's job, its run is cancelled after 3 seconds, not 7, and said so, and
-// the measurement ends with the comparisons as the first slice left them. Fails where each slice is given the whole
-// time. The 3 seconds pass on the stopped clock, which the wait looks at each millisecond of, so they are kept as few
-// as let the second slice, of about 2.2 seconds, begin; the one test of the time a later slice may take.
+// the measurement ends with the comparisons as the first slice left them. The workflow receives each allowance as
+// a cutoff from the dispatch clock. Fails where either cutoff is wrong or each slice is given the whole time. The
+// 3 seconds pass on the stopped clock, which the wait looks at each millisecond of, so they are kept as few as let
+// the second slice, of about 2.2 seconds, begin; the one test of the time a later slice may take.
 #[tokio::test]
 async fn a_later_slice_may_take_only_what_the_slices_before_it_left_of_the_measurements_time() {
     let hub = Hub::new().with(measuring).with(|config| {
         let ci = config.ci.as_mut().expect("a declaration");
-        ci.measure.get_mut("compare").expect("declared").too_long = "7s".to_string();
+        let compare = ci.measure.get_mut("compare").expect("declared");
+        compare.too_long = "7s".to_string();
+        compare
+            .inputs
+            .insert("deadline_ms".to_string(), "{deadline_ms}".to_string());
+        config.machines = Arc::new(Machines::new(Arc::new(Standing)));
     });
     let head = hub.committed().await;
     in_two_slices(&hub, &head, vec![check("bench", Outcome::Pending)]);
     hub.github().runs_go_on_after(1);
-    let asked = measured(&["compare"]);
-    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 2));
+    let dispatches = Arc::new(std::sync::Mutex::new(Vec::new()));
+    hub.github().on_dispatch({
+        let dispatches = dispatches.clone();
+        move || {
+            let mut dispatches = dispatches.lock().expect("dispatch times");
+            if dispatches.len() == 1 {
+                tokio::time::pause();
+            }
+            dispatches.push(tokio::time::Instant::now());
+        }
+    });
+    let said = hub
+        .named_check(&measured(&["compare"]))
+        .await
+        .expect("said")
+        .expect("run");
+    let dispatches = dispatches.lock().expect("dispatch times");
+    let [_, second] = dispatches.as_slice() else {
+        panic!("expected exactly two dispatches");
+    };
     tokio::time::resume();
-    let said = said.expect("said").expect("run");
     assert!(
         said.contains(
             "What slice 2 measured is not known, and the engine reads no log to guess it: the run did not complete \
@@ -781,7 +809,19 @@ async fn a_later_slice_may_take_only_what_the_slices_before_it_left_of_the_measu
         "{said}"
     );
     assert!(said.contains("in 2 slice(s), to 6 rounds"), "{said}");
-    assert!(hub.github().asked().contains(&Asked::Cancel(1001)));
+    let cancels = hub.github().cancels_at();
+    let [(1001, cancelled)] = cancels.as_slice() else {
+        panic!("expected one cancellation for the second slice, got {cancels:?}");
+    };
+    let elapsed = cancelled.duration_since(*second);
+    assert!(
+        (Duration::from_secs(3)..=Duration::from_millis(3010)).contains(&elapsed),
+        "the second slice was cancelled after {elapsed:?}"
+    );
+    assert_eq!(
+        slice_inputs_asked(&hub, "deadline_ms"),
+        ["1700000007000", "1700000003000"]
+    );
 }
 
 // A slice whose job failed ends the measurement: no further slice is asked for, the comparisons are those the slices
@@ -819,10 +859,30 @@ async fn a_slice_whose_job_failed_ends_the_measurement_as_the_slices_before_it_l
 // the machine; the one test of the turns between slices.
 #[tokio::test]
 async fn a_measurement_that_waits_for_the_machine_takes_it_between_two_slices_of_another() {
-    let machines = super::machines();
+    struct Clock(AtomicU64);
+
+    impl service::Clock for Clock {
+        fn now(&self) -> Result<work::Time, String> {
+            Ok(work::Time(self.0.load(Ordering::Relaxed)))
+        }
+    }
+
+    let clock = Arc::new(Clock(AtomicU64::new(1_700_000_000_000)));
+    let machines = Arc::new(Machines::new(clock.clone()));
     let shared = |config: &mut Config| config.machines = machines.clone();
     let firn = Hub::new().with(for_an_hour).with(shared).sharing();
-    let whitefoot = Hub::new().with(measuring).with(shared).sharing();
+    let whitefoot = Hub::new()
+        .with(measuring)
+        .with(shared)
+        .with(|config| {
+            let ci = config.ci.as_mut().expect("a declaration");
+            let compare = ci.measure.get_mut("compare").expect("declared");
+            compare.too_long = "60001ms".to_string();
+            compare
+                .inputs
+                .insert("deadline_ms".to_string(), "{deadline_ms}".to_string());
+        })
+        .sharing();
     let firn_head = firn.committed().await;
     let whitefoot_head = whitefoot.committed().await;
     in_two_slices(&firn, &firn_head, vec![passed("bench")]);
@@ -865,6 +925,7 @@ async fn a_measurement_that_waits_for_the_machine_takes_it_between_two_slices_of
             _ = &mut whitefoot_asks => panic!("whitefoot measured beside firn"),
             () = waits => {}
         }
+        clock.0.store(1_700_000_001_234, Ordering::Relaxed);
         firn.github().finish_runs();
         tokio::select! {
             _ = &mut whitefoot_asks => panic!("whitefoot's run goes on"),
@@ -889,6 +950,47 @@ async fn a_measurement_that_waits_for_the_machine_takes_it_between_two_slices_of
     );
     let whitefoot_said = whitefoot_said.unwrap().expect("read");
     assert!(whitefoot_said.contains("Slice 1, 18 rows:"), "{whitefoot_said}");
+    assert_eq!(slice_inputs_asked(&whitefoot, "deadline_ms"), ["1700000061235"]);
+}
+
+/// A clock that reads one time, or fails with one reason.
+struct Reads(Result<u64, String>);
+
+impl service::Clock for Reads {
+    fn now(&self) -> Result<work::Time, String> {
+        self.0.clone().map(work::Time)
+    }
+}
+
+// A measurement whose declaration holds `{deadline_ms}` is not asked for where its deadline cannot be given: with a clock
+// that cannot be read, the request fails in the words of the clock, and GitHub is asked for no run. The measurement is
+// on GitHub's own machines, which take no turn, so that the dispatch is what reads the clock. The other two ways a
+// deadline cannot be given, a time to take and a sum that a number does not hold, are made by the same function and
+// leave the dispatch by the same `?`; the unit tests of `deadline_ms` say each. Fails where a run is asked for with the
+// place unfilled or filled with 0, or where the dispatch is asked for before the time is known. Milliseconds alone; the
+// one test of a dispatch that fails for its deadline.
+#[tokio::test]
+async fn a_deadline_that_cannot_be_given_fails_the_request_before_its_run_is_asked_for() {
+    let hub = Hub::new()
+        .with(measuring)
+        .with(|config| {
+            let ci = config.ci.as_mut().expect("a declaration");
+            let compare = ci.measure.get_mut("compare").expect("declared");
+            compare.runners = vec!["github".to_string()];
+            compare
+                .inputs
+                .insert("deadline_ms".to_string(), "{deadline_ms}".to_string());
+            let unread = Reads(Err("the clock is set before 1970".to_string()));
+            config.machines = Arc::new(Machines::new(Arc::new(unread)));
+        })
+        .sharing();
+    hub.committed().await;
+    let failed = hub.named_check(&measured(&["compare"])).await.unwrap_err();
+    assert_eq!(
+        failed,
+        "the deadline of the run cannot be given: the time cannot be read: the clock is set before 1970"
+    );
+    assert!(hub.dispatched().is_empty(), "{:?}", hub.dispatched());
 }
 
 // A request given again after two slices ran reads each slice's run by its call and asks for none: the same rows give

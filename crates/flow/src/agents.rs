@@ -1875,6 +1875,13 @@ pub const MEASURED_PIECES: &str = "{pieces}";
 /// times takes the machine's gate, and empty on any other machine. A measurement that may be placed on such a machine
 /// holds it in one of its inputs, or the engine refuses the request.
 pub const MEASURED_GATE: &str = "{gate}";
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: the time by which the run of the
+/// slice must be over for the engine not to cancel it, in whole milliseconds since 1970 (UTC), as a decimal number: the
+/// time the engine asks for the run, which it reads just before the request, plus what is left of the time the slices may
+/// take together. A workflow that holds it can skip the optional work that would not end by then. The engine does not
+/// count a run's wait for a runner in the time it may take, so a run that waited may pass this time and not be cancelled
+/// yet. A measurement that does not hold it in an input is run as before.
+pub const MEASURED_DEADLINE: &str = "{deadline_ms}";
 
 /// What the engine fills, each in some input of a measurement's declaration, with why each must be in one.
 const MEASURED_NEEDED: [(&str, &str); 6] = [
@@ -1959,8 +1966,8 @@ pub struct Measurement {
     pub resolution: BTreeMap<String, Resolution>,
     /// The inputs the workflow is always given, each by its name with its value: a text in which the engine fills
     /// [`MEASURED_COMMIT`], [`MEASURED_BASE`], [`MEASURED_CALL`], [`MEASURED_RUNNER`], [`MEASURED_FIRST`],
-    /// [`MEASURED_ROUNDS`], [`MEASURED_PIECES`] and [`MEASURED_GATE`], and nothing else. Each but the base and the gate
-    /// is in one of them.
+    /// [`MEASURED_ROUNDS`], [`MEASURED_PIECES`], [`MEASURED_GATE`] and [`MEASURED_DEADLINE`], and nothing else. Each but
+    /// the base, the gate and the deadline is in one of them.
     pub inputs: BTreeMap<String, String>,
     /// The inputs an agent may set, by their names as the workflow takes them; one it does not set takes the workflow's
     /// own default.
@@ -1985,9 +1992,18 @@ impl Measurement {
         self.inputs.values().any(|value| value.contains(MEASURED_GATE))
     }
 
+    /// Whether some input of the declaration holds [`MEASURED_DEADLINE`], so that the workflow is told by when its run
+    /// must be over.
+    pub fn maps_the_deadline(&self) -> bool {
+        self.inputs.values().any(|value| value.contains(MEASURED_DEADLINE))
+    }
+
     /// What the workflow is given for a slice: each input the declaration gives, filled with the commit measured, the
-    /// commit it is measured against, the call, the machine and whether it takes the gate, and the slice, then each the
-    /// agent set, as it set it; in the order of their names, each once.
+    /// commit it is measured against, the call, the machine and whether it takes the gate, the slice, and the time its
+    /// run must be over by, then each the agent set, as it set it; in the order of their names, each once. The text an
+    /// agent set is never filled. `deadline_ms` gives that time in milliseconds since 1970, and is asked only where the
+    /// declaration holds [`MEASURED_DEADLINE`]; what it fails with is why there are no inputs.
+    #[allow(clippy::too_many_arguments)]
     pub fn inputs_of(
         &self,
         commit: &str,
@@ -1996,25 +2012,32 @@ impl Measurement {
         placed: Placed<'_>,
         slice: &Slice,
         set: &BTreeMap<String, String>,
-    ) -> Vec<(String, String)> {
+        deadline_ms: impl FnOnce() -> Result<u64, String>,
+    ) -> Result<Vec<(String, String)>, String> {
         let (first, rounds, pieces) = (
             slice.first.to_string(),
             slice.rounds.to_string(),
             slice.pieces.join(" "),
         );
+        // default: where no input holds the place, no time is asked for and none is filled.
+        let deadline = match self.maps_the_deadline() {
+            true => deadline_ms()?.to_string(),
+            false => String::new(),
+        };
         let given = (self.inputs.iter()).map(|(name, value)| {
             let value = (value.replace(MEASURED_COMMIT, commit))
                 .replace(MEASURED_BASE, base)
                 .replace(MEASURED_CALL, call)
                 .replace(MEASURED_RUNNER, placed.runner)
                 .replace(MEASURED_GATE, if placed.gate { "yes" } else { "" })
+                .replace(MEASURED_DEADLINE, &deadline)
                 .replace(MEASURED_FIRST, &first)
                 .replace(MEASURED_ROUNDS, &rounds)
                 .replace(MEASURED_PIECES, &pieces);
             (name.clone(), value)
         });
         let set = (set.iter()).map(|(name, value)| (name.clone(), value.clone()));
-        given.chain(set).collect()
+        Ok(given.chain(set).collect())
     }
 
     /// What is wrong with the measurement of this name, each in words with its key: a name or an input's name that
@@ -2090,6 +2113,7 @@ impl Measurement {
             MEASURED_ROUNDS,
             MEASURED_PIECES,
             MEASURED_GATE,
+            MEASURED_DEADLINE,
         ];
         for (input, value) in &self.inputs {
             if !is_a_name(input) {

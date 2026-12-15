@@ -526,3 +526,23 @@ it away, remove the line from each `.env`, restart the runners, and delete the d
 A job that meets a measurement waits in the hook as long as the measurement's step that times takes, and that wait
 counts in the job's own `timeout-minutes`: each workflow that runs on the machine gives its jobs room for it. The engine
 does not count that wait in a run's `too_long` while it runs a measurement on the machine.
+
+## Telling a measurement's workflow by when its run must be over
+
+A measurement's workflow may be told the time by which its run must be over, so that it skips optional work it could
+not finish, such as publishing a report after its timings are taken, instead of the engine cancelling the run and
+losing the timings. A project adds two things: the place `{deadline_ms}` in an input of the measurement's declaration
+(`deadline_ms = "{deadline_ms}"`), and that input in its measure workflow, which compares it with its own clock before
+each optional step. A measurement whose declaration has no such place is run as before. An input that an agent sets
+(`open`) is never filled, and one name cannot be both given in `inputs` and left open.
+
+The engine gives the input a decimal number: milliseconds since 1970 (UTC). It is the engine's clock read just before
+it asks GitHub for the slice's run, plus what is left of the measurement's `too_long` after the slices before it. A
+slice that waits for the machine's turn is given the time after that wait, and a run that was cancelled and is asked for
+again is given the time of the new request. A run the engine finds already asked for, as after it started again, is not
+asked for again and keeps the time it was given.
+
+The time is the earliest the engine cancels the run. The engine does not count the run's wait for a runner in what it
+may take, so a run that waited may pass the time and not be cancelled yet; its workflow still skips what it need not
+do. A request fails before it asks for the run where the engine's clock cannot be read or the time cannot be
+written as a whole number of milliseconds, as for a `too_long` of billions of days, and says which.

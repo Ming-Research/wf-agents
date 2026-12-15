@@ -45,6 +45,11 @@ fn stems(dir: &str) -> Vec<String> {
     found
 }
 
+/// The time a measurement's declaration is given where it holds no `{deadline_ms}`, which asks for none.
+fn no_time() -> Result<u64, String> {
+    panic!("a declaration with no `{{deadline_ms}}` asked for the time")
+}
+
 /// The text of the declaration of the tests' project.
 fn declaration_text() -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/declaration/wf-agents.toml")).unwrap()
@@ -1584,15 +1589,15 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         pieces: vec![text_of("set"), text_of("get")],
     };
     assert_eq!(
-        compare.inputs_of("c0ffee", "ba5e", "f00d", nuc, &slice, &set),
-        [
+        compare.inputs_of("c0ffee", "ba5e", "f00d", nuc, &slice, &set, no_time),
+        Ok(vec![
             (text_of("call"), text_of("f00d")),
             (text_of("mode"), text_of("compare")),
             (text_of("revisions"), text_of("base=ba5e head=c0ffee head-twin=c0ffee")),
             (text_of("runner"), text_of("nuc")),
             (text_of("slice"), text_of("7 6 set get")),
             (text_of("tests"), text_of("set get")),
-        ]
+        ])
     );
     let first = agents::Slice {
         first: 1,
@@ -1600,8 +1605,47 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         pieces: Vec::new(),
     };
     assert_eq!(
-        compare.inputs_of("c0ffee", "ba5e", "f00d", nuc, &first, &set)[4].1,
+        compare
+            .inputs_of("c0ffee", "ba5e", "f00d", nuc, &first, &set, no_time)
+            .unwrap()[4]
+            .1,
         "1 6 "
+    );
+    let deadline = measure.replace("inputs = { ", "inputs = { cutoff = \"{deadline_ms}\", ");
+    let with_deadline = declared(&format!("{text}{fast}{full}{deadline}"))
+        .expect("a measurement may map the deadline")
+        .ci
+        .expect("a declaration with workflows");
+    assert_eq!(with_deadline.measure["compare"].inputs["cutoff"], "{deadline_ms}");
+    // Where an input holds the place, the engine asks for the time and fills it as whole milliseconds, and does not fill
+    // the same text in an input an agent set; where the time cannot be given, there are no inputs.
+    let mapping = &with_deadline.measure["compare"];
+    assert!(mapping.maps_the_deadline() && !compare.maps_the_deadline());
+    let hostile = pairs(&[("tests", "{deadline_ms}")]);
+    let filled = mapping
+        .inputs_of("c0ffee", "ba5e", "f00d", nuc, &first, &hostile, || {
+            Ok(1_700_000_007_000)
+        })
+        .unwrap();
+    assert!(
+        filled.contains(&(text_of("cutoff"), text_of("1700000007000"))),
+        "{filled:?}"
+    );
+    assert!(
+        filled.contains(&(text_of("tests"), text_of("{deadline_ms}"))),
+        "{filled:?}"
+    );
+    assert_eq!(
+        mapping.inputs_of("c0ffee", "ba5e", "f00d", nuc, &first, &set, || Err(
+            "no clock".to_string()
+        )),
+        Err("no clock".to_string())
+    );
+    let conflict = deadline.replace("open = [\"tests\", \"passes\"]", "open = [\"cutoff\"]");
+    let refused = declared(&format!("{text}{fast}{full}{conflict}")).unwrap_err();
+    assert!(
+        refused.contains("ci.measure.compare.open: cutoff is given in inputs as well"),
+        "{refused}"
     );
     let lacking = measure.replace("too_long = \"3h\"\n", "");
     let refused = declared(&format!("{text}{fast}{full}{lacking}")).unwrap_err();
@@ -1629,7 +1673,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         "ci.measure.com pare.too_long: \"soon\" is no time such as 90m or 2h",
         "ci.measure.com pare.file: names nothing",
         "ci.measure.com pare.inputs.call: a brace outside {commit}, {base}, {call}, {runner}, {first}, {rounds}, {pieces}, {gate}, \
-         which the engine fills",
+         {deadline_ms}, which the engine fills",
         "ci.measure.com pare.inputs: no input holds {rounds}, how many rounds the slice runs",
         "ci.measure.com pare.inputs: no input holds {pieces}, the pieces the slice measures",
         "ci.measure.com pare.sides: names at least three sides, the reference, the twin and one compared with them",
@@ -2574,8 +2618,9 @@ metrics = { rps = "requests/s" }
         pieces: Vec::new(),
     };
     let gate_of = |placed: agents::Placed| {
-        let inputs = compare.inputs_of("c0ffee", "ba5e", "f00d", placed, &slice, &BTreeMap::new());
+        let inputs = compare.inputs_of("c0ffee", "ba5e", "f00d", placed, &slice, &BTreeMap::new(), no_time);
         inputs
+            .unwrap()
             .into_iter()
             .find(|(name, _)| name == "gate")
             .expect("the gate input")

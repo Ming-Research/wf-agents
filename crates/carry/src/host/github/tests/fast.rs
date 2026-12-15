@@ -1542,7 +1542,7 @@ async fn main_moves(hub: &Hub) -> String {
 }
 
 /// A clock that stands at one time.
-struct Standing;
+pub(super) struct Standing;
 
 impl service::Clock for Standing {
     fn now(&self) -> Result<work::Time, String> {

@@ -42,6 +42,7 @@
 //! no failed test of its own to say why, as a lint, is said with the end of what the step that failed it printed, read
 //! from its log on GitHub with the engine's token (`log`); a log that cannot be read is said so, and nothing else.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
@@ -202,11 +203,33 @@ fn note_red(red: &FirstRed, checks: &[String], jobs: &[Check]) {
     });
 }
 
+/// What a run's workflow is dispatched with.
+enum Inputs<'a> {
+    /// Known before the run is waited for: those of the fast and the full workflows.
+    Fixed(Vec<(String, String)>),
+    /// A measurement slice's, made only as the dispatch is about to be asked for, and not for a run found: an input that
+    /// holds `{deadline_ms}` is the time of that dispatch, which the waits before it (for the machine's turn, for the
+    /// run to be let go) move.
+    Measured(Measured<'a>),
+}
+
+/// What a measurement slice's inputs are made of besides the plan's call, machine and limit ([`Plan::dispatch_inputs`]).
+struct Measured<'a> {
+    declared: &'a Measurement,
+    commit: &'a str,
+    base: &'a str,
+    /// Whether the machine the slice is placed on takes the gate.
+    gate: bool,
+    slice: &'a Slice,
+    /// The inputs the request sets, which are never filled.
+    set: &'a BTreeMap<String, String>,
+}
+
 /// The workflow to run, the artifact its results are in, and what it is run with.
 struct Plan<'a> {
     workflow: &'a str,
     results: &'a str,
-    inputs: Vec<(String, String)>,
+    inputs: Inputs<'a>,
     call: String,
     limit: Duration,
     /// The machine the workflow runs on, which the engine placed the run on out of those the project's declaration names.
@@ -234,6 +257,52 @@ struct Plan<'a> {
     /// For a full workflow's run beside the checks the project runs first, what it reads of them: once one has failed,
     /// the run is cancelled, and waited for until GitHub ends it; none for any other run.
     beside_first: Option<&'a FirstRedSeen>,
+}
+
+impl Plan<'_> {
+    /// What the workflow is dispatched with, made now: a measurement's inputs are filled here, and its `{deadline_ms}`,
+    /// where its declaration holds one, is the time `now` gives plus what the run may take ([`deadline_ms`]). Where that
+    /// time cannot be given there are no inputs and nothing is dispatched.
+    fn dispatch_inputs(
+        &self,
+        now: impl FnOnce() -> Result<work::Time, String>,
+    ) -> Result<Cow<'_, [(String, String)]>, String> {
+        match &self.inputs {
+            Inputs::Fixed(inputs) => Ok(Cow::Borrowed(inputs)),
+            Inputs::Measured(of) => {
+                let placed = flow::agents::Placed {
+                    runner: self.runner,
+                    gate: of.gate,
+                };
+                of.declared
+                    .inputs_of(of.commit, of.base, &self.call, placed, of.slice, of.set, || {
+                        deadline_ms(now(), self.limit)
+                    })
+                    .map(Cow::Owned)
+            }
+        }
+    }
+}
+
+/// The time a run asked for at `now` must be over by for the engine not to cancel it, in milliseconds since 1970: `now`
+/// plus `limit`, the time it may take, whole, as the workflow's own clock reads milliseconds. The engine counts what a
+/// run may take from the dispatch less its waits for a runner, so the engine cancels it no earlier than this.
+fn deadline_ms(now: Result<work::Time, String>, limit: Duration) -> Result<u64, String> {
+    let now = now.map_err(|why| format!("the deadline of the run cannot be given: {why}"))?;
+    let may_take = u64::try_from(limit.as_millis()).map_err(|_| {
+        format!(
+            "the deadline of the run cannot be given: the time it may take, {}, is more milliseconds than a number \
+             holds",
+            super::span(limit)
+        )
+    })?;
+    now.0.checked_add(may_take).ok_or_else(|| {
+        format!(
+            "the deadline of the run cannot be given: the time now, {} milliseconds since 1970, and the {may_take} \
+             milliseconds the run may take together are more milliseconds than a number holds",
+            now.0
+        )
+    })
 }
 
 /// Where the runs of a request were placed, and the runs of each of its calls GitHub listed as they were placed, in the
@@ -2146,17 +2215,15 @@ impl<A: Api> GitHub<A> {
         let plan = Plan {
             workflow: &declared.workflow,
             results: &declared.artifact,
-            inputs: declared.inputs_of(
-                request.commit,
-                &of.base.commit,
-                &call,
-                flow::agents::Placed {
-                    runner: &machine,
-                    gate: self.config.machines.takes_the_gate(&machine),
-                },
+            // Made as the dispatch is asked for, after the turn on the machine, so that the time it holds is the dispatch's.
+            inputs: Inputs::Measured(Measured {
+                declared,
+                commit: request.commit,
+                base: &of.base.commit,
+                gate: self.config.machines.takes_the_gate(&machine),
                 slice,
-                measuring.set,
-            ),
+                set: measuring.set,
+            }),
             call,
             limit,
             runner: &machine,
@@ -2544,7 +2611,7 @@ impl<A: Api> GitHub<A> {
         let plan = Plan {
             workflow: &fast.workflow,
             results: &fast.results,
-            inputs,
+            inputs: Inputs::Fixed(inputs),
             call,
             limit,
             runner: placed.machine(),
@@ -2834,7 +2901,7 @@ impl<A: Api> GitHub<A> {
         let plan = Plan {
             workflow,
             results: &full.results,
-            inputs,
+            inputs: Inputs::Fixed(inputs),
             call,
             limit,
             runner: placed.machine(),
@@ -4080,7 +4147,9 @@ impl<A: Api> GitHub<A> {
             if !plan.measures && !self.config.machines.wait_for_recovery(plan.runner, stop).await? {
                 return Ok(None);
             }
-            (self.api.dispatch(workflow, main, &plan.inputs).await).map_err(|failed| {
+            // The inputs are made last, so that the time they may hold is that of the dispatch itself.
+            let inputs = plan.dispatch_inputs(|| self.config.machines.now())?;
+            (self.api.dispatch(workflow, main, &inputs).await).map_err(|failed| {
                 failed.said(|why| {
                     fill(
                         &said.dispatch_refused,
@@ -5881,5 +5950,162 @@ mod machines {
                 ("e", Some("a file of no job")),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod deadline {
+    use super::*;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn at(now: u64) -> Result<work::Time, String> {
+        Ok(work::Time(now))
+    }
+
+    // The time a run must be over by is the time its dispatch is asked for at plus the time it may take, in whole
+    // milliseconds, and the greatest a number holds is given. Fails where the time to take is cut to whole seconds,
+    // or the sum is given short of what a number holds. Microseconds alone; the one test of the sum.
+    #[test]
+    fn the_deadline_is_the_time_of_the_dispatch_plus_the_time_the_run_may_take_in_whole_milliseconds() {
+        assert_eq!(deadline_ms(at(NOW), Duration::from_secs(7)), Ok(NOW + 7_000));
+        assert_eq!(deadline_ms(at(NOW), Duration::from_millis(60_001)), Ok(NOW + 60_001));
+        assert_eq!(
+            deadline_ms(at(u64::MAX - 60_000), Duration::from_secs(60)),
+            Ok(u64::MAX)
+        );
+        assert_eq!(deadline_ms(at(0), Duration::from_millis(u64::MAX)), Ok(u64::MAX));
+    }
+
+    // A deadline that cannot be given fails, and each way it cannot says so in words of its own: the clock cannot be
+    // read, the time a run may take is more milliseconds than a number holds, and the time now with it is. Fails where
+    // two of them are said alike, or one is given as a number. Microseconds alone; the one test of the three.
+    #[test]
+    fn a_deadline_that_cannot_be_given_says_which_of_three_ways_it_cannot() {
+        let unread = deadline_ms(
+            Err("the time cannot be read: the clock is set before 1970".to_string()),
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert_eq!(
+            unread,
+            "the deadline of the run cannot be given: the time cannot be read: the clock is set before 1970"
+        );
+        let too_long = deadline_ms(at(NOW), Duration::from_secs(u64::MAX)).unwrap_err();
+        assert_eq!(
+            too_long,
+            "the deadline of the run cannot be given: the time it may take, 18446744073709551615 seconds, is more \
+             milliseconds than a number holds"
+        );
+        let past = deadline_ms(at(u64::MAX - 59_999), Duration::from_secs(60)).unwrap_err();
+        assert_eq!(
+            past,
+            "the deadline of the run cannot be given: the time now, 18446744073709491616 milliseconds since 1970, and \
+             the 60000 milliseconds the run may take together are more milliseconds than a number holds"
+        );
+    }
+
+    fn declared(inputs: &[(&str, &str)]) -> Measurement {
+        Measurement {
+            about: String::new(),
+            workflow: "measure.yml".to_string(),
+            runners: vec!["14900k".to_string()],
+            too_long: "1m".to_string(),
+            sides: Vec::new(),
+            reference: String::new(),
+            twin: String::new(),
+            resolution: BTreeMap::new(),
+            inputs: (inputs.iter())
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            open: Vec::new(),
+            artifact: String::new(),
+            file: String::new(),
+            metrics: BTreeMap::new(),
+            cores: None,
+        }
+    }
+
+    fn plan_of<'a>(inputs: Inputs<'a>, call: &str) -> Plan<'a> {
+        Plan {
+            workflow: "measure.yml",
+            results: "measurement",
+            inputs,
+            call: call.to_string(),
+            limit: Duration::from_secs(3),
+            runner: "14900k",
+            why: Why::Only,
+            placed: None,
+            measures: true,
+            earlier: None,
+            beside: None,
+            part: None,
+            notes: None,
+            beside_first: None,
+        }
+    }
+
+    fn pairs(of: &[(&str, &str)]) -> Vec<(String, String)> {
+        (of.iter())
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect()
+    }
+
+    // A measurement's inputs are made as the dispatch is asked for, from the plan's call, machine and time to take: an
+    // input that holds `{deadline_ms}` is the time then plus that time, the inputs the request set are not filled, and
+    // where the time cannot be read there are no inputs. A declaration that holds no place, and the inputs of the fast
+    // and the full workflows, do not ask for the time. Fails where the time is asked for in either of those, where
+    // the time to take is not the plan's, or where an input the request set is filled. Microseconds alone; the one test
+    // of how a plan makes its inputs.
+    #[test]
+    fn a_measurements_inputs_are_made_at_the_dispatch_and_ask_for_the_time_only_where_they_hold_the_place() {
+        let set = BTreeMap::from([("passes".to_string(), "{deadline_ms}".to_string())]);
+        let slice = Slice {
+            first: 1,
+            rounds: 6,
+            pieces: Vec::new(),
+        };
+        let measured = |declared| {
+            Inputs::Measured(Measured {
+                declared,
+                commit: "c0ffee",
+                base: "ba5e",
+                gate: true,
+                slice: &slice,
+                set: &set,
+            })
+        };
+        let no_time = || -> Result<work::Time, String> { panic!("the time was asked for") };
+        let mapped = declared(&[
+            ("call", "{call}"),
+            ("cutoff", "{deadline_ms}"),
+            ("gate", "{gate}"),
+            ("runner", "{runner}"),
+        ]);
+        let plan = plan_of(measured(&mapped), "f00d");
+        let made = plan.dispatch_inputs(|| at(NOW)).unwrap();
+        assert_eq!(
+            made.into_owned(),
+            pairs(&[
+                ("call", "f00d"),
+                ("cutoff", "1700000003000"),
+                ("gate", "yes"),
+                ("runner", "14900k"),
+                ("passes", "{deadline_ms}"),
+            ])
+        );
+        let unread = plan.dispatch_inputs(|| Err("no clock".to_string()));
+        assert_eq!(unread.unwrap_err(), "the deadline of the run cannot be given: no clock");
+        let unmapped = declared(&[("call", "{call}"), ("runner", "{runner}")]);
+        let plan = plan_of(measured(&unmapped), "f00d");
+        let made = plan.dispatch_inputs(no_time).unwrap();
+        assert_eq!(
+            made.into_owned(),
+            pairs(&[("call", "f00d"), ("runner", "14900k"), ("passes", "{deadline_ms}")])
+        );
+        let fixed = pairs(&[("tests", "a\n")]);
+        let plan = plan_of(Inputs::Fixed(fixed.clone()), "f00d");
+        let made = plan.dispatch_inputs(no_time).unwrap();
+        assert_eq!(made.into_owned(), fixed);
     }
 }
