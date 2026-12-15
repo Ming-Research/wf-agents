@@ -17,12 +17,13 @@ import {
   longestMillisWords,
   longestThingWords,
   moreDaysWords,
+  SYSTEM_CHARTS,
   SYSTEM_SHARED_WORDS,
   SYSTEM_WORDS,
 } from '../works/words';
 import type { System } from './api';
 import { dayCrowds, LOAD_DAYS_SHOWN, loopWords, meanWords, millis, percent, processorWords, slowestFirst, summed } from './load';
-import { Tile, Tiles, ViewTable } from './parts';
+import { ShareBar, Tile, Tiles, ViewTable } from './parts';
 import { takingTitle } from './waited';
 
 export function LoadPart({ s }: { s: System }) {
@@ -139,11 +140,21 @@ export function LoadPart({ s }: { s: System }) {
                   <td className="num" title={r === null ? undefined : LOAD_WORDS.answerTitle}>
                     {r === null ? '' : meanWords(r.totalMs, r.requests)}
                   </td>
-                  <td className="num" title={LOAD_WORDS.processorTitle}>
-                    {r === null ? '' : processorWords(r)}
+                  <td className="num system-comparison" title={LOAD_WORDS.processorTitle}>
+                    {r !== null && (
+                      <>
+                        <ShareBar value={Math.min(r.cpuMs, r.spanMs)} total={r.spanMs} title={SYSTEM_CHARTS.processorShare} />
+                        {processorWords(r)}
+                      </>
+                    )}
                   </td>
-                  <td className="num" title={LOAD_WORDS.loopTitle}>
-                    {r === null ? '' : loopWords(r)}
+                  <td className="num system-comparison" title={LOAD_WORDS.loopTitle}>
+                    {r !== null && (
+                      <>
+                        <ShareBar value={Math.min(r.loopBusyMs, r.spanMs)} total={r.spanMs} title={SYSTEM_CHARTS.loopShare} />
+                        {loopWords(r)}
+                      </>
+                    )}
                   </td>
                   <td className="num" title={takingTitle(day.occupancy)}>
                     {crowds.slots}

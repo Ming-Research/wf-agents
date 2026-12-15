@@ -55,6 +55,15 @@ and those of its look.
     Usage limits count for works whose rounds would use the limited account. Where older records cannot establish the
     cause, the time bar and Waited show that the cause is unknown.
 
+    Overview puts live work and faults beside results for the chosen period. The owner can open the engine details
+    when they are quiet. A fault shows without a click. Switching parts keeps the selected chart and open lists.
+    Period totals cover all records. Recent merges shows up to twenty works in merge order, each a link to the work.
+    The lines compare elapsed time with time in rounds, or show the work's own cost. CI jobs uses each project's
+    latest merged checks across all dates. It shows the longest recorded job, since parallel job times cannot
+    give the duration of the run. Missing times leave gaps. Spending compares the five highest recorded costs by
+    work or project. Waiting time compares medians of completed waits with pauses shown apart, or cumulative
+    waits including pauses. The detail tables show the shares of spending, merges and sampled load beside the figures.
+
 13. The view is all of the measures, each line of one watched by a monitor of its own, the simplest the mean and the
     spread of seven days, and a spike raises a warning. There is no part for what is out of the ordinary: the watching
     is on the line itself, and a page where everything takes long to find is of no use. Of these measures the engine's own

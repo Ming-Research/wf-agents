@@ -169,6 +169,64 @@ function part(root: ParentNode, label: string): HTMLElement {
 }
 
 describe('the System view', () => {
+  it('uses the full count for results, opens recent merges in order and keeps a gap where a check timed no job', async () => {
+    const s = sources();
+    const calls = vi.fn(async (weeks: number[]) => {
+      const span = fixtureSystem(weeks);
+      const sample = span.merged[0];
+      const jobs = [{ name: 'fast', millis: 8000 }, { name: 'slow', millis: 12000 }];
+      return {
+        ...span,
+        whole: { ...span.whole, counts: { ...span.whole.counts, merged: 81 } },
+        merged: [{ ...sample, work: 23 }, { ...sample, work: 11, from: null }],
+        tests: [{
+          project: 'example', checks: 3, machines: [],
+          merges: [11, 17, 23].map((work) => ({
+            work, jobs: work === 17 ? [] : jobs, testsMillis: 55000, added: 0, addedMillis: 0,
+          })),
+        }],
+      };
+    });
+    s.system.loadSystem = calls;
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const click = (text: string) => act(() => {
+      [...container.querySelectorAll('button')].find((button) => button.textContent === text)!.click();
+    });
+    const points = () => [...container.querySelectorAll<HTMLAnchorElement>('.system-point')];
+    expect(container.querySelector('.system-fact strong')?.textContent).toBe('81');
+    expect(points().map((a) => a.getAttribute('href'))).toEqual(['#/works/11', '#/works/23']);
+    expect(points()[0].title).toContain('Elapsed Not recorded');
+    click('CI jobs');
+    expect(points()[1].title).toContain('Not recorded');
+    expect(points()[2].title).toContain('Longest job 12s');
+    expect(container.querySelector('.system-lines path')?.getAttribute('d')?.match(/M/g)).toHaveLength(2);
+    click('Spent');
+    expect(part(container, 'Now').closest('[hidden]')).not.toBeNull();
+    expect(part(container, 'Spent').closest('[hidden]')).toBeNull();
+    click('Overview');
+    expect(points()[2].title).toContain('slow');
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps pauses apart from typical waits and includes them in cumulative waits, without treating missing prices as zero', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => {
+      const span = fixtureSystem(weeks);
+      return { ...span, spent: { ...span.spent, unpriced: 1 } };
+    };
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const bars = () => container.querySelector('.system-graphic:last-child .system-bars')!;
+    expect(bars().textContent).not.toContain('Paused');
+    expect(container.querySelector('.system-overview')?.textContent).toContain('Paused 20m 0s');
+    expect(container.querySelector('.system-results')?.textContent).toContain('Some costs are unknown');
+    act(() => {
+      [...container.querySelectorAll('button')].find((button) => button.textContent === 'Total')!.click();
+    });
+    expect(bars().textContent).toContain('Paused1h 0m');
+  });
+
   it('shows no copies of the database where the engine keeps none, as one that runs a script does', async () => {
     const s = sources();
     s.works.loadCopies = async () => ({ ...fixtureCopies(), state: { kind: 'notKept' } });

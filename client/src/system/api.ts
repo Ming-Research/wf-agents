@@ -269,8 +269,7 @@ export interface System {
   /// The rounds and the calls of tools under way now, the oldest first, each with how long it has taken so far against
   /// its line.
   underWay: UnderWay[];
-  /// What the merged checks of each project say of how long its tests and jobs took. The page draws none of it: it is
-  /// given in the data and by `wf-agents system`.
+  /// The latest merged checks of each project, across all dates. The chart uses the longest recorded job per check.
   tests?: TestTimes[];
   /// The stop the engine was asked for, while it stands, with how much longer it is expected to run. Absent from an
   /// engine that keeps none.
