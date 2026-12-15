@@ -280,6 +280,134 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
     );
 }
 
+/// The runs of the work that started and are neither finished nor abandoned.
+fn open_runs(h: &H, work: WorkNumber) -> Vec<RunId> {
+    let records = &h.d().work(work).expect("the work").work.records;
+    (records.started.iter())
+        .filter(|started| records.run_open(started.run))
+        .map(|started| started.run)
+        .collect()
+}
+
+// A deliver item is let on in a batch before the item under it is added: its cell runs at once, as the item is made of
+// nothing, and it merges as that run finishes, so an item added under it is refused as it is when the run is open
+// outside a batch (`Unchangeable::Merging`). Fails where the batch does not see the run its own letting on began, takes
+// the add, and the run, which began on the version of `dependencies` from before, hands in delivered.
+#[test]
+fn a_deliver_item_let_on_in_a_batch_takes_no_item_added_under_it_after_in_the_batch() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
+        BatchAct::Resume { item: Named::Added(0) },
+        adding("Greet the user", "plain", vec![Named::Added(0)]),
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
+    assert!(!batched.made(), "{batched:?}");
+    assert_eq!(
+        refusals(&batched).iter().map(|(at, _)| *at).collect::<Vec<_>>(),
+        [Some(2)]
+    );
+}
+
+// A deliver item is let on in the batch after the item under it is added: its dependencies say it waits as it is let
+// on, so no run of its cell is open and it is delivered once the item has merged.
+#[test]
+fn a_deliver_item_let_on_in_a_batch_after_the_item_under_it_is_added_waits_for_it() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let first = next_item(&h);
+    let acts = vec![
+        adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
+        adding("Greet the user", "plain", vec![Named::Added(0)]),
+        BatchAct::Resume { item: Named::Added(0) },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let delivering = work_of(&h, first);
+    assert_eq!(h.dependencies(delivering).as_deref(), Some("waiting"));
+    assert_eq!(open_runs(&h, delivering), vec![]);
+}
+
+/// A deliver item under the root, paused, made of nothing: its work and the item.
+fn deliver_under(h: &mut H, root: ItemNumber) -> (ItemNumber, WorkNumber) {
+    h.add(NewItem {
+        under: vec![root],
+        ..new_item("Deliver the greeting", &[], "deliver")
+    })
+}
+
+// A deliver item that stood paused before the batch is let on in it and made of nothing then, so that its cell runs
+// at once: an item added under it after, in the same batch, is refused as it would be outside a batch. Fails where
+// the batch judges the item by the work as the driver holds it, which has no run open.
+#[test]
+fn an_existing_deliver_item_let_on_in_a_batch_takes_no_item_added_under_it_after_in_the_batch() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (deliver, delivering) = deliver_under(&mut h, root);
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Resume {
+            item: Named::Item(deliver),
+        },
+        adding("Greet the user", "plain", vec![Named::Item(deliver)]),
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
+    assert!(!batched.made(), "{batched:?}");
+    assert_eq!(
+        refusals(&batched).iter().map(|(at, _)| *at).collect::<Vec<_>>(),
+        [Some(1)]
+    );
+    assert_eq!(open_runs(&h, delivering), vec![], "the refused batch began no run");
+}
+
+// The same deliver item, the item added under it first and the letting on after: it waits for the item.
+#[test]
+fn an_existing_deliver_item_let_on_in_a_batch_after_an_item_is_added_under_it_waits_for_it() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (deliver, delivering) = deliver_under(&mut h, root);
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        adding("Greet the user", "plain", vec![Named::Item(deliver)]),
+        BatchAct::Resume {
+            item: Named::Item(deliver),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(h.dependencies(delivering).as_deref(), Some("waiting"));
+    assert_eq!(open_runs(&h, delivering), vec![]);
+}
+
+// A cancel then a reopen of the same item in one batch is refused at the reopen, for the cancel is letting go of what
+// the work held: what the batch's model of the items says of that is kept where the runs of the copies are read. Fails
+// where the reopen is taken.
+#[test]
+fn a_cancel_then_a_reopen_of_an_item_in_one_batch_is_refused_at_the_reopen() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Change {
+            item: Named::Item(own),
+            change: Changing::Cancel,
+        },
+        BatchAct::Change {
+            item: Named::Item(own),
+            change: Changing::Reopen,
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "Think again.", acts);
+    assert_eq!(
+        refusals(&batched).iter().map(|(at, _)| *at).collect::<Vec<_>>(),
+        [Some(1)]
+    );
+}
+
 // A batch made keeps, under the call that asked for it, that it was made and the number each of its adds gave its item,
 // in the order of the adds, so that an add is named by its item later, one given no `as` among them; after a stop they
 // read the same. The tests of a batch the store refuses as it is kept, and of a stop in its write, hold that the one

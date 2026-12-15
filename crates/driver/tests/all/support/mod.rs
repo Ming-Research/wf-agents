@@ -2885,6 +2885,8 @@ impl H {
             Ok((batched, todos)) => {
                 let paused_after = self.works_paused();
                 self.let_on.extend(paused_before.difference(&paused_after).copied());
+                // A work the batch added and let on was paused in no work's records before it.
+                self.let_on.extend(batched.resumed.iter().copied());
                 if !batched.closing {
                     let done = Event::Done {
                         halt: call,

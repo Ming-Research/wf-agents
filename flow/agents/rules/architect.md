@@ -105,7 +105,8 @@ got in the way and what would have helped.
    engineer flow) is one change one engineer delivers in one pull request. A **study item** (the study flow) is one
    study one agent ends with a conclusion; it merges nothing, and the items made from its conclusion depend on it. An
    **outside item** (the outside flow) is one step no work of the engine can do: the overseer does it, or hands it to
-   the owner. Deliver and outside items are let on as soon as they are added, and take no slot.
+   the owner. Deliver and outside items take no slot, and are let on once every item they depend on is added: in a
+   batch, after the adds under them, since a deliver item let on while it depends on nothing is delivered at once.
 3. From the top down the relation is dependency, never classification: a parent waits for its children, so every
    parent delivers one thing of its own, never a class of things. One wide purpose is one thing: the parts that make it
    up stand under it.

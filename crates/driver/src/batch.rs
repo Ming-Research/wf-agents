@@ -1604,10 +1604,20 @@ impl OnCopies<'_> {
         copies.works.get(work).or_else(|| self.driver.works.get(work))
     }
 
-    /// The items as changes of them are judged, as the acts so far leave them.
+    /// The items as changes of them are judged, as the acts so far leave them: what the acts changed of an item and its
+    /// work's end is as they left it, and whether its work merges as a run finishes is read from the work's copy, where
+    /// an earlier act of the batch that let the work on may have begun a run of a cell that ends it.
     fn planned(&self, copies: &Copies) -> BTreeMap<ItemNumber, Planned> {
         // default: before any act changed an item, the items are judged as the driver holds them.
-        copies.planned.clone().unwrap_or_else(|| self.driver.planned())
+        let mut planned = copies.planned.clone().unwrap_or_else(|| self.driver.planned());
+        for held in copies.works.values().chain(copies.added.iter().map(|new| &new.held)) {
+            if let Some(item) = planned.get_mut(&held.item.number) {
+                item.merging = changes::merging(&held.flow, &held.work);
+                item.merge_under_way = changes::merge_under_way(&held.flow, &held.work);
+                item.merge_may_have_landed = changes::merge_may_have_landed(&held.flow, &held.work);
+            }
+        }
+        planned
     }
 
     /// Takes one thing that happened to the item's work, on a copy of it, as the acts so far leave it: in a room that

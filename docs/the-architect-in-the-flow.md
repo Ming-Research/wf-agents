@@ -378,7 +378,8 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
 
 - `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may say what
   its pause waits for (`until`) and the items it waits for; an item is added paused, and a deliver item is let on by a
-  `resume` in the same batch. `change` changes the title, background, level, tags, dependencies, the main dependency,
+  `resume` in the same batch, after the adds under it: one let on while it depends on nothing is delivered at once, and
+  an add under it after that is refused. `change` changes the title, background, level, tags, dependencies, the main dependency,
   what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
   the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `go_on`
   names an item and keeps a reason too: it lets the work go on past the limit of a cell or of its run that it waits at,
