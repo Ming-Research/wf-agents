@@ -43,10 +43,11 @@ question or in the item's talk.
   merged, and let it on, unless the reason or section 9 says it is to wait.
 - **A provider refused a request for safety.** Leave it stopped for the owner or overseer to review.
 - **Any other failure, engine pause, stuck or broken work, or limit.** Find the cause and fix any item at fault.
-  With `answering` on, `resume` or `go_on` where progress since the hold justifies more spend, however often the work
-  was let on before. Use `go_on` for an active cell or run limit even while a dependency is open. Say what you saw and
-  why. For an engine or flow fault, `observe` it, `tell` the overseer, and in one batch `resume` the item then `pause`
-  it until the reply. Cancel a work that made no progress and cannot be done.
+  With `answering` on, `resume` a wait whose reference (the first line of its `owner_waits` entry) says `pause/`, or
+  `go_on` one that says `run-limit/` or `cell-limit/`, where progress since the hold justifies more spend, however
+  often the work was let on before. Use `go_on` for an active cell or run limit even while a dependency is open. Say
+  what you saw and why. For an engine or flow fault, `observe` it, `tell` the overseer, and in one batch lift each hold
+  the item has that way, then `pause` it until the reply. Cancel a work that made no progress and cannot be done.
 - Pin accounts by project policy and budget, read from `accounts`, `ran` and `spent`.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is too
   large or of the wrong scope, and change it where it is.

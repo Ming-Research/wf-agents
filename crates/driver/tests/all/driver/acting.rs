@@ -2504,6 +2504,82 @@ fn resume_lifts_the_engines_pause_and_leaves_a_limit_the_work_waits_at() {
     assert!(at_a_cell_limit(&h, work), "the limit went with the pause");
 }
 
+/// What the work waits on the owner for, as the page counts it.
+fn owner_waits(h: &H, work: WorkNumber) -> Vec<driver::owner::Waiting> {
+    let at_once = h.d().at_once();
+    let view = h.d().view(work).expect("the work is shown");
+    let held = h.d().held(work);
+    h.d().waits_on_owner_at(work, &view, held, &at_once)
+}
+
+// With the switch on, a work at the limit of a cell that is not paused is let go on and paused in one batch: the
+// limit is lifted, the pause holds the work, and it waits on nothing of the owner. Fails where the batch is refused, the
+// limit stands, or the work is not paused.
+#[test]
+fn go_on_and_a_pause_in_one_batch_take_a_limit_off_what_waits_on_the_owner() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = at_the_limit_of_calls(&mut h, root);
+    h.set_architect_answers(true);
+    assert_eq!(owner_waits(&h, work).len(), 1, "the limit waits on the owner");
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::GoOn { item: Named::Item(own) },
+        BatchAct::Pause {
+            item: Named::Item(own),
+            why: "Wait for the overseer to mend the engine.".to_string(),
+            waits_for: Vec::new(),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "The engine failed.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let records = &h.d().work(work).expect("the work").work.records;
+    assert!(decide::paused(records), "the work is paused");
+    assert!(!records.let_go.is_empty(), "the cell was let go on");
+    assert_eq!(owner_waits(&h, work), []);
+}
+
+// With the switch on, a work that the engine paused and that waits at the limit of a cell takes one batch of `resume`,
+// `go_on` and `pause`: each act lifts its own hold, and the architect's pause is all that is left. Fails where the batch
+// is refused, either hold stands, or the work waits on the owner afterwards.
+#[test]
+fn resume_go_on_and_a_pause_in_one_batch_take_both_holds_off_what_waits_on_the_owner() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = at_the_limit_of_calls(&mut h, root);
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Engine,
+            why: Some("A round failed.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    );
+    h.set_architect_answers(true);
+    assert_eq!(
+        owner_waits(&h, work).len(),
+        2,
+        "the pause and the limit wait on the owner"
+    );
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Resume { item: Named::Item(own) },
+        BatchAct::GoOn { item: Named::Item(own) },
+        BatchAct::Pause {
+            item: Named::Item(own),
+            why: "Wait for the overseer to mend the engine.".to_string(),
+            waits_for: Vec::new(),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "The engine failed.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let records = &h.d().work(work).expect("the work").work.records;
+    assert!(decide::paused(records), "the architect's pause stands");
+    assert!(!records.let_go.is_empty(), "the cell was let go on");
+    assert_eq!(owner_waits(&h, work), []);
+}
+
 #[test]
 fn an_architect_can_link_a_repair_only_to_a_current_failure_of_its_project() {
     let mut h = harness();
