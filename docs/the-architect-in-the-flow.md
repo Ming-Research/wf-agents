@@ -436,18 +436,24 @@ The owner turns one switch for every project, in the bar at the top of the page,
 on or off, so that nothing in the bar moves when it is turned; each turn is kept with who turned it and when, and it
 stands off until it is first turned on. The engine tells each project's architect how it stands in the datum
 `answering`, written into the work of the project's root as a new version at each change and for a root added later, and
-and first written when the switch is on. K1 watches it, so a turn wakes K1. The engine writes current waits with the
+first written when the switch is on. K1 watches it, so a turn wakes K1. The engine writes current waits with the
 switch on enablement, and hands off existing waits once when an installed flow gains the watch with the switch on.
 When a work moves onto a changed flow while the switch is on, the engine hands off the waits it finds on the new flow.
 A wait already queued for a future run needs no second copy. A run which already has the wait may consume it with
 the switch off, so the engine hands that wait on again if it still stands. K1 checks the work's live state, clears
-each wait it can and records the reason where the owner must act. What stays the owner's, whatever the
-switch says: the question whether to follow the policy (which holds no work), the hold before a merge, and the
-questions that ask for a password, a key or another credential; a step outside the engine goes to the overseer, as an
-outside item the work depends on, and the architect decides how much the works spend. The three things the engine stops
-for the owner (a cell at its limit, a spent budget, a work held after a restart) are no questions: while the switch is
-on they are the architect's to let on too, as above. A question answered by the architect shows on the page as the
-architect's, with its reason, and the owner may answer it again with another option, which runs the cell that asked as
+each wait it can and records why it leaves a question to the owner.
+
+With the switch on, the architect answers each question except a request for credentials, the decision to follow
+the policy, the owner's hold before a merge and any question the owner expressly kept. The architect checks
+who made a decision before treating it as the owner's own. Advice from the overseer and earlier answers given
+on the owner's behalf do not reserve a question. For a recorded answer, match `answers.work` and `answers.at`
+to `acted.work` and `acted.place`. If there is no matching entry, the author is unknown.
+
+The architect chooses the solution even when it takes an outside step. It makes the work depend on an outside
+item for that step before it answers. The overseer handles the step, asking for any approval it needs.
+The architect decides how much the works spend. While the switch is on, it may let a work continue past
+a cell limit, a spent budget or a pause after a restart. The page shows each answer the architect gave and
+its reason. The owner may choose another option, which runs the cell that asked the question as
 any such answer does. How the owner finds what the architect answered after returning is not built.
 
 ### Slots

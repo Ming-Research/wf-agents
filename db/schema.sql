@@ -341,8 +341,9 @@ CREATE TABLE asked_at_finish (
     FOREIGN KEY (work, at) REFERENCES questions (work, at)
 );
 
--- The owner answered a version of a question, taking an option counted from one, and said why where `why` is not
--- null.
+-- Each answer records the question version, the option counted from one and a reason when given.
+-- To see who answered, match answers.work and answers.at to acted.work and acted.place and read acted.by.
+-- A missing row means the author is unknown.
 CREATE TABLE answers (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
