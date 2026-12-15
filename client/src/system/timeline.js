@@ -368,7 +368,7 @@ export function mountTimeline(host, db, request, openDetails) {
     const [lo, hi] = normalize(a, b);
     if (lo === start && hi === finish) return;
     if (lo < db.since) {
-      request(lo, hi);
+      request(cut + lo, cut + hi);
       return;
     }
     if (!stepping) zoomTrail = [];
@@ -1039,8 +1039,8 @@ export function mountTimeline(host, db, request, openDetails) {
         );
         guide = svg.lastElementChild;
         // Keep the values above both lines, including when the pointer passes over a label.
-        const labels = svg.querySelector('.hoverline,#rank-cursor,#work-marker,#runtime-cursor');
-        if (labels) svg.append(labels);
+        const values = svg.querySelector('.hoverline,#rank-cursor,#work-marker,#runtime-cursor');
+        if (values) svg.append(values);
         svg.addEventListener('pointerleave', hideGhost);
       }
       const x = timeX(left, left + width, t);
@@ -2787,7 +2787,6 @@ export function mountTimeline(host, db, request, openDetails) {
     palette = [C[0], C[1]],
     metricNames = [labels.cacheHit, labels.contextRound, labels.changes];
   const reasonLabels = {
-    Limit: labels.contextLimit,
     Architect: labels.architectRequest,
     Changed: labels.promptOrReturnFormat,
     Flagged: labels.serviceFlagged,

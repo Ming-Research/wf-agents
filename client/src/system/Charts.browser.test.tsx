@@ -52,7 +52,7 @@ function merged(work: number, at: number): ChartPage['works'][number] {
 
 it('keeps the System time and work guides independent across reports', async () => {
   const data: ChartPage = {
-    first: from,
+    first: from - 24 * hour,
     from,
     until,
     works: [merged(1, from + hour), merged(2, until - hour)],
@@ -62,7 +62,13 @@ it('keeps the System time and work guides independent across reports', async () 
   const frame = document.body.appendChild(document.createElement('div'));
   frame.className = 'view';
   const root = createRoot(frame);
-  const source = { ...reports, loadChartPage: async () => data };
+  const source = {
+    ...reports,
+    loadChartPage: async (start?: number, before?: number): Promise<ChartPage> => {
+      if (start === undefined || before === undefined) return data;
+      return { ...data, from: start, until: before, works: [] };
+    },
+  };
   try {
     root.render(
       <SourceContext.Provider value={FIXTURES}>
@@ -72,7 +78,11 @@ it('keeps the System time and work guides independent across reports', async () 
       </SourceContext.Provider>,
     );
     const charts = () => Array.from(frame.children).find((el) => el.shadowRoot)?.shadowRoot;
-    await expect.poll(() => charts()?.getElementById('merge-read')?.textContent).toContain('W2');
+    await expect
+      .poll(
+        () => frame.querySelector('[role="alert"]')?.textContent || charts()?.getElementById('merge-read')?.textContent,
+      )
+      .toContain('W2');
     const chart = charts()!;
     const at = (id: string) => chart.getElementById(id)!;
     const step = (id: string) =>
@@ -80,6 +90,9 @@ it('keeps the System time and work guides independent across reports', async () 
     const guide = (id: string) => at(id).querySelector<SVGGElement>('.chart-guide')!.dataset.x;
     expect(chart.querySelectorAll('.chart-guide[data-group="work"]')).toHaveLength(2);
     expect(at('merge-plot').innerHTML).not.toContain('NaN');
+    const curves = at('merge-plot').querySelectorAll('path.curve');
+    expect(curves).toHaveLength(6);
+    for (const curve of curves) expect(curve.getAttribute('d')).toMatch(/^M[^M]*L/);
     const time = guide('activity');
     const work = guide('merge');
     step('activity');
@@ -95,6 +108,14 @@ it('keeps the System time and work guides independent across reports', async () 
     frame.querySelector<HTMLElement>('.view-line button')!.click();
     await expect.poll(() => chart.host.getBoundingClientRect().width).toBeGreaterThan(0);
     expect(guide('activity')).toBe(selected);
+    expect(at('work-detail').textContent).toContain('W1');
+    at('time-before').click();
+    expect(at('until').getAttribute('datetime')).toBe(new Date(from).toISOString());
+    expect(at('from').getAttribute('datetime')).toBe(new Date(data.first).toISOString());
+    expect(at('merge-plot').textContent).toContain('No engine merges');
+    at('time-after').click();
+    expect(at('until').getAttribute('datetime')).toBe(new Date(until).toISOString());
+    expect(at('from').getAttribute('datetime')).toBe(new Date(from).toISOString());
     expect(at('work-detail').textContent).toContain('W1');
   } finally {
     root.unmount();

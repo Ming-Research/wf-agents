@@ -3475,7 +3475,6 @@ export const SYSTEM_TIMELINE = {
   cacheHit: 'Cache hit',
   contextRound: 'Context / round',
   changes: 'Changes / 100',
-  contextLimit: 'Context limit',
   architectRequest: 'Architect request',
   promptOrReturnFormat: 'Prompt or return format',
   serviceFlagged: 'Service flagged',

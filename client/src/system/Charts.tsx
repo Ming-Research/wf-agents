@@ -45,8 +45,7 @@ export function Charts({
     let retry: Interval | undefined;
 
     function extend(start: number, end: number) {
-      const cut = pages[0].until;
-      asked = [cut + start, cut + end];
+      asked = [start, end];
       void load();
     }
 
@@ -64,10 +63,10 @@ export function Charts({
           if (closed) return;
           if (!prev || page.from !== prev.until) pages = [page];
           else if (page.until > page.from) pages.unshift(page);
-          if (!chart) {
-            chart = mountTimeline(container, seriesFor(pages), extend, openDetails);
-            setLoading(false);
-          }
+        }
+        if (!chart) {
+          chart = mountTimeline(container, seriesFor(pages), extend, openDetails);
+          setLoading(false);
         }
         const cut = pages[0].until;
         do {
@@ -77,7 +76,8 @@ export function Charts({
           const [start, end] = target || position;
           const comparison = end - start <= day ? 7 * day : 28 * day;
           const earliest = Math.floor(pages[0].first / 60000) * 60000;
-          const want = Math.max(0, Math.max(Math.min(earliest, cut - day), Math.min(start, end - comparison)));
+          const first = Math.min(earliest, cut - day);
+          const want = Math.max(0, first, Math.min(start, end - comparison));
           if (target) chart.notice(words.loading);
           while (!closed && !asked) {
             const before = pages[pages.length - 1].from;
