@@ -49,7 +49,9 @@ The architect's Item tab shows what it did, its talk, its policy with a draft no
 - replaced: A Now section was on main; the owner changed it, because everything it showed is shown elsewhere: the round under way and the state in the window's head, and what waits on the owner in the counts at the top of the page.
 - replaced: A Rounds section of every run was on main; the owner changed it, because the owner reads there what the architect did, one block for each run that did something, and a run that only read did nothing.
 
-### decision the-architect-gathers-what-happened-and-what-architects-say
-K1 gathers ordinary events and other architects' words for twenty entries or ten minutes, and runs at once on the owner's words, policy, switch or a work's wait handed to it while the switch is on.
+### decision the-architect-gathers-what-happened
+K1 gathers only what happened, for twenty entries or ten minutes, and runs at once on anyone's words, the policy, the switch or a work's wait handed to it while the switch is on.
 - replaced: Gathering every project event was on main; the owner changed it, because waits that stopped a work needed help at once.
 - replaced: A round of K1 for each thing that happened was on main; the owner changed it, because a round costs about the same for one entry as for twenty.
+- replaced: Gathering the overseer's and other architects' words with what happened was on main; the architect changed it for the owner, because the overseer's relay of the owner's release waited up to ten minutes while every slot stood empty.
+- rejected: an agent proposed that the overseer mark the words to be dealt with at once, and only marked words run K1 at once; the architect rejected it for the owner, because it adds a switch, and words the overseer forgets to mark wait ten minutes again.

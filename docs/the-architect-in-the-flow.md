@@ -154,10 +154,10 @@ sees on the chart (Article 7).
 the notes and `main`, and, as every agent cell of the flow is, P1's questions and words; of the data that run it, it is given what
 it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`, and asks the
 owner no question: what concerns an item it writes in that item's talk, and a change of the policy goes through P1, so
-it never stops to wait for an answer. It gathers `happened` and `architects` (its file's `[gathers]`, decision
-a-cell-may-gather-what-runs-it): while only new versions of those two run it, it waits until twenty of them together are
-new or the earliest has waited ten minutes, and runs once for all that is new to it. A change to `talks`, `policy` or `answering`, or an entry of `owner_waits`, runs it at once and brings what was gathered too. A round costs about the same for
-one entry as for twenty, which is why it gathers (decision the-architect-gathers-what-happened-and-what-architects-say).
+it never stops to wait for an answer. It gathers `happened` (its file's `[gathers]`, decision
+a-cell-may-gather-what-runs-it): while only new versions of it run K1, it waits until twenty of them are
+new or the earliest has waited ten minutes, and runs once for all that is new to it. A change to `talks`, `architects`, `policy` or `answering`, or an entry of `owner_waits`, runs it at once and brings what was gathered too. A round costs about the same for
+one entry as for twenty, which is why it gathers (decision the-architect-gathers-what-happened).
 Twenty and ten minutes are values set for a start, not measured. Its task:
 
 ```
@@ -188,7 +188,7 @@ The owner's words in an item's talk reach K1 with the item whole, given by the e
 the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
 item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
 under way, as no entry of `happened`, `owner_waits`, `talks` or `architects` does: their files beside the flows say no `interrupts`.
-Unlike what happened and what other architects say, the owner's words are not gathered: they run K1 at once.
+Unlike what happened, the owner's words and what the overseer or another architect says to the architect are not gathered: they run K1 at once, so a release the overseer relays for the owner waits no ten minutes.
 
 ### The data
 
@@ -221,8 +221,8 @@ ends is not given more of them each round.
 
 K1 is given the new entries (`new_entries`), oldest first, up to a hundred of `happened`, three of `talks` and twenty
 each of `architects` and `owner_waits`.
-What K1 gathers decides when it runs, not how much it is given: twenty new versions of `happened` and `architects`
-together run it, and a run is then given them with the bounds above.
+What K1 gathers decides when it runs, not how much it is given: twenty new versions of `happened`
+run it, and a run is then given them with the bounds above.
 Where more are new than that, as after days in which the work was paused and K1 did not run, its run is told of the
 earliest so many alone, and dealing with the datum consumes only those; the round is told how many later ones wait, and
 they come in K1's next runs. A backlog of ten with a bound of eight gives eight, then two, then each new one as it
@@ -233,8 +233,8 @@ talk comes with its item whole, at most 32 KB, so three bound the items a round 
 ### What happened in the project
 
 The engine writes an entry of `happened` once, as the thing happens. It reaches K1 within ten minutes: K1 gathers
-`happened`, so an entry waits for twenty new versions of `happened` and `architects` together or for ten minutes from the
-earliest new one, unless the owner's words, a new policy or the owner's switch run K1 first. So a main gone red, a slot
+`happened`, so an entry waits for twenty new versions of `happened` or for ten minutes from the
+earliest new one, unless anyone's words, a new policy or the owner's switch run K1 first. So a main gone red, a slot
 freed and a question to answer in words reach K1 up to ten minutes late. K1 deals with it and says so in its return, and
 the entry is done; one it did not deal with stays new, and K1 is run again for it as any gathered entry runs it. Nothing is said a second time after a
 while, as `wf-agents wait` does for a session that might miss it: a cell's return is what says that a thing was dealt

@@ -5,7 +5,7 @@
 //! document `the-architect-in-the-flow`, "The cells"): what runs each cell, that the engine asks whether to follow each
 //! draft, that the policy takes effect only on the owner's answer "Follow" about the latest draft while the items are
 //! kept by the policy in force until then, that the architect's rounds take no slot of the project, that K1 gathers what
-//! happened and what other architects say and runs at once on the owner's words, the policy and the switch, and that the
+//! happened and runs at once on anyone's words, the policy and the switch, and that the
 //! work waits at its last cell for what happens next and never ends by a run.
 
 use std::collections::BTreeSet;
@@ -470,15 +470,15 @@ fn because_of(w: &W, run: RunId) -> BTreeSet<String> {
         .collect()
 }
 
-// K1 gathers what happened and what other architects say, up to twenty new versions of the two together or ten
-// minutes, as the design says; no other datum that runs it is gathered, so the owner's words, a new policy and the
-// owner's switch run it at once. Fails where K1's file gathers another datum, more or fewer new versions or another time.
+// K1 gathers what happened, up to twenty new versions or ten minutes, as the design says; no other datum that runs it is
+// gathered, so anyone's words, a new policy and the owner's switch run it at once. Fails where K1's file gathers another
+// datum, more or fewer new versions or another time.
 #[test]
-fn k1_gathers_what_happened_and_what_the_architects_say_and_nothing_else() {
+fn k1_gathers_what_happened_and_nothing_else() {
     let flow = architect();
     let place = flow.flow.place(&"K1".into()).expect("the flow has K1");
     let walk = Gathers {
-        blocks: vec![BlockId::from("happened"), BlockId::from("architects")],
+        blocks: vec![BlockId::from("happened")],
         versions: NonZeroU32::new(20).expect("twenty"),
     };
     let wait = GatherWait {
@@ -523,28 +523,27 @@ fn one_thing_that_happened_runs_k1_only_once_it_has_waited_ten_minutes() {
     assert_eq!(w.work.records.gathered.len(), 1);
 }
 
-// Twenty new versions of what happened and what other architects say, counted together, run K1 in the step that takes
-// the twentieth, and nothing is recorded as gathered; nineteen run nothing. Fails where the two are counted apart, the
-// count is another, or the run waits for the time.
+// Twenty new versions of what happened run K1 in the step that takes the twentieth, and nothing is recorded as
+// gathered; nineteen run nothing. Fails where the count is another, or the run waits for the time.
 #[test]
-fn twenty_new_versions_of_what_happened_and_what_architects_say_run_k1_at_once() {
+fn twenty_new_versions_of_what_happened_run_k1_at_once() {
     let mut w = keeping();
     for n in 0..19 {
-        let block = if n % 2 == 0 { "happened" } else { "architects" };
-        assert_eq!(w.on(outside(block)), [], "version {} began a round", n + 1);
+        assert_eq!(w.on(outside("happened")), [], "version {} began a round", n + 1);
     }
-    let effects = w.on(outside("architects"));
+    let effects = w.on(outside("happened"));
     let (run, cell, ..) = round(&effects);
     assert_eq!(cell, "K1");
-    assert_eq!(because_of(&w, run), named(&["happened", "architects"]));
+    assert_eq!(because_of(&w, run), named(&["happened"]));
     assert!(w.work.records.gathered.is_empty());
 }
 
-// What the owner says in a talk and the owner's switch run K1 at once, though something that happened is gathered, and
-// the round is told of what was gathered too. Fails where either waits for the time, or leaves out what was gathered.
+// What the owner says in a talk, what the overseer or another architect says to the architect, and the owner's switch
+// run K1 at once, though something that happened is gathered, and the round is told of what was gathered too. Fails
+// where either waits for the time, or leaves out what was gathered.
 #[test]
 fn the_owner_s_words_and_the_switch_run_k1_at_once_with_what_was_gathered() {
-    for block in ["talks", "answering"] {
+    for block in ["talks", "architects", "answering"] {
         let mut w = keeping();
         assert_eq!(w.on(outside("happened")), [], "the entry began a round");
         let effects = w.on(outside(block));
