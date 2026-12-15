@@ -27,13 +27,15 @@
 //!
 //! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]): the store keeps which one
 //! is main, and moves it as the dependencies and the cancels move it (crate `store`, [`store::Mains`]). An act is
-//! refused where it leaves a main dependency that goes round, one that did not before ([`new_detours`]); it is judged
-//! by what the whole act leaves, so that a dependency and the main dependency it makes right can be asked together. So
-//! is the main dependency an act asks for: it is the one the act leaves, or the act is refused ([`not_main`]). The
-//! store moves a main dependency from an item that no longer depends on it, and from one that fails the first rule of
-//! its order while another meets it: of an item not cancelled, from a cancelled item while one not cancelled depends on
-//! the item; of a cancelled item, from an item of another project while one of its own depends on it. So one asked for
-//! that way would be reported as made and not stand.
+//! refused where it leaves a main dependency that goes round, which only one the act asks for can be, as the store
+//! moves any other that goes round ([`store::detours`]); it is judged by what the whole act leaves, so that a
+//! dependency and the main dependency it makes right can be asked together. A cancelled item is no step of the way a
+//! main dependency goes round by. So is the main dependency an act asks for: it is the one the act leaves, or the act
+//! is refused ([`not_main`]). The store moves a main dependency from an item that no longer depends on it, from one
+//! that goes round another, and from one that fails the first rule of its order while another meets it: of an item not
+//! cancelled, from a cancelled item while one not cancelled depends on the item; of a cancelled item, from an item of
+//! another project while one of its own depends on it. So one asked for that way would be reported as made and not
+//! stand.
 //!
 //! An item's children are the items whose main dependency is on it, which the owner's page draws under it; a child is
 //! open while its work has neither merged, in the engine or outside it, nor been cancelled. An act, an item added or
@@ -53,7 +55,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::End;
 use flow::Compiled;
-use store::{Continues, Detour, Item, ItemChange, ItemNumber, Mains};
+use store::{Continues, Item, ItemChange, ItemNumber, Mains};
 use work::Work;
 
 pub use store::TAG_CHARS;
@@ -258,21 +260,6 @@ pub fn crowding(
     } else {
         Err(refused)
     }
-}
-
-/// The main dependencies that go round in what an act leaves and did not before it, each with the item the one it is of
-/// is to stand under ([`store::detours`]): `before` and `after` are the items and the main dependencies as they stand and
-/// as the act leaves them. A main dependency that went round before and still does is not new, so that an act that
-/// leaves one alone is not refused for it.
-pub fn new_detours(before: (&[Item], &Mains), after: (&[Item], &Mains)) -> Vec<Detour> {
-    let now = store::detours(after.0, after.1);
-    if now.is_empty() {
-        return now;
-    }
-    let was = store::detours(before.0, before.1);
-    (now.into_iter())
-        .filter(|now| !was.iter().any(|was| (was.of, was.main) == (now.of, now.main)))
-        .collect()
 }
 
 /// An item an act leaves with no parent, that had one before it: the item, none for the item the act adds, which has no

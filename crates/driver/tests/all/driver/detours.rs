@@ -1,8 +1,10 @@
 //! A main dependency that goes round: the item it is of reaches the item depended on through another item that depends
-//! on it too and is of its project, so the two would stand beside one another under the same item in the tree while one
-//! waits for the other. An act, an item added or changes asked together, is refused where it would leave one that did
-//! not go round before, judged by what the whole act leaves, whether or not the driver holds acts to a number of
-//! children; one that goes round already is left as it is.
+//! on it too and is of its project, by way of items not cancelled, so the two would stand beside one another under the
+//! same item in the tree while one waits for the other. The store moves one that goes round, unless the act chose it;
+//! an act, an item added or changes asked together, is refused where it would leave one it chose going round, judged by
+//! what the whole act leaves, whether or not the driver holds acts to a number of children.
+
+use std::collections::BTreeSet;
 
 use driver::{Asked, Detour, NewItem, NotMain};
 use store::{ItemChange, Storage};
@@ -60,29 +62,32 @@ fn a_dependency_made_the_main_one_is_refused_where_its_item_reaches_the_item_thr
 }
 
 #[test]
-fn a_dependency_that_makes_the_main_one_go_round_is_refused_unless_the_main_one_is_moved_in_the_same_act() {
+fn a_dependency_that_makes_the_main_one_go_round_moves_it_to_the_item_it_goes_round() {
     let mut h = H::new();
     let (z, _) = h.add(new_item("z", &[], "short"));
     // y depends on x and z, and is the main dependency of x, the only one that depends on it.
     let (x, y) = below(&mut h, "x", "y", &[z]);
     assert_eq!(h.d().main_dependent(x), Some(y));
-    // z coming to depend on x leaves y reaching x through z.
-    let depends = (z, Asked::Item(ItemChange::DependsOn(x)));
-    assert_eq!(
-        refused(&mut h, vec![depends.clone()]),
-        Failed::Detour(vec![detour(x, y, z)])
-    );
-    // z cannot be made the main one before it depends on x, and made so after the dependency, both are made.
-    let main = (z, Asked::Item(ItemChange::Main(x)));
-    let first = refused(&mut h, vec![main.clone(), depends.clone()]);
-    assert!(matches!(first, Failed::NotChanged { .. }), "{first:?}");
+    // z coming to depend on x leaves y reaching x through z: the store moves x under z, and nothing is refused.
     let (changed, _) = h
-        .changes(vec![depends, main])
-        .expect("the dependency and the main one are made together");
-    assert_eq!(changed, [true, true]);
+        .changes(vec![(z, Asked::Item(ItemChange::DependsOn(x)))])
+        .expect("the dependency is made and x stands under z");
+    assert_eq!(changed, [true]);
     assert_eq!(h.d().main_dependent(x), Some(z));
     // z stands under its home, which it was added under before y depended on it.
     assert_eq!(h.d().main_dependent(z), h.homes.get(&z).copied());
+    // The same main dependency asked for with the dependency, whichever order, is made as it was.
+    let mut h = H::new();
+    let (z, _) = h.add(new_item("z", &[], "short"));
+    let (x, _) = below(&mut h, "x", "y", &[z]);
+    let (changed, _) = h
+        .changes(vec![
+            (z, Asked::Item(ItemChange::DependsOn(x))),
+            (z, Asked::Item(ItemChange::Main(x))),
+        ])
+        .expect("the dependency and the main one are made together");
+    assert_eq!(changed, [true, true]);
+    assert_eq!(h.d().main_dependent(x), Some(z));
 }
 
 #[test]
@@ -95,9 +100,12 @@ fn a_refusal_names_every_item_that_would_stand_wrong_and_the_driver_holds_no_lim
         under: vec![y],
         ..new_item("x2", &[], "short")
     });
+    // y is the main dependency of both, and is asked to stay, as the store would otherwise move each under z.
     let asked = vec![
         (z, Asked::Item(ItemChange::DependsOn(x1))),
         (z, Asked::Item(ItemChange::DependsOn(x2))),
+        (y, Asked::Item(ItemChange::Main(x1))),
+        (y, Asked::Item(ItemChange::Main(x2))),
     ];
     assert_eq!(
         refused(&mut h, asked),
@@ -106,46 +114,37 @@ fn a_refusal_names_every_item_that_would_stand_wrong_and_the_driver_holds_no_lim
 }
 
 #[test]
-fn a_cancel_and_a_reopen_move_a_main_dependency_by_the_same_rule_and_are_never_refused_for_it() {
-    let mut h = H::new();
-    let (x, _, z) = items(&mut h, true);
-    // Cancelled, z is still the main dependency of x: y, the only other, goes round it.
-    let (_, todos) = h.changes(vec![(z, Asked::Cancel)]).expect("z is cancelled");
-    h.released(todos);
-    assert_eq!(h.d().main_dependent(x), Some(z));
-    h.changes(vec![(z, Asked::Reopen)]).expect("z is reopened");
-    assert_eq!(h.d().main_dependent(x), Some(z));
-    // z stands under its home, which it was added under before y depended on it.
-    assert_eq!(h.d().main_dependent(z), h.homes.get(&z).copied());
-}
-
-#[test]
-fn an_item_that_ended_takes_the_main_dependency_that_another_item_goes_round_and_no_other_change() {
+fn an_item_that_ended_takes_the_main_dependency_only_beside_no_item_that_has_not_and_no_other_change() {
     let mut h = H::new();
     let (x, z) = below(&mut h, "x", "z", &[]);
     let (y, _) = h.add(new_item("y", &[x], "short"));
-    // z ends, cancelled, and y is to depend on it: x is to stand under z, which can no more be changed.
+    // z ends, cancelled, and y is to depend on it: x stands under y, which is not cancelled, and z is changed no more.
     let (_, todos) = h.changes(vec![(z, Asked::Cancel)]).expect("z is cancelled");
     h.released(todos);
     assert_eq!(h.d().main_dependent(x), Some(y));
     let title = (z, Asked::Item(ItemChange::Title("again".into())));
     let failed = refused(&mut h, vec![title]);
     assert!(matches!(failed, Failed::NotChanged { .. }), "{failed:?}");
-    let depends = (y, Asked::Item(ItemChange::DependsOn(z)));
-    assert_eq!(
-        refused(&mut h, vec![depends.clone()]),
-        Failed::Detour(vec![detour(x, y, z)])
-    );
-    let main = (z, Asked::Item(ItemChange::Main(x)));
+    // y reaches x through z, which is cancelled and so no way: y goes round nothing, and the dependency is made.
     let (changed, _) = h
-        .changes(vec![depends, main])
-        .expect("z, which ended, is made the main one");
-    assert_eq!(changed, [true, true]);
-    assert_eq!(h.d().main_dependent(x), Some(z));
+        .changes(vec![(y, Asked::Item(ItemChange::DependsOn(z)))])
+        .expect("y depends on z, which is cancelled");
+    assert_eq!(changed, [true]);
+    assert_eq!(h.d().main_dependent(x), Some(y));
+    // z, cancelled, takes no main dependency of x beside y, which is not.
+    let main = (z, Asked::Item(ItemChange::Main(x)));
+    assert_eq!(
+        refused(&mut h, vec![main]),
+        Failed::NotMain(vec![NotMain {
+            of: x,
+            asked: z,
+            instead: Some(y),
+        }])
+    );
 }
 
 #[test]
-fn a_main_dependency_that_goes_round_already_is_kept_and_does_not_refuse_what_leaves_it_alone() {
+fn a_main_dependency_that_goes_round_already_is_moved_by_the_next_write_and_asked_for_again_is_refused() {
     let mut h = H::new();
     let (x, y, z) = items(&mut h, false);
     // Behind the driver's back, as a store of an earlier version left it: y depends on z, and is the main one of x.
@@ -164,51 +163,22 @@ fn a_main_dependency_that_goes_round_already_is_kept_and_does_not_refuse_what_le
     assert_eq!(h.d().main_dependent(x), Some(y));
     let held = store::detours(
         &h.d().works().map(|k| k.item.clone()).collect::<Vec<_>>(),
+        &BTreeSet::new(),
         h.d().mains(),
     );
     assert_eq!(held, [detour(x, y, z)]);
-    // Changes that leave it alone are made, and it is not moved.
+    // A change that leaves it alone is made, and the store moves it, to the item it goes round, as it settles all.
     let (changed, _) = h
         .changes(vec![(z, Asked::Item(ItemChange::Title("again".into())))])
         .expect("an unrelated change is made");
     assert_eq!(changed, [true]);
-    let (changed, _) = h
-        .changes(vec![(y, Asked::Item(ItemChange::Main(x)))])
-        .expect("what it is already is no change");
-    assert_eq!(changed, [false]);
-    assert_eq!(h.d().main_dependent(x), Some(y));
-    // The dependency taken away, it goes to the item it went round.
-    h.changes(vec![(y, Asked::Item(ItemChange::NoLongerDependsOn(x)))])
-        .expect("the dependency is taken away");
     assert_eq!(h.d().main_dependent(x), Some(z));
-}
-
-#[test]
-fn a_second_main_dependency_that_goes_round_is_refused_on_an_item_whose_main_one_goes_round_already() {
-    let mut h = H::new();
-    let (x, y, z) = items(&mut h, false);
-    // As in the test above: y, which depends on z, is the main one of x, which it goes round; stored behind the driver.
-    h.reader
-        .change(
-            Time(h.clock + 1),
-            Some("as it was"),
-            &[(y, ItemChange::DependsOn(z)), (y, ItemChange::Main(x))],
-            &[],
-            None,
-        )
-        .expect("the store keeps it");
-    h.going_round.borrow_mut().insert((x, y));
-    h.reopen();
-    // An item added that depends on x and z is no main dependency, and the one that goes round already is not new: it
-    // is added.
-    let (w, _) = h.add(new_item("w", &[x, z], "short"));
-    assert_eq!(h.d().main_dependent(x), Some(y));
-    // w made the main one of x moves x from one item that goes round z to another: that is new, and is named alone.
+    // Asked for again, it goes round, and is refused.
     assert_eq!(
-        refused(&mut h, vec![(w, Asked::Item(ItemChange::Main(x)))]),
-        Failed::Detour(vec![detour(x, w, z)])
+        refused(&mut h, vec![(y, Asked::Item(ItemChange::Main(x)))]),
+        Failed::Detour(vec![detour(x, y, z)])
     );
-    assert_eq!(h.d().main_dependent(x), Some(y));
+    assert_eq!(h.d().main_dependent(x), Some(z));
 }
 
 #[test]
@@ -325,4 +295,70 @@ fn a_main_dependency_of_another_project_asked_with_the_cancel_of_its_item_is_ref
         }])
     );
     h.check();
+}
+
+// A cancelled item is no step of a way between two items: it waits for nothing and nothing waits for it, so an item that
+// reaches the item depended on only through it stands beside it where it stands. 2026-12-15: Whitefoot's open #1013
+// stood under its cancelled #1150, which #919 depended on and #919 depended on #1013 too: #919 went round #1150, so #1150
+// was the main dependency of #1013 and stayed it once cancelled. x is #1013, y #919 and z #1150. Fails where the main
+// dependency of x stays z, the cancelled one, though y, which is not cancelled, depends on x.
+#[test]
+fn an_item_cancelled_is_not_a_way_and_the_item_it_stood_over_moves_under_one_that_is_not_cancelled() {
+    let mut h = H::new();
+    let (x, y) = below(&mut h, "x", "y", &[]);
+    let (z, _) = h.add(new_item("z", &[x], "short"));
+    // y depends on z too, which depends on x: y goes round z, so z is made the main one of x in the same act.
+    let (changed, _) = h
+        .changes(vec![
+            (y, Asked::Item(ItemChange::DependsOn(z))),
+            (z, Asked::Item(ItemChange::Main(x))),
+        ])
+        .expect("y goes round z, and z is made the main one");
+    assert_eq!(changed, [true, true]);
+    assert_eq!(h.d().main_dependent(x), Some(z));
+    let (_, todos) = h.changes(vec![(z, Asked::Cancel)]).expect("z is cancelled");
+    h.released(todos);
+    assert_eq!(h.d().main_dependent(x), Some(y));
+}
+
+// The same cancelled item opened again is a way again, and the main dependency of x, y, goes round z once more: the
+// store moves it back to z by the rule that moved it to y at the cancel, and the reopen is not refused for how the tree
+// is drawn. Fails where the cancel does not move it to y, or the reopen is refused or leaves y, which goes round z.
+#[test]
+fn an_item_reopened_takes_back_the_main_dependency_from_one_that_goes_round_it_and_is_not_refused_for_it() {
+    let mut h = H::new();
+    let (x, y) = below(&mut h, "x", "y", &[]);
+    let (z, _) = h.add(new_item("z", &[x], "short"));
+    h.changes(vec![
+        (y, Asked::Item(ItemChange::DependsOn(z))),
+        (z, Asked::Item(ItemChange::Main(x))),
+    ])
+    .expect("y goes round z, and z is made the main one");
+    let (_, todos) = h.changes(vec![(z, Asked::Cancel)]).expect("z is cancelled");
+    h.released(todos);
+    assert_eq!(h.d().main_dependent(x), Some(y));
+    h.changes(vec![(z, Asked::Reopen)])
+        .expect("z is reopened, whichever way x is drawn");
+    assert_eq!(h.d().main_dependent(x), Some(z));
+    // z stands under its home, which it was added under before y depended on it.
+    assert_eq!(h.d().main_dependent(z), h.homes.get(&z).copied());
+}
+
+// 2026-12-02 and 2026-12-10: an item that depends on t and reaches it again through a cancelled item, whose dependency
+// on t stays, was refused as going round the cancelled one, which no act could change then. t is depended on by the
+// cancelled c, which p depends on, and by m, which comes to depend on p. Fails where m coming to depend on p is refused.
+#[test]
+fn an_item_may_come_to_depend_on_an_item_that_reaches_the_one_it_depends_on_only_through_a_cancelled_one() {
+    let mut h = H::new();
+    let (t, c) = below(&mut h, "t", "c", &[]);
+    let (p, _) = h.add(new_item("p", &[c], "short"));
+    let (m, _) = h.add(new_item("m", &[t], "short"));
+    let (_, todos) = h.changes(vec![(c, Asked::Cancel)]).expect("c is cancelled");
+    h.released(todos);
+    assert_eq!(h.d().main_dependent(t), Some(m));
+    let (changed, _) = h
+        .changes(vec![(m, Asked::Item(ItemChange::DependsOn(p)))])
+        .expect("m reaches c only through p, and c is cancelled");
+    assert_eq!(changed, [true]);
+    assert_eq!(h.d().main_dependent(t), Some(m));
 }

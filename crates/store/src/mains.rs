@@ -18,19 +18,24 @@
 //! - The main one goes when its dependency is taken away, or when it fails the first of the two rules and another
 //!   meets it: of an item not cancelled, when the main one is of a cancelled item and an item not cancelled depends on
 //!   the item; of a cancelled item, when the main one is of an item of another project and an item of its own project
-//!   depends on it. One of those left is then chosen. A cancel takes no dependency away, so a cancel or a reopen, of
-//!   the item or of an item that depends on it, moves the main one only by these rules.
+//!   depends on it. It goes too where it goes round, as below, unless the write chose it. One of those left is then
+//!   chosen. A cancel takes no dependency away, so a cancel or a reopen, of the item or of an item that depends on it,
+//!   moves the main one only by these rules.
 //!
 //! Where one is chosen, it is of the dependencies on the item one that goes round no other ([`detours`]), then the
 //! first by the two rules, then the earliest made, then that of the item of the lowest number ([`settled`]).
 //!
 //! A main dependency goes round where the item it is of reaches the item depended on through another item that depends
-//! on it too and is of the same project: the item would stand beside the one it waits for, under the same item. Some
-//! dependent of an item never goes round, as there is no cycle, so the choice always has one to take; and of the
-//! dependents of the item's own project one never goes round, so a cancelled item that an item of its own project
-//! depends on is always given one of its own project. A main dependency that stays is not looked at again, so one that
-//! goes round stays until it is changed: the driver refuses an act that would make one, and the store keeps what it is
-//! given.
+//! on it too and is of the same project: the item would stand beside the one it waits for, under the same item. The
+//! way is made of items not cancelled: a cancelled item waits for nothing and nothing waits for it, so it is no step of
+//! a way and no item to stand beside, and an item that reaches the item depended on only through one goes round none.
+//! A cancel so takes an item from under the cancelled item that another item reached it through, and a reopen takes
+//! it back, by the rules above. Some dependent of an item never goes round, as there is no cycle, so the choice always
+//! has one to take; and of the dependents of the item's own project one never goes round, so a cancelled item that an
+//! item of its own project depends on is always given one of its own project. A main dependency that goes round is not
+//! kept by a write, other than one the write chose: the driver refuses an act that chooses one that goes round, and
+//! the store keeps what the write chooses, so a main dependency that went round before the rule, or that a cancel, a
+//! reopen or a dependency made go round, is moved by the next write.
 //!
 //! The store keeps a row each time the main dependency of an item changes (`mains`), so that its rows are only added
 //! to: the latest row of an item names its main dependency, or none once nothing depends on it.
@@ -56,33 +61,39 @@ pub struct Detour {
     pub through: ItemNumber,
 }
 
-/// What each item reaches through what it depends on, worked out once for each item asked.
+/// What each item reaches through what it depends on, worked out once for each item asked, by way of items not
+/// cancelled alone.
 struct Reach<'a> {
     depends_on: BTreeMap<ItemNumber, &'a [ItemNumber]>,
+    cancelled: &'a BTreeSet<ItemNumber>,
     reached: BTreeMap<ItemNumber, BTreeSet<ItemNumber>>,
 }
 
 impl<'a> Reach<'a> {
-    fn new(items: &'a [Item]) -> Self {
+    fn new(items: &'a [Item], cancelled: &'a BTreeSet<ItemNumber>) -> Self {
         Reach {
             depends_on: items
                 .iter()
                 .map(|item| (item.number, item.depends_on.as_slice()))
                 .collect(),
+            cancelled,
             reached: BTreeMap::new(),
         }
     }
 
-    /// The items `item` depends on, and those they depend on, and so on; not `item`, there being no cycle.
+    /// The items not cancelled `item` depends on, and those they depend on, and so on; not `item`, there being no
+    /// cycle. A cancelled item is no step of a way, so it is not reached, and a cancelled `item` reaches none.
     fn from(&mut self, item: ItemNumber) -> &BTreeSet<ItemNumber> {
         if !self.reached.contains_key(&item) {
             let mut seen = BTreeSet::new();
-            let mut left = vec![item];
-            while let Some(next) = left.pop() {
-                // default: an item that depends on none is an empty list of the items it depends on.
-                for on in self.depends_on.get(&next).copied().unwrap_or_default() {
-                    if seen.insert(*on) {
-                        left.push(*on);
+            if !self.cancelled.contains(&item) {
+                let mut left = vec![item];
+                while let Some(next) = left.pop() {
+                    // default: an item that depends on none is an empty list of the items it depends on.
+                    for on in self.depends_on.get(&next).copied().unwrap_or_default() {
+                        if !self.cancelled.contains(on) && seen.insert(*on) {
+                            left.push(*on);
+                        }
                     }
                 }
             }
@@ -118,9 +129,10 @@ fn siblings(
         .collect()
 }
 
-/// Each main dependency of `mains`, of an item, that goes round, in the order of the items. Of the dependencies a main
-/// dependency is of, one of an item that does not depend on it, or of another project than the item's, goes round none.
-pub fn detours(items: &[Item], mains: &Mains) -> Vec<Detour> {
+/// Each main dependency of `mains`, of an item, that goes round, in the order of the items, by way of the items not in
+/// `cancelled` alone. Of the dependencies a main dependency is of, one of an item that does not depend on it, or of
+/// another project than the item's, goes round none.
+pub fn detours(items: &[Item], cancelled: &BTreeSet<ItemNumber>, mains: &Mains) -> Vec<Detour> {
     let project: BTreeMap<ItemNumber, Option<&str>> = (items.iter())
         .map(|item| (item.number, item.project.as_deref()))
         .collect();
@@ -130,7 +142,7 @@ pub fn detours(items: &[Item], mains: &Mains) -> Vec<Detour> {
             by.entry(*on).or_default().push(item.number);
         }
     }
-    let mut reach = Reach::new(items);
+    let mut reach = Reach::new(items, cancelled);
     (mains.iter())
         .filter_map(|(of, main)| {
             let siblings = siblings(*of, by.get(of)?.iter().copied(), &project);
@@ -145,12 +157,19 @@ pub fn detours(items: &[Item], mains: &Mains) -> Vec<Detour> {
 }
 
 /// The main dependencies as a write leaves them. `kept` holds them as they stood before the write, with each one the
-/// write chose set over them in turn; `items`, and `cancelled`, the items whose works are cancelled, are as the write
-/// leaves them. A main dependency stays while it is there, and while it meets the first of the two rules of the order
-/// the module says or no dependency on the same item does; otherwise one is chosen, as the module says. A caller that
-/// would know what a write will leave before it is made, such as the driver holding an act to how many children it
-/// leaves an item with, gives it the items, the cancels and the main dependencies chosen as the write would leave them.
-pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -> Mains {
+/// write chose set over them in turn, and `asked` those the write chose, each as the item depended on and the item
+/// whose dependency on it is the main one; `items`, and `cancelled`, the items whose works are cancelled, are as the
+/// write leaves them. A main dependency stays while it is there, while it meets the first of the two rules of the order
+/// the module says or no dependency on the same item does, and while it goes round no other or the write chose it;
+/// otherwise one is chosen, as the module says. A caller that would know what a write will leave before it is made,
+/// such as the driver holding an act to how many children it leaves an item with, gives it the items, the cancels and
+/// the main dependencies chosen as the write would leave them.
+pub fn settled(
+    items: &[Item],
+    cancelled: &BTreeSet<ItemNumber>,
+    kept: &Mains,
+    asked: &[(ItemNumber, ItemNumber)],
+) -> Mains {
     let project: BTreeMap<ItemNumber, Option<&str>> = (items.iter())
         .map(|item| (item.number, item.project.as_deref()))
         .collect();
@@ -162,7 +181,7 @@ pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -
         }
     }
     let is_cancelled = |item: &ItemNumber| cancelled.contains(item);
-    let mut reach = Reach::new(items);
+    let mut reach = Reach::new(items, cancelled);
     (on.into_iter())
         .filter_map(|(of, by)| {
             // Where the dependency of `dependent` on `of` stands by the two rules, each false where it is met: of a
@@ -176,17 +195,19 @@ pub fn settled(items: &[Item], cancelled: &BTreeSet<ItemNumber>, kept: &Mains) -
                 }
             };
             let none_meets_the_first = by.iter().all(|(dependent, _)| order(dependent).0);
+            let siblings = siblings(of, by.iter().map(|(dependent, _)| *dependent), &project);
             let stays = (kept.get(&of)).filter(|main| {
-                by.iter().any(|(dependent, _)| dependent == *main) && (none_meets_the_first || !order(main).0)
+                by.iter().any(|(dependent, _)| dependent == *main)
+                    && (none_meets_the_first || !order(main).0)
+                    && (asked.contains(&(of, **main)) || reach.round(**main, &siblings).is_none())
             });
-            let chosen = || {
-                let siblings = siblings(of, by.iter().map(|(dependent, _)| *dependent), &project);
+            let take = || {
                 (by.iter())
                     .filter(|(dependent, _)| reach.round(*dependent, &siblings).is_none())
                     .min_by_key(|(dependent, made)| (order(dependent), *made, *dependent))
                     .map(|(dependent, _)| *dependent)
             };
-            Some((of, stays.copied().or_else(chosen)?))
+            Some((of, stays.copied().or_else(take)?))
         })
         .collect()
 }
@@ -237,7 +258,7 @@ fn settle_over(
     let before = kept(db)?;
     let mut wanted = before.clone();
     wanted.extend(chosen.iter().copied());
-    let after = settled(items, &cancelled(db)?, &wanted);
+    let after = settled(items, &cancelled(db)?, &wanted, chosen);
     for (of, main) in &after {
         if before.get(of) != Some(main) {
             keep(db, *of, Some(*main), at)?;

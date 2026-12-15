@@ -880,23 +880,6 @@ fn held(mains: &[(u64, u64)]) -> (Vec<Item>, Mains) {
 }
 
 #[test]
-fn only_a_main_dependency_that_goes_round_after_an_act_and_not_before_it_is_a_new_one() {
-    // 4 depends on 1 and on 3, which depends on 2, which depends on 1: of 1's dependents, 2 and 4, 4 reaches 2.
-    let round = |main: u64, through: u64| Detour {
-        of: ItemNumber(1),
-        main: ItemNumber(main),
-        through: ItemNumber(through),
-    };
-    let (items, kept) = held(&[(1, 2), (2, 3), (3, 4)]);
-    let (_, goes_round) = held(&[(1, 4), (2, 3), (3, 4)]);
-    assert_eq!(new_detours((&items, &kept), (&items, &goes_round)), [round(4, 2)]);
-    // One that went round before is not new, and one that is mended is none.
-    assert_eq!(new_detours((&items, &goes_round), (&items, &goes_round)), []);
-    assert_eq!(new_detours((&items, &goes_round), (&items, &kept)), []);
-    assert_eq!(new_detours((&items, &kept), (&items, &kept)), []);
-}
-
-#[test]
 fn a_main_dependency_asked_for_is_missed_only_where_the_act_leaves_another_or_none() {
     let item = |n: u64| ItemNumber(n);
     let missed = |of: u64, asked: u64, instead: Option<u64>| NotMain {

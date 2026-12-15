@@ -1238,9 +1238,14 @@ pub struct H {
 }
 
 /// Each main dependency that goes round, by the item depended on and its main dependent: the main dependent is of the
-/// project of the item and reaches the item through another dependent of it of that project. Worked out here by
-/// walking what each item depends on, apart from the store's own working out.
-pub fn going_round(items: &[Item], mains: &store::Mains) -> BTreeSet<(ItemNumber, ItemNumber)> {
+/// project of the item and reaches the item through another dependent of it of that project, the way made of items not
+/// in `cancelled`, and neither the main dependent nor the other is in it. Worked out here by walking what each item
+/// depends on, apart from the store's own working out.
+pub fn going_round(
+    items: &[Item],
+    cancelled: &BTreeSet<ItemNumber>,
+    mains: &store::Mains,
+) -> BTreeSet<(ItemNumber, ItemNumber)> {
     let project: BTreeMap<ItemNumber, Option<&str>> = items.iter().map(|i| (i.number, i.project.as_deref())).collect();
     let depends: BTreeMap<ItemNumber, &[ItemNumber]> =
         items.iter().map(|i| (i.number, i.depends_on.as_slice())).collect();
@@ -1249,6 +1254,9 @@ pub fn going_round(items: &[Item], mains: &store::Mains) -> BTreeSet<(ItemNumber
         let mut left = vec![from];
         while let Some(at) = left.pop() {
             for on in depends[&at] {
+                if cancelled.contains(on) {
+                    continue;
+                }
                 if *on == to {
                     return true;
                 }
@@ -1261,9 +1269,11 @@ pub fn going_round(items: &[Item], mains: &store::Mains) -> BTreeSet<(ItemNumber
     };
     (mains.iter())
         .filter(|(of, main)| {
-            project[*main] == project[*of]
+            !cancelled.contains(*main)
+                && project[*main] == project[*of]
                 && items.iter().any(|other| {
                     other.number != **main
+                        && !cancelled.contains(&other.number)
                         && other.depends_on.contains(of)
                         && project[&other.number] == project[*of]
                         && reaches(**main, other.number)
@@ -2347,7 +2357,12 @@ impl H {
         );
         // A call of the driver leaves no main dependency going round that did not before, whichever way it was
         // chosen or made, by walking what each item depends on.
-        let round = going_round(&items, &mains);
+        // An item is cancelled, for its main dependency, where a cancel of its work stands, as its records say.
+        let cancels: BTreeSet<ItemNumber> = (d.works())
+            .filter(|k| k.work.records.cancelled().is_some())
+            .map(|k| k.head.item)
+            .collect();
+        let round = going_round(&items, &cancels, &mains);
         let mut known = self.going_round.borrow_mut();
         assert!(
             round.is_subset(&known),
@@ -2368,11 +2383,6 @@ impl H {
             dependents.keys().collect::<Vec<_>>(),
             "the items with a main dependency are not those some item depends on"
         );
-        // An item is cancelled, for its main dependency, where a cancel of its work stands, as its records say.
-        let cancels: BTreeSet<ItemNumber> = (d.works())
-            .filter(|k| k.work.records.cancelled().is_some())
-            .map(|k| k.head.item)
-            .collect();
         let cancelled = |item: &ItemNumber| cancels.contains(item);
         for (of, by) in &dependents {
             let main = &mains[of];
@@ -2382,8 +2392,9 @@ impl H {
             );
             // Of an item not cancelled, a cancelled main dependency stays only where every other dependent is cancelled
             // or would go round; of a cancelled item, one of another project only where no dependent is of its own.
-            let goes_round =
-                |dependent: &ItemNumber| !store::detours(&items, &store::Mains::from([(*of, *dependent)])).is_empty();
+            let goes_round = |dependent: &ItemNumber| {
+                !store::detours(&items, &cancels, &store::Mains::from([(*of, *dependent)])).is_empty()
+            };
             if cancelled(of) {
                 let project = |item: &ItemNumber| (items.iter().find(|i| i.number == *item)).map(|i| &i.project);
                 let own = |item: &ItemNumber| project(item) == project(of);

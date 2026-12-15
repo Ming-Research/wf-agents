@@ -2067,7 +2067,7 @@ impl Driver {
     /// What is kept of it from its start is, in this order, its pause, what the driver says of the item's dependencies,
     /// what people wrote, and what follows from looking at it then. An item that would leave an item with more open
     /// children than the most is refused ([`Failed::Crowded`]). So is one that would leave a main dependency going
-    /// round that did not before ([`Failed::Detour`]), and one that is added with no place in the tree: it stands under
+    /// round ([`Failed::Detour`]), and one that is added with no place in the tree: it stands under
     /// the items `under` names, each of which comes to depend on it in the same transaction, or it is a root of the
     /// tree, on a flow that says its items stand at a root ([`Failed::NoPlace`]). Where it stands under items, each is
     /// judged as a change of it to depend on the new item is ([`changes::judge`]), and where it would leave an item
@@ -2429,7 +2429,8 @@ impl Driver {
     /// the act chooses, each by the item it is on, in the order chosen; the main dependencies are worked out from them
     /// as the store will once the act is kept ([`store::settled`]). Each of these the act leaves wrong is found, and
     /// the act is refused with all of them (decision `an-item-needs-a-parent`): each main dependency going round that
-    /// did not before ([`changes::new_detours`]); each main dependency it asks for and does not leave
+    /// the act leaves ([`store::detours`]), which only one it chose can be, as the store moves any other, and which
+    /// goes round by way of items not cancelled alone; each main dependency it asks for and does not leave
     /// ([`changes::not_main`]); each item it leaves with no parent of its own project, that had one before
     /// ([`changes::new_orphans`]), each item on a flow whose items stand at a root standing there rightly, the item the
     /// act adds among them where `rooted` says its flow is such a flow; and, where the driver holds the act to how many
@@ -2453,9 +2454,9 @@ impl Driver {
             .collect();
         let mut wanted = self.mains.clone();
         wanted.extend(chosen.iter().copied());
-        let mains = store::settled(&items, &cancelled, &wanted);
+        let mains = store::settled(&items, &cancelled, &wanted, &chosen);
         let mut refused = Vec::new();
-        let detours = changes::new_detours((&before, &self.mains), (&items, &mains));
+        let detours = store::detours(&items, &cancelled, &mains);
         if !detours.is_empty() {
             refused.push(Failed::Detour(detours));
         }
@@ -2490,7 +2491,7 @@ impl Driver {
     /// nothing. The changes are refused where [`changes::judge`] refuses any, and a level is one whoever asks has
     /// checked against the installation's levels. They are refused too where they would leave an item with more open
     /// children than it has and than the most, and give each they leave so past the warning
-    /// ([`Driver::hold_children`]), and where they would leave a main dependency going round that did not before
+    /// ([`Driver::hold_children`]), and where they would leave a main dependency going round
     /// ([`Failed::Detour`]), and where they ask for a main dependency that they do not leave ([`Failed::NotMain`]),
     /// both judged by what all the changes leave. Everything the changes keep is kept in one
     /// transaction before

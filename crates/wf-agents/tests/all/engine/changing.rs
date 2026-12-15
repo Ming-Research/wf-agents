@@ -245,12 +245,6 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
         engine.refuses(&["set-main", "3", "5", "--why", "Turned round."]),
         "#3 does not depend on #5.\n"
     );
-    // #7 is the main dependency of #3: coming to depend on #5, which depends on #3, it would reach #3 through #5.
-    assert_eq!(
-        engine.refuses(&["add-dependency", "7", "5", "--why", "It uses the greeting."]),
-        "#3 would stand under #7 by its main dependency, but #7 reaches #3 through #5, which depends on #3 too: make \
-         the dependency of #5 on #3 the main one; so nothing was changed.\n"
-    );
     let shown = engine.says(&["show", "3"]);
     assert!(
         shown.contains("\nDepends on: none.\nDepended on by: #2, #5, #7 (by the main dependency).\n"),
@@ -292,6 +286,23 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
     assert!(
         shown.contains("\nDepended on by: #2, #5, #7 (by the main dependency).\n"),
         "{shown}"
+    );
+    // #7 is the main dependency of #3: coming to depend on #5, which depends on #3, it would reach #3 through #5. The
+    // write did not ask for it to stay the main one, so the engine moves the main dependency of #3 to the earliest made
+    // of those that reach no other, and asking for #7 again is refused.
+    assert_eq!(
+        engine.says(&["add-dependency", "7", "5", "--why", "It uses the greeting."]),
+        "#7 depends on #5: its work waits for it to merge.\n"
+    );
+    let shown = engine.says(&["show", "3"]);
+    assert!(
+        shown.contains("\nDepended on by: #2 (by the main dependency), #5, #7.\n"),
+        "{shown}"
+    );
+    assert_eq!(
+        engine.refuses(&["set-main", "7", "3", "--why", "Back under the wave."]),
+        "#3 would stand under #7 by its main dependency, but #7 reaches #3 through #5, which depends on #3 too: make \
+         the dependency of #5 on #3 the main one; so nothing was changed.\n"
     );
 }
 

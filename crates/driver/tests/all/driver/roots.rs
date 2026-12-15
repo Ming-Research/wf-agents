@@ -164,8 +164,9 @@ fn an_item_that_delivers_is_left_a_parent_like_any_and_one_at_a_root_already_is_
     taken(&mut h, vec![(root, Asked::Item(ItemChange::Title("kept".into())))]);
 }
 
-// What is wrong with an act is said at once: a main dependency that goes round and an item left at a root are both named.
-// The item left at a root is on a flow whose items do not stand at one: an item of such a flow stands there rightly.
+// What is wrong with an act is said at once: a main dependency it chose that goes round and an item left at a root are
+// both named. The item left at a root is on a flow whose items do not stand at one: an item of such a flow stands there
+// rightly.
 #[test]
 fn an_act_that_makes_a_main_dependency_go_round_and_leaves_an_item_at_a_root_is_refused_for_both() {
     let mut h = H::new();
@@ -178,8 +179,10 @@ fn an_act_that_makes_a_main_dependency_go_round_and_leaves_an_item_at_a_root_is_
     let (v, _) = h.add(new_item("v", &[], "short"));
     let (w, _) = h.add(new_item("w", &[v], "short"));
     lose_home(&mut h, v);
+    // y, the main dependency of x, is asked to stay as z comes to depend on x: the store would else move x under z.
     let asked = vec![
         (z, Asked::Item(ItemChange::DependsOn(x))),
+        (y, Asked::Item(ItemChange::Main(x))),
         (w, Asked::Item(ItemChange::NoLongerDependsOn(v))),
     ];
     assert_eq!(
@@ -379,27 +382,25 @@ fn a_root_of_another_project_and_an_item_under_the_root_are_added() {
     assert_eq!(h.d().root_of(support::PROJECT), Some(top));
 }
 
-// What an item added under another comes to be to it is judged as a change of that item to depend on it would be.
+// What an item added under another comes to be to it is judged as a change of that item to depend on it would be: the
+// item the new one depends on stands under its home, which reaches it through the new item, so it goes under the new
+// item, as it does where home comes to depend on the new item by a change.
 #[test]
 fn an_item_added_under_an_item_is_held_to_what_that_leaves_as_a_change_of_it_is() {
     let mut h = H::new();
-    // The item the new one depends on stands under its home, a main dependent that would reach it through the new item.
     let (below, _) = h.add(new_item("below", &[], "short"));
     let home = h.homes[&below];
-    let adding = ItemNumber(h.d().works().count() as u64 + 1);
-    let new = NewItem {
+    assert_eq!(h.d().main_dependent(below), Some(home));
+    let (between, _) = h.add(NewItem {
         under: vec![home],
         ..new_item("between", &[below], "short")
-    };
-    let failed = h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
-    assert_eq!(
-        failed,
-        Failed::Detour(vec![Detour {
-            of: below,
-            main: home,
-            through: adding
-        }])
+    });
+    assert!(
+        depends_on(&h, home).contains(&between),
+        "home waits for the item under it"
     );
+    assert_eq!(h.d().main_dependent(below), Some(between));
+    assert_eq!(h.d().main_dependent(between), Some(home));
 }
 
 // An item is not added under an item whose work has ended: that item would come to depend on it, which an item that has

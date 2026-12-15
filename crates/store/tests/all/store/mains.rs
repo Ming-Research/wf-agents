@@ -1,16 +1,17 @@
 //! The main dependency of each item, which the store keeps itself in every write (module `mains` of the store).
 //!
 //! Each rule of the choice is shown through the store, one small case each: the first dependency on an item is its main
-//! one; one made the main one takes the place of the one before, and stays, though it goes round; where the main one is
-//! taken away, or fails the first of the two rules of the order while another meets it, the one of those left that goes
-//! round no other, then the first by the two rules, then made first, then of the lowest number takes its place. Of an
-//! item not cancelled, the rules are an item not cancelled and then one of the item's own project; of a cancelled item,
-//! one of its own project and then one not cancelled. So a main one whose item is cancelled stays where every item that
-//! depends on an item not cancelled is cancelled, and a dependency added, or an item reopened, takes its place by the
-//! same choice; and a cancelled item stands under an item of its own project wherever one depends on it, and goes back
-//! under one not cancelled once it is reopened. A dependency goes round where its item reaches the item depended on
-//! through another that depends on it and is of the same project. The choice itself is shown apart from the store on
-//! items made for each case (`store::settled` and `store::detours`).
+//! one; one made the main one takes the place of the one before, and stays in that write, though it goes round; where
+//! the main one is taken away, goes round and was not chosen by the write, or fails the first of the two rules of the
+//! order while another meets it, the one of those left that goes round no other, then the first by the two rules, then
+//! made first, then of the lowest number takes its place. Of an item not cancelled, the rules are an item not cancelled
+//! and then one of the item's own project; of a cancelled item, one of its own project and then one not cancelled. So a
+//! main one whose item is cancelled stays where every item that depends on an item not cancelled is cancelled, and a
+//! dependency added, or an item reopened, takes its place by the same choice; and a cancelled item stands under an item
+//! of its own project wherever one depends on it, and goes back under one not cancelled once it is reopened. A
+//! dependency goes round where its item reaches the item depended on through another that depends on it and is of the
+//! same project, by way of items not cancelled. The choice itself is shown apart from the store on items made for each
+//! case (`store::settled` and `store::detours`).
 //!
 //! A file as the store made it before it kept main dependencies, is opened with the main dependency of each item marked
 //! by the same choice; and a store that kept a main dependency by the order before a cancelled item had its own is
@@ -342,6 +343,47 @@ fn a_main_dependency_kept_by_the_order_before_is_brought_right_by_the_next_write
     assert_eq!((item, at), (Some(two), Some(k.at)));
 }
 
+// A store that kept the main dependency of an item beside a cancelled item that another item reached it through, as the
+// rule before did, is brought right by its next write: 1 is depended on by 2 and 3, and 3 depends on 2, so 3 goes round
+// 2 while 2 is not cancelled, and 2 is the main one; 2 is cancelled, and 3 takes the place, which the file loses as the
+// row the rule before kept (2) is put in it by hand, and a title changed moves it to 3 again, at the time of that write.
+// Fails where a write settles only what it touches, or a cancelled item still counts as a step of the way.
+#[test]
+fn a_main_dependency_kept_beside_a_cancelled_item_a_dependent_goes_round_is_brought_right_by_the_next_write() {
+    let db = Db::new();
+    let mut k = Kept::over(db.open());
+    let one = k.add("one", &[]);
+    let two = k.add("one", &[one]);
+    let three = k.add("one", &[one, two]);
+    assert_eq!(k.mains(), mains_of(&[(one, two), (two, three)]), "3 goes round 2");
+    k.cancel(two);
+    assert_eq!(
+        k.mains(),
+        mains_of(&[(one, three), (two, three)]),
+        "3 goes round nothing"
+    );
+    let file = Connection::open(&db.path).expect("the database opens");
+    file.execute(
+        "INSERT INTO mains (on_item, item, at) VALUES (?1, ?2, NULL)",
+        rusqlite::params![one, two],
+    )
+    .expect("the row of the rule before is kept");
+    assert_eq!(
+        k.mains(),
+        mains_of(&[(one, two), (two, three)]),
+        "as the rule before kept it"
+    );
+    k.change(&[(three, ItemChange::Title("again".into()))]);
+    assert_eq!(k.mains(), mains_of(&[(one, three), (two, three)]));
+    let (item, at): (Option<u64>, Option<u64>) = (file.query_row(
+        "SELECT item, at FROM mains WHERE on_item = ?1 ORDER BY n DESC LIMIT 1",
+        [one],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ))
+    .expect("the latest row of 1 is read");
+    assert_eq!((item, at), (Some(three), Some(k.at)));
+}
+
 /// Keeps an item of number `number` in a file made before main dependencies were kept, of its project, added at `added` depending on `on`, with
 /// its work of the same number.
 fn kept_at_37(file: &Connection, number: u64, project: &str, added: u64, on: &[u64]) {
@@ -519,7 +561,9 @@ fn mains_of(pairs: &[(u64, u64)]) -> Mains {
 }
 
 // 2 depends on 1 and on 3, and 3 depends on 1: 2 reaches 1 through 3, and would stand beside 3, which waits for 1, so 1
-// is to stand under 3, though the dependency of 2 on it was made first.
+// is to stand under 3, though the dependency of 2 on it was made first. With 3 cancelled, 3 is no step of a way and no
+// item to stand beside, so 2 goes round nothing, and 1 stands under 2, an item not cancelled, over 3, which is
+// cancelled. A main one that goes round is left by the write unless the write chose it.
 #[test]
 fn an_item_is_never_chosen_the_main_dependency_by_an_item_that_reaches_it_through_another() {
     let items = [
@@ -529,26 +573,61 @@ fn an_item_is_never_chosen_the_main_dependency_by_an_item_that_reaches_it_throug
     ];
     let none = BTreeSet::new();
     assert_eq!(
-        store::settled(&items, &none, &mains_of(&[])),
+        store::settled(&items, &none, &mains_of(&[]), &[]),
         mains_of(&[(1, 3), (3, 2)])
     );
-    // With 3 cancelled, the one that goes round is still not chosen: 3 is, though it is cancelled and 2 is not.
     let cancelled = BTreeSet::from([ItemNumber(3)]);
     assert_eq!(
-        store::settled(&items, &cancelled, &mains_of(&[(1, 3), (3, 2)])),
-        mains_of(&[(1, 3), (3, 2)])
+        store::settled(&items, &cancelled, &mains_of(&[(1, 3), (3, 2)]), &[]),
+        mains_of(&[(1, 2), (3, 2)]),
+        "2 goes round no other, as 3 is cancelled, and is not cancelled"
     );
     assert_eq!(
-        store::settled(&items, &cancelled, &mains_of(&[])),
-        mains_of(&[(1, 3), (3, 2)]),
-        "the one that does not go round is chosen though it is cancelled"
+        store::settled(&items, &cancelled, &mains_of(&[]), &[]),
+        mains_of(&[(1, 2), (3, 2)])
     );
-    // One that was made the main one stays, though it goes round: the store keeps what it is given, and the driver
+    assert_eq!(store::detours(&items, &cancelled, &mains_of(&[(1, 2), (3, 2)])), []);
+    // One that goes round is moved, unless the write chose it, which the store keeps as it is given, and the driver
     // refuses what would give it.
     let kept = mains_of(&[(1, 2), (3, 2)]);
-    assert_eq!(store::settled(&items, &none, &kept), kept);
-    assert_eq!(store::detours(&items, &kept), [detour(1, 2, 3)]);
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 3), (3, 2)])), []);
+    assert_eq!(
+        store::settled(&items, &none, &kept, &[]),
+        mains_of(&[(1, 3), (3, 2)]),
+        "moved by a write that did not choose it"
+    );
+    assert_eq!(
+        store::settled(&items, &none, &kept, &[(ItemNumber(1), ItemNumber(2))]),
+        kept
+    );
+    assert_eq!(store::detours(&items, &none, &kept), [detour(1, 2, 3)]);
+    assert_eq!(store::detours(&items, &none, &mains_of(&[(1, 3), (3, 2)])), []);
+}
+
+// 2 depends on 1, 3 and 4; 3 depends on 1; 4 depends on 1 and 5; 5 depends on 1. 2 reaches 3, 4 and, through 4, 5; of
+// them 3 and 5 reach no other dependent of 1, and 1 is to stand under the lower, 3. With 3 cancelled it is no item to
+// stand beside, and 2 reaches 4 and 5 only: 1 is to stand under 5, an item not cancelled, so that no detour names a
+// cancelled item.
+#[test]
+fn the_item_to_stand_under_is_never_one_that_is_cancelled() {
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1, 3, 4]),
+        item_of(3, "one", 30, &[1]),
+        item_of(4, "one", 40, &[1, 5]),
+        item_of(5, "one", 50, &[1]),
+    ];
+    let none = BTreeSet::new();
+    assert_eq!(store::detours(&items, &none, &mains_of(&[(1, 2)])), [detour(1, 2, 3)]);
+    let cancelled = BTreeSet::from([ItemNumber(3)]);
+    assert_eq!(
+        store::detours(&items, &cancelled, &mains_of(&[(1, 2)])),
+        [detour(1, 2, 5)]
+    );
+    assert_eq!(
+        store::detours(&items, &cancelled, &mains_of(&[(1, 4)])),
+        [detour(1, 4, 5)]
+    );
+    assert_eq!(store::detours(&items, &cancelled, &mains_of(&[(1, 5)])), []);
 }
 
 // 5 depends on 1 and 2, 2 on 1 and 3, 3 on 1 and 4, 4 on 1: of the items 5 reaches that depend on 1, 2, 3 and 4, 2 and 3
@@ -562,11 +641,17 @@ fn the_item_to_stand_under_is_one_that_reaches_no_other_dependent() {
         item_of(4, "one", 40, &[1]),
         item_of(5, "one", 50, &[1, 2]),
     ];
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 5)])), [detour(1, 5, 4)]);
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 2)])), [detour(1, 2, 4)]);
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 4)])), []);
+    assert_eq!(
+        store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 5)])),
+        [detour(1, 5, 4)]
+    );
+    assert_eq!(
+        store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 2)])),
+        [detour(1, 2, 4)]
+    );
+    assert_eq!(store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 4)])), []);
     // Nothing is chosen that goes round: of 2, 3, 4 and 5 only 4 goes round no other.
-    let chosen = store::settled(&items, &BTreeSet::new(), &mains_of(&[]));
+    let chosen = store::settled(&items, &BTreeSet::new(), &mains_of(&[]), &[]);
     assert_eq!(chosen[&ItemNumber(1)], ItemNumber(4));
 }
 
@@ -581,9 +666,9 @@ fn only_the_dependents_of_the_items_own_project_stand_beside_one_another() {
         item_of(2, "one", 20, &[1, 3]),
         item_of(3, "two", 30, &[1]),
     ];
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 2)])), []);
+    assert_eq!(store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 2)])), []);
     assert_eq!(
-        store::settled(&items, &none, &mains_of(&[]))[&ItemNumber(1)],
+        store::settled(&items, &none, &mains_of(&[]), &[])[&ItemNumber(1)],
         ItemNumber(2)
     );
     // A dependent of another project is no detour, though it reaches an item of the project that depends on 1.
@@ -592,19 +677,22 @@ fn only_the_dependents_of_the_items_own_project_stand_beside_one_another() {
         item_of(2, "one", 20, &[1]),
         item_of(3, "two", 30, &[1, 2]),
     ];
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 3)])), []);
+    assert_eq!(store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 3)])), []);
     // An item only an item of another project depends on stands where that one is.
     let items = [item_of(1, "one", 10, &[]), item_of(2, "two", 20, &[1])];
     assert_eq!(
-        store::settled(&items, &none, &mains_of(&[]))[&ItemNumber(1)],
+        store::settled(&items, &none, &mains_of(&[]), &[])[&ItemNumber(1)],
         ItemNumber(2)
     );
 }
 
-// The store keeps the main dependency it is given, though it goes round, and moves it only where its dependency is
-// taken away or its item is cancelled; unrelated writes leave it, and the store opens with it.
+// The store keeps the main dependency a write chooses, though it goes round, and moves it at the next write: 2 comes to
+// depend on 3, which depends on 1, and 2, the main dependency of 1, goes round 3, so 1 goes to 3 in the write that made
+// it go round; 2 is chosen the main one again, and stays while the write is the one that chose it, and an unrelated
+// write moves it to 3 again, as the store opens with it. Fails where a main dependency that goes round is kept by a
+// write that did not choose it, or moved by the write that chose it.
 #[test]
-fn a_stored_main_dependency_that_goes_round_is_kept_until_it_is_taken_away() {
+fn a_main_dependency_that_goes_round_is_kept_only_by_the_write_that_chose_it() {
     let db = Db::new();
     let mut store = db.open();
     let nothing = Work::default();
@@ -624,17 +712,21 @@ fn a_stored_main_dependency_that_goes_round_is_kept_until_it_is_taken_away() {
             .change(Time(at), Some("why"), &[(ItemNumber(item), change)], &[], None)
             .expect("the change is kept");
     };
-    // 2 comes to depend on 3, which depends on 1: 2, the main dependency of 1, goes round 3.
+    let detours = |store: &Store| store::detours(&store.items().unwrap(), &BTreeSet::new(), &store.mains().unwrap());
+    assert_eq!(store.mains().unwrap(), mains_of(&[(1, 2)]));
+    // 2 comes to depend on 3, which depends on 1: 2 goes round 3, and is not kept by the write that makes it.
     change(&mut store, 100, 2, ItemChange::DependsOn(ItemNumber(3)));
+    assert_eq!(store.mains().unwrap(), mains_of(&[(1, 3), (3, 2)]));
+    assert_eq!(detours(&store), []);
+    // Chosen, it stays, going round.
+    change(&mut store, 110, 2, ItemChange::Main(ItemNumber(1)));
     assert_eq!(store.mains().unwrap(), mains_of(&[(1, 2), (3, 2)]));
-    let detours = store::detours(&store.items().unwrap(), &store.mains().unwrap());
-    assert_eq!(detours, [detour(1, 2, 3)]);
-    change(&mut store, 110, 3, ItemChange::Title("again".into()));
+    assert_eq!(detours(&store), [detour(1, 2, 3)]);
+    // A write that chooses nothing moves it, and the store opens with it moved.
+    change(&mut store, 120, 3, ItemChange::Title("again".into()));
+    assert_eq!(store.mains().unwrap(), mains_of(&[(1, 3), (3, 2)]));
     drop(store);
-    let mut store = db.open();
-    assert_eq!(store.mains().unwrap(), mains_of(&[(1, 2), (3, 2)]));
-    // Taken away from 2, it goes to 3, which goes round no other.
-    change(&mut store, 120, 2, ItemChange::NoLongerDependsOn(ItemNumber(1)));
+    let store = db.open();
     assert_eq!(store.mains().unwrap(), mains_of(&[(1, 3), (3, 2)]));
 }
 
@@ -650,13 +742,13 @@ fn an_item_reaches_another_through_items_that_do_not_depend_on_the_item_depended
             item_of(4, through, 40, &[3]),
         ];
         assert_eq!(
-            store::detours(&items, &mains_of(&[(1, 2)])),
+            store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 2)])),
             [detour(1, 2, 3)],
             "through an item of project {through}"
         );
-        assert_eq!(store::detours(&items, &mains_of(&[(1, 3)])), []);
+        assert_eq!(store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 3)])), []);
         assert_eq!(
-            store::settled(&items, &BTreeSet::new(), &mains_of(&[]))[&ItemNumber(1)],
+            store::settled(&items, &BTreeSet::new(), &mains_of(&[]), &[])[&ItemNumber(1)],
             ItemNumber(3),
             "through an item of project {through}"
         );
@@ -673,11 +765,14 @@ fn the_item_to_stand_under_is_the_lowest_of_those_that_reach_no_other_dependent(
         item_of(3, "one", 30, &[1]),
         item_of(4, "one", 40, &[1, 2, 3]),
     ];
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 4)])), [detour(1, 4, 2)]);
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 2)])), []);
-    assert_eq!(store::detours(&items, &mains_of(&[(1, 3)])), []);
     assert_eq!(
-        store::settled(&items, &BTreeSet::new(), &mains_of(&[]))[&ItemNumber(1)],
+        store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 4)])),
+        [detour(1, 4, 2)]
+    );
+    assert_eq!(store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 2)])), []);
+    assert_eq!(store::detours(&items, &BTreeSet::new(), &mains_of(&[(1, 3)])), []);
+    assert_eq!(
+        store::settled(&items, &BTreeSet::new(), &mains_of(&[]), &[])[&ItemNumber(1)],
         ItemNumber(2)
     );
 }
@@ -695,15 +790,24 @@ fn of_a_cancelled_item_one_of_its_own_project_comes_first_and_of_any_other_one_n
     ];
     let cancelled = |numbers: &[u64]| numbers.iter().copied().map(ItemNumber).collect::<BTreeSet<_>>();
     let none = mains_of(&[]);
-    assert_eq!(store::settled(&items, &cancelled(&[1, 2]), &none), mains_of(&[(1, 2)]));
-    assert_eq!(store::settled(&items, &cancelled(&[2]), &none), mains_of(&[(1, 3)]));
+    assert_eq!(
+        store::settled(&items, &cancelled(&[1, 2]), &none, &[]),
+        mains_of(&[(1, 2)])
+    );
+    assert_eq!(
+        store::settled(&items, &cancelled(&[2]), &none, &[]),
+        mains_of(&[(1, 3)])
+    );
     let items = [
         item_of(1, "one", 10, &[]),
         item_of(2, "one", 20, &[1]),
         item_of(3, "two", 30, &[1]),
         item_of(4, "one", 40, &[1]),
     ];
-    assert_eq!(store::settled(&items, &cancelled(&[1, 2]), &none), mains_of(&[(1, 4)]));
+    assert_eq!(
+        store::settled(&items, &cancelled(&[1, 2]), &none, &[]),
+        mains_of(&[(1, 4)])
+    );
 }
 
 // A main dependency kept is held to the first rule of the order alone: of 1 cancelled, one on 3, of another project,
@@ -720,11 +824,11 @@ fn a_kept_main_dependency_of_a_cancelled_item_is_held_to_its_own_project_alone()
         item_of(4, "one", 40, &[1]),
     ];
     assert_eq!(
-        store::settled(&items, &cancelled, &mains_of(&[(1, 3)])),
+        store::settled(&items, &cancelled, &mains_of(&[(1, 3)]), &[]),
         mains_of(&[(1, 4)])
     );
     assert_eq!(
-        store::settled(&items, &cancelled, &mains_of(&[(1, 2)])),
+        store::settled(&items, &cancelled, &mains_of(&[(1, 2)]), &[]),
         mains_of(&[(1, 2)])
     );
     let items = [
@@ -734,16 +838,16 @@ fn a_kept_main_dependency_of_a_cancelled_item_is_held_to_its_own_project_alone()
     ];
     for main in [2, 3] {
         assert_eq!(
-            store::settled(&items, &cancelled, &mains_of(&[(1, main)])),
+            store::settled(&items, &cancelled, &mains_of(&[(1, main)]), &[]),
             mains_of(&[(1, main)])
         );
     }
 }
 
 // A dependency that goes round is passed over before the order of a cancelled item is looked at: 2 depends on 1 and 3,
-// 3 on 1, both of 1's project, and 4 of another project on 1; 1 and 3 are cancelled. 2 goes round 3, so 3 is chosen,
-// over 4; a kept one on 2, going round, stays, as the store keeps what it is given. Fails where the choice takes one
-// that goes round, or puts the item under another project's item while one of its own that goes round no other is
+// 3 on 1, both of 1's project, and 4 of another project on 1; 1 is cancelled and 3 is not. 2 goes round 3, so 3 is
+// chosen, over 4; a kept one on 2, going round, is moved to 3 unless the write chose it. Fails where the choice takes
+// one that goes round, or puts the item under another project's item while one of its own that goes round no other is
 // there.
 #[test]
 fn a_dependency_that_goes_round_is_passed_over_by_the_order_of_a_cancelled_item() {
@@ -753,17 +857,412 @@ fn a_dependency_that_goes_round_is_passed_over_by_the_order_of_a_cancelled_item(
         item_of(3, "one", 30, &[1]),
         item_of(4, "two", 40, &[1]),
     ];
-    let cancelled = BTreeSet::from([ItemNumber(1), ItemNumber(3)]);
+    let cancelled = BTreeSet::from([ItemNumber(1)]);
+    let of_one = |kept: &[(u64, u64)], asked: &[(u64, u64)]| {
+        let asked: Vec<(ItemNumber, ItemNumber)> =
+            asked.iter().map(|(a, b)| (ItemNumber(*a), ItemNumber(*b))).collect();
+        store::settled(&items, &cancelled, &mains_of(kept), &asked)[&ItemNumber(1)]
+    };
+    assert_eq!(of_one(&[], &[]), ItemNumber(3));
+    assert_eq!(of_one(&[(1, 4)], &[]), ItemNumber(3));
+    assert_eq!(of_one(&[(1, 2)], &[]), ItemNumber(3));
+    assert_eq!(of_one(&[(1, 2)], &[(1, 2)]), ItemNumber(2));
+}
+
+// A cancelled item is no step of a way and no item to stand beside: 2 depends on 1 and 3, 3 on 1 and 4, 4 on 1. 2
+// reaches 3 and 4, and 1 is to stand under 4, which reaches none. With 4 cancelled, 2 reaches 3 only, and 1 is to
+// stand under 3, not under 4. With 3 and 4 both cancelled, 2 reaches none, goes round nothing, and 1 stands under 2,
+// which is not cancelled. Fails where a cancelled item is a step of a way or an item to stand beside.
+#[test]
+fn a_cancelled_item_is_no_step_of_a_way_and_no_item_to_stand_beside() {
+    let items = [
+        item_of(1, "one", 10, &[]),
+        item_of(2, "one", 20, &[1, 3]),
+        item_of(3, "one", 30, &[1, 4]),
+        item_of(4, "one", 40, &[1]),
+    ];
+    let none = BTreeSet::new();
     assert_eq!(
-        store::settled(&items, &cancelled, &mains_of(&[]))[&ItemNumber(1)],
+        store::settled(&items, &none, &mains_of(&[]), &[])[&ItemNumber(1)],
+        ItemNumber(4)
+    );
+    let four = BTreeSet::from([ItemNumber(4)]);
+    assert_eq!(store::detours(&items, &four, &mains_of(&[(1, 2)])), [detour(1, 2, 3)]);
+    assert_eq!(
+        store::settled(&items, &four, &mains_of(&[]), &[])[&ItemNumber(1)],
         ItemNumber(3)
     );
+    let both = BTreeSet::from([ItemNumber(3), ItemNumber(4)]);
+    assert_eq!(store::detours(&items, &both, &mains_of(&[(1, 2)])), []);
     assert_eq!(
-        store::settled(&items, &cancelled, &mains_of(&[(1, 4)]))[&ItemNumber(1)],
-        ItemNumber(3)
-    );
-    assert_eq!(
-        store::settled(&items, &cancelled, &mains_of(&[(1, 2)]))[&ItemNumber(1)],
+        store::settled(&items, &both, &mains_of(&[]), &[])[&ItemNumber(1)],
         ItemNumber(2)
     );
+}
+
+/// A seeded generator of numbers, so that a case that fails comes again by its seed.
+struct Random(u64);
+
+impl Random {
+    fn new(seed: u64) -> Random {
+        let mut random = Random(seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) | 1);
+        for _ in 0..4 {
+            random.below(2);
+        }
+        random
+    }
+
+    /// A number below `n`, which is more than none.
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) % n
+    }
+}
+
+/// A graph of items as the store would be given it, with what a write leaves to the choice of main dependencies: the
+/// dependencies by their dependent and the item depended on, each with when it was made; each item's project; the
+/// items cancelled; the main dependencies kept before the write (some of them stale: of an item that does not depend
+/// on it); and the main dependencies the write chose.
+#[derive(Debug)]
+struct Graph {
+    count: u64,
+    made: BTreeMap<(u64, u64), u64>,
+    project: BTreeMap<u64, &'static str>,
+    cancelled: BTreeSet<u64>,
+    kept: BTreeMap<u64, u64>,
+    asked: Vec<(u64, u64)>,
+}
+
+impl Graph {
+    /// A graph of three to eight items with no cycle: an item depends only on those before it in a random order of the
+    /// numbers, so that the order of the numbers says nothing of the order of the dependencies.
+    fn new(seed: u64) -> Graph {
+        let mut random = Random::new(seed);
+        let count = 3 + random.below(6);
+        let mut order: Vec<u64> = (1..=count).collect();
+        order.sort_by_key(|number| (random.below(1000), *number));
+        let density = 15 + random.below(50);
+        let two = random.below(3);
+        let cancels = 1 + random.below(3);
+        let mut made = BTreeMap::new();
+        let mut project = BTreeMap::new();
+        let mut cancelled = BTreeSet::new();
+        for (at, dependent) in order.iter().enumerate() {
+            project.insert(*dependent, if two > 0 && random.below(3) == 0 { "two" } else { "one" });
+            if random.below(cancels + 1) == 0 {
+                cancelled.insert(*dependent);
+            }
+            for on in &order[..at] {
+                if random.below(100) < density {
+                    // Added with it, at one of few times so that some tie, or come to later.
+                    let time = if random.below(3) == 0 {
+                        100 + 10 * random.below(5)
+                    } else {
+                        10 * (1 + *dependent % 3)
+                    };
+                    made.insert((*dependent, *on), time);
+                }
+            }
+        }
+        let mut graph = Graph {
+            count,
+            made,
+            project,
+            cancelled,
+            kept: BTreeMap::new(),
+            asked: Vec::new(),
+        };
+        let by = graph.by();
+        for (of, dependents) in &by {
+            let pick =
+                |random: &mut Random| dependents[usize::try_from(random.below(dependents.len() as u64)).unwrap()];
+            match random.below(10) {
+                0 => {}
+                1 => {
+                    graph.kept.insert(*of, 1 + random.below(count));
+                }
+                _ => {
+                    graph.kept.insert(*of, pick(&mut random));
+                }
+            }
+            if random.below(6) == 0 {
+                graph.asked.push((*of, pick(&mut random)));
+            }
+        }
+        graph
+    }
+
+    /// The dependents of each item depended on, in the order of their numbers.
+    fn by(&self) -> BTreeMap<u64, Vec<u64>> {
+        let mut by: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+        for (dependent, on) in self.made.keys() {
+            by.entry(*on).or_default().push(*dependent);
+        }
+        by.values_mut().for_each(|dependents| dependents.sort());
+        by
+    }
+
+    /// The items as the store reads them: the first dependencies of an item are those made with its addition, and
+    /// the rest come by changes at their times.
+    fn items(&self) -> Vec<store::Item> {
+        (1..=self.count)
+            .map(|number| {
+                let added = 10 * (1 + number % 3);
+                let on = |later: bool| -> Vec<(ItemNumber, u64)> {
+                    (self.made.iter())
+                        .filter(|((dependent, _), made)| *dependent == number && (**made != added) == later)
+                        .map(|((_, on), made)| (ItemNumber(*on), *made))
+                        .collect()
+                };
+                let first = First {
+                    title: format!("item {number}"),
+                    level: Some("2".to_string()),
+                    project: Some(self.project[&number].to_string()),
+                    depends_on: on(false).into_iter().map(|(on, _)| on).collect(),
+                    tags: Vec::new(),
+                    continues: None,
+                };
+                let mut later = on(true);
+                later.sort_by_key(|(_, made)| *made);
+                let changes = (later.into_iter())
+                    .map(|(on, made)| store::Change {
+                        at: Time(made),
+                        what: ItemChange::DependsOn(on),
+                        why: None,
+                        by: None,
+                    })
+                    .collect();
+                store::Item::new(ItemNumber(number), Time(added), first, changes)
+            })
+            .collect()
+    }
+
+    fn cancelled(&self) -> BTreeSet<ItemNumber> {
+        self.cancelled.iter().copied().map(ItemNumber).collect()
+    }
+
+    /// What a write that kept these leaves to `store::settled`: the kept ones with the chosen ones set over them.
+    fn wanted(&self) -> Mains {
+        let mut wanted = self.kept.clone();
+        wanted.extend(self.asked.iter().copied());
+        wanted
+            .iter()
+            .map(|(of, main)| (ItemNumber(*of), ItemNumber(*main)))
+            .collect()
+    }
+
+    fn asked(&self) -> Vec<(ItemNumber, ItemNumber)> {
+        (self.asked.iter())
+            .map(|(of, main)| (ItemNumber(*of), ItemNumber(*main)))
+            .collect()
+    }
+}
+
+/// What the choice of main dependencies is, worked out by the module's words alone, and by other means than the
+/// module: the ways between the items not cancelled are closed over by Warshall's method, in place of a walk.
+struct Oracle<'a> {
+    graph: &'a Graph,
+    by: BTreeMap<u64, Vec<u64>>,
+    /// The pairs of items not cancelled of which the first reaches the second through items not cancelled.
+    reach: BTreeSet<(u64, u64)>,
+}
+
+impl<'a> Oracle<'a> {
+    fn new(graph: &'a Graph) -> Oracle<'a> {
+        let open = |item: &u64| !graph.cancelled.contains(item);
+        let mut reach: BTreeSet<(u64, u64)> = (graph.made.keys())
+            .filter(|(dependent, on)| open(dependent) && open(on))
+            .copied()
+            .collect();
+        for k in 1..=graph.count {
+            for i in 1..=graph.count {
+                for j in 1..=graph.count {
+                    if reach.contains(&(i, k)) && reach.contains(&(k, j)) {
+                        reach.insert((i, j));
+                    }
+                }
+            }
+        }
+        Oracle {
+            graph,
+            by: graph.by(),
+            reach,
+        }
+    }
+
+    /// The dependents of `of` of the project of `of`: the items that stand beside one another under the item `of`
+    /// stands under.
+    fn siblings(&self, of: u64) -> Vec<u64> {
+        (self.by.get(&of).into_iter().flatten())
+            .filter(|dependent| self.graph.project[*dependent] == self.graph.project[&of])
+            .copied()
+            .collect()
+    }
+
+    /// The item `main`, a dependent of `of`, is to stand beside, though it reaches the item depended on through it:
+    /// the lowest-numbered of those it reaches that reaches none of the others.
+    fn through(&self, of: u64, main: u64) -> Option<u64> {
+        let siblings = self.siblings(of);
+        if !siblings.contains(&main) {
+            return None;
+        }
+        (siblings.iter().copied())
+            .filter(|other| self.reach.contains(&(main, *other)))
+            .filter(|other| !siblings.iter().any(|third| self.reach.contains(&(*other, *third))))
+            .min()
+    }
+
+    /// What the dependent `dependent` of `of` stands as by the two rules, each false where it is met.
+    fn key(&self, of: u64, dependent: u64) -> (bool, bool) {
+        let other_project = self.graph.project[&dependent] != self.graph.project[&of];
+        let cancelled = |item: u64| self.graph.cancelled.contains(&item);
+        match cancelled(of) {
+            true => (other_project, cancelled(dependent)),
+            false => (cancelled(dependent), other_project),
+        }
+    }
+
+    /// The main dependency of each item depended on, as the module says a write leaves them.
+    fn settled(&self) -> BTreeMap<u64, u64> {
+        let mut wanted = self.graph.kept.clone();
+        wanted.extend(self.graph.asked.iter().copied());
+        let mut mains = BTreeMap::new();
+        for (of, dependents) in &self.by {
+            let none_meets = dependents.iter().all(|dependent| self.key(*of, *dependent).0);
+            let stays = (wanted.get(of).copied()).filter(|main| {
+                dependents.contains(main)
+                    && (none_meets || !self.key(*of, *main).0)
+                    && (self.graph.asked.contains(&(*of, *main)) || self.through(*of, *main).is_none())
+            });
+            let take = || {
+                (dependents.iter().copied())
+                    .filter(|dependent| self.through(*of, *dependent).is_none())
+                    .min_by_key(|dependent| {
+                        (
+                            self.key(*of, *dependent),
+                            self.graph.made[&(*dependent, *of)],
+                            *dependent,
+                        )
+                    })
+            };
+            mains.insert(*of, stays.or_else(take).expect("some dependent goes round none"));
+        }
+        mains
+    }
+}
+
+fn plain(mains: &Mains) -> BTreeMap<u64, u64> {
+    mains.iter().map(|(of, main)| (of.0, main.0)).collect()
+}
+
+// The choice of main dependencies, over many graphs of items with a random set cancelled, main dependencies kept
+// before (some stale) and main dependencies a write chose, is what the module says, which a second working of it
+// gives by other means (Warshall's closure of the ways in place of a walk, and the rules written out again). Each
+// graph is worked from its seed alone. Fails where the choice differs from the module's words on any such graph: a
+// cancelled item taken for a step of a way or for an item to stand beside, a main dependency that goes round kept
+// where the write did not choose it, one the write chose moved, or the rules of the order broken.
+#[test]
+fn the_choice_of_main_dependencies_is_what_the_module_says_on_random_graphs() {
+    for seed in 0..1000 {
+        let graph = Graph::new(seed);
+        let said = format!("seed {seed}: {graph:?}");
+        let items = graph.items();
+        let oracle = Oracle::new(&graph);
+        let settled = store::settled(&items, &graph.cancelled(), &graph.wanted(), &graph.asked());
+        assert_eq!(plain(&settled), oracle.settled(), "{said}");
+    }
+}
+
+// What the choice leaves is held to the rules alone, with no second working of it: an item depended on has a main
+// dependency, of an item that depends on it; one that goes round is only one the write chose, and is named through an
+// item not cancelled, of the project, that depends on the item and the main one reaches; a write that chooses nothing
+// leaves none that goes round and, worked again over what it left, leaves it all as it was. Fails where the choice
+// leaves a main dependency that goes round that the write did not choose, a detour through a cancelled item, an item
+// depended on with none, or a result that moves again when nothing was written.
+#[test]
+fn what_the_choice_leaves_holds_to_the_rules_on_random_graphs() {
+    for seed in 0..1000 {
+        let graph = Graph::new(seed);
+        let said = format!("seed {seed}: {graph:?}");
+        let (items, cancelled) = (graph.items(), graph.cancelled());
+        let by = graph.by();
+        let settled = store::settled(&items, &cancelled, &graph.wanted(), &graph.asked());
+        let settled_plain = plain(&settled);
+        assert_eq!(
+            settled_plain.keys().collect::<Vec<_>>(),
+            by.keys().collect::<Vec<_>>(),
+            "{said}"
+        );
+        for (of, main) in &settled_plain {
+            assert!(by[of].contains(main), "{said}: the main dependency of {of} is {main}'s");
+        }
+        let detours = store::detours(&items, &cancelled, &settled);
+        let oracle = Oracle::new(&graph);
+        for detour in &detours {
+            let (of, main, through) = (detour.of.0, detour.main.0, detour.through.0);
+            assert!(
+                graph.asked.contains(&(of, main)),
+                "{said}: {detour:?} was not chosen by the write"
+            );
+            assert!(
+                !graph.cancelled.contains(&through),
+                "{said}: {detour:?} names a cancelled item"
+            );
+            assert!(
+                by[&of].contains(&through),
+                "{said}: {detour:?}: {through} does not depend on {of}"
+            );
+            assert_eq!(graph.project[&through], graph.project[&of], "{said}: {detour:?}");
+            assert!(
+                oracle.reach.contains(&(main, through)),
+                "{said}: {detour:?}: {main} reaches no {through}"
+            );
+        }
+        // Worked again with nothing chosen, over what it left.
+        let again = store::settled(&items, &cancelled, &settled, &[]);
+        assert_eq!(
+            store::detours(&items, &cancelled, &again),
+            [],
+            "{said}: still goes round"
+        );
+        if detours.is_empty() {
+            assert_eq!(again, settled, "{said}: moved again with nothing written");
+        }
+        let third = store::settled(&items, &cancelled, &again, &[]);
+        assert_eq!(third, again, "{said}: the second working is not steady");
+    }
+}
+
+// `store::detours` names, for any main dependencies it is given, exactly those that reach another dependent of the
+// item's project through items not cancelled, each through the lowest-numbered such dependent that reaches no other;
+// a main dependency of an item that does not depend on the item, or of an item that no item depends on, is no detour.
+// Fails where it names one the second working does not, or leaves one out, or names another `through`.
+#[test]
+fn the_detours_named_are_those_the_module_says_on_random_graphs() {
+    for seed in 0..1000 {
+        let graph = Graph::new(seed);
+        let said = format!("seed {seed}: {graph:?}");
+        let mut random = Random::new(seed + 1_000_000);
+        let mut mains = BTreeMap::new();
+        for of in 1..=graph.count {
+            if random.below(4) > 0 {
+                mains.insert(of, 1 + random.below(graph.count));
+            }
+        }
+        let oracle = Oracle::new(&graph);
+        let expected: Vec<store::Detour> = (mains.iter())
+            .filter_map(|(of, main)| Some(detour(*of, *main, oracle.through(*of, *main)?)))
+            .collect();
+        let given: Mains = mains
+            .iter()
+            .map(|(of, main)| (ItemNumber(*of), ItemNumber(*main)))
+            .collect();
+        assert_eq!(
+            store::detours(&graph.items(), &graph.cancelled(), &given),
+            expected,
+            "{said}"
+        );
+    }
 }

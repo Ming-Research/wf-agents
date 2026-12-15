@@ -37,6 +37,10 @@ An item stands whole under its main dependent, the item whose dependency on it t
 Of the items that depend on an item, the store keeps as its main dependent one of its own project first where the item is cancelled, and one not cancelled first where it is not.
 - replaced: A main dependent not cancelled first, then of the item's own project, for a cancelled item as for any other, was on main; the owner changed it, because a cancelled item stood at its project's root, apart from the cancelled items of its own project that depended on it.
 
+### decision a-cancelled-item-is-no-step-of-a-way-between-items
+A main dependent that reaches the item through another dependent is moved by the store unless the write chose it; a cancelled item is no step of that way and no item beside it.
+- replaced: Counting a cancelled item as a step of a way, so that an open item reached only through it went round and stayed under it, was on main; the architect changed it for the owner, because an item that has ended waits for nothing, and what it keeps must not block how open items are drawn.
+
 ### decision a-blue-number-counts-the-messages-not-read
 The console tab, each project and each card show one blue number, the messages of the conversation not read; what is new in an item's card is lit in its window and marked nowhere on the tree.
 - replaced: One blue number counting what is new in an item, its card's changed sections and its conversation together, with a mark on the card where something was new, was on main; the owner changed it, because the two were mixed and the number counted what is new, not what the owner has not read.

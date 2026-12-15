@@ -2266,8 +2266,8 @@ impl OnCopies<'_> {
             .map(|(item, _)| *item)
             .collect();
         let mut wanted = driver.mains.clone();
-        wanted.extend(chosen);
-        let mains = store::settled(&items, &cancelled, &wanted);
+        wanted.extend(chosen.iter().copied());
+        let mains = store::settled(&items, &cancelled, &wanted, &chosen);
         let ours: BTreeSet<ItemNumber> = (items.iter())
             .filter(|item| item.project.as_deref() == Some(self.project.as_str()))
             .map(|item| item.number)

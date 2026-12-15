@@ -2763,8 +2763,8 @@ fn at_the_writers_limit_with_two_open_dependencies(
     send_back_twice(h, "text", "opinions");
     h.on(work, wrote("revise", Outsider::Person, Some("yes")));
     send_back_twice(h, "revision", "revision_opinions");
-    // The dependencies stand under an item of their own: under the root, as the item is, each would be a detour of the
-    // item's main dependency.
+    // The dependencies stand under an item of their own, so that the batch leaves the main dependency of each where it
+    // is.
     let (parent, _) = under(h, "Choose the words", root);
     let (first, _) = under(h, "Choose a name", parent);
     let (second, _) = under(h, "Choose a greeting", parent);
