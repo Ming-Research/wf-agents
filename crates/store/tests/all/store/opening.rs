@@ -443,6 +443,11 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
                 "calls" => "halts",
                 other => other,
             };
+            // The rows of the tables that index the observations are made by the triggers of the old file as the rows
+            // they are made from are copied, and copied again they would be there twice.
+            if matches!(table.as_str(), "current_observations" | "current_observation_tags") {
+                continue;
+            }
             let kept_in_new: bool = file
                 .query_row(
                     "SELECT count(*) > 0 FROM new.sqlite_master WHERE type = 'table' AND name = ?1",

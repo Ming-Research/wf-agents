@@ -305,14 +305,13 @@ struct Lean {
 }
 
 /// Where a run kept an observation, before the title of its item is read: the work's item, the cell, the run and the
-/// round whose return carried it, and the place of its text among the observations of that return.
+/// round whose return carried it.
 struct LeanRound {
     work: WorkNumber,
     item: ItemNumber,
     cell: String,
     run: RunId,
     round: usize,
-    n: usize,
 }
 
 /// A selected observation before the title of its item is read.
@@ -602,7 +601,7 @@ impl Observations {
             let round = match row.work {
                 None => None,
                 Some(work) => {
-                    let (Some(item), Some(cell), Some(run), Some(round), Some(n), true) =
+                    let (Some(item), Some(cell), Some(run), Some(round), Some(_), true) =
                         (row.item, row.cell, row.run, row.round, row.n, row.has_back)
                     else {
                         return Err(Fault::Value {
@@ -622,7 +621,6 @@ impl Observations {
                         cell,
                         run: RunId(run),
                         round,
-                        n,
                     })
                 }
             };
