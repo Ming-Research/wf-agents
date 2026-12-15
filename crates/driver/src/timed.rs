@@ -17,7 +17,10 @@
 //!   ([`facts`], [`render`]). A new test that takes longer than the project's limit for one test is judged by the check
 //!   before the merge, which runs it again before it fails the work (decision
 //!   `a-new-test-over-the-line-in-three-readings-fails-the-merge-check`); how it compares with the rest, and the
-//!   times of those that took less, are for the reviewer, with these.
+//!   times of those that took less, are for the reviewer, with these. The datum judges no test's time against its own
+//!   history: its readings come from the fast workflow's runs, which run only the tests asked for and take longer than
+//!   a run of the whole suite, so they cannot be compared with the merged checks' times, and the check before the
+//!   merge judges the tests a merged check has, by machine.
 //! - Which tests are new to the project: those no merged check has, by unit and name ([`known_tests`]).
 //! - What each call of `run_tests` asked for and gave, for the work's test review: the datum `test_runs`, one version to
 //!   a call ([`runs`]). The engine reads nothing of a result.
@@ -62,7 +65,7 @@ pub const FORK_RUNS: &str = "fork_runs";
 pub const FORK_RUNS_WORDS: [&str; 2] = ["call", "cut"];
 
 /// The words the datum's definition gives in its `writes`, each a text the engine fills.
-pub const WORDS: [&str; 15] = [
+pub const WORDS: [&str; 13] = [
     "no_times",
     "none_read",
     "basis",
@@ -70,10 +73,8 @@ pub const WORDS: [&str; 15] = [
     "covers",
     "new_title",
     "all_title",
-    "slowed_title",
     "test_new",
     "test_plain",
-    "test_slowed",
     "more",
     "sum",
     "sum_alone",
@@ -936,8 +937,6 @@ pub struct Listed {
     pub readings: usize,
     /// How many percent of the project's tests it is slower than, where the history tells.
     pub share: Option<u64>,
-    /// For a test an earlier merged check has: the median of its times there and the line they give.
-    pub before: Option<(u64, u64)>,
 }
 
 /// What the datum `test_times` says of a work, before it is put in words.
@@ -958,8 +957,6 @@ pub enum Facts {
         /// How many of `new` there are in all, and their time together.
         new_count: usize,
         new_millis: u64,
-        /// The tests an earlier merged check has that took longer in the work's runs than their own line.
-        slowed: Vec<Listed>,
         /// What the project's tests typically take together in a merged check, in milliseconds.
         suite: Option<u64>,
         /// What the latest merges added: how many, the median and the largest, in milliseconds.
@@ -1001,37 +998,28 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
     };
     let known = known_tests(history);
     let mut new = Vec::new();
-    let mut slowed = Vec::new();
     for (key, millis) in &readings {
+        // A test a merged check has is not listed: its time is judged by the check before the merge, by machine.
+        if known.contains(key) && compared {
+            continue;
+        }
         let mut sorted = millis.clone();
         sorted.sort_unstable();
         // default: medians are of non-empty lists, and with no comparison the share and the added-merges figures are
         // left out, or shown with their count of zero beside them.
         let own = median(&sorted.iter().map(|m| *m as f64).collect::<Vec<_>>()).unwrap_or_default();
         let millis = own.round() as u64;
-        let listed = |share: Option<u64>, before: Option<(u64, u64)>| Listed {
+        let share = compared.then(|| {
+            let slower = typical.iter().filter(|t| **t < millis).count();
+            (100 * slower / typical.len().max(1)) as u64
+        });
+        new.push(Listed {
             unit: key.0.clone(),
             name: key.1.clone(),
             millis,
             readings: sorted.len(),
             share,
-            before,
-        };
-        if !known.contains(key) || !compared {
-            let share = compared.then(|| {
-                let slower = typical.iter().filter(|t| **t < millis).count();
-                (100 * slower / typical.len().max(1)) as u64
-            });
-            new.push(listed(share, None));
-            continue;
-        }
-        let history_of = values(history, key);
-        if history_of.len() >= samples.max(1)
-            && let (Some(line), Some(before)) = (line(&history_of), median(&history_of))
-            && own > line
-        {
-            slowed.push(listed(None, Some((before.round() as u64, line.round() as u64))));
-        }
+        });
     }
     let by_time = |a: &Listed, b: &Listed| {
         b.millis
@@ -1039,11 +1027,9 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
             .then_with(|| (&a.unit, &a.name).cmp(&(&b.unit, &b.name)))
     };
     new.sort_by(by_time);
-    slowed.sort_by(by_time);
     let new_count = new.len();
     let new_millis = new.iter().map(|l| l.millis).sum();
     new.truncate(LISTED);
-    slowed.truncate(LISTED);
     let suite = compared.then(|| typical.iter().sum::<u64>());
     let adds = compared.then(|| {
         let rows = series(history, samples + 1);
@@ -1063,7 +1049,6 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
         new,
         new_count,
         new_millis,
-        slowed,
         suite,
         adds,
     }
@@ -1082,7 +1067,6 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
             new,
             new_count,
             new_millis,
-            slowed: slow,
             suite,
             adds,
         } => {
@@ -1138,13 +1122,6 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
                     ],
                 ));
             }
-            if !slow.is_empty() {
-                lines.push(says("slowed_title").to_string());
-                for t in slow {
-                    let slots = test_slots(t);
-                    lines.push(fill(says("test_slowed"), &slots_ref(&slots)));
-                }
-            }
             lines.join("\n")
         }
     }
@@ -1195,21 +1172,13 @@ pub fn runs(work: &Work, called: &str, texts: &Texts, tool: Option<&Tool>) -> Ve
 
 /// The slots a listed test fills its line with.
 fn test_slots(t: &Listed) -> Vec<(&'static str, String)> {
-    let (before, line) = t.before.unzip();
     vec![
         ("name", t.name.clone()),
         ("unit", t.unit.clone()),
         ("millis", t.millis.to_string()),
         ("readings", t.readings.to_string()),
-        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
-        // `test_new`, `test_slowed` each use their own).
+        // default: an empty `share` slot goes only to the text that does not use it (`test_plain`; `test_new` uses it).
         ("share", t.share.map(|s| s.to_string()).unwrap_or_default()),
-        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
-        // `test_new`, `test_slowed` each use their own).
-        ("before", before.map(|b| b.to_string()).unwrap_or_default()),
-        // default: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`,
-        // `test_new`, `test_slowed` each use their own).
-        ("line", line.map(|l| l.to_string()).unwrap_or_default()),
     ]
 }
 
@@ -1990,8 +1959,8 @@ mod tests {
     }
 
     // A test no merged check has is new, with the median of the work's readings and their number, and where it stands
-    // among the project's tests; one a merged check has and that took longer than its own line is slowed; the history
-    // short of the samples makes no comparison and says so.
+    // among the project's tests; one a merged check has is not listed; the history short of the samples makes no
+    // comparison and says so.
     #[test]
     fn new_tests_are_listed_with_their_median_and_where_they_stand_and_a_short_history_compares_nothing() {
         let history: Vec<Merge> = (1..=3)
@@ -2000,10 +1969,9 @@ mod tests {
         let mut work = Work::default();
         work.timed.push(reading(Source::Fast, &[("fresh", 500), ("old", 100)]));
         work.timed.push(reading(Source::Fast, &[("fresh", 700), ("old", 100)]));
-        let Facts::Read { new, slowed, suite, .. } = facts(&work, &history, 3) else {
+        let Facts::Read { new, suite, .. } = facts(&work, &history, 3) else {
             panic!("the work's runs reported tests");
         };
-        assert_eq!(slowed, Vec::new());
         assert_eq!(new.len(), 1);
         assert_eq!(
             (new[0].name.as_str(), new[0].millis, new[0].readings),
@@ -2019,6 +1987,37 @@ mod tests {
         let said = render(&short, &words());
         assert!(said.contains("<not_compared:"), "it says no comparison is made: {said}");
         assert!(!said.contains("<sum:"), "no share of the suite is told: {said}");
+    }
+
+    // A test a merged check has is judged by the check before the merge, by machine, and by nothing here: a test run
+    // alone in a fast run, which takes longer than in a run of the whole suite, is not said slower; nor is one whose
+    // full run took long. Fails where the datum lists a test a merged check has by how its readings stand against the
+    // history, as it did: the fast readings of 164 and 97 ms of a test whose merged checks took about 45 ms.
+    #[test]
+    fn a_test_a_merged_check_has_is_listed_nowhere_however_long_its_readings_in_the_work_are() {
+        let history: Vec<Merge> = (1..=19)
+            .map(|w| merge(w, &[("old", 40 + w % 10), ("other", 10)], &[]))
+            .collect();
+        let mut work = Work::default();
+        work.timed.push(reading(Source::Fast, &[("old", 164), ("fresh", 164)]));
+        work.timed.push(reading(Source::Fast, &[("old", 97), ("fresh", 97)]));
+        let mut full = reading(Source::Full, &[("old", 400)]);
+        full.reading.run = Some(7);
+        work.timed.push(full);
+        let facts = facts(&work, &history, 19);
+        let Facts::Read { new, .. } = &facts else {
+            panic!("the work's runs reported tests");
+        };
+        assert_eq!(
+            new.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["fresh"],
+            "only the test no merged check has is listed"
+        );
+        let said = render(&facts, &words());
+        assert!(
+            !said.contains("old"),
+            "the test a merged check has is said nowhere: {said}"
+        );
     }
 
     // The calls of `run_tests` are written in the order their results were recorded, not the order they were asked in,

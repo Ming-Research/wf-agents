@@ -1,7 +1,8 @@
 # What T2 does with the new question 4, tried on forks of a past round
 
 For: whoever changes the words of T2, `test_times` or the flow's rules about a test's time (item 47), and its reviewers.
-Kept: while T2's question 4 and the datum `test_times` stand as built; deleted when either changes, git keeping it.
+Kept: while T2's question 4 and the lines of the datum `test_times` that the three texts below quote (the new tests, their
+sum and the latest merges) stand as built; deleted when either changes, git keeping it.
 Written: 2026-11-23, from the answers the owner handed back. The forks were asked by the owner with
 `wf-agents fork 82 74 --round 1 --question <file>`, on the session of the first round of run 74 of the cell T2 of work
 82. The words of T2's task were not changed in that session: the question file tells the fork what question 4 reads

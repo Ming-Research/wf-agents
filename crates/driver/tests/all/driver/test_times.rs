@@ -46,10 +46,8 @@ pub(super) fn timed() -> Compiled {
              covers = \"Covers only what ran.\"\n\
              new_title = \"New:\"\n\
              all_title = \"All:\"\n\
-             slowed_title = \"Slowed:\"\n\
              test_new = \"- {name} {millis} ms, slower than {share} %\"\n\
              test_plain = \"- {name} ({unit}): {millis} ms in {readings}.\"\n\
-             test_slowed = \"- {name} slowed\"\n\
              more = \"More {left}.\"\n\
              sum = \"Sum {millis}.\"\n\
              sum_alone = \"Alone {millis}.\"\n\

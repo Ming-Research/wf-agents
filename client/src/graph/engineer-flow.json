@@ -3060,7 +3060,7 @@
             [
               {
                 "piece": "text",
-                "text": "It covers only the tests this work's runs reported: a test in the diff that is not listed here was not measured."
+                "text": "Where a comparison is made, a test a merged check has is not listed: the check before the merge judges its time. A fast run runs only the tests asked for, so its readings are longer than a run of the whole suite gives."
               }
             ]
           ],
@@ -3079,15 +3079,6 @@
               {
                 "piece": "text",
                 "text": "Tests this work's runs reported, each with the median of its readings (which of them are new cannot be told yet):"
-              }
-            ]
-          ],
-          [
-            "slowed_title",
-            [
-              {
-                "piece": "text",
-                "text": "Tests a merged check has that took longer in this work's runs than their own history says:"
               }
             ]
           ],
@@ -3178,63 +3169,6 @@
               {
                 "piece": "text",
                 "text": " readings."
-              }
-            ]
-          ],
-          [
-            "test_slowed",
-            [
-              {
-                "piece": "text",
-                "text": "- "
-              },
-              {
-                "name": "name",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ("
-              },
-              {
-                "name": "unit",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": "): "
-              },
-              {
-                "name": "millis",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms in "
-              },
-              {
-                "name": "readings",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " readings; its merged checks took "
-              },
-              {
-                "name": "before",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms at the median, and the line of their history is "
-              },
-              {
-                "name": "line",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms."
               }
             ]
           ],
