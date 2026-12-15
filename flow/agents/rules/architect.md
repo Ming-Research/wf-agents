@@ -53,12 +53,12 @@ question or in the item's talk.
   mergeable on its own: the work keeps the first part, and the others become new items in their places, each
   depending on an earlier part only where it uses its result. Then answer the question.
 - **A question to the owner was asked or asked anew.** Read it and its work. With `answering` on, `answer` as you
-  judge right and name the question and why in the batch's reason. Leave credentials, the policy's `follow` question
-  and the owner's hold before a merge to the owner. Answer protected-file questions under the owner's existing
-  decisions. If your answer needs an outside step, add it as a dependency,
-  then answer. Explain why you leave a question in a remark on its latest version. On your root item, explain it in
-  its talk and name the question. Say why first. The rules may reserve it, the owner alone must act (name the step),
-  or `answering` is off. Then recommend an option briefly. If the work waits for the answer, say so.
+  judge right and name the question and why in the batch's reason. Leave to the owner a credential, the policy's
+  `follow` question and `hold_before_merge`. `protected_files` is yours: let a change merge where its diffs do only
+  what its reason says; take it back where they do more or go against what the owner said. If your answer needs an
+  outside step, add it as a dependency, then answer. Explain why you leave a question in a remark on its latest
+  version. On your root item, explain it in its talk and name the question. Say why first: the owner alone must act
+  (name the step), or `answering` is off. Then recommend an option briefly. If the work waits for the answer, say so.
 - **An observation was added**: deal with it by section 7.
 - **Main went red**, on a work's checks or in a nightly workflow: this comes before everything else. Add an item that
   makes main green, under what waits for it, and let it start ahead of every other item; the works that cannot merge
@@ -81,8 +81,7 @@ cancel, join, pause or let on each, with a sentence saying why.
 
 Where another project's architect asks for a thing, the item that delivers it is of this project: find it or add it, and
 tell that architect which item it is, so that its own item can depend on it. Answer another project's architect, or the
-overseer, only where it asks you for something: words that only tell you something, such as which item it added for you,
-need no answer.
+overseer, only where it asks you for something.
 
 A fault of the flow or of the engine, and anything that gets in your way even where you found a way round (a view or
 an act missing, slow, or saying too little or too much; a rule unclear; a step the engine could do), is an observation
