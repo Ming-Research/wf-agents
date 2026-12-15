@@ -1,7 +1,7 @@
 // Where a work's time went, as the item window draws it: one block for each stretch of a model or of the tools, and one
 // for each stretch no round ran between them in the colour of what the work waited for, from the first time the owner
-// let the work on, or its first round where that came first, to its last round, on a muted ground; of a work that never
-// ends, its latest seven days. The bar is the engine's (`Summary.bar`), and the page works none out of its own.
+// let the work on, or its first round where that came first, to its end or latest reading, on a muted ground; of a work
+// whose flow never ends, its latest seven days. The engine draws the bar (`Summary.bar`).
 
 import type { CSSProperties } from 'react';
 
@@ -10,8 +10,7 @@ import { failureWords, LOT_WORDS, obstacleWords, STATE } from '../works/words';
 
 /// What a stretch of a work's time was: a model at work, the tools running, or no round running while the work waited
 /// for the owner, was paused, waited for the items its item depends on, waited for its project's turn to check and
-/// merge, or for anything else; or no round running while what the work waited for is not known, its flow's version
-/// not having been kept.
+/// merge, or for anything else; or no round running while the records cannot say what the work waited for.
 export type TrackKind = 'model' | 'tool' | 'owner' | 'paused' | 'items' | 'turn' | 'gap' | 'unknown';
 
 /// A wait on the outside, which the engine lifts by itself, by what held back the work: the agents' account's usage
@@ -73,7 +72,7 @@ export const TRACK_WORDS: Record<BarKind, string> = {
   'host-fault': `Waiting on the outside: ${obstacleWords('fault')}`,
   'no-runner': `Waiting on the outside: ${obstacleWords('noRunner')}`,
   gap: 'Nothing ran',
-  unknown: 'Nothing ran; what the work waited for is not known, the version of the flow it ran on not having been kept',
+  unknown: 'Nothing ran; the records do not show what the work waited for',
 };
 
 const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);

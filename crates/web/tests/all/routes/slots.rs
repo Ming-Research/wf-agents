@@ -15,7 +15,7 @@ use web::Flows;
 use web::settings::Install;
 
 use crate::routes::engine::add_let_on;
-use crate::routes::{START, get_json, levels, post, projects, trial_dir, trial_flow, trial_has, trial_script};
+use crate::routes::{START, get_json, levels, pass, post, projects, trial_dir, trial_flow, trial_has, trial_script};
 
 /// The route of the settings.
 const PATH: &str = "/api/v1/settings";
@@ -171,6 +171,20 @@ async fn now(router: &Router, works: &[u64]) -> Vec<Value> {
         kinds.push(get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["now"]["kind"].clone());
     }
     kinds
+}
+
+// The first work holds the project's only slot. The second has been let on but has not run a round yet.
+#[tokio::test(start_paused = true)]
+async fn the_work_page_bar_shows_a_wait_for_the_first_slot() {
+    let (router, _handle, _dir) = serving();
+    add_let_on(&router, "First", 2).await;
+    add_let_on(&router, "Second", 4).await;
+    pass(1_000).await;
+
+    let page = get_json(&router, "/api/v1/works/4").await;
+    let summary = &page["summary"];
+    assert_eq!(summary["now"]["on"], json!([{ "kind": "slot" }]), "{summary}");
+    assert_eq!(summary["bar"], "s".repeat(96), "{summary}");
 }
 
 #[tokio::test(start_paused = true)]

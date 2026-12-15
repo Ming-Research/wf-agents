@@ -436,7 +436,7 @@ pub(super) struct WaitSpan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Cause {
     Wait(WaitReason),
-    /// What a work that ended before a wait for a slot was told apart kept as anything else.
+    /// A wait whose cause the records cannot establish.
     Unseparated,
 }
 
@@ -790,7 +790,7 @@ impl Part {
             }
             _ => None,
         };
-        let (stops, stops_reach, live, cuts) = stops_of(kept, tally, held, ending.is_none(), now, carry, &mut decided);
+        let (stops, stops_reach, live, cuts) = stops_of(kept, tally, held, how.is_none(), now, carry, &mut decided);
         let Lists {
             beside,
             left_behind,
@@ -1196,7 +1196,7 @@ fn stops_of(
     // A work going on, read from a time on, has its stops before that time from the part before.
     let carry = carry.filter(|_| going && driver::time::read_from_a_time(work, tally));
     let again = (carry.as_ref()).and_then(|carry| carry.again_from(kept.item.project.as_deref()));
-    let (stretches, mut cuts) = driver::time::waits_of(
+    let (stretches, mut cuts, open) = driver::time::waits_of(
         &kept,
         tally,
         held.retired,
@@ -1214,7 +1214,7 @@ fn stops_of(
     };
     // The stops carried on keep their reach but the last, which the stops after it may join; the rest is worked out.
     let kept_reach = reached.len();
-    let stops = stops_in(before, &stretches, true, going.then_some(now));
+    let stops = stops_in(before, &stretches, true, open.map(|went| (now, went)));
     let reached = reach(reached, stops[kept_reach.min(stops.len())..].iter().map(stop_end));
     // The part after reads the stops again from no earlier than the run its latest moment falls in.
     let latest = work.moments.last().map(|moment| moment.at);
@@ -1280,35 +1280,36 @@ impl<'h> Carry<'h> {
 
 /// The stops `stops` followed by those of these stretches of what a work did, in order: each stretch it waited in for
 /// a cause the view counts, the stretches that follow one another of one cause one stop. `separated` says whether a
-/// wait for a slot was told apart from what nothing says as the stretches were read. The last is open where it reaches
-/// `open`, the time a work going on is read at.
+/// wait for a slot was told apart from what nothing says as the stretches were read. `open` gives the time and cause
+/// of the wait still under way, which may have begun at that very time.
 fn stops_in(
     mut stops: Vec<WaitSpan>,
     stretches: &[work::Stretch],
     separated: bool,
-    open: Option<Time>,
+    open: Option<(Time, work::Went)>,
 ) -> Vec<WaitSpan> {
+    let reason = |went| {
+        use work::Went;
+        Some(Cause::Wait(match went {
+            Went::Model | Went::Tools => return None,
+            Went::Owner => WaitReason::Owner,
+            Went::Items => WaitReason::Items,
+            Went::Slot => WaitReason::Slot,
+            Went::Turn => WaitReason::Turn,
+            Went::Paused | Went::Stopping => WaitReason::Paused,
+            Went::UsageLimit => WaitReason::UsageLimit,
+            Went::Offline => WaitReason::Offline,
+            Went::Unavailable => WaitReason::Unavailable,
+            Went::HostLimit => WaitReason::HostLimit,
+            Went::HostFault => WaitReason::HostFault,
+            Went::NoRunner => WaitReason::NoRunner,
+            Went::UnknownWait => return Some(Cause::Unseparated),
+            Went::Other => return (!separated).then_some(Cause::Unseparated),
+        }))
+    };
     let mut waits: Vec<(u64, u64, Cause)> = (stretches.iter())
         .filter_map(|s| {
-            let cause = match s.went {
-                work::Went::Model | work::Went::Tools => return None,
-                work::Went::Owner => Cause::Wait(WaitReason::Owner),
-                work::Went::Items => Cause::Wait(WaitReason::Items),
-                work::Went::Slot => Cause::Wait(WaitReason::Slot),
-                work::Went::Turn => Cause::Wait(WaitReason::Turn),
-                work::Went::Paused | work::Went::Stopping => Cause::Wait(WaitReason::Paused),
-                // A wait on the outside, which the engine lifts by itself: no cause the view counts.
-                work::Went::UsageLimit
-                | work::Went::Offline
-                | work::Went::Unavailable
-                | work::Went::HostLimit
-                | work::Went::HostFault
-                | work::Went::NoRunner => return None,
-                // What nothing says: no cause the view counts, but where it was kept before a wait for a slot was told
-                // apart, it holds such waits.
-                work::Went::Other if separated => return None,
-                work::Went::Other => Cause::Unseparated,
-            };
+            let cause = reason(s.went)?;
             (s.until > s.from).then_some((s.from.0, s.until.0, cause))
         })
         .collect();
@@ -1324,8 +1325,16 @@ fn stops_in(
             }),
         }
     }
-    if let (Some(now), Some(last)) = (open, stops.last_mut()) {
-        last.open = last.until >= now.0;
+    if let Some((at, cause)) = open.and_then(|(at, went)| reason(went).map(|cause| (at.0, cause))) {
+        match stops.last_mut() {
+            Some(last) if last.until == at && last.cause == cause => last.open = true,
+            _ => stops.push(WaitSpan {
+                from: at,
+                until: at,
+                cause,
+                open: true,
+            }),
+        }
     }
     stops
 }
@@ -2293,6 +2302,56 @@ mod tests {
         assert_eq!((stops, live), (None, false), "a work that kept nothing, on no version");
     }
 
+    // Adjacent outside waits of different causes are separate stops, including a wait that is still going on.
+    #[test]
+    fn the_system_counts_each_outside_wait_by_its_own_cause() {
+        use work::Went;
+
+        let stretches = [
+            stretch(0, 1_000, Went::UsageLimit),
+            stretch(1_000, 3_000, Went::Offline),
+            stretch(3_000, 6_000, Went::Unavailable),
+            stretch(6_000, 10_000, Went::HostLimit),
+            stretch(10_000, 15_000, Went::HostFault),
+            stretch(15_000, 21_000, Went::NoRunner),
+        ];
+        let stops = stops_in(Vec::new(), &stretches, true, Some((Time(21_000), Went::NoRunner)));
+        let shown: Vec<_> = stops
+            .iter()
+            .map(|stop| {
+                let Cause::Wait(reason) = stop.cause else {
+                    panic!("outside wait counted as unseparated: {stop:?}");
+                };
+                (serde_json::to_value(reason).unwrap(), stop.until - stop.from, stop.open)
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (serde_json::json!("usageLimit"), 1_000, false),
+                (serde_json::json!("offline"), 2_000, false),
+                (serde_json::json!("unavailable"), 3_000, false),
+                (serde_json::json!("hostLimit"), 4_000, false),
+                (serde_json::json!("hostFault"), 5_000, false),
+                (serde_json::json!("noRunner"), 6_000, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn kept_limits_without_an_account_are_counted_as_unknown() {
+        let stretches = serde_json::from_value::<Vec<work::Stretch>>(serde_json::json!([
+            { "from": 1000, "until": 2000, "went": "usage_limit" }
+        ]))
+        .expect("the older kept stretch can be read");
+        let stops = stops_in(Vec::new(), &stretches, true, None);
+        assert_eq!(stops.len(), 1);
+        assert_eq!(
+            (stops[0].cause, stops[0].from, stops[0].until),
+            (Cause::Unseparated, 1000, 2000)
+        );
+    }
+
     // A work's time begins where the owner first let it on, and the stops are counted from the same stretches: the time
     // the work stood paused before is no stop, and what it waited for between that and its first round is one. The
     // owner paused the work at once, a request was written at 1000, the owner let it on at 3000, its first round began
@@ -2446,6 +2505,7 @@ mod tests {
             if step >= 11 {
                 held.outside.push(OutsideSpan {
                     service: Service::Agents,
+                    account: None,
                     from: Time(7_200),
                     until: (step >= 12).then_some(Time(7_900)),
                     failures: vec![(Time(7_200), decide::run::Failure::UsageLimit, String::new())],

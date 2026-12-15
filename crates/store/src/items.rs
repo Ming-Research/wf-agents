@@ -151,6 +151,14 @@ pub struct Item {
     /// The position of each of its changes in [`Item::changes()`], in the order of their times and then of their
     /// positions ([`Item::changes_by_time`]).
     by_time: Vec<usize>,
+    /// The positions of the changes that set or cleared the pin, ordered by time. A later record with an earlier
+    /// time supersedes subsequent times, just as it supersedes them in a lookup by record order.
+    pins: Vec<(Time, usize)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static PIN_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// An item as it was added.
@@ -233,6 +241,7 @@ impl Item {
             first,
             changes: Vec::new(),
             by_time: Vec::new(),
+            pins: Vec::new(),
         };
         for change in changes {
             item.changed(change);
@@ -248,6 +257,11 @@ impl Item {
         let at = change.at;
         let i = (self.by_time).partition_point(|&j| self.changes[j].at <= at);
         self.by_time.insert(i, self.changes.len());
+        if matches!(change.what, ItemChange::Account(_)) {
+            let i = self.pins.partition_point(|&(time, _)| time < at);
+            self.pins.truncate(i);
+            self.pins.push((at, self.changes.len()));
+        }
         self.changes.push(change);
     }
 
@@ -292,13 +306,23 @@ impl Item {
     /// The account its work was pinned to at this time: the latest change made by then that pinned it or took the pin
     /// away says it; none where none was made, and the item was pinned to none.
     pub fn pin_at(&self, at: Time) -> Option<&str> {
-        (self.changes.iter().rev())
-            .filter(|change| change.at <= at)
-            .find_map(|change| match &change.what {
-                ItemChange::Account(pin) => Some(pin.as_ref().map(|pin| pin.account.as_str())),
-                _ => None,
-            })
-            .flatten()
+        let n = self.pins.partition_point(|&(time, _)| time <= at);
+        let (_, i) = self.pins[n.checked_sub(1)?];
+        #[cfg(test)]
+        PIN_READ.with(|read| read.set(read.get() + 1));
+        match &self.changes[i].what {
+            ItemChange::Account(pin) => pin.as_ref().map(|pin| pin.account.as_str()),
+            _ => unreachable!("the pin index contains only account changes"),
+        }
+    }
+
+    /// Times within these bounds at which the pin may have changed.
+    pub fn pin_changes_in(&self, from: Time, until: Time) -> impl Iterator<Item = Time> + '_ {
+        let first = self.pins.partition_point(|&(time, _)| time < from);
+        self.pins[first..]
+            .iter()
+            .map(|&(time, _)| time)
+            .take_while(move |&at| at <= until)
     }
 
     /// When each of its dependencies was made, by the item it depends on: as it was added, or as it last came to
@@ -567,4 +591,45 @@ pub(crate) fn known(db: &Connection, work: WorkNumber) -> Result<(), Fault> {
 /// Whether the query finds a row for the number.
 fn exists(db: &Connection, sql: &str, number: u64) -> Result<bool, Fault> {
     Ok(cached(db, sql)?.query_row([number], |_| Ok(())).optional()?.is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_lookup_passes_over_no_unrelated_item_changes() {
+        let first = First {
+            title: "An item".into(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        let change = |at, what| Change {
+            at: Time(at),
+            what,
+            why: None,
+            by: None,
+        };
+        let pin = change(
+            1,
+            ItemChange::Account(Some(Pin {
+                account: "p".into(),
+                program: "claude".into(),
+            })),
+        );
+        let mut item = Item::new(ItemNumber(1), Time(0), first, vec![pin]);
+        let reads = |item: &Item, at: Time| {
+            PIN_READ.with(|read| read.set(0));
+            assert_eq!(item.pin_at(at), Some("p"));
+            PIN_READ.with(std::cell::Cell::get)
+        };
+        let before = reads(&item, Time(2));
+        for at in 2..=1_000 {
+            item.changed(change(at, ItemChange::Title("Still an item".into())));
+        }
+        assert_eq!(reads(&item, Time(1_001)), before);
+    }
 }

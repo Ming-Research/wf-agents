@@ -23,6 +23,10 @@ use crate::outage::Limit;
 pub struct Accounts {
     /// Every record of every program, in the order they were kept.
     all: Vec<AccountRecord>,
+    /// When the account in use changed, pointing into `all`. A backwards clock leaves an unknown interval until
+    /// it reaches the latest recorded take again. Then the last take in record order holds.
+    taken: BTreeMap<Time, Option<usize>>,
+    added: BTreeMap<String, BTreeSet<Time>>,
     /// The agents' programs the engine can run, by their names: those the settings give a table of that the engine's
     /// binary registers. An account of another program is held, and can be the one in use, but the engine moves to none.
     runnable: BTreeSet<String>,
@@ -152,10 +156,16 @@ fn added_before(records: &[AccountRecord], name: &str) -> Option<(AccountKind, S
 impl Accounts {
     /// The accounts the records say, in the order they were kept, and the agents' programs the engine can run.
     pub fn new<S: AsRef<str>>(records: Vec<AccountRecord>, runnable: &[S]) -> Accounts {
-        Accounts {
-            all: records,
+        let mut accounts = Accounts {
+            all: Vec::with_capacity(records.len()),
+            taken: BTreeMap::new(),
+            added: BTreeMap::new(),
             runnable: runnable.iter().map(|program| program.as_ref().to_string()).collect(),
+        };
+        for record in records {
+            accounts.push(record);
         }
+        accounts
     }
 
     /// Whether the engine can run this agents' program: the settings give a table of it, and the engine's binary
@@ -171,6 +181,28 @@ impl Accounts {
 
     /// Adds a record after the others.
     pub(crate) fn push(&mut self, record: AccountRecord) {
+        match record.what {
+            AccountAct::Taken => {
+                let at = record.at;
+                // default: with no take before it, this take is the latest and the clock did not go back.
+                let latest = self.taken.last_key_value().map_or(at, |(&time, _)| time.max(at));
+                if at < latest {
+                    drop(self.taken.split_off(&at));
+                    if self
+                        .taken
+                        .last_key_value()
+                        .is_some_and(|(_, account)| account.is_some())
+                    {
+                        self.taken.insert(at, None);
+                    }
+                }
+                self.taken.insert(latest, Some(self.all.len()));
+            }
+            AccountAct::Added => {
+                self.added.entry(record.name.clone()).or_default().insert(record.at);
+            }
+            _ => {}
+        }
         self.all.push(record);
     }
 
@@ -188,6 +220,33 @@ impl Accounts {
     /// where none is, and no agent's call can be made.
     pub fn in_use(&self) -> Option<&str> {
         in_use_of(&self.all)
+    }
+
+    /// The account selected by then, where the kept takes can place it. The engine refuses to remove the account in use.
+    pub(crate) fn in_use_at(&self, at: Time) -> Option<&str> {
+        self.taken
+            .range(..=at)
+            .next_back()
+            .and_then(|(_, &i)| i.map(|i| self.all[i].name.as_str()))
+    }
+
+    /// Times the selected account changes or becomes unknown.
+    pub(crate) fn takes_in(&self, from: Time, until: Time) -> impl Iterator<Item = Time> + '_ {
+        self.taken.range(from..=until).map(|(&time, _)| time)
+    }
+
+    pub(crate) fn additions_in(&self, name: &str, from: Time, until: Time) -> impl Iterator<Item = Time> + '_ {
+        self.added
+            .get(name)
+            .into_iter()
+            .flat_map(move |times| times.range(from..=until).copied())
+    }
+
+    pub(crate) fn replaced_since(&self, name: &str, failed: Time, at: Time) -> bool {
+        self.added
+            .get(name)
+            .and_then(|times| times.range(..=at).next_back())
+            .is_some_and(|&added| added > failed)
     }
 
     /// The agents' program of the account in use, which the rounds of work pinned to no account run with; none where no
@@ -415,6 +474,27 @@ mod tests {
             taker: store::AccountTaker::Owner,
             left_resets: None,
         }
+    }
+
+    #[test]
+    fn historical_account_takes_respect_record_order_when_the_clock_went_back() {
+        let records = vec![
+            record("first", AccountAct::Taken, 2_000),
+            record("second", AccountAct::Taken, 4_000),
+            record("third", AccountAct::Taken, 3_000),
+            record("fourth", AccountAct::Taken, 3_500),
+        ];
+        let accounts = Accounts::new(records, &["claude"]);
+        assert_eq!(accounts.in_use(), Some("fourth"));
+        assert_eq!(accounts.in_use_at(Time(4_100)), Some("fourth"));
+        assert_eq!(accounts.in_use_at(Time(2_999)), Some("first"));
+        assert_eq!(accounts.in_use_at(Time(3_000)), None);
+        assert_eq!(accounts.in_use_at(Time(3_999)), None);
+        assert_eq!(accounts.in_use_at(Time(4_000)), Some("fourth"));
+        assert_eq!(
+            accounts.takes_in(Time(2_500), Time(4_100)).collect::<Vec<_>>(),
+            [Time(3_000), Time(4_000)]
+        );
     }
 
     #[test]

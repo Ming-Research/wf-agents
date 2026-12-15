@@ -2389,15 +2389,32 @@ describe('the console page, with several projects', () => {
 
 describe('the console page, opened at an item the address names', () => {
   it('selects the item once the tree shows it, and brings the panel out with it', async () => {
+    const source = fixtureSource();
+    const load = source.items.loadItems;
+    const item = 12;
+    source.items.loadItems = async (_since?: string, bar?: number) => {
+      const items = await load();
+      const selected = items.items.find((one) => one.number === item);
+      if (selected === undefined) throw new Error('the fixture has no selected item');
+      selected.work.bar = bar === item ? 's'.repeat(96) : '';
+      return items;
+    };
     const container = document.createElement('div');
     container.style.cssText = 'position: fixed; inset: 0; display: flex';
     document.body.append(container);
     delete (window as { consoleScene?: SnapScene }).consoleScene;
     const root = createRoot(container);
-    root.render(<ConsolePage source={fixtureSource()} named={12} />);
+    root.render(<ConsolePage source={source} named={item} />);
     try {
-      await expect.poll(() => container.querySelector('.drawer-title')?.textContent ?? null).toBe('Show the cost of a work');
-      expect(container.querySelector('aside.cw')?.classList.contains('cw-open')).toBe(true);
+      await expect.poll(() => ({
+        title: container.querySelector('.drawer-title')?.textContent,
+        open: container.querySelector('aside.cw')?.classList.contains('cw-open'),
+        wait: container.querySelector('.cw-track .us-slot')?.getAttribute('title'),
+      })).toEqual({
+        title: 'Show the cost of a work',
+        open: true,
+        wait: expect.stringContaining('Waiting for a slot'),
+      });
     } finally {
       root.unmount();
       container.remove();

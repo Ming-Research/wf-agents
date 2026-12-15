@@ -326,8 +326,11 @@ impl Page {
         self.cursor = Some(cursor(&read));
     }
 
-    /// Reads and says whether what the page holds is what a cache that has nothing gives. A work with a round or a call
-    /// under way has its time counted to now when it is worked out, so that its time bar is left out where it has one.
+    /// Reads and says whether what the page holds is what a cache that has nothing gives. A work that has not ended has
+    /// its time counted to the time it is worked out, and an item no page asked the bar of is not worked out again as
+    /// the clock moves (the selected bar is: `a_cursor_read_refreshes_only_the_named_waiting_bar_and_carries_other_changes`),
+    /// so the time bar of such a work is left out: the page's was worked out earlier than the working out it is held
+    /// against, and the two differ in that time alone.
     async fn is_whole(&mut self, router: &Router, handle: &service::Handle, at: &str) {
         self.read(router).await;
         pass(50).await;
@@ -351,10 +354,8 @@ impl Page {
                 .iter()
                 .map(|(number, item)| {
                     let mut item = item.clone();
-                    let under_way = (item["work"]["cells"].as_array().unwrap())
-                        .iter()
-                        .any(|cell| cell["state"] == "running" || cell["state"] == "calling");
-                    if under_way {
+                    let ended = item["work"]["state"] == "merged" || item["work"]["state"] == "cancelled";
+                    if !ended {
                         item["work"]["bar"] = Value::Null;
                     }
                     (*number, item)
@@ -787,17 +788,22 @@ async fn a_work_under_way_is_worked_out_again_after_the_bound_and_git_is_not_ask
     pass(1000).await;
     let first = read(router, None).await;
     assert_eq!(first["items"][1]["work"]["now"]["kind"], "round", "{first}");
+    let selected = format!(
+        "/api/v1/items?since={}&bar={}",
+        cursor(&first),
+        first["items"][1]["number"]
+    );
     let (built, asked) = (cache.built(), looking.asked());
 
     pass(3000).await;
-    let before = read(router, Some(&cursor(&first))).await;
+    let before = get_json(router, &selected).await;
     assert_eq!(numbers(&before), Vec::<u64>::new());
     assert_eq!((cache.built(), looking.asked()), (built, asked), "not before the bound");
 
     // What git would say changes at any moment, but nothing says so by a record: no look is made after the bound.
     looking.lines.store(9, Ordering::SeqCst);
     pass(10_000).await;
-    read(router, Some(&cursor(&first))).await;
+    get_json(router, &selected).await;
     pass(100).await;
     assert_eq!(
         cache.built(),
@@ -812,6 +818,68 @@ async fn a_work_under_way_is_worked_out_again_after_the_bound_and_git_is_not_ask
     assert_eq!(
         whole["items"][1]["work"]["changed"]["added"], 3,
         "the lines the last look found"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cursor_read_refreshes_only_the_named_waiting_bar_and_carries_other_changes() {
+    let script = trial_script_text().replacen("ms = 1500", "ms = 600000", 1);
+    let mut script = service::Script::read(&script).unwrap();
+    script.slots = Some(1);
+    let (running, cache, _, _) = kept(script, 10_000);
+    let router = &running.router;
+    for (title, work) in [("Running", 2), ("Waiting", 4), ("Also waiting", 6)] {
+        assert_eq!(
+            add_item(router, &item(title, json!([]), "trial")).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            post(
+                router,
+                &format!("/api/v1/works/{work}/acts"),
+                &json!({ "kind": "resume" })
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    pass(1_000).await;
+    let first = read(router, None).await;
+    let item_of = |work: u64| {
+        first["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["work"]["number"] == work)
+            .unwrap()["number"]
+            .as_u64()
+            .unwrap()
+    };
+    let (waiting, other) = (item_of(4), item_of(6));
+    let built = cache.built();
+    pass(10_001).await;
+    assert!(numbers(&read(router, Some(&cursor(&first))).await).is_empty());
+    assert_eq!(cache.built(), built, "no bar was requested");
+    let picked = get_json(router, &format!("/api/v1/items?since={}&bar={waiting}", cursor(&first))).await;
+    assert_eq!(picked["againAfterMs"], 10_000);
+    assert_eq!(cache.built(), built + 1, "only the selected bar is rebuilt");
+    let switched = get_json(router, &format!("/api/v1/items?since={}&bar={other}", cursor(&picked))).await;
+    assert_eq!(cache.built(), built + 2, "switching asks for the other bar");
+    assert_eq!(
+        post(router, "/api/v1/works/4/acts", &json!({ "kind": "pause" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let after = get_json(
+        router,
+        &format!("/api/v1/items?since={}&bar={other}", cursor(&switched)),
+    )
+    .await;
+    assert!(
+        numbers(&after).contains(&waiting),
+        "the unselected work's pause is sent on the same cursor"
     );
 }
 
@@ -838,7 +906,11 @@ async fn a_work_under_way_is_looked_at_for_each_new_record_and_never_for_time_pa
     let (mut last, asked) = (cursor(&first), looking.asked());
     for time in 1..=3 {
         pass(10_000).await;
-        let read = read(router, Some(&last)).await;
+        let read = get_json(
+            router,
+            &format!("/api/v1/items?since={last}&bar={}", first["items"][1]["number"]),
+        )
+        .await;
         last = cursor(&read);
         pass(10).await;
         assert_eq!(looking.asked(), asked, "the read {time} after the first started a look");
@@ -1137,7 +1209,8 @@ async fn a_look_whose_carrier_broke_is_a_look_that_failed_and_no_read_waits_for_
 }
 
 // A work nothing is under way for, and an item held, are what a whole working out gives however long they have stood
-// since they were worked out: nothing in a summary but a round or a call under way moves with time alone.
+// since they were worked out: nothing in a summary but a round or a call under way, and the time bar of a work that has
+// not ended, moves with time alone, and the bar is worked out again only for the item a read asks it of.
 #[tokio::test(start_paused = true)]
 async fn the_items_of_works_waiting_or_held_are_what_a_working_out_gives_hours_after_they_were_worked_out() {
     let (running, cache, handle, _) = kept(trial_script(), BOUND_MS);

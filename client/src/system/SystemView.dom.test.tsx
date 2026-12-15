@@ -1191,17 +1191,23 @@ describe('the System view', () => {
       { label: 'For a slot', value: '15m 0s', more: '9 stops · median 1m 0s, longest 5m 0s' },
       { label: 'For its turn', value: '10m 0s', more: '1 stop · median 10m 0s, longest 10m 0s' },
       { label: 'Paused', value: '1h 0m', more: '3 stops · median 20m 0s, longest 40m 0s' },
+      { label: 'Usage limit', value: 'none', more: '0 stops' },
+      { label: 'Offline', value: 'none', more: '0 stops' },
+      { label: 'Service unavailable', value: 'none', more: '0 stops' },
+      { label: 'GitHub limit', value: 'none', more: '0 stops' },
+      { label: 'GitHub fault', value: 'none', more: '0 stops' },
+      { label: 'No CI runner', value: 'none', more: '0 stops' },
       { label: 'For CI', value: '25m 0s', more: '5 calls · median 4m 0s, longest 9m 0s' },
       { label: 'Job in the queue', value: '20s', more: 'longest 3m 0s · 12 jobs' },
       { label: 'Slots taken', value: '2.4', more: '3 at most, of 3' },
       { label: 'Works running', value: '2.9', more: '4 at most' },
     ]);
     // What the engine does not know is said, never shown as nothing: the works whose waits are not known, and the waits
-    // that were kept before a wait for a slot was told apart, after the one thing that holds of every span: waits before a first round are not counted.
+    // that were kept before a wait for a slot was told apart, after the description of when a work's time starts.
     const notes = texts(waited, 'p.small');
     expect(notes).toEqual([
-      "Waits before a work's first round, for you to let it go on or for the items it depends on, are in none of these: the engine keeps a work's time from its first round.",
-      '20m 0s Waits of works that ended before a wait for a slot was told apart are in none of these: they are kept as anything else.',
+      "A work's time starts at its first release or first round, whichever came first.",
+      '20m 0s of waiting has an unknown cause in the records.',
       '1 works are not counted: their flow was not kept.',
     ]);
     // Over more than one week, each week has a row: how long each cause held the works, CI, and the slots taken.
@@ -1367,9 +1373,9 @@ describe('the System view', () => {
     expect(tile('Job in the queue').querySelector('.tile-value')?.textContent?.trim()).toBe('not kept');
     expect(tile('Slots taken').querySelector('.tile-more')?.textContent?.trim()).toBe('3 at most, of not kept');
     expect(tile('Slots taken').getAttribute('title')).toContain('only from the time it began to');
-    // Only what holds for every span is said: the waits before a work's first round are not counted.
+    // Only what holds for every span is said.
     expect(texts(waited, 'p.small')).toEqual([
-      "Waits before a work's first round, for you to let it go on or for the items it depends on, are in none of these: the engine keeps a work's time from its first round.",
+      "A work's time starts at its first release or first round, whichever came first.",
     ]);
   });
 

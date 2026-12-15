@@ -1082,6 +1082,7 @@ export function ConsolePage({
             sayInTalk={source.sayInTalk}
             wait={wait}
             open={open && active}
+            watchBar={items.watchBar}
             onDrawn={setDrawn}
             onUnread={(unread) => askUnread(item.number, unread)}
             onTitle={() => {

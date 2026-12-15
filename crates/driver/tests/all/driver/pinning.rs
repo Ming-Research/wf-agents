@@ -133,6 +133,64 @@ fn a_pinned_account_at_its_usage_limit_holds_the_rounds_of_its_items_and_no_othe
     );
 }
 
+#[test]
+fn the_time_of_a_work_waiting_for_a_slot_excludes_another_accounts_usage_limit() {
+    let mut h = H::with_slots_of(flows(), [(PROJECT.to_string(), 1), ("other".to_string(), 1)].into());
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("second");
+
+    let (_, running) = h.add(new_item("running", &[], "plain"));
+    h.let_on(running);
+    h.ran_under(running, "second");
+
+    let add_pinned = |h: &mut H, title: &str| {
+        let mut item = new_item(title, &[], "plain");
+        item.project = "other".to_string();
+        let (item, work) = h.add(item);
+        h.change(item, pin("first"));
+        work
+    };
+    let limited = add_pinned(&mut h, "limited");
+    h.let_on(limited);
+    h.ran_under(limited, "first");
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, limited, Failure::UsageLimit, Some(resets));
+
+    let held = add_pinned(&mut h, "held");
+    h.let_on(held);
+    let (_, queued) = h.add(new_item("queued", &[], "plain"));
+    h.let_on(queued);
+    assert_eq!(
+        h.decision(queued),
+        Decision::Wait {
+            at: "write".into(),
+            on: vec![Waited::Slot]
+        }
+    );
+
+    let now = Time(h.clock + 1_000);
+    let driver = h.d();
+    for (work, reason) in [(held, work::Went::UsageLimit), (queued, work::Went::Slot)] {
+        let kept = driver.work(work).unwrap();
+        let stretches = driver::time::stretches_to(
+            &kept,
+            driver.retired_spans(),
+            driver.stop_spans(),
+            &driver.outside_spans(),
+            Vec::new(),
+            now,
+            Some(now),
+            &mut driver::time::Decided::default(),
+        );
+        assert_eq!(
+            stretches.last().map(|s| (s.went, s.until)),
+            Some((reason, now)),
+            "{stretches:?}"
+        );
+    }
+}
+
 // A mark that closes an account to moves says only where the engine may move at a limit: an item is pinned to such an
 // account as to any, and its rounds begin under it. Fails where a closed account is no account to pin an item to, or
 // its items wait.

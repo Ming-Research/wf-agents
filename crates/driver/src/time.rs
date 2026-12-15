@@ -540,9 +540,7 @@ pub fn stretches_to(
 ) -> Vec<Stretch> {
     let mut waits = Waits::new(*kept, spans, stops, outside, turns, now);
     waits.recall(decided);
-    if let Some(to) = to {
-        waits.until = waits.until.map(|until| until.max(to));
-    }
+    waits.carry_to(to);
     let mut out = waits.ran.clone();
     out.extend(waits.wait_stretches(&distinct_times(&kept.work.moments)));
     waits.remember(decided);
@@ -553,7 +551,8 @@ pub fn stretches_to(
 /// read from `since` on, where it is given, through what the driver keeps of the work as its records grow (`tally`,
 /// [`Waits::since`]), else over the work's whole span ([`Waits::new`]); carried on to `to` where it is given and later,
 /// as [`stretches_to`] carries them. What ran is left out. What an earlier reading of the same work decided is in
-/// `decided`, and what this one decides is left in it ([`Decided`]). From `since` on, the stretches are those the whole
+/// `decided`, and what this one decides is left in it ([`Decided`]). Includes the cause at `to` for a work going on.
+/// From `since` on, the stretches are those the whole
 /// reading gives only where `since` is one of the times the whole reading gives its waits may be read again from.
 #[allow(clippy::too_many_arguments)]
 pub fn waits_of(
@@ -567,18 +566,24 @@ pub fn waits_of(
     to: Option<Time>,
     since: Option<Time>,
     decided: &mut Decided,
-) -> (Vec<Stretch>, Vec<Time>) {
+) -> (Vec<Stretch>, Vec<Time>, Option<Went>) {
+    // Give unfinished rounds, tools and host holds room to reach the cutoff itself. Recorded ends still end there.
+    let through = to.map(|at| Time(at.0.saturating_add(1)));
+    // default: a read with no cutoff is made at the time the caller gives.
+    let read_at = through.map_or(now, |through| now.max(through));
     let mut waits = match since {
-        Some(since) => Waits::since(*kept, tally, spans, stops, outside, turns, now, since),
-        None => Waits::new(*kept, spans, stops, outside, turns, now),
+        Some(since) => Waits::since(*kept, tally, spans, stops, outside, turns, read_at, since),
+        None => Waits::new(*kept, spans, stops, outside, turns, read_at),
     };
     waits.recall(decided);
+    waits.carry_to(through);
+    let open = to.and_then(|at| waits.at(at));
     if let Some(to) = to {
-        waits.until = waits.until.map(|until| until.max(to));
+        waits.until = waits.until.map(|until| until.min(to));
     }
-    let out = waits.cut_stretches(tally.moment_times());
+    let (stretches, cuts) = waits.cut_stretches(tally.moment_times());
     waits.remember(decided);
-    out
+    (stretches, cuts, open)
 }
 
 /// How many distinct times the moments came at, up to and including each, in their order: what the driver keeps as it
@@ -659,12 +664,12 @@ pub struct Waits<'a> {
     ordered: bool,
     /// Whether the work's pauses keep the order of their places, so that the latest before a place is found by halving.
     pauses_ordered: bool,
-    /// When the work was first let on, or its first round began, whichever was first; none while no round has.
+    /// When the work was first let on or its first round began, whichever was first.
     pub from: Option<Time>,
     /// The time a reading from a time on was read from, where the stretches it gives begin ([`Waits::since`]); none for
     /// a whole reading, whose stretches begin at `from`.
     since: Option<Time>,
-    /// When the last of what ran ended.
+    /// When the last of what ran ended, or the time the waits were carried to.
     pub until: Option<Time>,
     decided: BTreeMap<Then, Went>,
     /// The work, copied once with the records of the place being decided in place of its own, for the engine to read
@@ -712,6 +717,14 @@ pub struct Decided {
 }
 
 impl<'a> Waits<'a> {
+    /// Include waits up to this time once the work has begun, even if no round has run yet.
+    pub fn carry_to(&mut self, to: Option<Time>) {
+        if let Some(to) = to.filter(|to| self.from.is_some_and(|from| from <= *to)) {
+            // default: a work that has begun but whose time ends nowhere yet is waited for up to this time.
+            self.until = Some(self.until.map_or(to, |until| until.max(to)));
+        }
+    }
+
     /// Takes what an earlier reading of the work decided on this version of the flow, leaving none in `decided`.
     fn recall(&mut self, decided: &mut Decided) {
         let version = self.kept.on.version();
@@ -772,8 +785,7 @@ impl<'a> Waits<'a> {
             outside,
             held: held_waits(work, now),
             turns,
-            // default: with no let-go pause the span begins at the first round, as documented.
-            from: first.map(|first| let_on.map_or(first, |let_on| let_on.min(first))),
+            from: let_on.into_iter().chain(first).min(),
             since: None,
             until: ran.iter().map(|s| s.until).max(),
             ran,
@@ -824,13 +836,12 @@ impl<'a> Waits<'a> {
             }
         }
         // The work's first letting on, as the driver keeps it.
-        let let_on = (tally.ran().first_let_on).and_then(|at| work.time_of(at));
+        let let_on = tally.first_let_on().and_then(|at| work.time_of(at));
         // The work's first round, which the rounds list first, with what of it the records time.
         let first = (work.records.rounds.iter())
             .inspect(|_| count_read(1))
             .find_map(|round| work.time_of(round.at));
-        // default: with no let-go pause the span begins at the first round, as documented.
-        let from = first.map(|first| let_on.map_or(first, |let_on| let_on.min(first)));
+        let from = let_on.into_iter().chain(first).min();
         // default: where nothing ran from `since` on, what ran last ended before it.
         let until = ran.iter().map(|s| s.until).max().or(from.map(|_| since));
         Waits {
@@ -879,13 +890,9 @@ impl<'a> Waits<'a> {
             "the retired stretches are in order"
         );
         debug_assert!(in_order(stops, |s| s.from, |s| s.until), "the stops are in order");
-        // The stretches of the agents' service come first, then the host's ([`crate::outage::outside_spans`]).
-        let split = outside.partition_point(|span| span.service == Service::Agents);
-        let (agents, host) = outside.split_at(split);
-        debug_assert!(
-            host.iter().all(|span| span.service == Service::Host),
-            "the agents' come first"
-        );
+        // The shared stretches come first, by service, then the account groups in name order.
+        let (shared, accounts) = outside.split_at(outside.partition_point(|span| span.account.is_none()));
+        let (agents, host) = shared.split_at(shared.partition_point(|span| span.service == Service::Agents));
         debug_assert!(in_order(agents, |s| s.from, |s| s.until) && in_order(host, |s| s.from, |s| s.until));
         let turns = (self.turns.iter().enumerate())
             .filter(|(_, (_, spans))| {
@@ -899,6 +906,7 @@ impl<'a> Waits<'a> {
             stops: reaching_times(stops, lo, hi, |s| s.from, |s| s.until),
             agents: reaching_times(agents, lo, hi, |s| s.from, |s| s.until),
             host: reaching_times(host, lo, hi, |s| s.from, |s| s.until),
+            accounts,
             turns,
         }
     }
@@ -947,6 +955,7 @@ impl<'a> Waits<'a> {
             retired,
             stopping,
             agents,
+            uncertain_limit,
             host,
             turn,
         } = self.held_at(at, within);
@@ -960,7 +969,13 @@ impl<'a> Waits<'a> {
                 paused,
                 retired,
                 stopping,
-                agents: agents.map(|(failure, _)| went_of_failure(failure)),
+                agents: agents.map(|(failure, _)| {
+                    if failure == Failure::UsageLimit && uncertain_limit {
+                        Went::UnknownWait
+                    } else {
+                        went_of_failure(failure)
+                    }
+                }),
                 host: host.map(|(failure, _)| went_of_failure(failure)),
                 turn,
             },
@@ -972,12 +987,31 @@ impl<'a> Waits<'a> {
     /// whether the retired pause of everything and a stop of the engine stood, what held the rounds of each service,
     /// and what kept the work from the turn, each found by halving.
     fn held_at(&self, at: Time, within: &Within<'a>) -> HeldAt<'a> {
-        let cause_of = |spans: &'a [OutsideSpan]| holding(spans, at, |s| s.from, |s| s.until)?.cause_at(at);
+        let failure_of = |spans: &'a [OutsideSpan]| holding(spans, at, |s| s.from, |s| s.until)?.failure_at(at);
+        let cause = |(_, failure, why): &'a (Time, Failure, String)| (*failure, why.as_str());
+        let shared = failure_of(within.agents);
+        let account = if within.accounts.is_empty() {
+            None
+        } else {
+            self.account_at(at)
+        };
+        let limited = match account {
+            Some(account) => failure_of(account_spans(within.accounts, account)).filter(|(failed, _, _)| {
+                self.kept
+                    .accounts
+                    .is_none_or(|accounts| !accounts.replaced_since(account, *failed, at))
+            }),
+            None => by_account(within.accounts)
+                .filter_map(failure_of)
+                .max_by_key(|(at, _, _)| *at),
+        };
+        let use_limit = limited.is_some_and(|(failed, _, _)| shared.is_none_or(|(since, _, _)| failed > since));
         HeldAt {
             retired: holding(within.retired, at, |s| s.from, |s| s.until).is_some(),
             stopping: holding(within.stops, at, |s| s.from, |s| s.until).is_some(),
-            agents: cause_of(within.agents),
-            host: cause_of(within.host),
+            agents: (if use_limit { limited } else { shared }).map(cause),
+            uncertain_limit: !use_limit || account.is_none(),
+            host: failure_of(within.host).map(cause),
             turn: turn::standing_at(
                 (within.turns.iter()).map(|&i| {
                     count_held(1);
@@ -987,6 +1021,11 @@ impl<'a> Waits<'a> {
                 self.kept.head.number,
             ),
         }
+    }
+
+    /// An item's own pin takes precedence over the account selected for unpinned work at the time.
+    fn account_at(&self, at: Time) -> Option<&'a str> {
+        self.kept.item.pin_at(at).or_else(|| self.kept.accounts?.in_use_at(at))
     }
 
     /// What a wait stood as `key` says was for, decided once for each key.
@@ -1074,6 +1113,7 @@ impl<'a> Waits<'a> {
             points.extend([Some(span.from), span.until].into_iter().flatten());
             points.extend(span.failures.iter().map(|(at, _, _)| *at));
         }
+        self.account_points(start, until, within.accounts, &mut points);
         for (a, b, _) in &self.held {
             points.extend([*a, *b]);
         }
@@ -1086,6 +1126,46 @@ impl<'a> Waits<'a> {
         points.sort();
         points.dedup();
         points
+    }
+
+    /// Times when the applicable limit may change, including a change of pin or of the account in use.
+    fn account_points(&self, start: Time, until: Time, spans: &'a [OutsideSpan], points: &mut Vec<Time>) {
+        if spans.is_empty() || start > until {
+            return;
+        }
+        let mut changes: Vec<Time> = self.kept.item.pin_changes_in(start, until).collect();
+        if let Some(accounts) = self.kept.accounts {
+            changes.extend(accounts.takes_in(start, until));
+        }
+        changes.push(start);
+        changes.sort_unstable();
+        changes.dedup();
+        for (i, &from) in changes.iter().enumerate() {
+            // default: the last change holds up to the end of the span.
+            let to = changes.get(i + 1).copied().unwrap_or(until);
+            let mut add = |spans: &[OutsideSpan]| {
+                for span in reaching_times(spans, from, to, |s| s.from, |s| s.until) {
+                    points.extend([Some(span.from), span.until].into_iter().flatten());
+                    let first = span.failures.partition_point(|(time, _, _)| *time < from);
+                    points.extend(
+                        span.failures[first..]
+                            .iter()
+                            .map(|(at, _, _)| *at)
+                            .take_while(|at| *at <= to),
+                    );
+                }
+            };
+            match self.account_at(from) {
+                Some(name) => {
+                    add(account_spans(spans, name));
+                    if let Some(accounts) = self.kept.accounts {
+                        points.extend(accounts.additions_in(name, from, to));
+                    }
+                }
+                None => by_account(spans).for_each(add),
+            }
+        }
+        points.extend(changes);
     }
 
     /// What the work waited for over the reading's span ([`Waits::span`]), as stretches: what the times
@@ -1401,6 +1481,7 @@ struct Within<'a> {
     stops: &'a [StopSpan],
     agents: &'a [OutsideSpan],
     host: &'a [OutsideSpan],
+    accounts: &'a [OutsideSpan],
     turns: Vec<usize>,
 }
 
@@ -1410,8 +1491,26 @@ struct HeldAt<'a> {
     retired: bool,
     stopping: bool,
     agents: Option<(Failure, &'a str)>,
+    uncertain_limit: bool,
     host: Option<(Failure, &'a str)>,
     turn: Option<TurnWait>,
+}
+
+fn account_spans<'a>(spans: &'a [OutsideSpan], account: &str) -> &'a [OutsideSpan] {
+    let first = spans.partition_point(|span| span.account.as_deref() < Some(account));
+    let count = spans[first..].partition_point(|span| span.account.as_deref() == Some(account));
+    &spans[first..first + count]
+}
+
+/// The account groups, stepping past each group's history by halving.
+fn by_account(mut spans: &[OutsideSpan]) -> impl Iterator<Item = &[OutsideSpan]> {
+    std::iter::from_fn(move || {
+        let account = &spans.first()?.account;
+        let count = spans.partition_point(|span| &span.account == account);
+        let (group, rest) = spans.split_at(count);
+        spans = rest;
+        Some(group)
+    })
 }
 
 /// The part of a list of stretches in order of their starts, none overlapping another, that reaches the times from `lo`
@@ -1660,6 +1759,7 @@ mod tests {
             item: &item,
             flow,
             on: &on,
+            accounts: None,
             passed: &[],
             work,
         };
@@ -2525,6 +2625,7 @@ mod tests {
     fn outside(service: Service, from: u64, until: Option<u64>, failures: &[(u64, Failure)]) -> OutsideSpan {
         OutsideSpan {
             service,
+            account: None,
             from: Time(from),
             until: until.map(Time),
             failures: (failures.iter())
@@ -2581,7 +2682,7 @@ mod tests {
         let ran = [stretch(0, 1000, Went::Model), stretch(6000, 7000, Went::Model)];
         let with = |waited: &[Stretch]| [&ran[..], waited].concat();
         for (failure, went) in [
-            (Failure::UsageLimit, Went::UsageLimit),
+            (Failure::UsageLimit, Went::UnknownWait),
             (Failure::Offline, Went::Offline),
             (Failure::Unavailable, Went::Unavailable),
         ] {
@@ -2664,9 +2765,9 @@ mod tests {
             paused,
             with(&[
                 stretch(1000, 3000, Went::Owner),
-                stretch(3000, 4000, Went::UsageLimit),
+                stretch(3000, 4000, Went::UnknownWait),
                 stretch(4000, 5000, Went::Paused),
-                stretch(5000, 6000, Went::UsageLimit),
+                stretch(5000, 6000, Went::UnknownWait),
             ])
         );
         let stops = [StopSpan {
@@ -2680,9 +2781,9 @@ mod tests {
             stopped,
             with(&[
                 stretch(1000, 3000, Went::Owner),
-                stretch(3000, 3500, Went::UsageLimit),
+                stretch(3000, 3500, Went::UnknownWait),
                 stretch(3500, 4500, Went::Stopping),
-                stretch(4500, 6000, Went::UsageLimit),
+                stretch(4500, 6000, Went::UnknownWait),
             ])
         );
         let takes_turn = flow_with("takes_turn = true\n");
@@ -2722,7 +2823,7 @@ mod tests {
                 stretch(6000, 7000, Went::Model),
                 stretch(1000, 3000, Went::Owner),
                 stretch(3000, 3500, Went::Slot),
-                stretch(3500, 4500, Went::UsageLimit),
+                stretch(3500, 4500, Went::UnknownWait),
                 stretch(4500, 6000, Went::Slot),
             ]
         );
@@ -2751,12 +2852,11 @@ mod tests {
     }
 
     // Where the owner lets a work on before its first round begins, its time begins there, and what it waited for in
-    // between is drawn as the rest is; the time it stood paused before is no part of it, and a work let on that began no
-    // round has no time at all. Here the owner paused the work at 500, a request was written at 1000, and the owner let
-    // it on at 3000, as the agents' wait held its round back until 6000. Fails where the work's time begins at its first
-    // round, or at the time it was paused, or where a work with no round has stretches.
+    // between is drawn as the rest is. Here the owner paused the work at 500, a request was written at 1000, and the
+    // owner let it on at 3000, while the agents' wait held its round back until 6000. A reading through 4000 sees
+    // a wait from 3000, before anything ran. A reading without a later end has no stretches until a round begins.
     #[test]
-    fn a_works_time_begins_where_it_was_first_let_on_and_a_work_that_began_no_round_has_none() {
+    fn a_works_time_begins_where_it_was_first_let_on() {
         let flow = flow();
         let mut work = Work::default();
         let held = |work: &mut Work, at: u64, event: Event, gate: engine::Gate| {
@@ -2782,6 +2882,19 @@ mod tests {
             stretches(kept, &[], &[], &[], Vec::new(), Time(9000))
         });
         assert!(none.is_empty(), "no round began: {none:?}");
+        let before_round = with_kept(&flow, &work, |kept| {
+            stretches_to(
+                kept,
+                &[],
+                &[],
+                &[],
+                Vec::new(),
+                Time(4000),
+                Some(Time(4000)),
+                &mut Decided::default(),
+            )
+        });
+        assert_eq!(before_round, [stretch(3000, 4000, Went::Slot)]);
         let effects = held(&mut work, 6000, Event::Look, engine::Gate::Open);
         let run = effects
             .iter()
@@ -3718,6 +3831,7 @@ mod tests {
                 }
                 outside.push(OutsideSpan {
                     service,
+                    account: None,
                     from,
                     until,
                     failures,
@@ -3766,6 +3880,7 @@ mod tests {
             retired: (waits.spans.iter()).any(|span| holds(span.from, span.until)),
             stopping: (waits.stops.iter()).any(|stop| holds(stop.from, stop.until)),
             agents: cause_of(Service::Agents),
+            uncertain_limit: true,
             host: cause_of(Service::Host),
             turn: turn::standing_at(waits.turns.iter().copied(), at, waits.kept.head.number),
         }
@@ -3909,6 +4024,7 @@ mod tests {
             for (service, at) in [(Service::Agents, 4), (Service::Host, 6)] {
                 outside.extend((0..days).map(|d| OutsideSpan {
                     service,
+                    account: None,
                     from: Time(d * day + at * hour),
                     until: Some(Time(d * day + (at + 1) * hour)),
                     failures: vec![

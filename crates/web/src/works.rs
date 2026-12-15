@@ -3482,7 +3482,11 @@ impl Summary {
         let news = driver::news::of_work(&kept, words, card);
         let (did_changed, did_new) = did_of(&kept, tally.detail());
         let state = State::of(&now, &waits, &cells);
-        let drawn = bar(kept, &every.held, tally, when);
+        let end = match view.decision {
+            Decision::Ended(end) => Some(end),
+            _ => None,
+        };
+        let drawn = bar(kept, &every.held, tally, when, end);
         let bar_lots = match drawn.over {
             Some(over) => BarLot::all(
                 work,
@@ -3846,12 +3850,10 @@ impl<'a> TimeOf<'a> {
     }
 
     /// Carries what the work waited for on to `until`, where that is later than the last of what ran, for a work the
-    /// flow installed decides: after its last round it waits for what that flow decides on its records, as
-    /// [`driver::time::stretches_to`] carries it, which a work going on waits for now. What a work that ended kept, or
-    /// what ran read from records alone, says nothing after the last of what ran.
+    /// flow installed decides, as [`driver::time::stretches_to`] carries it.
     fn carry_to(&mut self, until: u64) {
         if let TimeOf::Decided(waits) = self {
-            waits.until = waits.until.map(|last| last.max(Time(until)));
+            waits.carry_to(Some(Time(until)));
         }
     }
 
@@ -3860,14 +3862,14 @@ impl<'a> TimeOf<'a> {
     /// None where no round of the work began.
     fn until(&self) -> Option<u64> {
         match self {
-            TimeOf::Kept(_) => self.ran().iter().map(|s| s.until.0).max(),
+            TimeOf::Kept(stretches) => stretches.iter().map(|s| s.until.0).max(),
             TimeOf::Decided(waits) => waits.until.map(|until| until.0),
             TimeOf::Ran { until, .. } => *until,
         }
     }
 
     /// When the work's time begins: where the owner first let it on, where that was before its first round, else its
-    /// first round's begin. None where no round of it began.
+    /// first round's begin.
     fn from(&self) -> Option<u64> {
         match self {
             TimeOf::Kept(stretches) => stretches.iter().map(|s| s.from.0).min(),
@@ -3911,6 +3913,7 @@ fn mark(went: Went) -> char {
         // A wait on the outside has a character for each cause, which the page draws as it draws the turn and says on
         // pointing at it which cause it is.
         Went::UsageLimit => 'l',
+        Went::UnknownWait => '?',
         Went::Offline => 'n',
         Went::Unavailable => 'u',
         Went::HostLimit => 'g',
@@ -3942,35 +3945,41 @@ pub(crate) fn recent_span(kept: Kept<'_>, from: u64, ran_until: u64, now: u64) -
 }
 
 /// The work's time bar ([`Summary::bar`]): its span from the owner's first letting it on, or its first round's begin
-/// where that was first, to the end of its last round or tool's call, cut into [`BAR_CELLS`] equal cells, each the
-/// character of what ran most of it: a model, or the tools. Of a work whose flow never ends, the span ends now and
-/// begins no earlier than [`RECENT_MS`] before, and what ran and what was waited for before then is not looked at. A
-/// cell less than half of which ran is the character of what the work waited for at its middle, `.` where nothing says,
-/// and `?` where what it waited for is not known ([`TimeOf`]). After the last of what ran, the span of a work that never
-/// ends goes on to now: a work the flow installed decides is drawn there as waiting for what it waits for, so that a
-/// wait on the owner shows up to now and an idle work, which waits for no one, is `.`; one that ended is `.` there,
-/// and nothing is looked up for it. What is under way is counted to `now`, by the loop's clock.
-fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time) -> Bar {
+/// where that was first, to now or the work's kept end, cut into [`BAR_CELLS`] equal cells. A cell busy for at least
+/// half its time shows what ran most of it. Other cells show what the work waited for at their middle, or at the
+/// middle of their longest gap if the middle was busy. A flow that never ends is read over the latest [`RECENT_MS`].
+fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time, end: Option<End>) -> Bar {
     let none = Bar {
         cells: String::new(),
         span: None,
         over: None,
     };
-    // Of a work whose flow never ends, what ran and what held it are read from the start of the latest days it can
-    // show on: the span begins no earlier, as it ends now or later ([`recent_span`]).
-    let since = (kept.flow.flow.never_ends()).then(|| Time(now.0.saturating_sub(RECENT_MS)));
-    let mut went = TimeOf::of(kept, all, tally, now, since);
-    let ran_until = went.until();
-    let (Some(from), Some(ran_until)) = (went.from(), ran_until) else {
+    let end = end.and_then(|end| {
+        decide::ended_at(end, &kept.work.records)
+            .and_then(|at| kept.work.time_of(at))
+            .or_else(|| kept.work.moments.last().map(|moment| moment.at))
+    });
+    // A read of a long work starts no earlier than the seven days before the bar's cutoff.
+    // default: a work that has not ended is drawn to the time of this read.
+    let cutoff = end.unwrap_or(now);
+    let since = kept
+        .flow
+        .flow
+        .never_ends()
+        .then(|| Time(cutoff.0.saturating_sub(RECENT_MS)));
+    let mut went = TimeOf::of(kept, all, tally, cutoff, since);
+    went.carry_to(cutoff.0);
+    let (Some(from), Some(waited_until)) = (went.from(), went.until()) else {
         return none;
     };
-    let (since, until) = recent_span(kept, from, ran_until, now.0);
+    let cutoff = if matches!(went, TimeOf::Kept(_)) {
+        waited_until
+    } else {
+        cutoff.0
+    };
+    let (since, until) = recent_span(kept, from, waited_until, cutoff);
     // default: a work that ends, or one whose time is shorter than the recent days, shows its whole time.
     let from = since.unwrap_or(from);
-    let stretches: Vec<(u64, u64, bool)> = (went.ran().into_iter())
-        .filter(|s| s.until.0 > from)
-        .map(|s| (s.from.0, s.until.0, s.went == Went::Model))
-        .collect();
     let span = until.saturating_sub(from);
     if span == 0 {
         return none;
@@ -3978,52 +3987,82 @@ fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time) -> Bar {
     // Times are counted from `from` and multiplied by `BAR_CELLS`, so that cell i is the stretch from `span * i` up to
     // `span * (i + 1)` and every cell is `span` long, with no edge of a cell divided out for each stretch.
     let mut in_cell = vec![(0_u64, 0_u64); BAR_CELLS as usize];
-    for (start, stop, model) in stretches {
-        let (start, stop) = (start.clamp(from, until), stop.clamp(from, until));
+    let mut busy = Vec::new();
+    for stretch in went.ran() {
+        let (start, stop) = (stretch.from.0.clamp(from, until), stretch.until.0.clamp(from, until));
         if stop <= start {
             continue;
         }
         let (s, e) = ((start - from) * BAR_CELLS, (stop - from) * BAR_CELLS);
+        busy.push((s, e));
         let first = (s / span).min(BAR_CELLS - 1);
-        let last = (e.saturating_sub(BAR_CELLS) / span).min(BAR_CELLS - 1);
+        let last = (e - 1) / span;
         for i in first..=last {
             let lo = span * i;
             let overlap = e.min(lo + span).saturating_sub(s.max(lo));
             let cell = &mut in_cell[i as usize];
-            if model {
+            if stretch.went == Went::Model {
                 cell.0 += overlap;
             } else {
                 cell.1 += overlap;
             }
         }
     }
-    // A cell less than half of which ran is what the work waited for at its middle. The cells are asked for together, so
-    // that the reading of a work going on looks at the ends of a run of them and decides at most once for each wait, as
-    // the reading a work that ended keeps its stretches by does.
-    let mut cells: Vec<char> = (in_cell.iter())
-        .map(|&(model, tool)| {
-            if (model + tool) * 2 < span {
-                '.'
-            } else if model >= tool {
-                'm'
-            } else {
-                't'
+    busy.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for (start, stop) in busy {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(stop),
+            _ => merged.push((start, stop)),
+        }
+    }
+    let mut cells = vec!['.'; BAR_CELLS as usize];
+    let mut waiting = Vec::new();
+    let mut samples = Vec::new();
+    let mut first = 0;
+    for (i, (model, tool)) in in_cell.into_iter().enumerate() {
+        let lo = i as u64 * span;
+        let hi = lo + span;
+        while first < merged.len() && merged[first].1 <= lo {
+            first += 1;
+        }
+        let mut elapsed = 0;
+        let mut cursor = lo;
+        let mut best = (lo, lo);
+        let middle = lo + span / 2;
+        let at_middle = (middle / BAR_CELLS) * BAR_CELLS;
+        let mut middle_busy = false;
+        for &(start, stop) in merged[first..].iter().take_while(|(start, _)| *start < hi) {
+            if at_middle >= start && at_middle < stop {
+                middle_busy = true;
             }
-        })
-        .collect();
-    let middle = |i: usize| from + (span * (2 * i as u64 + 1)) / (2 * BAR_CELLS);
-    // What the work waited for is looked up at the middle of each such cell up to where what it waited for is read to:
-    // the bar's end, for a work the flow installed decides, which waits now for what it waited for after its last
-    // round; else the end of the last of what ran, after which a work that ended waited for nothing.
-    went.carry_to(until);
-    // default: `went.until()` is some here, `ran_until` having been.
-    let waited_until = went.until().unwrap_or(ran_until);
-    let waiting: Vec<usize> = (in_cell.iter().enumerate())
-        .filter(|&(i, &(model, tool))| (model + tool) * 2 < span && middle(i) < waited_until)
-        .map(|(i, _)| i)
-        .collect();
-    let middles: Vec<Time> = waiting.iter().map(|&i| Time(middle(i))).collect();
-    for (&i, mark) in waiting.iter().zip(went.waited_at(&middles)) {
+            let (start, stop) = (start.max(lo), stop.min(hi));
+            elapsed += stop - start;
+            if start > cursor && start - cursor > best.1 - best.0 {
+                best = (cursor, start);
+            }
+            cursor = stop;
+        }
+        if elapsed * 2 >= span {
+            cells[i] = if model >= tool { 'm' } else { 't' };
+            continue;
+        }
+        if hi - cursor > best.1 - best.0 {
+            best = (cursor, hi);
+        }
+        let sample = if middle_busy {
+            best.0 + (best.1 - best.0) / 2
+        } else {
+            middle
+        };
+        let sample = from + sample / BAR_CELLS;
+        if sample < waited_until {
+            waiting.push(i);
+            samples.push(Time(sample));
+        }
+    }
+    // Ask for all waiting cells together so the driver can read the ends of each run of waits.
+    for (&i, mark) in waiting.iter().zip(went.waited_at(&samples)) {
         cells[i] = mark;
     }
     Bar {
@@ -4572,17 +4611,34 @@ impl WorkPage {
         now: Time,
         cut: Cut,
     ) -> Result<Option<WorkPage>, Broken> {
+        Self::cut_with_summary(driver, levels, number, now, cut, None)
+    }
+
+    pub(crate) fn cut_with_summary(
+        driver: &Driver,
+        levels: &Levels,
+        number: WorkNumber,
+        now: Time,
+        cut: Cut,
+        summary: Option<Summary>,
+    ) -> Result<Option<WorkPage>, Broken> {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        let every = EveryWork::of(driver);
-        let view = viewed_at(driver, number, &every.at_once)?;
+        let at_once = driver.at_once();
+        let view = viewed_at(driver, number, &at_once)?;
         let work = kept.work;
         let records = &work.records;
         let words = (driver.words(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
         let told = Told::of(&kept, words);
-        let summary = Summary::of(kept, &view, driver, &every, levels, now)?;
+        let summary = match summary {
+            Some(summary) => match &summary.now {
+                Now::Broken { words } => return Err(Broken(words.clone())),
+                _ => summary,
+            },
+            None => Summary::of(kept, &view, driver, &EveryWork::with(driver, at_once), levels, now)?,
+        };
         let outline = OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
             kept.came_from(id).cloned()
         });
@@ -6920,7 +6976,7 @@ pub(crate) mod tests {
 
     /// The work's bar ([`bar`]), with what the driver keeps of it caught up with its records.
     fn bar_of(kept: Kept<'_>, all: &driver::HeldAll, now: Time) -> Bar {
-        bar(kept, &Holding::copied(all), &tally_of(kept), now)
+        bar(kept, &Holding::copied(all), &tally_of(kept), now, kept.on.end())
     }
 
     /// A work of the flow that never ends ([`endless`]) whose writer ran `rounds` rounds, each failing after a minute
@@ -7685,6 +7741,7 @@ pub(crate) mod tests {
                 item: &self.item,
                 flow,
                 on,
+                accounts: None,
                 passed: &[],
                 work,
             }
@@ -9962,16 +10019,63 @@ pub(crate) mod tests {
             recent.cells
         );
         assert!(recent.cells.ends_with(&"m".repeat(day)), "{}", recent.cells);
-        // Two idle days later, the seven days end now: the last round stands two days from the end, and nothing is
-        // looked up after it. A day is 96 / 7 cells: the round lies over cells 54.9 to 68.6, and the idle end after.
-        let idle = bar_of(stored.kept(&never, &on, &work), &all, Time(32 * DAY));
-        assert_eq!(idle.span, span(25 * DAY, 32 * DAY));
-        assert!(idle.cells[56..66].chars().all(|cell| cell == 'm'), "{}", idle.cells);
-        assert!(idle.cells[70..].chars().all(|cell| cell == '.'), "{}", idle.cells);
         let stored = Stored::new(&ends.name);
         let whole = bar_of(stored.kept(&ends, &on, &work), &all, Time(30 * DAY));
         assert_eq!(whole.span, None);
         assert!(whole.cells.starts_with("mmm"), "{}", whole.cells);
+
+        let stored = Stored::new(&never.name);
+        let later = bar_of(stored.kept(&never, &on, &work), &all, Time(40 * DAY));
+        assert_eq!(later.span, recent.span);
+        assert_eq!(later.cells, recent.cells);
+    }
+
+    #[test]
+    fn an_ended_endless_works_bar_keeps_its_final_seven_days() {
+        let day = RECENT_MS / 7;
+        let flow = endless();
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let mut work = Work::default();
+        work.kept_time.push(work::KeptTime {
+            at: Seq(1),
+            stretches: vec![
+                Stretch {
+                    from: Time(0),
+                    until: Time(29 * day),
+                    went: Went::Model,
+                },
+                Stretch {
+                    from: Time(29 * day),
+                    until: Time(30 * day),
+                    went: Went::Paused,
+                },
+            ],
+            turn: None,
+            separated: true,
+        });
+        let all = driver::HeldAll {
+            retired: Vec::new(),
+            stops: Vec::new(),
+            outside: Vec::new(),
+            turns: Vec::new(),
+        };
+        let at_end = bar_of(stored.kept(&flow, &on, &work), &all, Time(30 * day));
+        assert_eq!(
+            at_end.span,
+            Some(BarSpan {
+                since: 23 * day,
+                until: 30 * day
+            })
+        );
+        assert!(
+            at_end.cells.contains('m') && at_end.cells.contains('p'),
+            "{}",
+            at_end.cells
+        );
+        let later = bar_of(stored.kept(&flow, &on, &work), &all, Time(40 * day));
+        assert_eq!(later.span, at_end.span);
+        assert_eq!(later.cells, at_end.cells);
     }
 
     // The bar of a work that never ends going on, its waits decided on the flow installed as the page draws a live
@@ -10544,8 +10648,8 @@ pub(crate) mod tests {
     }
 
     // The bar of a work going on is the one it keeps as it ends (decision a-work-keeps-what-its-time-went-to): drawn
-    // live, each cell less than half of which ran is decided at its middle alone, and drawn from what the work kept,
-    // read in the stretch that holds the middle. Seven times the writer's round fails, the owner lets the work on while
+    // live and from kept stretches, cells that mostly waited use the same sample times. Seven times the writer's round
+    // fails, and the owner lets the work on while
     // the agents' wait holds its round back, and the retired pause of everything held it a while within that wait, each a
     // little longer than the last, so that the waits begin and end within cells. Milliseconds; the one test that the two drawings agree.
     #[test]
@@ -10677,8 +10781,9 @@ pub(crate) mod tests {
             spent: work::Spent::NOTHING,
         };
         engine::handle(&flow, &mut work, Time(12_000).into(), failed).expect("the round fails");
-        let span = |from: u64, until: u64, failure| driver::OutsideSpan {
+        let span = |from: u64, until: u64, failure, account: Option<&str>| driver::OutsideSpan {
             service: driver::Service::Agents,
+            account: account.map(str::to_owned),
             from: Time(from),
             until: Some(Time(until)),
             failures: vec![(Time(from), failure, "why".to_string())],
@@ -10687,15 +10792,31 @@ pub(crate) mod tests {
             retired: Vec::new(),
             stops: Vec::new(),
             outside: vec![
-                span(4000, 6000, Failure::UsageLimit),
-                span(7000, 8000, Failure::Offline),
+                span(7000, 8000, Failure::Offline, None),
+                span(4000, 6000, Failure::UsageLimit, Some("first")),
             ],
             turns: Vec::new(),
         };
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
-        let now = Time(13_000);
-        let live = bar_of(stored.kept(&flow, &on, &work), &all, now).cells;
+        let now = Time(12_000);
+        let accounts = driver::Accounts::new(
+            vec![store::AccountRecord {
+                name: "first".into(),
+                what: store::AccountAct::Taken,
+                kind: None,
+                program: None,
+                at: Time(0),
+                taker: store::AccountTaker::Owner,
+                left_resets: None,
+            }],
+            &["claude"],
+        );
+        let kept = Kept {
+            accounts: Some(&accounts),
+            ..stored.kept(&flow, &on, &work)
+        };
+        let live = bar_of(kept, &all, now).cells;
         let shape = |bar: &str| {
             let mut cells: Vec<char> = bar.chars().collect();
             cells.dedup();
@@ -10703,8 +10824,7 @@ pub(crate) mod tests {
         };
         assert_eq!(live.chars().count(), 96, "{live}");
         assert_eq!(shape(&live), "slsnsm", "{live}");
-        let stretches =
-            driver::time::stretches(&stored.kept(&flow, &on, &work), &[], &[], &all.outside, Vec::new(), now);
+        let stretches = driver::time::stretches(&kept, &[], &[], &all.outside, Vec::new(), now);
         let mut ended = work.clone();
         ended.kept_time.push(work::KeptTime {
             at: work.tick(),
@@ -10713,6 +10833,45 @@ pub(crate) mod tests {
             separated: true,
         });
         assert_eq!(live, bar_of(stored.kept(&flow, &on, &ended), &all, now).cells);
+    }
+
+    // The first cell covers 100 ms. It tests an earlier wait on a tie, a longer late wait even with overlapping
+    // activity, and exactly half busy time.
+    #[test]
+    fn a_short_round_in_the_middle_of_a_bar_cell_does_not_hide_the_wait() {
+        let flow = flow();
+        let mut work = Work::default();
+        let stretch = |from, until, went| Stretch {
+            from: Time(from),
+            until: Time(until),
+            went,
+        };
+        let on = driver::On::NotKept { end: End::Merged };
+        let stored = Stored::new(&flow.name);
+        for (mut stretches, first) in [
+            (vec![stretch(40, 60, Went::Model)], 's'),
+            (vec![stretch(30, 55, Went::Model), stretch(40, 65, Went::Tools)], 'n'),
+            (vec![stretch(25, 75, Went::Model)], 'm'),
+        ] {
+            stretches.extend([
+                stretch(0, stretches[0].from.0, Went::Slot),
+                stretch(
+                    stretches.last().expect("there is a busy stretch").until.0,
+                    100,
+                    Went::Offline,
+                ),
+                stretch(100, 9_600, Went::Model),
+            ]);
+            work.kept_time.clear();
+            work.kept_time.push(work::KeptTime {
+                at: Seq(1),
+                stretches,
+                turn: None,
+                separated: true,
+            });
+            let bar = bar_of(stored.kept(&flow, &on, &work), &driver::HeldAll::default(), Time(9_600));
+            assert_eq!(bar.cells, format!("{first}{}", "m".repeat(95)));
+        }
     }
 
     // Each kind of what a stretch of a work's time went to has a character of its own in the bar, but a pause and a stop
@@ -10896,7 +11055,7 @@ pub(crate) mod tests {
             cells.dedup();
             cells.into_iter().collect::<String>()
         };
-        let now = Time(9000);
+        let now = Time(7000);
         let live = bar_of(stored.kept(&flow, &on, &work), &all, now).cells;
         assert_eq!(shape(live.clone()), "moqm");
         // Held by no other work of its project, only by the work itself and one of another project: the turn was free,

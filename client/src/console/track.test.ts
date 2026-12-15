@@ -80,7 +80,7 @@ describe("a work's time track", () => {
   it('draws a stretch whose wait is not known, of a work that kept no time, as a block of its own that says so', () => {
     const spans = barSpans('m??t');
     expect(spans.map((s) => s.kind)).toEqual(['model', 'unknown', 'tool']);
-    expect(TRACK_WORDS.unknown).toContain('not known');
+    expect(TRACK_WORDS.unknown).toContain('the records do not show what the work waited for');
     expect(TRACK_WORDS.unknown).not.toBe(TRACK_WORDS.gap);
   });
 

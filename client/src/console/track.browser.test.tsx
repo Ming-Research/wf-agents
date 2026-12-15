@@ -66,6 +66,13 @@ describe("a work's time track, drawn", () => {
     expect(drawn[0].getBoundingClientRect().width).toBeGreaterThan(0);
   });
 
+  it('says when the records cannot tell what the work waited for', () => {
+    const track = draw('mmm???mmm');
+    expect(track.querySelector<HTMLElement>('.us-unknown')?.title).toBe(
+      'Nothing ran; the records do not show what the work waited for',
+    );
+  });
+
   // The blocks lie over the track, so what the track says of its span is said by the element under the pointer at any
   // point of it: a block's words, then the span's. Fails where only the track holds the words, which the browser never
   // shows under a block.

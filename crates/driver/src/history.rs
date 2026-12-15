@@ -1133,6 +1133,11 @@ impl Tally {
         &self.ran
     }
 
+    /// The first place at which the work was let on.
+    pub fn first_let_on(&self) -> Option<decide::Seq> {
+        self.ran.first_let_on
+    }
+
     /// Whether the work's moments keep the order of their times, and its pauses the order of their places: what a
     /// reading of a stretch of its time by halving needs ([`Ran::ordered`]).
     pub fn ordered(&self) -> bool {

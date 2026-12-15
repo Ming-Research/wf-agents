@@ -194,11 +194,9 @@ fn figure_said(what: &str, figure: &Figure, unit: impl Fn(u64) -> String) -> Str
     }
 }
 
-/// What the works waited for over the span, in at most ten lines whatever there is: for each cause how many stops ended
-/// and how long they took, with the median and the longest; how long the calls and rounds that waited for CI took and
-/// how long its jobs waited for a runner; how many works held a slot and ran; and what is not known, among it that the
-/// waits before a work's first round are in none of the counts, which the first line says. Nothing is judged:
-/// the lines of each history are the judgments' to say.
+/// When a work's time begins and what works waited for in the span. Each cause has its total time, completed stops,
+/// median and longest. The other lines give time waiting for CI, time in the CI queue, slots held, works running,
+/// and time whose cause is not known.
 fn waited_said(waited: &WaitedFor) -> Vec<String> {
     if waited.by.is_empty() {
         return Vec::new();
@@ -209,8 +207,8 @@ fn waited_said(waited: &WaitedFor) -> Vec<String> {
         _ => "none ended".to_string(),
     };
     let mut lines = vec![
-        "Waited (stops that ended, the time they took, and the median and longest of them; waits before a work's \
-         first round are in none of these):"
+        "Waited (total time, completed stops, and their median and longest. Time begins at a work's first release \
+         or first round, whichever came first):"
             .to_string(),
     ];
     for by in &waited.by {
@@ -220,6 +218,12 @@ fn waited_said(waited: &WaitedFor) -> Vec<String> {
             WaitReason::Slot => "a slot",
             WaitReason::Turn => "the turn to check and merge",
             WaitReason::Paused => "a pause",
+            WaitReason::UsageLimit => "the usage limit to lift",
+            WaitReason::Offline => "the network to return",
+            WaitReason::Unavailable => "the model service to respond",
+            WaitReason::HostLimit => "the GitHub limit to lift",
+            WaitReason::HostFault => "GitHub to recover",
+            WaitReason::NoRunner => "a CI runner to take the run",
         };
         lines.push(format!(
             "  for {cause}: {}, {} in all; {}",
@@ -261,7 +265,7 @@ fn waited_said(waited: &WaitedFor) -> Vec<String> {
     ));
     if waited.unseparated.total_ms > 0 {
         lines.push(format!(
-            "  {} in all, of works that ended before a wait for a slot was told apart, is in none of the causes above",
+            "  {} of waiting has an unknown cause in the records",
             duration(waited.unseparated.total_ms)
         ));
     }
@@ -863,8 +867,8 @@ mod tests {
         assert_eq!(
             waited,
             [
-                "Waited (stops that ended, the time they took, and the median and longest of them; waits before a work's \
-                 first round are in none of these):",
+                "Waited (total time, completed stops, and their median and longest. Time begins at a work's first \
+                 release or first round, whichever came first):",
                 "  for the owner: 3 stops, 1h 30m in all; median 30m 00s, longest 1h 00m",
                 "  for the items its item depends on: 0 stops, 0s in all; none ended",
                 "  for a slot: 1 stop, 1m 30s in all; none ended",
@@ -874,8 +878,7 @@ mod tests {
                  20m 00s; 1 job said how long it waited for a runner, median 5s, longest 5s",
                 "  slots: on average 1.5 works held one, at most 3, of 4 slots (the slots were kept only from part of \
                  the span); on average 1.2 ran, at most 2",
-                "  2h 00m in all, of works that ended before a wait for a slot was told apart, is in none of the \
-                 causes above",
+                "  2h 00m of waiting has an unknown cause in the records",
                 "  works not counted, their flow's version not having been kept: 2",
             ],
             "{said}"

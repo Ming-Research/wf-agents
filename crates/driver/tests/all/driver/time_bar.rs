@@ -159,6 +159,7 @@ fn with_kept<T>(flow: &Compiled, work: &Work, read: impl FnOnce(&Kept<'_>) -> T)
         item: &item,
         flow,
         on: &on,
+        accounts: None,
         passed: &[],
         work,
     };
@@ -254,6 +255,7 @@ impl Case {
                 }
                 case.outside.push(OutsideSpan {
                     service,
+                    account: None,
                     from: Time(from),
                     until: until.map(Time),
                     failures,

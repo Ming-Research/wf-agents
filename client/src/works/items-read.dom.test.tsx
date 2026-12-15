@@ -83,6 +83,7 @@ const retitled = (item: Item): Item => ({ ...item, title: `${item.title}, said a
 /// the stream of changes, which the test tells.
 interface Wire {
   asked: (string | undefined)[];
+  bars: (number | undefined)[];
   engine: number;
   projects: number;
   work: number;
@@ -95,6 +96,7 @@ function wire(serve: (since: string | undefined, n: number) => ItemsRead | Error
   const listening = new Set<{ onChanged: (c: Changed) => void; onOpened: () => void }>();
   const w: Wire = {
     asked: [],
+    bars: [],
     engine: 0,
     projects: 0,
     work: 0,
@@ -104,8 +106,9 @@ function wire(serve: (since: string | undefined, n: number) => ItemsRead | Error
       loadCopies: async () => {
         throw new Error('not read here');
       },
-      loadItems: async (since?: string) => {
+      loadItems: async (since?: string, bar?: number) => {
         w.asked.push(since);
+        w.bars.push(bar);
         const read = serve(since, w.asked.length);
         if (read instanceof Error) throw read;
         return structuredClone(read);
@@ -168,14 +171,19 @@ function draw(element: ReactNode, source: Source) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  act(() => root.render(<SourceContext.Provider value={source}>{element}</SourceContext.Provider>));
+  const render = (body: ReactNode) => act(() => root.render(<SourceContext.Provider value={source}>{body}</SourceContext.Provider>));
+  render(element);
   unmounts.push(() => act(() => root.unmount()));
+  return render;
 }
 
 /// What the bar does with the items: reads them as every part does, and says what it holds.
 type Held = { value: Items | null; failed: string | null };
-function Bar({ onHeld }: { onHeld: (held: Held) => void }) {
-  const { value, failed } = useItems();
+function Bar({ onHeld, item }: { onHeld: (held: Held) => void; item?: number }) {
+  const { value, failed, watchBar } = useItems();
+  useEffect(() => {
+    if (item !== undefined) return watchBar?.(item);
+  }, [item, watchBar]);
   useEffect(() => {
     onHeld({ value, failed });
   }, [onHeld, value, failed]);
@@ -350,7 +358,7 @@ describe('the items the page holds', () => {
 describe('the wait for the next read of the items', () => {
   const stands = (n: number, ...states: ('done' | 'running' | 'calling')[]) => {
     const [a, b] = base;
-    return { cursor: `p.${n}`, full: n === 1, items: [withState(a, states[0] ?? 'done'), calm(b)], outage: null, againAfterMs: AGAIN };
+    return { cursor: `p.${n}`, full: n === 1, items: [withState(a, states[0] ?? 'done'), calm(b)], outage: null, againAfterMs: states[0] === 'done' ? null : AGAIN };
   };
   const after = async (ms: number) => {
     await act(async () => {
@@ -358,29 +366,28 @@ describe('the wait for the next read of the items', () => {
     });
   };
 
-  it('is the engine\'s, from the last read, while the page is seen and a round or a call is under way, and no longer once none is', async () => {
+  it('follows the engine interval for the selected bar and stops when the engine says the bar is settled', async () => {
     vi.useFakeTimers();
     const w = wire((_since, n) => stands(n, n <= 2 ? 'running' : n === 3 ? 'calling' : 'done'));
     const { onHeld } = holder();
-    draw(<Bar onHeld={onHeld} />, w.source);
+    const item = base[0].number;
+    draw(<Bar onHeld={onHeld} item={item} />, w.source);
     await settle();
-    expect(w.asked).toEqual([undefined]);
+    expect(w.bars).toEqual([undefined, item]);
     await after(AGAIN - 1);
-    expect(w.asked).toHaveLength(1);
+    expect(w.asked).toHaveLength(2);
     await after(1);
-    expect(w.asked).toEqual([undefined, 'p.1']);
-    await after(AGAIN);
-    expect(w.asked).toHaveLength(3);
-    // A call of a tool under way is waited for as a round is: the third read says it, the fourth says nothing is.
+    expect(w.asked.at(-1)).toBe('p.2');
+    expect(w.bars.at(-1)).toBe(item);
     await after(AGAIN);
     expect(w.asked).toHaveLength(4);
     await after(10 * AGAIN);
     expect(w.asked).toHaveLength(4);
   });
 
-  it('is not set where no round or call is under way, however long the page stays', async () => {
+  it('is not set while no time bar is open, even if a round is under way', async () => {
     vi.useFakeTimers();
-    const w = wire((_since, n) => stands(n, 'done'));
+    const w = wire((_since, n) => stands(n, 'running'));
     const { onHeld } = holder();
     draw(<Bar onHeld={onHeld} />, w.source);
     await settle();
@@ -392,38 +399,64 @@ describe('the wait for the next read of the items', () => {
     vi.useFakeTimers();
     const w = wire((_since, n) => ({ ...stands(n, 'running'), againAfterMs: undefined }));
     const { onHeld } = holder();
-    draw(<Bar onHeld={onHeld} />, w.source);
+    draw(<Bar onHeld={onHeld} item={base[0].number} />, w.source);
     await settle();
     await after(10 * AGAIN);
-    expect(w.asked).toHaveLength(1);
+    expect(w.asked).toHaveLength(2);
   });
 
   it('is not kept while the page is hidden, and once it is seen again the items are read once and the wait goes on', async () => {
     vi.useFakeTimers();
     const w = wire((_since, n) => stands(n, 'running'));
     const { onHeld } = holder();
-    draw(<Bar onHeld={onHeld} />, w.source);
+    const [selected, other] = base;
+    draw(<Bar onHeld={onHeld} item={selected.number} />, w.source);
     await settle();
     seeing('hidden');
     await after(10 * AGAIN);
-    expect(w.asked).toHaveLength(1);
+    expect(w.asked).toHaveLength(2);
+    w.tell(notice([other.work.number]));
+    await settle();
+    expect(w.asked).toEqual([undefined, 'p.1', 'p.2']);
+    expect(w.bars).toEqual([undefined, selected.number, undefined]);
     seeing('visible');
     await settle();
-    expect(w.asked).toHaveLength(2);
     await after(AGAIN);
-    expect(w.asked).toHaveLength(3);
+    expect(w.asked).toEqual([undefined, 'p.1', 'p.2', 'p.3', 'p.4']);
+    expect(w.bars.slice(3)).toEqual([selected.number, selected.number]);
   });
 
   it('is not kept after the last part that shows the items is gone', async () => {
     vi.useFakeTimers();
     const w = wire((_since, n) => stands(n, 'running'));
     const { onHeld } = holder();
-    draw(<Bar onHeld={onHeld} />, w.source);
+    draw(<Bar onHeld={onHeld} item={base[0].number} />, w.source);
     await settle();
     for (const u of unmounts) u();
     unmounts = [];
     await after(10 * AGAIN);
-    expect(w.asked).toHaveLength(1);
+    expect(w.asked).toHaveLength(2);
+  });
+
+  it('sends the new selection on the next cursor read after a request in flight', async () => {
+    vi.useFakeTimers();
+    const w = wire((_since, n) => stands(n, 'done'));
+    const load = w.source.loadItems;
+    const [first, second] = base;
+    let finish = () => {};
+    w.source.loadItems = async (since, bar) => {
+      if (bar === first.number) await new Promise<void>((resolve) => { finish = resolve; });
+      return load(since, bar);
+    };
+    const { onHeld } = holder();
+    const render = draw(<Bar onHeld={onHeld} item={first.number} />, w.source);
+    await settle();
+    render(<Bar onHeld={onHeld} item={second.number} />);
+    expect(w.bars).toEqual([undefined]);
+    finish();
+    await settle();
+    expect(w.asked).toEqual([undefined, 'p.1', 'p.2']);
+    expect(w.bars).toEqual([undefined, first.number, second.number]);
   });
 });
 

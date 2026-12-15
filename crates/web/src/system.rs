@@ -847,16 +847,28 @@ pub enum WaitReason {
     Turn,
     /// For a pause: the work's own, the retired pause of everything, or a stop of the engine.
     Paused,
+    UsageLimit,
+    Offline,
+    Unavailable,
+    HostLimit,
+    HostFault,
+    NoRunner,
 }
 
 impl WaitReason {
     /// Every cause, in the order the view lists them.
-    const ALL: [WaitReason; 5] = [
+    const ALL: [WaitReason; 11] = [
         WaitReason::Owner,
         WaitReason::Items,
         WaitReason::Slot,
         WaitReason::Turn,
         WaitReason::Paused,
+        WaitReason::UsageLimit,
+        WaitReason::Offline,
+        WaitReason::Unavailable,
+        WaitReason::HostLimit,
+        WaitReason::HostFault,
+        WaitReason::NoRunner,
     ];
 }
 
@@ -867,8 +879,7 @@ pub struct WaitedFor {
     /// By each cause, in the order of [`WaitReason`]: how many stops of the works ended in the span, and how long they
     /// took, those still going on counted up to now.
     pub by: Vec<WaitedBy>,
-    /// The waits that works which ended before a wait for a slot was told apart kept as anything else: which of them
-    /// were for a slot is not known, so they are in none of `by`.
+    /// Waits whose causes the records cannot establish, including older unseparated waits.
     pub unseparated: Stopped,
     /// How long the calls and rounds that waited for a run of the project's CI took, and how long its jobs waited for a
     /// runner.
@@ -937,7 +948,7 @@ pub struct Occupancy {
 #[serde(rename_all = "camelCase")]
 pub struct WeekWaited {
     /// How long the works stopped in the week for each cause, in the order of [`WaitReason`].
-    pub total_ms: [u64; 5],
+    pub total_ms: [u64; WaitReason::ALL.len()],
     /// How long the calls and rounds that waited for CI took in the week.
     pub ci_ms: u64,
     pub occupancy: Occupancy,

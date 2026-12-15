@@ -52,7 +52,9 @@ export interface Week {
 
 /// Why a work stopped for a time, as the engine keeps what a work's time went to: for the owner, for the items its item
 /// depends on, for a slot, for the turn to check and merge, or for a pause.
-export type WaitReason = 'owner' | 'items' | 'slot' | 'turn' | 'paused';
+export type WaitReason =
+  | 'owner' | 'items' | 'slot' | 'turn' | 'paused'
+  | 'usageLimit' | 'offline' | 'unavailable' | 'hostLimit' | 'hostFault' | 'noRunner';
 
 /// How often and how long works stopped for one cause: the stops that ended in the stretch, and the time they took
 /// within it, a stop still going on counted up to now but not as one; the median and the longest of the stops that
@@ -133,7 +135,7 @@ export interface Load {
   unreadable: string | null;
 }
 
-/// What the works waited for in a week: how long they stopped for each cause, in the order of `WAIT_REASONS`.
+/// How long the works stopped for each cause, in the order of `WAIT_REASONS` and then `OUTSIDE_WAIT_REASONS`.
 export interface WeekWaited {
   totalMs: number[];
   ciMs: number;
@@ -143,8 +145,7 @@ export interface WeekWaited {
 /// What the works waited for over the span.
 export interface Waited {
   by: WaitedBy[];
-  /// The waits works that ended before a wait for a slot was told apart kept as anything else: some were for a slot, and
-  /// which is not known, so they are in none of `by`.
+  /// Waits whose causes the records cannot establish, including older unseparated waits.
   unseparated: Stopped;
   ci: CiWaited;
   occupancy: Occupancy;

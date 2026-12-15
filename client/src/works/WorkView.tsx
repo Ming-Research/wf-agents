@@ -262,6 +262,7 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
                 loadTalk={source.loadTalk}
                 sayInTalk={source.sayInTalk}
                 open={win.open && active}
+                watchBar={items.watchBar}
                 onUnread={(unread) => askUnread(item.number, unread)}
                 titleHref={hashOf({ view: 'console', item: item.number })}
                 row={row}

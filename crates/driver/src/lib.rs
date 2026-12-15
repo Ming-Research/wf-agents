@@ -1307,9 +1307,18 @@ pub struct Kept<'a> {
     /// The outline of each version kept that the work was on before, in the order it was on them.
     pub passed: &'a [Arc<flow::Outline>],
     pub work: &'a Work,
+    /// The installation's account records, as historical reads use them to assign usage limits.
+    pub accounts: Option<&'a Accounts>,
 }
 
 impl<'a> Kept<'a> {
+    fn with_accounts(self, accounts: &'a Accounts) -> Self {
+        Kept {
+            accounts: Some(accounts),
+            ..self
+        }
+    }
+
     /// The cell of this id as the version the work is on has it: what a cell of the work is, whichever version is
     /// installed. None where that version has no such cell, or where the work is on none kept.
     pub fn cell(&self, id: &CellId) -> Option<&flow::outline::OutlinedCell> {
@@ -2967,7 +2976,21 @@ impl Driver {
                 launch: held.launch,
             });
             let turns = self.turns_of_project(number);
-            let stretches = time::stretches(&held.kept(), &self.spans, &stops, &outside, turns, taken.at);
+            let end = match held.standing {
+                Standing::Ended(end) => decide::ended_at(end, &held.work.records).and_then(|at| held.work.time_of(at)),
+                _ => None,
+            };
+            let stretches = time::stretches_to(
+                &held.kept().with_accounts(&self.accounts),
+                &self.spans,
+                &stops,
+                &outside,
+                turns,
+                // default: a work with no recorded end is read to the time of this step.
+                end.unwrap_or(taken.at),
+                end,
+                &mut Default::default(),
+            );
             let turn = held.turned.spans.clone();
             let Some(held) = self.works.get_mut(&number) else {
                 continue;
@@ -3798,6 +3821,9 @@ impl Driver {
     /// Keeps a record of what was done to an account, in the store and then here.
     fn record_account(&mut self, record: AccountRecord) -> Result<(), Fault> {
         self.store.keep_account(&record).map_err(Fault::Store)?;
+        if matches!(record.what, AccountAct::Taken | AccountAct::Added) {
+            self.every.get_mut().changed.every_at(Some(record.at));
+        }
         self.accounts.push(record);
         self.follow_program();
         Ok(())
@@ -6037,7 +6063,7 @@ impl Driver {
 
     /// Every work with its item, in the order of the works' numbers.
     pub fn works(&self) -> impl Iterator<Item = Kept<'_>> {
-        self.shown().map(Held::kept)
+        self.shown().map(move |held| held.kept().with_accounts(&self.accounts))
     }
 
     /// The project the item of this number belongs to, as the installation's settings name it: none where there is no
@@ -6051,7 +6077,7 @@ impl Driver {
     pub fn work(&self, number: WorkNumber) -> Option<Kept<'_>> {
         (self.works.get(&number))
             .filter(|_| self.fault.is_none())
-            .map(Held::kept)
+            .map(|held| held.kept().with_accounts(&self.accounts))
     }
 
     /// The flows the driver was given, in the order of their names.
@@ -7230,6 +7256,7 @@ impl Held {
             item: &self.item,
             flow: &self.flow,
             on: &self.on,
+            accounts: None,
             passed: &self.passed,
             work: &self.work,
         };
@@ -7409,6 +7436,7 @@ impl Held {
             on: &self.on,
             passed: &self.passed,
             work: &self.work,
+            accounts: None,
         }
     }
 

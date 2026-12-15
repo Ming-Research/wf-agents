@@ -8,6 +8,8 @@ import type { Occupancy, Stopped, WaitReason, Waited, WaitedBy, Week } from './a
 /// The causes, in the order the engine counts them and the tiles and the week table list them: what waits on the owner
 /// first.
 export const WAIT_REASONS: WaitReason[] = ['owner', 'items', 'slot', 'turn', 'paused'];
+export const OUTSIDE_WAIT_REASONS: WaitReason[] = ['usageLimit', 'offline', 'unavailable', 'hostLimit', 'hostFault', 'noRunner'];
+const REASONS = [...WAIT_REASONS, ...OUTSIDE_WAIT_REASONS];
 
 /// How long a stretch took, or that it took none.
 export function took(ms: number): string {
@@ -21,8 +23,8 @@ export function endedWords(stopped: Stopped): string | undefined {
 }
 
 /// The cause's figures by its name, in the order of `WAIT_REASONS`.
-export function waitedBy(waited: Waited): WaitedBy[] {
-  return WAIT_REASONS.map(
+export function waitedBy(waited: Waited, reasons = WAIT_REASONS): WaitedBy[] {
+  return reasons.map(
     (reason) =>
       // default: the engine leaves out a cause with no stops, whose figures are then none, not nothing said.
       waited.by.find((by) => by.reason === reason) ?? { reason, stops: 0, totalMs: 0, medianMs: null, longestMs: null },
@@ -41,7 +43,7 @@ export function takingTitle(o: Occupancy): string {
 }
 
 /// What a week's row of the table says of each cause, in the order of `WAIT_REASONS`, as how long, or none.
-export function weekCells(week: Week): string[] {
+export function weekCells(week: Week, reasons = WAIT_REASONS): string[] {
   // default: the engine gives a total for every cause, a cause with no waits being 0; the 0 is for the indexing type.
-  return WAIT_REASONS.map((_, i) => (week.waited === undefined ? '' : took(week.waited.totalMs[i] ?? 0)));
+  return reasons.map((reason) => (week.waited === undefined ? '' : took(week.waited.totalMs[REASONS.indexOf(reason)] ?? 0)));
 }

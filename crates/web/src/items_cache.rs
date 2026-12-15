@@ -6,8 +6,8 @@
 //! work's records and its item's changes have come, which item's dependency on it is its main one, which a change of
 //! another item can move, where each of its round and calls under way stands as a CI run,
 //! the room the engine leaves it (a slot, the turn), the items it waits for, and what holds
-//! every work at once. One more thing changes it with no record: time, for a work with a round or a call under way,
-//! whose time bar counts what is under way to now; such a summary is worked out again once the bound has passed.
+//! every work at once. Time changes the bar of a work that has begun and has not ended. A read that names its item
+//! works it out again once the bound has passed.
 //! [`Item::of`] is what a summary is worked out by, and stays the one reading of it: the cache only decides when to
 //! call it again.
 //!
@@ -105,9 +105,8 @@ struct Entry {
     /// may change with nothing recorded ([`driver::history::Lately::until`]): it is worked out again then, and the pages
     /// are told to read it.
     due: Option<Time>,
-    /// Whether a round of the work or a tool run for it was under way as the summary was worked out: only then does
-    /// time change it with no record.
-    under_way: bool,
+    /// Whether the work's bar changes with the clock.
+    live_bar: bool,
     /// The item as [`Item::of`] gives it, with no lines of what git says.
     base: Item,
     looked: LastLook,
@@ -191,7 +190,7 @@ impl ItemsCache {
     /// starts the looks at the repositories that are due. It reads nothing but the driver and the cache, and runs on the
     /// loop. A look is marked as under way and started together, here, so that a read the page gave up after the loop
     /// ran this leaves no item marked with no look under way.
-    pub(crate) fn check(self: &Arc<Self>, driver: &Driver, now: Time) -> Result<Checked, Broken> {
+    pub(crate) fn check(self: &Arc<Self>, driver: &Driver, now: Time, bar: Option<u64>) -> Result<Checked, Broken> {
         let at_once = driver.at_once();
         let outages = Outages::of(&at_once);
         let mut inner = self.lock();
@@ -214,7 +213,10 @@ impl ItemsCache {
                 Some(entry) => {
                     everything_changed
                         || entry.key != key
-                        || (entry.under_way && now.0.saturating_sub(entry.built_at.0) >= self.bound)
+                        || (bar == Some(item)
+                            && entry.live_bar
+                            && (now.0.saturating_sub(entry.built_at.0) >= self.bound
+                                || (entry.base.work.bar.is_empty() && now > entry.built_at)))
                         || entry.due.is_some_and(|due| now >= due)
                 }
             };
@@ -226,6 +228,13 @@ impl ItemsCache {
                 if let Now::Broken { words } = &base.work.now {
                     engine_log::say!("{number} cannot be shown as it is: {words}");
                 }
+                let live_bar = kept.on.installed()
+                    && !matches!(
+                        base.work.now,
+                        Now::Merged { .. } | Now::Cancelled { .. } | Now::Fault { .. } | Now::Broken { .. }
+                    )
+                    && (!kept.work.records.rounds.is_empty()
+                        || driver.tally(number).is_some_and(|tally| tally.first_let_on().is_some()));
                 self.built.fetch_add(1, Ordering::Relaxed);
                 let (looked, looking, rev, old) = match inner.entries.remove(&item) {
                     Some(entry) => (entry.looked, entry.looking, entry.rev, Some(entry.json)),
@@ -235,7 +244,7 @@ impl ItemsCache {
                     key,
                     built_at: now,
                     due: (driver.spent_lately(number, now)).and_then(|lately| lately.until),
-                    under_way: kept.work.under_way(),
+                    live_bar,
                     base,
                     looked,
                     looking,
@@ -380,9 +389,12 @@ impl ItemsCache {
 
     /// Checks the items against the driver on the loop, which starts the looks that are due, and waits for the first
     /// look at each item that has had none.
-    async fn fresh(self: &Arc<Self>) -> Result<(), Failure> {
+    async fn fresh(self: &Arc<Self>, bar: Option<u64>) -> Result<(), Failure> {
         let cache = self.clone();
-        let checked = (self.handle.read_at(move |driver, now| cache.check(driver, now)).await)
+        let checked = (self
+            .handle
+            .read_at(move |driver, now| cache.check(driver, now, bar))
+            .await)
             .map_err(Failure::Refused)?
             .map_err(Failure::Broken)?;
         self.waited_for(&checked.never).await;
@@ -391,8 +403,8 @@ impl ItemsCache {
 
     /// What the pages are given of the items: all of them, as a page that has read none is given them, or those that
     /// changed since the cursor it was given last, as a body of JSON.
-    pub(crate) async fn read(self: &Arc<Self>, since: Option<&str>) -> Result<String, Failure> {
-        self.fresh().await?;
+    pub(crate) async fn read(self: &Arc<Self>, since: Option<&str>, bar: Option<u64>) -> Result<String, Failure> {
+        self.fresh(bar).await?;
         let inner = self.lock();
         let after = since.and_then(|cursor| {
             let (boot, rev) = cursor.split_once('.')?;
@@ -406,6 +418,7 @@ impl ItemsCache {
             .collect();
         let outage = inner.outages.as_ref().and_then(|outages| outages.agents.as_ref());
         let cursor = format!("{}.{}", inner.boot, inner.rev);
+        let again = bar.is_none_or(|item| inner.entries.get(&item).is_some_and(|entry| entry.live_bar));
         Ok(format!(
             "{{\"cursor\":{},\"full\":{},\"items\":[{}],\"outage\":{},\"waits\":{},\"againAfterMs\":{}}}",
             quoted(&cursor),
@@ -413,7 +426,11 @@ impl ItemsCache {
             changed.join(","),
             serde_json::to_string(&outage).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
             serde_json::to_string(&inner.waits).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
-            self.bound,
+            if again {
+                self.bound.to_string()
+            } else {
+                "null".to_string()
+            },
         ))
     }
 
@@ -425,7 +442,7 @@ impl ItemsCache {
 
     /// Every item, as the pages are given them whole.
     pub(crate) async fn all(self: &Arc<Self>) -> Result<Items, Failure> {
-        self.fresh().await?;
+        self.fresh(None).await?;
         let inner = self.lock();
         Ok(Items {
             items: inner.entries.values().map(shown).collect(),
@@ -440,6 +457,10 @@ impl ItemsCache {
         self.waited_for(&[item]).await;
         let inner = self.lock();
         inner.entries.get(&item).map(|entry| shown(entry).work)
+    }
+
+    pub(crate) fn base_summary(&self, item: u64) -> Option<Summary> {
+        self.lock().entries.get(&item).map(|entry| entry.base.work.clone())
     }
 }
 

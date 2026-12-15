@@ -3869,6 +3869,7 @@ mod tests {
                 item: &self.item,
                 flow: &self.installed,
                 on,
+                accounts: None,
                 passed: &[],
                 work: &self.work,
             }

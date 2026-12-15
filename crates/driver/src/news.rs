@@ -1590,6 +1590,7 @@ mod tests {
                 item: &item,
                 flow: &flow,
                 on: &on,
+                accounts: None,
                 passed: &[],
                 work,
             };
@@ -1664,6 +1665,7 @@ mod tests {
                 item: &item,
                 flow: &installed,
                 on,
+                accounts: None,
                 passed: &[],
                 work: &work,
             };
@@ -1747,6 +1749,7 @@ mod tests {
             item: &item,
             flow: &now,
             on: &on,
+            accounts: None,
             passed: &passed,
             work: &work,
         };
@@ -1972,6 +1975,7 @@ mod tests {
                     item: &item,
                     flow,
                     on,
+                    accounts: None,
                     passed,
                     work: &work,
                 };
@@ -1994,6 +1998,7 @@ mod tests {
                 item: &item,
                 flow,
                 on,
+                accounts: None,
                 passed,
                 work: &work,
             };
@@ -2011,6 +2016,7 @@ mod tests {
             item: &item,
             flow: cases[0].1,
             on: &cases[0].0,
+            accounts: None,
             passed: cases[0].2,
             work: &work,
         };
@@ -2062,6 +2068,7 @@ mod tests {
             item,
             flow,
             on,
+            accounts: None,
             passed: &[],
             work,
         }

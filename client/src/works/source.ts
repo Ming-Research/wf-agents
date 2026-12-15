@@ -67,13 +67,12 @@ import type {
 import type { Source as ConsoleSource } from '../console/source';
 import { earlierRuns, joinParts, staleParts } from './history-parts';
 import { isMessage, latestPartOf, partOf, runPageOf, versionsPartOf, wordsPartOf } from './pages';
-import { pulsing } from './state-marks';
 import { workName } from './words';
 
 export interface Source {
   loadCopies(): Promise<Copies>;
   /// The items; with `since`, the cursor an earlier read gave, only those that changed since.
-  loadItems(since?: string): Promise<ItemsRead>;
+  loadItems(since?: string, bar?: number): Promise<ItemsRead>;
   /// The projects the installation names.
   loadProjects(): Promise<Projects>;
   /// The work, with the latest part of its history.
@@ -674,7 +673,9 @@ interface ItemsStore {
   /// Where the engine's items stood at the last read that ended well, handed back as `since` at the next; none where
   /// the source gave none.
   cursor: string | null;
-  /// How long to wait before reading again while a round is under way, as the last read said.
+  /// The open item window whose time bar should be refreshed.
+  bar: { item: number } | null;
+  /// How long to wait before reading its bar again, as the last read said.
   again: number | null;
   /// The wait for that, while one is set.
   timer: ReturnType<typeof setTimeout> | null;
@@ -691,6 +692,7 @@ function itemsStore(feed: ItemsFeed): ItemsStore {
       reads: oneAtATime(() => readItems(feed, made)),
       stop: null,
       cursor: null,
+      bar: null,
       again: null,
       timer: null,
     };
@@ -743,14 +745,11 @@ export function mergedItems(before: Items | null, read: ItemsRead): Items {
   return keptSame(before, { ...given, items });
 }
 
-/// Sets the wait for the next read of the items, or none. It is set while a part shows the items, the page is seen and
-/// a round or a call of a tool is under way in some item: the engine's time bar of such a work moves with no record
-/// changing, so nothing tells the page, and the engine works it out anew only when it is asked.
+/// Sets the wait while the owner can see a time bar and the engine said it changes with the clock.
 function arm(store: ItemsStore) {
   if (store.timer !== null) clearTimeout(store.timer);
   store.timer = null;
-  if (store.again === null || store.shown.size === 0 || !pageSeen()) return;
-  if (!store.state.value?.items.some((item) => item.work.cells.some((cell) => pulsing(cell.state)))) return;
+  if (store.bar === null || store.again === null || store.shown.size === 0 || !pageSeen()) return;
   store.timer = setTimeout(() => {
     store.timer = null;
     store.reads.ask();
@@ -765,13 +764,14 @@ function readItems(feed: ItemsFeed, store: ItemsStore): Promise<void> {
     [...store.shown].forEach((tell) => tell());
     arm(store);
   };
+  const bar = pageSeen() ? store.bar : null;
   // default: no cursor reads every item, and a failed read keeps the items shown and says why in `failed`.
-  return feed.loadItems(store.cursor ?? undefined).then(
+  return feed.loadItems(store.cursor ?? undefined, bar?.item).then(
     (fresh) => {
       // default: `cursor` is an optional wire field: none when absent.
       store.cursor = fresh.cursor ?? null;
       // default: `againAfterMs` is an optional wire field: none when absent.
-      store.again = fresh.againAfterMs ?? null;
+      if (bar === store.bar) store.again = fresh.againAfterMs ?? null;
       set({ value: mergedItems(store.state.value, fresh), failed: null });
     },
     (e: unknown) => set({ value: store.state.value, failed: message(e) }),
@@ -861,7 +861,7 @@ export function useEngine(): { value: Engine | null; failed: string | null; read
 }
 
 /// The items of the page's source, read once for every part of the page that shows them ([`useItemsOf`]).
-export function useItems(): { value: Items | null; failed: string | null; read: () => void } {
+export function useItems() {
   return useItemsOf(useSource());
 }
 
@@ -870,7 +870,7 @@ export function useItems(): { value: Items | null; failed: string | null; read: 
 /// and on `read`; also each time the engine's wait says (`arm`), and once when the page is seen again. A hidden page
 /// still reads at each change, since the notifications of what waits on the owner are told from the items. A read that
 /// fails keeps what was shown and says why.
-export function useItemsOf(feed: ItemsFeed): { value: Items | null; failed: string | null; read: () => void } {
+export function useItemsOf(feed: ItemsFeed) {
   const store = itemsStore(feed);
   const subscribe = useCallback(
     (tell: () => void) => {
@@ -905,5 +905,18 @@ export function useItemsOf(feed: ItemsFeed): { value: Items | null; failed: stri
   );
   const state = useSyncExternalStore(subscribe, () => store.state);
   const read = useCallback(() => store.reads.ask(), [store]);
-  return { ...state, read };
+  const watchBar = useCallback((item: number) => {
+    const bar = { item };
+    store.bar = bar;
+    store.again = null;
+    arm(store);
+    store.reads.ask();
+    return () => {
+      if (store.bar !== bar) return;
+      store.bar = null;
+      store.again = null;
+      arm(store);
+    };
+  }, [store]);
+  return { ...state, read, watchBar };
 }

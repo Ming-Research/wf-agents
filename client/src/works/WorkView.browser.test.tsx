@@ -77,6 +77,33 @@ afterEach(async () => {
   localStorage.clear();
 });
 
+describe("a work's time bar", () => {
+  it('draws the wait after the last round when its item opens', async () => {
+    const page = structuredClone(fixtureWork(41));
+    page.summary.bar = 'm'.repeat(96);
+    const waiting: Source = {
+      ...source,
+      loadItems: async (_since?: string, bar?: number) => {
+        const items = structuredClone(fixtureItems());
+        const selected = items.items.find((item) => item.number === page.summary.item);
+        if (selected === undefined) throw new Error('the fixture has no selected item');
+        selected.work.bar = bar === selected.number ? 'm'.repeat(48) + 'o'.repeat(48) : page.summary.bar;
+        return items;
+      },
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    unmount = () => flushSync(() => root.unmount());
+    root.render(
+      <SourceContext.Provider value={waiting}>
+        <WorkScreen page={page} onActed={() => undefined} />
+      </SourceContext.Provider>,
+    );
+    await expect.poll(() => host.querySelector('.cw-track .us-owner')?.getAttribute('title') ?? '').toContain('Waiting for you');
+  });
+});
+
 describe("a work's page opened on a round's address", () => {
   it("scrolls the item's window to the round, in view, and leaves the page where it was", async () => {
     await browserPage.viewport(1280, 360);

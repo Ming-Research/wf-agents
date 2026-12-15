@@ -696,7 +696,7 @@ impl WeekWaited {
         history: &[store::SlotsRecord],
     ) -> WeekWaited {
         let mut by = tallies(parts.clone(), window, now);
-        let mut total_ms = [0; 5];
+        let mut total_ms = [0; WaitReason::ALL.len()];
         for (i, reason) in WaitReason::ALL.iter().enumerate() {
             // default: a cause that no stop of the week has waited no milliseconds.
             total_ms[i] = by.remove(&Cause::Wait(*reason)).map_or(0, |tally| tally.total);
@@ -795,6 +795,30 @@ mod tests {
                     reason: WaitReason::Paused,
                     stopped: none,
                 },
+                WaitedBy {
+                    reason: WaitReason::UsageLimit,
+                    stopped: none
+                },
+                WaitedBy {
+                    reason: WaitReason::Offline,
+                    stopped: none
+                },
+                WaitedBy {
+                    reason: WaitReason::Unavailable,
+                    stopped: none
+                },
+                WaitedBy {
+                    reason: WaitReason::HostLimit,
+                    stopped: none
+                },
+                WaitedBy {
+                    reason: WaitReason::HostFault,
+                    stopped: none
+                },
+                WaitedBy {
+                    reason: WaitReason::NoRunner,
+                    stopped: none
+                },
             ]
         );
         assert_eq!(waited.unseparated, stopped(1, 10_000, Some(10_000), Some(10_000)));
@@ -831,7 +855,7 @@ mod tests {
         assert_eq!(
             WeekWaited::of(parts.iter(), week, 100_000, &crowds, &history),
             WeekWaited {
-                total_ms: [25_000, 0, 0, 0, 0],
+                total_ms: [25_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 ci_ms: 5_000,
                 occupancy: Occupancy {
                     taking_avg: 1_666,

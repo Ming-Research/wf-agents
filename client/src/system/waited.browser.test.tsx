@@ -16,6 +16,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { System, WaitReason } from './api';
 import { fixtureSystem } from './fixtures';
 import { WaitedPart } from './SystemView';
 
@@ -26,20 +27,20 @@ describe('the Waited part of the System view', () => {
   afterEach(() => host.remove());
 
   /// The part drawn over three weeks in a host of this width, with the weeks' table in it.
-  function drawn(width = '1100px') {
+  function drawn(width = '1100px', system?: System) {
     host = document.createElement('div');
     host.style.width = width;
     document.body.append(host);
     const now = Date.now();
     const root = createRoot(host);
-    flushSync(() => root.render(<WaitedPart s={fixtureSystem([now - 2 * WEEK, now - WEEK, now])} />));
+    flushSync(() => root.render(<WaitedPart s={system ?? fixtureSystem([now - 2 * WEEK, now - WEEK, now])} />));
     return root;
   }
 
   it('keeps its tiles inside the window and lays its week table across it with no cell cut at its edge', () => {
     const root = drawn();
     const rows = [...host.querySelectorAll<HTMLElement>('.tiles')];
-    expect(rows.map((row) => row.querySelectorAll('.tile').length)).toEqual([5, 4]);
+    expect(rows.map((row) => row.querySelectorAll('.tile').length)).toEqual([5, 6, 4]);
     // A row of tiles wraps where it is wider than the window, which it may; no tile reaches beyond the window's edges.
     const room = host.getBoundingClientRect();
     for (const tile of host.querySelectorAll<HTMLElement>('.tile')) {
@@ -61,11 +62,42 @@ describe('the Waited part of the System view', () => {
     // Let Chromium size the wide host to the text in its system font.
     const root = drawn('max-content');
     const rows = [...host.querySelectorAll<HTMLElement>('.tiles')];
-    expect(rows.map((row) => row.querySelectorAll('.tile').length)).toEqual([5, 4]);
+    expect(rows.map((row) => row.querySelectorAll('.tile').length)).toEqual([5, 6, 4]);
     for (const row of rows) {
       const tops = new Set([...row.querySelectorAll<HTMLElement>('.tile')].map((tile) => tile.getBoundingClientRect().top));
       expect(tops.size, `the tiles of the row of ${row.children.length} stand side by side, none wrapped under another`).toBe(1);
     }
     root.unmount();
+  });
+
+  it('shows each outside wait in the overview and under its own heading in both widths', () => {
+    const now = Date.now();
+    const system = fixtureSystem([now - WEEK, now]);
+    const reasons = ['usageLimit', 'offline', 'unavailable', 'hostLimit', 'hostFault', 'noRunner'];
+    const labels = ['Usage limit', 'Offline', 'Service unavailable', 'GitHub limit', 'GitHub fault', 'No CI runner'];
+    const durations = [1, 2, 3, 4, 5, 6].map((minutes) => minutes * 60_000);
+    for (const [index, reason] of reasons.entries()) {
+      system.waited!.by.push({ reason: reason as WaitReason, stops: 0, totalMs: durations[index], medianMs: null, longestMs: null });
+    }
+    for (const week of system.weeks) week.waited!.totalMs = [...week.waited!.totalMs, ...durations];
+    for (const width of ['1100px', '1600px']) {
+      const root = drawn(width, system);
+      const tables = [...host.querySelectorAll<HTMLTableElement>('table.view-table')];
+      expect(tables).toHaveLength(2);
+      const outside = tables[1];
+      expect([...outside.querySelectorAll('th')].slice(1).map((head) => head.textContent)).toEqual(labels);
+      const cells = [...outside.querySelectorAll<HTMLElement>('tbody tr:first-child td')].slice(1);
+      expect(cells.map((cell) => cell.textContent)).toEqual(durations.map((ms) => `${ms / 60_000}m 0s`));
+      for (const [index, cell] of cells.entries()) {
+        const tile = [...host.querySelectorAll<HTMLElement>('.tile')].find((tile) => tile.querySelector('.label')?.textContent === labels[index]);
+        expect(tile?.querySelector('.tile-value')?.firstChild?.textContent?.trim()).toBe(cell.textContent);
+        expect(tile?.querySelector('.tile-more')?.textContent?.trim()).toBe('0 stops');
+        expect(cell.title.length).toBeGreaterThan(10);
+        expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth);
+      }
+      for (const table of tables) expect(table.scrollWidth).toBeLessThanOrEqual(host.clientWidth);
+      root.unmount();
+      host.remove();
+    }
   });
 });

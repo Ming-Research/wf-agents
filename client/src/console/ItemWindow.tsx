@@ -418,6 +418,8 @@ export type ItemPanelProps = {
   sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
   /// Whether the window is out, which lets F follow the item.
   open?: boolean;
+  /// Keeps the visible item's time bar current until the window closes.
+  watchBar?: (item: number) => () => void;
   /// Told with the item's number once its body and its talk are drawn, read or failed, and with none when it is not
   /// drawn any more: the window brings back where it was scrolled only to what it has drawn.
   onDrawn?: (item: number | null) => void;
@@ -646,6 +648,7 @@ function ItemView({
   loadTalk,
   sayInTalk,
   open = true,
+  watchBar,
   onDrawn,
   onUnread,
   onFollow,
@@ -663,6 +666,9 @@ function ItemView({
   taken: takenByPage,
 }: ItemPanelProps) {
   const work = item.work;
+  useEffect(() => {
+    if (open) return watchBar?.(item.number);
+  }, [open, item.number, watchBar]);
   const ownTaken = useRef<AsksTaken>({ stop: 0, round: 0, area: 0 });
   // default: a window the page keeps no asks for, as the works page draws it, keeps what it took while it is drawn.
   const taken = takenByPage ?? ownTaken;

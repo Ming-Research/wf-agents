@@ -388,7 +388,23 @@ async fn the_system_says_what_the_works_waited_for_and_how_many_slots_they_held(
     let reasons: Vec<&str> = (waited["by"].as_array().unwrap().iter())
         .map(|by| by["reason"].as_str().unwrap())
         .collect();
-    assert_eq!(reasons, ["owner", "items", "slot", "turn", "paused"], "{waited}");
+    assert_eq!(
+        reasons,
+        [
+            "owner",
+            "items",
+            "slot",
+            "turn",
+            "paused",
+            "usageLimit",
+            "offline",
+            "unavailable",
+            "hostLimit",
+            "hostFault",
+            "noRunner"
+        ],
+        "{waited}"
+    );
     for by in waited["by"].as_array().unwrap() {
         for field in ["stops", "totalMs"] {
             assert!(by[field].is_u64(), "{field} of {by}");
@@ -425,13 +441,13 @@ async fn the_system_says_what_the_works_waited_for_and_how_many_slots_they_held(
     assert_eq!(weeks.len(), 2);
     let (latest, earlier) = (&weeks[0], &weeks[1]);
     assert_eq!(latest["start"], week);
-    assert_eq!(latest["waited"]["totalMs"].as_array().unwrap().len(), 5, "{latest}");
+    assert_eq!(latest["waited"]["totalMs"].as_array().unwrap().len(), 11, "{latest}");
     assert_eq!(latest["waited"]["occupancy"]["recorded"], false, "{latest}");
     assert!(
         latest["waited"]["occupancy"]["takingPeak"].as_u64().unwrap() >= 1,
         "{latest}"
     );
-    assert_eq!(earlier["waited"]["totalMs"], json!([0, 0, 0, 0, 0]), "{earlier}");
+    assert_eq!(earlier["waited"]["totalMs"], json!(vec![0; 11]), "{earlier}");
     assert_eq!(
         earlier["waited"]["occupancy"],
         json!({ "takingAvg": 0, "takingPeak": 0, "runningAvg": 0, "runningPeak": 0, "slots": null, "recorded": false }),
@@ -601,27 +617,7 @@ fn planned_on(
     ms: u64,
     usd: u64,
 ) -> store::WorkNumber {
-    let new = driver::NewItem {
-        title: "Plan".to_string(),
-        level: Some("2".to_string()),
-        default_level: "2".to_string(),
-        project: project.to_string(),
-        depends_on: Vec::new(),
-        tags: Vec::new(),
-        continues: None,
-        flow: "trial".to_string(),
-        writes: vec![driver::FirstWrite {
-            block: decide::BlockId("request".to_string()),
-            content: "Please.".to_string(),
-            value: None,
-        }],
-        why: None,
-        waits_for: Vec::new(),
-        follow: false,
-        under: Vec::new(),
-        root: false,
-    };
-    let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
+    let work = add_trial_work(driver, project, at);
     happened(driver, at, work, engine::Event::Resumed);
     let run = round_of(driver, work);
     if let Some(on) = &on {
@@ -670,6 +666,31 @@ fn planned_on(
         };
         happened(driver, at + ms, work, build);
     }
+    work
+}
+
+fn add_trial_work(driver: &mut driver::Driver, project: &str, at: u64) -> store::WorkNumber {
+    let new = driver::NewItem {
+        title: "Plan".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
+        project: project.to_string(),
+        depends_on: Vec::new(),
+        tags: Vec::new(),
+        continues: None,
+        flow: "trial".to_string(),
+        writes: vec![driver::FirstWrite {
+            block: decide::BlockId("request".to_string()),
+            content: "Please.".to_string(),
+            value: None,
+        }],
+        why: None,
+        waits_for: Vec::new(),
+        follow: false,
+        under: Vec::new(),
+        root: false,
+    };
+    let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
     work
 }
 
@@ -1655,6 +1676,125 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let system =
         serde_json::to_value(web::system::System::of(&driver, work::Time(START + 750 * S), &[]).unwrap()).unwrap();
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
+}
+
+fn one_slot_driver() -> (driver::Driver, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let flow = flow::compile(&trial_flow(), &crate::routes::trial_has(&flow::Source::default())).unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: Some("claude".to_string()),
+        model_of: Box::new(|_, model| model.to_string()),
+        new_session_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some(opus().model)),
+        changed: None,
+        warm: Default::default(),
+    };
+    let (driver, _) = driver::Driver::open(
+        Box::new(crate::routes::with_account_in_use(store, "claude")),
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        crate::routes::project_slots(1),
+        Some(policy),
+        driver::ToolWords::default(),
+        work::Time(START),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    (driver, dir)
+}
+
+fn read_waits(driver: &driver::Driver, parts: &mut web::system::Parts, at: u64, weeks: &[u64]) -> Value {
+    let now = work::Time(at);
+    let cached = serde_json::to_value(web::system::System::kept(driver, now, weeks, parts).unwrap()).unwrap();
+    let full = serde_json::to_value(web::system::System::of(driver, now, weeks).unwrap()).unwrap();
+    assert_eq!(cached["waited"], full["waited"], "at {at}");
+    assert_eq!(cached["weeks"], full["weeks"], "at {at}");
+    cached
+}
+
+fn wait_figures(system: &Value, reason: &str) -> (u64, u64) {
+    let by = system["waited"]["by"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|by| by["reason"] == reason)
+        .unwrap_or_else(|| panic!("no figures for {reason}: {}", system["waited"]));
+    (by["totalMs"].as_u64().unwrap(), by["stops"].as_u64().unwrap())
+}
+
+#[test]
+fn system_keeps_the_wait_started_at_the_read_time() {
+    let (mut driver, _dir) = one_slot_driver();
+    let (waiting, call) = asking(&mut driver, START);
+    let running = planned(&mut driver, START + 1_000, 1_000, 1_000);
+    let queued = START + 3_000;
+    happened(
+        &mut driver,
+        queued,
+        waiting,
+        engine::Event::Done {
+            halt: call,
+            result: "ok".to_string(),
+        },
+    );
+    let switched = START + 6_000;
+    let run = round_of(&driver, running);
+    happened(
+        &mut driver,
+        switched,
+        running,
+        engine::Event::Failed {
+            run,
+            why: "The network is down.".to_string(),
+            failure: decide::run::Failure::Offline,
+            resets: None,
+            hindrance: None,
+            spent: engine::Spent::NOTHING,
+        },
+    );
+    let mut parts = web::system::Parts::default();
+    let weeks = [START, switched + 500];
+    let first = read_waits(&driver, &mut parts, switched, &weeks[..1]);
+    assert_eq!(wait_figures(&first, "slot"), (3_000, 0));
+    let later = read_waits(&driver, &mut parts, switched + 1_000, &weeks);
+    assert_eq!(parts.worked_out(), 0);
+    assert_eq!(wait_figures(&later, "slot"), (3_000, 1));
+    assert_eq!(wait_figures(&later, "offline"), (2_000, 0));
+    assert_eq!(later["weeks"][0]["waited"]["totalMs"][6], 1_000);
+    assert_eq!(later["weeks"][1]["waited"]["totalMs"][6], 1_000);
+}
+
+#[test]
+fn system_keeps_the_first_slot_wait_from_release_through_cancellation() {
+    let (mut driver, _dir) = one_slot_driver();
+    planned(&mut driver, START, 1_000, 1_000);
+    let waiting = add_trial_work(&mut driver, "trial", START + 2_000);
+    let released = START + 3_000;
+    happened(&mut driver, released, waiting, engine::Event::Resumed);
+    let mut parts = web::system::Parts::default();
+    let weeks = [START];
+    let first = read_waits(&driver, &mut parts, released, &weeks);
+    assert_eq!(wait_figures(&first, "slot"), (0, 0));
+    let later = read_waits(&driver, &mut parts, released + 1_000, &weeks);
+    assert_eq!(parts.worked_out(), 0);
+    assert_eq!(wait_figures(&later, "slot"), (1_000, 0));
+    let item = driver.work(waiting).unwrap().item.number;
+    driver
+        .change(
+            work::Time(released + 2_000),
+            Some("Not needed."),
+            &work::Actor::Owner,
+            vec![(item, driver::Asked::Cancel)],
+        )
+        .unwrap();
+    let ended = read_waits(&driver, &mut parts, released + 3_000, &weeks);
+    assert_eq!(wait_figures(&ended, "slot"), (2_000, 1));
+    let kept = driver.work(waiting).unwrap().work.kept_time.last().unwrap();
+    assert_eq!(kept.stretches.len(), 1);
+    assert_eq!(kept.stretches[0].went, work::Went::Slot);
+    assert_eq!(kept.stretches[0].from, work::Time(released));
+    assert_eq!(kept.stretches[0].until, work::Time(released + 2_000));
 }
 
 // An item ended as merged outside the engine is counted as neither a merge of the engine's nor a cancel, over all time

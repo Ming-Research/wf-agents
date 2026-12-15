@@ -81,7 +81,7 @@ import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts
 import { byWords, cannotWords, commitRows, mergeRows, notByRows, outsideTotals, pullsWords, untoldWords } from './outside';
 import { nightlyRedWords, nightlyReds, nightlyUnknownTone, nightlyUnknownWords } from './redMain';
 import { mainEntries } from './unreadableMain';
-import { endedWords, takingTitle, takingWords, took, waitedBy, weekCells, WAIT_REASONS } from './waited';
+import { endedWords, takingTitle, takingWords, took, waitedBy, weekCells, OUTSIDE_WAIT_REASONS, WAIT_REASONS } from './waited';
 import {
   cacheShare,
   percent,
@@ -808,17 +808,19 @@ export function WaitedPart({ s }: { s: System }) {
   const o = waited.occupancy;
   return (
     <PanelPart label={SYSTEM_WORDS.partWaited}>
-      <Tiles>
-        {waitedBy(waited).map((by) => (
-          <Tile
-            key={by.reason}
-            value={took(by.totalMs)}
-            more={[waitedCountWords(by.stops, 'stop'), endedWords(by)].filter(Boolean).join(' · ')}
-            label={WAIT_WORDS[by.reason].name}
-            title={waitTitleWords(WAIT_WORDS[by.reason].title, by.longestMs)}
-          />
-        ))}
-      </Tiles>
+      {[WAIT_REASONS, OUTSIDE_WAIT_REASONS].map((reasons) => (
+        <Tiles key={reasons[0]}>
+          {waitedBy(waited, reasons).map((by) => (
+            <Tile
+              key={by.reason}
+              value={took(by.totalMs)}
+              more={[waitedCountWords(by.stops, 'stop'), endedWords(by)].filter(Boolean).join(' · ')}
+              label={WAIT_WORDS[by.reason].name}
+              title={waitTitleWords(WAIT_WORDS[by.reason].title, by.longestMs)}
+            />
+          ))}
+        </Tiles>
+      ))}
       <Tiles>
         <Tile
           value={took(ci.totalMs)}
@@ -878,9 +880,24 @@ export function WaitedPart({ s }: { s: System }) {
               </tr>
             ))}
           </ViewTable>
+          <ViewTable
+            heads={[WAITED_WORDS.week, ...OUTSIDE_WAIT_REASONS.map((reason) => WAIT_WORDS[reason].name)]}
+            numbers={[1, 2, 3, 4, 5, 6]}
+          >
+            {s.weeks.map((w) => (
+              <tr key={w.start}>
+                <td title={fullTime(w.start)}>{clock(w.start).slice(0, 5)}</td>
+                {weekCells(w, OUTSIDE_WAIT_REASONS).map((cell, i) => (
+                  <td key={OUTSIDE_WAIT_REASONS[i]} className="num" title={WAIT_WORDS[OUTSIDE_WAIT_REASONS[i]].title}>
+                    {cell}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </ViewTable>
         </>
       )}
-      <p className="small muted">{WAITED_WORDS.beforeFirstRound}</p>
+      <p className="small muted">{WAITED_WORDS.whenWaitsBegin}</p>
       {waited.unseparated.totalMs > 0 && (
         <p className="small muted">
           {took(waited.unseparated.totalMs)} {WAITED_WORDS.unseparated}

@@ -37,7 +37,7 @@ use crate::record::RecordPart;
 use crate::talks::Talks;
 use crate::usage::UsagePage;
 use crate::works::{
-    Act, Added, Broken, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
+    Act, Added, Broken, Changed, ChangesPage, Cut, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
     HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, RunPage, Said, StepsPart,
     SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WordsPart, WorkPage, warnings,
 };
@@ -70,7 +70,7 @@ pub fn router_over(
     let to_show = levels.clone();
     let items = {
         let cache = cache.clone();
-        move |query: Query<Since>| items(cache.clone(), query)
+        move |query: Query<ItemsQuery>| items(cache.clone(), query)
     };
     let pulls = {
         let (cache, projects) = (cache.clone(), projects.clone());
@@ -202,8 +202,8 @@ async fn engine_act(State(handle): State<Handle>, by: Option<Extension<Actor>>, 
 }
 
 /// The items: all of them, or, where the page names the cursor it was last given, those that changed since.
-async fn items(cache: std::sync::Arc<ItemsCache>, Query(query): Query<Since>) -> Response {
-    match cache.read(query.since.as_deref()).await {
+async fn items(cache: std::sync::Arc<ItemsCache>, Query(query): Query<ItemsQuery>) -> Response {
+    match cache.read(query.since.as_deref(), query.bar).await {
         Ok(body) => (
             [(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))],
             body,
@@ -211,6 +211,12 @@ async fn items(cache: std::sync::Arc<ItemsCache>, Query(query): Query<Since>) ->
             .into_response(),
         Err(failure) => failed(failure),
     }
+}
+
+#[derive(Deserialize)]
+struct ItemsQuery {
+    since: Option<String>,
+    bar: Option<u64>,
 }
 
 /// The answer to what the items could not give.
@@ -467,12 +473,10 @@ async fn work(
     let checking = cache.clone();
     let page = handle
         .read_at(move |driver, now| {
-            driver.work(number).map(|_| {
-                let page = WorkPage::of(driver, &levels, number, now)?;
-                if page.is_some() {
-                    checking.check(driver, now)?;
-                }
-                Ok::<_, Broken>(page)
+            driver.work(number).map(|kept| {
+                let item = kept.item.number.0;
+                checking.check(driver, now, Some(item))?;
+                WorkPage::cut_with_summary(driver, &levels, number, now, Cut::Latest, checking.base_summary(item))
             })
         })
         .await;

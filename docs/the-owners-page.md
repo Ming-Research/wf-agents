@@ -50,7 +50,10 @@ and those of its look.
 
 12. The view of the system shows how the whole system stands, in parts: what goes on now, what was produced, what the
     works waited for, what was spent, what was wasted, and how well it runs. The owner wants every side of it, not the
-    spending alone.
+    spending alone. Waited counts waits from when each work first starts, including the wait for its first slot.
+    It shows the six outside causes by name in the totals and by week, alongside the time spent waiting for CI runs.
+    Usage limits count for works whose rounds would use the limited account. Where older records cannot establish the
+    cause, the time bar and Waited show that the cause is unknown.
 
 13. The view is all of the measures, each line of one watched by a monitor of its own, the simplest the mean and the
     spread of seven days, and a spike raises a warning. There is no part for what is out of the ordinary: the watching

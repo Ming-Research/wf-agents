@@ -30,8 +30,12 @@ pub enum Went {
     /// The work would begin a round that takes a slot, and no round of it began: the engine had no slot free for it.
     /// The walk, asked in a room with every slot free, says the round would begin; that it did not is the slots'.
     Slot,
-    /// The work would begin a round and the account's usage limit held every round of an agent, of any work.
+    /// The work would begin a round under an account that had met its usage limit.
+    #[serde(rename = "account_usage_limit")]
     UsageLimit,
+    /// The cause could not be attributed, including older usage-limit stretches that did not distinguish accounts.
+    #[serde(alias = "usage_limit")]
+    UnknownWait,
     /// The work would begin a round and no network held the rounds of the service it would begin it with: the agents',
     /// or the acts' host.
     Offline,

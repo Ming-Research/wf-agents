@@ -40,6 +40,20 @@ fn at_limit() -> Value {
     json!({ "kind": "atLimit", "limit": { "of": "returns", "sentBack": 2 } })
 }
 
+// The work's rounds end at its limit of returns. The bar includes the time it has waited for the owner since then.
+#[tokio::test(start_paused = true)]
+async fn the_work_page_bar_shows_the_wait_after_its_last_round() {
+    let running = running();
+    greeted(&running.router).await;
+    pass(4_500).await;
+
+    let page = get_json(&running.router, "/api/v1/works/2").await;
+    let summary = &page["summary"];
+    assert_eq!(summary["state"], "owner", "{summary}");
+    let bar = summary["bar"].as_str().expect("the work has a bar");
+    assert!(bar.starts_with('m') && bar.ends_with('o'), "{bar}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on() {
     let running = running();
@@ -113,9 +127,12 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 // No fork of a round's session was asked.
                 "forked": { "usdMicros": 0, "inputTokens": 0, "cacheWrittenTokens": 0, "unsplitTokens": 0, "cachedTokens": 0, "outputTokens": 0, "workingMs": 0, "rounds": 0 },
                 "last": asked,
-                // Its first round began as it was resumed, and an agent has run the whole of its time since.
+                // Its first round began as it was resumed. The bar is read at START + 6000, 5000 ms from `from`, so a
+                // cell is 52 ms. The agent ran until `asked`, 4500 ms in: cells 0 to 85 are model time; cell 86 has 21
+                // ms of it, under half, and its middle is after the last round, so it and the 9 cells after it are the
+                // wait for the owner.
                 "from": resumed,
-                "bar": "m".repeat(96),
+                "bar": format!("{}{}", "m".repeat(86), "o".repeat(10)),
                 // The plan's second and third rounds were given what the round before handed in, sent back.
                 "sentBack": 2,
                 "waits": [{ "key": "limit", "why": WHY, "ends": { "kind": "goOn", "halt": 2 } }],

@@ -937,7 +937,7 @@ fn failures_in_one_wait_are_one_wait_and_a_cause_that_is_not_the_command_line_s_
 #[test]
 fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_restart() {
     for (failure, went) in [
-        (Failure::UsageLimit, work::Went::UsageLimit),
+        (Failure::UsageLimit, work::Went::UnknownWait),
         (Failure::Offline, work::Went::Offline),
         (Failure::Unavailable, work::Went::Unavailable),
     ] {

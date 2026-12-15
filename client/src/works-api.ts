@@ -5,8 +5,9 @@
 //
 // The routes:
 // - `GET  /api/v1/backup`: how the copies of the database stand (`Copies`).
-// - `GET  /api/v1/items[?since=…]`: the items with their works in brief, every one at the first read and then only
-//   those that changed since the `cursor` the last read gave as `since` (`ItemsRead`).
+// - `GET  /api/v1/items[?since=…][&bar=…]`: the items with their works in brief, every one at the first read and then
+//   only those that changed since the `cursor` the last read gave as `since` (`ItemsRead`). The item named as `bar`
+//   gets its live time bar refreshed if it is due.
 // - `POST /api/v1/items`: adds an item with its work (`NewItem`), and gives their numbers (`Added`).
 // - `POST /api/v1/items/changes`: changes items, several at once for one reason, all or none (`ItemChanges`), and says
 //   whether each changed its item (`ItemsChanged`).
@@ -791,12 +792,12 @@ export interface InstallationWait extends Wait {
 /// What a read of the items gives. The engine gives where its items stood (`cursor`), to be handed back as `since` at
 /// the next read, so that it gives only the items that changed since: `full` says whether `items` is the whole list
 /// (the first read, or a `since` the engine does not know) or only what changed. `againAfterMs` is how long the page
-/// waits before it reads again while a round is under way, which the engine's own time bar and git look need. A source
+/// waits before it reads the visible work's time bar again. A source
 /// that says none of these, as the made-up items do, gives the whole list at each read.
 export interface ItemsRead extends Items {
   cursor?: string;
   full?: boolean;
-  againAfterMs?: number;
+  againAfterMs?: number | null;
 }
 
 /// Why a cell runs: it has no record, or a block has another meaning than the one its record knows (`workedFrom`, the
@@ -1822,8 +1823,12 @@ export interface Copies {
 }
 
 export const loadCopies = () => read<Copies>('/api/v1/backup');
-export const loadItems = (since?: string) =>
-  read<ItemsRead>(since === undefined ? '/api/v1/items' : `/api/v1/items?since=${encodeURIComponent(since)}`);
+export const loadItems = (since?: string, bar?: number) => {
+  const query = new URLSearchParams();
+  if (since !== undefined) query.set('since', since);
+  if (bar !== undefined) query.set('bar', String(bar));
+  return read<ItemsRead>(`/api/v1/items${query.size === 0 ? '' : `?${query}`}`);
+};
 export const loadWork = (work: number) => read<WorkPage>(`/api/v1/works/${work}`);
 export const loadSteps = (work: number, before: number) =>
   read<StepsPart>(`/api/v1/works/${work}/steps?before=${before}`);

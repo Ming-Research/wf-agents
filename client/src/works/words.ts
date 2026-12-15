@@ -1736,7 +1736,7 @@ export const PRODUCED_WORDS = {
 };
 
 /// The name each cause of a wait has in a tile and as a head of the week table, and what it counts, said on pointing at it.
-export const WAIT_WORDS: Record<'owner' | 'items' | 'slot' | 'turn' | 'paused', { name: string; title: string }> = {
+export const WAIT_WORDS: Record<import('../system/api').WaitReason, { name: string; title: string }> = {
   owner: { name: 'For you', title: 'A work stopped for what only you can give: an answer, a decision, a fault to mend' },
   items: { name: 'For items', title: 'A work stopped for the items its item depends on to merge or be cancelled' },
   slot: {
@@ -1748,6 +1748,12 @@ export const WAIT_WORDS: Record<'owner' | 'items' | 'slot' | 'turn' | 'paused', 
     title: 'A work stopped for the turn of its project to check and merge, which another work of the project held',
   },
   paused: { name: 'Paused', title: 'A pause held the work, by itself or together with others, or a stop of the engine' },
+  usageLimit: { name: 'Usage limit', title: 'The account that would run the next round had reached its usage limit' },
+  offline: { name: 'Offline', title: 'A network connection failed and held a round or tool call' },
+  unavailable: { name: 'Service unavailable', title: 'The model service did not answer the next round' },
+  hostLimit: { name: 'GitHub limit', title: 'GitHub limited the requests the engine could make' },
+  hostFault: { name: 'GitHub fault', title: 'A fault at GitHub held a round or tool call' },
+  noRunner: { name: 'No CI runner', title: 'No runner took the CI run the work asked for' },
 };
 
 /// The words the Waited part says besides: its tiles that are not a cause, its table's heads, and what it says where it
@@ -1765,11 +1771,9 @@ export const WAITED_WORDS = {
   week: 'Week of',
   keptInPart: 'kept in part',
   notKeptTitle: 'The engine kept the number of slots only from the time it began to',
-  unseparated:
-    'Waits of works that ended before a wait for a slot was told apart are in none of these: they are kept as anything else.',
+  unseparated: 'of waiting has an unknown cause in the records.',
   uncounted: 'works are not counted: their flow was not kept.',
-  beforeFirstRound:
-    "Waits before a work's first round, for you to let it go on or for the items it depends on, are in none of these: the engine keeps a work's time from its first round.",
+  whenWaitsBegin: "A work's time starts at its first release or first round, whichever came first.",
 };
 
 /// The words of the Waited part's count of stops, calls and jobs.

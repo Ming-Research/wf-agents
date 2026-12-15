@@ -852,7 +852,7 @@ pub(crate) fn gather(
     (talks, overseer): (&[store::TalkStanding], &[store::OverseerStanding]),
 ) -> Result<Gathered, Failed> {
     let heeds = driver.attention().map_err(Failed::Stopped)?;
-    cache.check(driver, now).map_err(Failed::Broken)?;
+    cache.check(driver, now, None).map_err(Failed::Broken)?;
     let items = cache.items();
     let by_work: BTreeMap<u64, &Item> = items.iter().map(|item| (item.work.number, item)).collect();
     let by_item: BTreeMap<u64, &Item> = items.iter().map(|item| (item.number, item)).collect();

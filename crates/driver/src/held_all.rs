@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use store::WorkNumber;
 use work::{Time, TurnSpan};
 
-use crate::{Driver, OutsideSpan, Service, Span, StopSpan};
+use crate::{Driver, OutsideSpan, Span, StopSpan};
 
 /// The earliest time what holds every work at once changed, of each part of it: none where it did not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -151,7 +151,7 @@ pub(crate) fn outside_differ(a: &[OutsideSpan], b: &[OutsideSpan]) -> Option<Tim
     first_difference(
         a,
         b,
-        |x| (x.from, u8::from(x.service == Service::Host)),
+        |x| (x.from, (x.service, x.account.as_deref())),
         |x, y| {
             let (a, b) = (&x.failures, &y.failures);
             let differing = (0..a.len().max(b.len()))
@@ -216,18 +216,18 @@ fn count_differs_read(_: usize) {}
 /// being the same stretch. Of the same stretch otherwise in each, the time `differ` gives, or else its start; of a
 /// stretch only one has, its start. The pass stops once every stretch left starts at or after the earliest time found,
 /// and counts each stretch it looks at ([`DIFFERS_READ`]).
-pub(crate) fn first_difference<T: PartialEq, K: Ord + Copy>(
-    a: &[T],
-    b: &[T],
-    key: impl Fn(&T) -> (Time, K),
+pub(crate) fn first_difference<'a, T: PartialEq, K: Ord + Copy>(
+    a: &'a [T],
+    b: &'a [T],
+    key: impl Fn(&'a T) -> (Time, K),
     differ: impl Fn(&T, &T) -> Option<Time>,
 ) -> Option<Time> {
     if a == b {
         return None;
     }
-    let ordered = |list: &[T]| -> Vec<usize> {
+    let ordered = |list: &'a [T]| -> Vec<usize> {
         let mut order: Vec<usize> = (0..list.len()).collect();
-        if !list.is_sorted_by_key(&key) {
+        if !list.windows(2).all(|pair| key(&pair[0]) <= key(&pair[1])) {
             order.sort_by_key(|&i| key(&list[i]));
         }
         order
@@ -275,6 +275,7 @@ mod tests {
     use work::Stand;
 
     use super::*;
+    use crate::Service;
 
     // The earliest time what holds every work at once differs is the start of a stretch one holds and the other does
     // not, the end of a stretch that ends otherwise, the first cause of a held service that differs, and the start of
@@ -283,6 +284,7 @@ mod tests {
     fn what_holds_every_work_differs_from_the_earliest_time_one_stretch_differs() {
         let outside = |until: Option<u64>, failures: &[u64]| OutsideSpan {
             service: Service::Agents,
+            account: None,
             from: Time(7_000),
             until: until.map(Time),
             failures: (failures.iter())
