@@ -1502,11 +1502,12 @@ CREATE TABLE acted (
 );
 
 -- An observation: one a run kept as it finished, one an architect added, or one the engine added; numbered by the store
--- as it is kept, counting from one, as the installation's. One a run kept is the `n`th text, counting from one, of the
--- `observations` of what came back at the end of a round of the run, of the return the run was taken on or of one
--- sent back that no later return was made in a session holding: its text, its cell and when it was kept are in the
--- work's records, and are not kept again here, and the project it is of and the one that reported it are its work's
--- item's. One an architect added has no work, run, round or `n`; it has its `text`, `project` (the project it is of:
+-- as it is kept, counting from one, as the installation's. Every one has its `text`. One a run kept is the `n`th text,
+-- counting from one, of the `observations` of what came back at the end of a round of the run, of the return the run
+-- was taken on or of one sent back that no later return was made in a session holding: it has that return's `work`,
+-- `run`, `round` and `n`, and its `text` is the one in that return, copied here so that a query reads it; its cell and
+-- when it was kept are in the work's records, the project it is of and the one that reported it are its work's item's,
+-- and it has no `title`. One an architect added has no work, run, round or `n`; it has `project` (the project it is of:
 -- whose items may take it in), `reported_by` (the project that reported it), `added_at` and, where it was given one,
 -- the `title` it was added with. One the engine added is shaped as an architect's, and has in `engine_work` the work it
 -- was added for, a work that had ended or whose records the engine could not read as it started, which had no pause to
@@ -1514,26 +1515,28 @@ CREATE TABLE acted (
 -- for every other. One that says a step became slower, of a fast run or of a nightly run, is the engine's with a work or
 -- with none, as `reported_slow_steps` names it: a commit that names no work leaves `engine_work` null, and the
 -- observation is still the engine's. The tags it was added with are in `observation_tagged`, each change made to it since
--- in `observation_changes`.
+-- in `observation_changes`; the title it has now is the latest one given in them, or else its `title`:
+-- `SELECT json_extract(change, '$.Titled') FROM observation_changes WHERE observation = ? AND
+-- json_type(change, '$.Titled') = 'text' ORDER BY n DESC LIMIT 1`.
 CREATE TABLE observations (
     number INTEGER PRIMARY KEY,
     work INTEGER,
     run INTEGER,
     round INTEGER,
     n INTEGER,
-    text TEXT,
+    text TEXT NOT NULL, -- What it says, for every observation.
     project TEXT,
     reported_by TEXT,
     added_at INTEGER,
-    title TEXT,
+    title TEXT, -- The title it was added with, none for a run's; a later title is in `observation_changes`.
     engine_work INTEGER REFERENCES works (number) CHECK (engine_work IS NULL OR work IS NULL),
     UNIQUE (work, run, round, n),
     FOREIGN KEY (work, run, round) REFERENCES back (work, run, round),
     CHECK (
         (work IS NOT NULL AND run IS NOT NULL AND round IS NOT NULL AND n IS NOT NULL
-            AND text IS NULL AND project IS NULL AND reported_by IS NULL AND added_at IS NULL AND title IS NULL)
+            AND project IS NULL AND reported_by IS NULL AND added_at IS NULL AND title IS NULL)
         OR (work IS NULL AND run IS NULL AND round IS NULL AND n IS NULL
-            AND text IS NOT NULL AND project IS NOT NULL AND reported_by IS NOT NULL AND added_at IS NOT NULL)
+            AND project IS NOT NULL AND reported_by IS NOT NULL AND added_at IS NOT NULL)
     )
 );
 

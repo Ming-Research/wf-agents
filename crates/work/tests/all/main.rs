@@ -7,3 +7,4 @@ extern crate test_support;
 
 mod launches;
 mod moments;
+mod observations;

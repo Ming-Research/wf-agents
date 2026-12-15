@@ -1,8 +1,9 @@
 //! The observations of the installation: what an agent came across beyond its work and wrote in the `observations` of
 //! its returns, and what an architect adds. Those a run keeps as it finishes (crate `work`, module `observations`) are
-//! kept with the rest of the work, and numbered as they are, so that each is kept once whatever stops between. What it
-//! says, its cell and when it was kept are read from the work's records, which hold them already. One an architect adds
-//! is kept with its text, the project it is of and the project that reported it, and is numbered in the same order.
+//! kept with the rest of the work, and numbered as they are, so that each is kept once whatever stops between. Each is
+//! kept with its text, which the return it came in holds too, so that a query reads it in the row; its cell and when it
+//! was kept are read from the work's records, which hold them already. One an architect adds is kept with its text, the
+//! project it is of and the project that reported it, and is numbered in the same order.
 //!
 //! An observation has a title and tags: those it was added with, or none for one a run kept, and each change made to it
 //! since, kept with why, in the order they were made. What it stands as is worked out of them alone, as an item's is: a
@@ -30,7 +31,7 @@ use decide::RunId;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
-use work::{Back, Time};
+use work::Time;
 
 use crate::{Fault, ItemNumber, WorkNumber, tag_is_bad};
 
@@ -286,10 +287,11 @@ pub struct Observations {
     path: PathBuf,
 }
 
-/// What is read of an observation before its text and the title of its item are: a row of the observations, with what
-/// each change made to it comes to.
+/// What is read of an observation before the title of its item is: a row of the observations, with what each change
+/// made to it comes to.
 struct Lean {
     number: u64,
+    text: String,
     title: Option<String>,
     tags: Vec<String>,
     project: Option<String>,
@@ -302,20 +304,20 @@ struct Lean {
     handled: bool,
 }
 
-/// Where a run kept an observation, before its text and the title of its item are read: the work's item, the cell, the
-/// run and the round whose return carried it, and the place of its text among the observations of that return.
+/// Where a run kept an observation, before the title of its item is read: the work's item, the cell, the run and the
+/// round whose return carried it.
 struct LeanRound {
     work: WorkNumber,
     item: ItemNumber,
     cell: String,
     run: RunId,
     round: usize,
-    n: usize,
 }
 
-/// A selected observation before reading its text.
+/// A selected observation before the title of its item is read.
 struct Row {
     number: u64,
+    text: Option<String>,
     work: Option<u64>,
     item: Option<u64>,
     item_held: bool,
@@ -435,8 +437,8 @@ impl Observations {
         Ok(self.list(&Selection::everything())?.shown)
     }
 
-    /// The observations this selection gives, with the counts that say what it left out. What came back is read, and
-    /// the title of an item, only for the observations given.
+    /// The observations this selection gives, with the counts that say what it left out. The title of an item is read
+    /// only for the observations given.
     pub fn list(&self, selection: &Selection) -> Result<Listing, Fault> {
         Observations::read_kept(&self.connect()?, false, selection)
     }
@@ -543,13 +545,15 @@ impl Observations {
         })
     }
 
-    /// The selected observations with their current tags, title and provenance, before their texts are read.
+    /// The selected observations with their text, current tags, title and provenance, before the titles of their items are
+    /// read.
     fn read_lean(db: &Connection, numbers: &[u64]) -> Result<Vec<Lean>, Fault> {
         if numbers.is_empty() {
             return Ok(Vec::new());
         }
         let mut row_query = db.prepare(&format!(
-            "SELECT o.number, o.work, w.item, i.number IS NOT NULL, s.cell, o.run, o.round, o.n, b.round IS NOT NULL,
+            "SELECT o.number, o.work, w.item, i.number IS NOT NULL, s.cell, o.run, o.round, o.n,
+                 b.round IS NOT NULL, o.text,
                  CASE WHEN o.work IS NULL THEN o.added_at
                       ELSE (SELECT m.time FROM moments m WHERE m.work = o.work AND m.place <= f.at
                             ORDER BY m.place DESC LIMIT 1)
@@ -582,21 +586,22 @@ impl Observations {
                     round: row.get(6)?,
                     n: row.get(7)?,
                     has_back: row.get(8)?,
-                    kept: row.get(9)?,
-                    project: row.get(10)?,
-                    reported_by: row.get(11)?,
-                    title: row.get(12)?,
-                    title_change: row.get(13)?,
-                    title_record: row.get(14)?,
-                    engine_work: row.get(15)?,
-                    taken_in_by: row.get(16)?,
-                    handled: row.get(17)?,
+                    text: row.get(9)?,
+                    kept: row.get(10)?,
+                    project: row.get(11)?,
+                    reported_by: row.get(12)?,
+                    title: row.get(13)?,
+                    title_change: row.get(14)?,
+                    title_record: row.get(15)?,
+                    engine_work: row.get(16)?,
+                    taken_in_by: row.get(17)?,
+                    handled: row.get(18)?,
                 })
             })?;
             let round = match row.work {
                 None => None,
                 Some(work) => {
-                    let (Some(item), Some(cell), Some(run), Some(round), Some(n), true) =
+                    let (Some(item), Some(cell), Some(run), Some(round), Some(_), true) =
                         (row.item, row.cell, row.run, row.round, row.n, row.has_back)
                     else {
                         return Err(Fault::Value {
@@ -616,10 +621,13 @@ impl Observations {
                         cell,
                         run: RunId(run),
                         round,
-                        n,
                     })
                 }
             };
+            let text = row.text.ok_or_else(|| Fault::Value {
+                table: "observations",
+                message: format!("O{number}: it has no text"),
+            })?;
             let kept = row.kept.ok_or_else(|| Fault::Value {
                 table: "observations",
                 message: match &round {
@@ -644,6 +652,7 @@ impl Observations {
                 .collect::<Result<Vec<_>, _>>()?;
             out.push(Lean {
                 number: row.number,
+                text,
                 title,
                 tags,
                 project: row.project,
@@ -658,8 +667,7 @@ impl Observations {
         Ok(out)
     }
 
-    /// These observations with their text and the title of their items: the second pass of
-    /// [`Observations::read_kept`]. What came back of a round is read and decoded once, however many of them it carries.
+    /// These observations with the title of their items: the second pass of [`Observations::read_kept`].
     fn fill(db: &Connection, lean: Vec<Lean>) -> Result<Vec<Observation>, Fault> {
         let items: Vec<u64> = (lean.iter())
             .filter_map(|o| o.round.as_ref().map(|r| r.item.0))
@@ -672,55 +680,28 @@ impl Observations {
                 .map(|item| (item.number, item.title))
                 .collect(),
         };
-        let mut backs: BTreeMap<(u64, u64, usize), Vec<String>> = BTreeMap::new();
         let mut out = Vec::with_capacity(lean.len());
         for o in lean {
-            let (text, round) = match o.round {
-                None => {
-                    let text: Option<String> = crate::cached(db, "SELECT text FROM observations WHERE number = ?1")?
-                        .query_row([o.number], |row| row.get(0))?;
-                    let text = text.ok_or_else(|| Fault::Value {
-                        table: "observations",
-                        message: format!("O{}: it is no run's and has no text", o.number),
-                    })?;
-                    (text, None)
-                }
+            let round = match o.round {
+                None => None,
                 Some(r) => {
-                    let texts = match backs.entry((r.work.0, r.run.0, r.round)) {
-                        Entry::Occupied(texts) => texts.into_mut(),
-                        Entry::Vacant(texts) => {
-                            let back: String =
-                                crate::cached(db, "SELECT back FROM back WHERE work = ?1 AND run = ?2 AND round = ?3")?
-                                    .query_row(params![r.work.0, r.run.0, r.round], |row| row.get(0))?;
-                            texts.insert(said(&back)?)
-                        }
-                    };
-                    let text = (r.n.checked_sub(1).and_then(|i| texts.get(i)).cloned()).ok_or_else(|| Fault::Value {
-                        table: "observations",
-                        message: format!(
-                            "O{} is the text {} of the observations of what came back of {}, run {}, round {}, which \
-                             has fewer",
-                            o.number, r.n, r.work, r.run.0, r.round
-                        ),
-                    })?;
                     let item_title = titles.get(&r.item).cloned().ok_or_else(|| Fault::Value {
                         table: "observations",
                         message: format!("O{}: its item {item} is not held", o.number, item = r.item.0),
                     })?;
-                    let from = FromRound {
+                    Some(FromRound {
                         work: r.work,
                         item: r.item,
                         item_title,
                         cell: r.cell,
                         run: r.run,
                         round: r.round,
-                    };
-                    (text, Some(from))
+                    })
                 }
             };
             out.push(Observation {
                 number: o.number,
-                text,
+                text: o.text,
                 title: o.title,
                 tags: o.tags,
                 project: o.project,
@@ -1261,16 +1242,4 @@ fn parse(change: &str) -> Result<ObservationChange, Fault> {
         table: "observation_changes",
         message: e.to_string(),
     })
-}
-
-/// The texts of the observations of what came back, as the store keeps it.
-fn said(back: &str) -> Result<Vec<String>, Fault> {
-    match serde_json::from_str::<Back>(back) {
-        Ok(Back::Returned { said, .. }) => Ok(said.observations),
-        Ok(_) => Ok(Vec::new()),
-        Err(e) => Err(Fault::Value {
-            table: "back",
-            message: e.to_string(),
-        }),
-    }
 }

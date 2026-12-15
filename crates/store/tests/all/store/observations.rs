@@ -136,6 +136,79 @@ fn each_return_of_a_run_keeps_its_own_observations_the_one_sent_back_and_the_one
     assert_eq!(kept_now(&path).len(), 2);
 }
 
+/// The texts the rows of the observations hold, by number, as a query reads them.
+fn texts_in_rows(path: &Path) -> Vec<(u64, String)> {
+    let db = Connection::open(path).expect("the database opens");
+    let mut query = db
+        .prepare("SELECT number, text FROM observations ORDER BY number")
+        .expect("the texts are read");
+    let rows = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("the texts are read");
+    rows.collect::<Result<_, _>>().expect("the texts are read")
+}
+
+// The row of an observation a run kept holds its text, as an architect's does, so that a query reads it where the
+// return does not open to it: the one of a return sent back, which an earlier save held, and the one of the return
+// taken. Fails where a row is kept without its text, as it was before.
+#[test]
+fn the_row_of_an_observation_a_run_kept_holds_its_text() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    d.end(Came {
+        said: observing(&["Said in a return sent back."]),
+        ..wanting()
+    });
+    let path = d.saving.as_ref().expect("saved").db.path.clone();
+    assert!(
+        texts_in_rows(&path).is_empty(),
+        "an observation was kept before its run finished"
+    );
+    d.end(handing_in(
+        &[("text", None)],
+        &["First of the return taken.", "Second of the return taken."],
+    ));
+    let observations = Observations::open(&path).expect("the observations open");
+    observations
+        .add(&adding("Added by the architect."), Time(9_000))
+        .expect("an observation is added");
+    assert_eq!(
+        texts_in_rows(&path),
+        [
+            (1, "Said in a return sent back.".to_string()),
+            (2, "First of the return taken.".to_string()),
+            (3, "Second of the return taken.".to_string()),
+            (4, "Added by the architect.".to_string()),
+        ]
+    );
+}
+
+// An observation of a run whose return the work does not hold, or holds with fewer texts, is a fault of the save naming
+// the observation's place, and keeps no row: a row with no text is never kept for it. Fails where the save keeps a row
+// with no text, or leaves the observation out and says nothing.
+#[test]
+fn an_observation_whose_text_the_work_does_not_hold_is_a_fault_of_the_save_and_keeps_no_row() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let run = running(&d);
+    d.end(handing_in(&[("text", None)], &["The only one."]));
+    let path = d.saving.as_ref().expect("saved").db.path.clone();
+    let mut changed = d.work.clone();
+    changed.observed.push(work::Observed { run, round: 1, n: 2 });
+    let s = d.saving.as_mut().expect("saved after each event");
+    match s.store.save(s.work, &changed) {
+        Err(store::Fault::Value { table, message }) => {
+            assert_eq!(table, "observations");
+            assert!(
+                message.starts_with("the text 2 of the observations of what came back of "),
+                "{message}"
+            );
+        }
+        other => panic!("not a fault of a value: {other:?}"),
+    }
+    assert_eq!(texts_in_rows(&path), [(1, "The only one.".to_string())]);
+}
+
 /// An observation an architect adds, of the project `one` and reported by it, with this text.
 fn adding(text: &str) -> NewObservation {
     NewObservation {
@@ -683,7 +756,7 @@ fn an_observation_is_the_engines_for_a_work_the_store_has_and_for_no_run_s_row()
         .expect("the keys are let be");
     let runs = |n: u64, engine_work: Option<u64>| {
         file.execute(
-            "INSERT INTO observations (work, run, round, n, engine_work) VALUES (?1, 1, 1, ?2, ?3)",
+            "INSERT INTO observations (work, run, round, n, text, engine_work) VALUES (?1, 1, 1, ?2, 'x', ?3)",
             rusqlite::params![work.0, n, engine_work],
         )
     };
@@ -1338,11 +1411,10 @@ fn an_observation_taken_in_is_handled_only_while_its_work_is_cancelled_no_oftene
     assert_eq!(says, [false, true, false, true]);
 }
 
-// A row of the observations that no longer matches what came back, or whose run has no time, is a fault that names the
-// work as a work's number is written everywhere (`W1`), not bare. The rows are made to disagree by hand, since the
-// engine never writes them so. Reference: the one writer of a work's number, `WorkNumber`'s `Display`.
+// A row of the observations whose run has no time is a fault that names the work as a work's number is written
+// everywhere (`W1`), not bare. The rows are made to disagree by hand, since the engine never writes them so. Reference: the one writer of a work's number, `WorkNumber`'s `Display`.
 #[test]
-fn an_observation_that_disagrees_with_its_records_is_a_fault_naming_its_work_as_a_works_number_is_written() {
+fn an_observation_whose_run_has_no_time_is_a_fault_naming_its_work_as_a_works_number_is_written() {
     let mut d = Driver::saved();
     d.wrote("request", Outsider::Person, None);
     d.end(handing_in(&[("text", None)], &["The only one."]));
@@ -1358,18 +1430,6 @@ fn an_observation_that_disagrees_with_its_records_is_a_fault_naming_its_work_as_
         let file = Connection::open(path.as_path()).expect("the database opens");
         file.execute_batch(sql).expect("the rows are changed by hand");
     };
-    // The observation is the 7th text of what came back, which has one.
-    tamper("UPDATE observations SET n = 7");
-    let (table, message) = fault(&path);
-    assert_eq!(table, "observations");
-    assert!(
-        message.starts_with(&format!(
-            "O1 is the text 7 of the observations of what came back of {named}, run "
-        )),
-        "{message}"
-    );
-    tamper("UPDATE observations SET n = 1");
-    assert_eq!(kept(&path).len(), 1, "the row is whole again");
     // The run's finish has no time in the work's moments.
     tamper("DELETE FROM moments");
     let (_, message) = fault(&path);
@@ -1406,27 +1466,24 @@ fn an_observation_of_a_works_item_the_store_does_not_hold_is_a_fault_and_not_an_
     }
 }
 
-// A list decodes what came back only for the observations it gives: one the selection leaves out, whose return cannot
-// be read, is counted and no fault, while a list that gives it, and every one of them, is a fault that names it. The row
-// is made to disagree with its return by hand, since the engine never writes it so. Fails where a list reads the text of
-// every observation, as `all` does. The tag catalogue needs no text from any of these observations.
+// A list reads only the observations it gives: one the selection leaves out, whose row disagrees with the work's
+// records, is counted and no fault, while a list that gives it, and every one of them, is a fault that names it. The row
+// is made to disagree with its run by hand, since the engine never writes it so. Fails where a list reads every
+// observation, as `all` does. The tag catalogue needs none of these observations.
 #[test]
-fn a_list_reads_the_return_only_of_the_observations_it_gives() {
+fn a_list_reads_only_the_observations_it_gives() {
     let mut d = Driver::saved();
     d.wrote("request", Outsider::Person, None);
     d.end(handing_in(&[("text", None)], &["The first.", "The second."]));
     let path = d.saving.as_ref().expect("saved after each event").db.path.clone();
     let file = Connection::open(path.as_path()).expect("the database opens");
-    // O1 is now the 7th text of what came back, which has two.
-    file.execute_batch("UPDATE observations SET n = 7 WHERE number = 1")
+    // O1 is now of a run the work never started.
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the foreign keys are let be");
+    file.execute_batch("UPDATE observations SET run = 99 WHERE number = 1")
         .expect("the row is changed by hand");
     let observations = Observations::open(&path).expect("the observations open");
-    assert!(
-        observations
-            .tags()
-            .expect("tag counts need no observation text")
-            .is_empty()
-    );
+    assert!(observations.tags().expect("tag counts need no observation").is_empty());
     let one = Selection {
         limit: Some(1),
         ..Selection::everything()
@@ -1446,7 +1503,7 @@ fn a_list_reads_the_return_only_of_the_observations_it_gives() {
             Err(store::Fault::Value { table, message }) => {
                 assert_eq!(table, "observations");
                 assert!(
-                    message.starts_with("O1 is the text 7 of the observations of what came back of "),
+                    message.starts_with("O1: ") && message.ends_with(" holds no item, run or return it is of"),
                     "{message}"
                 );
             }

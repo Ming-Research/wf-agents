@@ -29,3 +29,14 @@ pub fn kept(work: &Work, run: RunId) -> Vec<Observed> {
         .flat_map(|(round, said)| (1..=said).map(move |n| Observed { run, round, n }))
         .collect()
 }
+
+/// The text of an observation a run kept: the `n`th of the `observations` of what came back at the end of its round,
+/// none where the work holds no such return or it has fewer.
+pub fn text<'a>(work: &'a Work, observed: &Observed) -> Option<&'a str> {
+    match &**work.back.get(&(observed.run, observed.round))? {
+        Back::Returned { said, .. } => (observed.n.checked_sub(1))
+            .and_then(|i| said.observations.get(i))
+            .map(String::as_str),
+        _ => None,
+    }
+}

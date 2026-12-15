@@ -443,6 +443,11 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
                 "calls" => "halts",
                 other => other,
             };
+            // The rows of the tables that index the observations are made by the triggers of the old file as the rows
+            // they are made from are copied, and copied again they would be there twice.
+            if matches!(table.as_str(), "current_observations" | "current_observation_tags") {
+                continue;
+            }
             let kept_in_new: bool = file
                 .query_row(
                     "SELECT count(*) > 0 FROM new.sqlite_master WHERE type = 'table' AND name = ?1",
@@ -473,8 +478,12 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
             // The tokens sent and not read from the cache were named `input_tokens` in the tables of a round's, a ping's
             // and a fork's spend before the tokens written to the cache were kept apart. The number of a halt was `call`
             // in the tables of every halt, and the calls to the model a try made `calls`, before a halt was named.
+            //
+            // The text of an observation a run kept was null in the tables of the observations before the migration that
+            // keeps it there (`202612151200`), whose check holds it null: a file before it is given none.
             let from: Vec<&str> = (names.iter())
                 .map(|name| match (table.as_str(), name.as_str()) {
+                    ("observations", "text") if minute <= "202612151200" => "CASE WHEN work IS NULL THEN text END",
                     ("spent" | "pinged" | "forked", "input_tokens") => "uncached_tokens",
                     ("called" | "calls" | "done" | "held" | "results", "call") => "halt",
                     ("measured", "calls") => "model_calls",
@@ -1265,6 +1274,163 @@ fn a_migrated_file_has_sound_foreign_keys_and_takes_the_changes_of_each_kind_of_
             .is_err(),
         "a row with a text and no project was taken"
     );
+}
+
+/// A database in memory at the schema before the migration written at this minute, made as the engine kept it: a work
+/// whose first round came back with a return that said two observations, those two kept without their text as the
+/// schema before them says, a third an architect added, and a row in each table that names an observation. In memory,
+/// since what is tried is the SQL of one migration and not a disk's.
+fn before_the_text_was_kept_in_the_row(minute: &str) -> Connection {
+    let file = Connection::open_in_memory().expect("the database opens");
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the foreign keys are let be");
+    file.execute_batch(SCHEMA_1).expect("the first schema is made");
+    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+        .expect("its version is written");
+    migrate_before(&file, minute);
+    let back = work::Back::Returned {
+        dealt_with: Vec::new(),
+        handed: Vec::new(),
+        asks: Vec::new(),
+        found: Vec::new(),
+        said: super::observations::observing(&["First.", "Second."]),
+        engine: Vec::new(),
+        waits_for: None,
+        read: Vec::new(),
+        seen: Vec::new(),
+        protected: Default::default(),
+        expected: Default::default(),
+    };
+    file.execute_batch(
+        r#"INSERT INTO items (number, title, added, project) VALUES (1, 'The item', 1, 'one');
+           INSERT INTO works (number, item, flow, added) VALUES (1, 1, 'trial', 1);
+           INSERT INTO started (work, at, run, cell, because) VALUES (1, 1, 1, 'write', 'request');"#,
+    )
+    .expect("the work is kept");
+    file.execute(
+        "INSERT INTO back (work, run, round, back) VALUES (1, 1, 1, ?1)",
+        [serde_json::to_string(&back).expect("the return is written")],
+    )
+    .expect("the return is kept");
+    file.execute_batch(
+        r#"INSERT INTO observations (work, run, round, n) VALUES (1, 1, 1, 1), (1, 1, 1, 2);
+           INSERT INTO observations (number, text, project, reported_by, added_at, title)
+               VALUES (3, 'Added.', 'one', 'one', 1, 'Original');
+           INSERT INTO observation_tagged VALUES (1, 'flow'), (3, 'tests');
+           INSERT INTO observation_changes VALUES
+               (1, 1, 2, '{"Titled":"Named"}', 'test'),
+               (2, 1, 3, '{"TakenIn":1}', 'test'),
+               (3, 1, 4, '{"Tagged":"more"}', 'test');
+           INSERT INTO reported_loads (machine, kind, observation) VALUES ('nuc', 'queue', 2);"#,
+    )
+    .expect("the observations and the rows that name them are kept");
+    // As the engine opens a file: the keys are enforced, and the migrations are one transaction.
+    file.pragma_update(None, "foreign_keys", "ON")
+        .expect("the foreign keys are enforced");
+    file
+}
+
+// Reference: the schema's own words (db/schema.sql, `observations`): every observation has its text, and a run's is the
+// one its return holds. The tables of what names an observation, and SQLite's own `PRAGMA foreign_key_check`, are the
+// oracle for the rows that name one. Fails where a run's row is migrated without its text, where a row of a table that
+// names the observations is lost or names another number, where a key names nothing, or where the index or the
+// trigger of the table is lost or made twice. A run's observation that names a place its return has no text at, made
+// so by hand, stops the migration, which is undone with the file as it was: no row is given a null text or left out;
+// that part fails where the migration goes through, leaves a change, or stops for another reason than the missing
+// text. Both are tried on one database, which is made once.
+#[test]
+fn a_file_before_the_text_of_a_runs_observation_was_kept_in_its_row_is_migrated_with_the_text_and_the_rows_that_name_it()
+ {
+    let file = before_the_text_was_kept_in_the_row("202612151200");
+    let named = [
+        "observation_tagged",
+        "observation_changes",
+        "current_observations",
+        "current_observation_tags",
+        "reported_loads",
+    ];
+    let before = dump_of(&file);
+    let nulls: u64 = (file.query_row("SELECT count(*) FROM observations WHERE text IS NULL", [], |row| {
+        row.get(0)
+    }))
+    .expect("the missing texts are counted");
+    assert_eq!(
+        nulls, 2,
+        "the old file holds the two texts of the run's observations in no row"
+    );
+    for table in named {
+        assert!(!before[table].is_empty(), "the old file holds no row of {table}");
+    }
+
+    {
+        let tx = file.unchecked_transaction().expect("a transaction begins");
+        tx.execute("UPDATE observations SET n = 9 WHERE number = 2", [])
+            .expect("the row is changed by hand");
+        let fault = store::bring(&tx, &store::known(), None).expect_err("the migration went through");
+        assert!(format!("{fault:?}").contains("observations.text"), "{fault:?}");
+    }
+    assert_eq!(dump_of(&file), before, "the file was changed");
+
+    let tx = file.unchecked_transaction().expect("a transaction begins");
+    store::bring(&tx, &store::known(), None).expect("the migrations run");
+    tx.commit().expect("the migrations are kept");
+    let after = dump_of(&file);
+    for table in named {
+        assert_eq!(after[table], before[table], "the rows of {table} changed");
+    }
+    let texts: Vec<(u64, String)> = (file
+        .prepare("SELECT number, text FROM observations ORDER BY number")
+        .expect("the texts are read"))
+    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+    .expect("the texts are read")
+    .collect::<Result<_, _>>()
+    .expect("the texts are read");
+    assert_eq!(
+        texts,
+        [
+            (1, "First.".to_string()),
+            (2, "Second.".to_string()),
+            (3, "Added.".to_string())
+        ]
+    );
+    let broken: Vec<String> = (file.prepare("PRAGMA foreign_key_check").expect("the keys are checked"))
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("the keys are checked")
+        .collect::<Result<_, _>>()
+        .expect("the keys are checked");
+    assert_eq!(broken, Vec::<String>::new(), "rows that name nothing");
+    let kept: Vec<(String, String)> = (file
+        .prepare(
+            "SELECT name, type FROM sqlite_master
+             WHERE tbl_name = 'observations' AND type IN ('index', 'trigger') AND name NOT LIKE 'sqlite_%'
+             ORDER BY name",
+        )
+        .expect("the indexes and triggers are listed"))
+    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+    .expect("the indexes and triggers are listed")
+    .collect::<Result<_, _>>()
+    .expect("the indexes and triggers are listed");
+    assert_eq!(
+        kept,
+        [
+            ("index_added_observation".to_string(), "trigger".to_string()),
+            ("observations_of_work".to_string(), "index".to_string())
+        ]
+    );
+    // The trigger works: an observation added now is indexed once.
+    file.execute(
+        "INSERT INTO observations (text, project, reported_by, added_at) VALUES ('Added after.', 'one', 'one', 7)",
+        [],
+    )
+    .expect("an observation is added");
+    let (rows, indexed): (u64, u64) = file
+        .query_row(
+            "SELECT (SELECT count(*) FROM observations), (SELECT count(*) FROM current_observations)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("the rows are counted");
+    assert_eq!((rows, indexed), (4, 4));
 }
 
 /// A work as one kept before a write said whether a version holds anything holds it, in which a version is empty where `empty` says so and holds words

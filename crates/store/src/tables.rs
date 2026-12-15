@@ -2082,12 +2082,19 @@ pub(crate) fn save(
             params![w, run.0, round, json("back", &**what)?],
         )?;
     }
-    // Each observation after what came back, which it names, and numbered by the store as it is kept.
+    // Each observation after what came back, which it names, with its text, and numbered by the store as it is kept.
     for o in observed {
+        let text = work::observations::text(given, o).ok_or_else(|| Fault::Value {
+            table: "observations",
+            message: format!(
+                "the text {} of the observations of what came back of {}, run {}, round {}, is not in the work",
+                o.n, work, o.run.0, o.round
+            ),
+        })?;
         execute(
             db,
-            "INSERT INTO observations (work, run, round, n) VALUES (?1, ?2, ?3, ?4)",
-            params![w, o.run.0, o.round, o.n],
+            "INSERT INTO observations (work, run, round, n, text) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, o.run.0, o.round, o.n, text],
         )?;
     }
     for (call, what) in calls {
