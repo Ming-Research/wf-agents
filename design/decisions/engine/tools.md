@@ -43,6 +43,10 @@ A cell of the engineer or the study flow asks a fork of a past round by the tool
 - rejected: an agent proposed writing the calls of `run_tests` and of `fork` as one datum; the owner rejected it, because it changes the name and meaning of the datum the test review reads and the words of its task, and mixes two very different results in one.
 - rejected: an agent proposed no datum of the calls, the implementation giving the fork's answer in its evidence; the owner rejected it, because the test review could then only trust what the implementation wrote, which breaks article 2.
 
+### decision a-fork-tool-failure-gives-only-known-facts
+A fork tool result with no answer gives what it knows of the start, stage, recognized error, model-call evidence and what the block lacks, says what is unknown, and omits raw program output.
+- rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.
+
 ### decision tests-run-where-the-host-checks
 `run_tests` runs the tests an agent names, on the commit named or else the branch's last: on GitHub by the fast workflow, on a branch of its own; on a local host by the check command, on a checkout.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.

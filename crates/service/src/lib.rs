@@ -80,10 +80,11 @@ use work::{Ask, Halt, RanOn, Time};
 pub use act_tool::Acting;
 pub use carriers::{
     Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
-    FileChanged, Fork, ForkBegins, ForkFailed, ForkLeft, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens,
-    LOOK, Login, Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid,
-    PullMerged, PullMergedSaid, PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds,
-    Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    FileChanged, Fork, ForkAttempt, ForkBegins, ForkDiagnostic, ForkEnd, ForkFailed, ForkLeft, ForkPreparation,
+    ForkProblem, ForkProgress, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, Network,
+    OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid,
+    PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling,
+    Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -225,7 +226,7 @@ pub enum Message {
         run: RunId,
         round: usize,
         n: usize,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: oneshot::Sender<Result<(), ForkFailed>>,
     },
     /// The owner, a session or the architect of a project acts on a work.
     Act {
@@ -949,7 +950,10 @@ impl Service {
                 // No fork begins once the engine is to stop: what it would take may go unrecorded.
                 if self.driver.stopping().is_some() {
                     // default: the asker of the reply has stopped waiting, so there is no one to give it to.
-                    let _ = reply.send(Err("The engine is to stop: no fork begins.".to_string()));
+                    let _ = reply.send(Err(ForkFailed::before_start(
+                        "The engine is to stop: no fork begins.",
+                        ForkPreparation::EngineStopping,
+                    )));
                     return Ok(());
                 }
                 let now = self.now()?;
@@ -963,7 +967,10 @@ impl Service {
                     })?;
                 let said = match begun {
                     true => Ok(()),
-                    false => Err("The engine did not keep that the fork begins.".to_string()),
+                    false => Err(ForkFailed::before_start(
+                        "The engine did not keep that the fork begins.",
+                        ForkPreparation::BeginningNotRecorded,
+                    )),
                 };
                 // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                 let _ = reply.send(said);
@@ -2324,7 +2331,8 @@ impl Service {
         let (cut_by, cut) = watch::channel(false);
         let cut_seen = cut.clone();
         let began = ForkBegins::new(target, self.to.clone());
-        let asked = (request.question, request.into);
+        let into = request.into;
+        let asked = (request.question, into.clone());
         let fork = match fork_of(
             &self.driver,
             (target, RunId(request.run), request.round),
@@ -2332,17 +2340,16 @@ impl Service {
             (began, cut),
         ) {
             None => return done(fork_tool::said(&words, "no_work", &[("work", &target.to_string())])),
-            Some(Err(why)) => return done(fork_tool::said(&words, "failed", &[("why", &why)])),
+            Some(Err(failed)) => return done(fork_tool::failure(&words, &into, &failed)),
             Some(Ok(fork)) => fork,
         };
         let key = (work, call);
         // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
         (self.forking.lock().unwrap_or_else(PoisonError::into_inner)).insert(key, Forking::Running(cut_by));
         let (agents, to, forks) = (self.carriers.agents.clone(), self.to.clone(), self.forking.clone());
-        let (reply, withdrawn, into) = (
+        let (reply, withdrawn) = (
             CallReply::new(work, call, self.to.clone()),
             self.carriers.halts.withdrawn.clone(),
-            fork.into.clone(),
         );
         tokio::spawn(async move {
             let asked = run_fork(agents, to, fork).await;
@@ -3313,7 +3320,7 @@ impl Handle {
             .await?;
         let fork = match asked {
             None => return Ok(None),
-            Some(Err(why)) => return Ok(Some(Err(why))),
+            Some(Err(failed)) => return Ok(Some(Err(failed.why))),
             Some(Ok(fork)) => fork,
         };
         let (agents, to) = (self.carriers.agents.clone(), self.to.clone());
@@ -3609,6 +3616,7 @@ async fn run_fork(
                     event: Event::Forked { run, round, took },
                 });
             }
+            engine_log::say!("{work}: the fork's task failed: {e}");
             Err(format!("The fork's task failed: {e}"))
         }
     }
@@ -3623,12 +3631,16 @@ fn fork_of(
     (work, run, round): (WorkNumber, RunId, Option<usize>),
     (question, into): (String, String),
     (began, cut): (ForkBegins, watch::Receiver<bool>),
-) -> Option<Result<Fork, String>> {
+) -> Option<Result<Fork, ForkFailed>> {
+    let refuse = |why, problem| Some(Err(ForkFailed::before_start(why, problem)));
     if question.trim().is_empty() {
-        return Some(Err("The question says nothing.".to_string()));
+        return refuse("The question says nothing.".to_string(), ForkPreparation::EmptyQuestion);
     }
     if into.trim().is_empty() {
-        return Some(Err("The block the answer is written in is not named.".to_string()));
+        return refuse(
+            "The block the answer is written in is not named.".to_string(),
+            ForkPreparation::MissingDestination,
+        );
     }
     let kept = driver.work(work)?;
     let ended = matches!(kept.decision(), decide::Decision::Ended(_));
@@ -3641,23 +3653,32 @@ fn fork_of(
         false => (kept.work.records.returned.iter()).filter(|r| r.run == run).count(),
     };
     let Some(round) = round.or(ran.map(|ran| ran.min(back)).filter(|round| *round > 0)) else {
-        return Some(Err(match ran {
-            None => format!("{work} has no round of run {} that ran.", run.0),
-            Some(_) => format!("{work} has no round of run {} that has ended.", run.0),
-        }));
+        return refuse(
+            match ran {
+                None => format!("{work} has no round of run {} that ran.", run.0),
+                Some(_) => format!("{work} has no round of run {} that has ended.", run.0),
+            },
+            ForkPreparation::RoundUnavailable,
+        );
     };
     if !kept.work.ran.iter().any(|r| r.run == run && r.round == round) {
-        return Some(Err(format!("{work} has no round {round} of run {} that ran.", run.0)));
+        return refuse(
+            format!("{work} has no round {round} of run {} that ran.", run.0),
+            ForkPreparation::RoundUnavailable,
+        );
     }
     if round > back {
-        return Some(Err(format!(
-            "Round {round} of run {} of {work} has not ended: ask a round that has, of which the run has {back}.",
-            run.0
-        )));
+        return refuse(
+            format!(
+                "Round {round} of run {} of {work} has not ended: ask a round that has, of which the run has {back}.",
+                run.0
+            ),
+            ForkPreparation::RoundUnderWay,
+        );
     }
     let outline = match fork_outline(&kept) {
         Ok(outline) => outline,
-        Err(why) => return Some(Err(why)),
+        Err(why) => return refuse(why, ForkPreparation::SessionUnavailable),
     };
     Some(Ok(Fork {
         work,
@@ -3748,6 +3769,11 @@ mod tests {
             into: "found".to_string(),
             answer: None,
             text: "It said this.".to_string(),
+            diagnostic: ForkDiagnostic::started(ForkProgress {
+                end: ForkEnd::Returned,
+                question_calls: None,
+                problem: None,
+            }),
             took: cost,
             read: Some(9_000),
             first_context: Some(10_000),
@@ -3781,6 +3807,11 @@ mod tests {
         assert_eq!(fork_events(RunId(7), 1, &Ok(forked(2)), false), [left(2), took.clone()]);
         let failed = |left| ForkFailed {
             why: "The fork wrote no answer.".to_string(),
+            diagnostic: Box::new(ForkDiagnostic::started(ForkProgress {
+                end: ForkEnd::MissingReturn,
+                question_calls: None,
+                problem: None,
+            })),
             took: Some(cost),
             left,
         };

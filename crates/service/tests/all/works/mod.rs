@@ -1006,25 +1006,24 @@ impl Rounds for Warm {
                 (std::mem::take(&mut script.waits), std::mem::take(&mut script.panics))
             };
             if panics {
-                fork.began
-                    .begins(fork.run, fork.round, 1)
-                    .await
-                    .map_err(service::ForkFailed::from)?;
+                fork.began.begins(fork.run, fork.round, 1).await?;
                 panic!("the carrier of the fork broke");
             }
             if waits {
                 // The carrier says the fork begins, as it does before its program is started, and its program runs until
                 // whoever asked has given the request up.
-                fork.began
-                    .begins(fork.run, fork.round, 1)
-                    .await
-                    .map_err(service::ForkFailed::from)?;
+                fork.began.begins(fork.run, fork.round, 1).await?;
                 let mut cut = fork.cut.clone();
                 cut.wait_for(|cut| *cut)
                     .await
                     .expect("the way to cut it is not dropped");
                 return Err(service::ForkFailed {
                     why: "The fork's program was stopped before it ended.".to_string(),
+                    diagnostic: Box::new(service::ForkDiagnostic::started(service::ForkProgress {
+                        end: service::ForkEnd::Stopped,
+                        question_calls: None,
+                        problem: None,
+                    })),
                     took: Some(what_a_cut_fork_took()),
                     left: 0,
                 });
@@ -1038,10 +1037,7 @@ impl Rounds for Warm {
                 Err(failed) => failed.took.is_some(),
             };
             if ran {
-                fork.began
-                    .begins(fork.run, fork.round, 1)
-                    .await
-                    .map_err(service::ForkFailed::from)?;
+                fork.began.begins(fork.run, fork.round, 1).await?;
             }
             answer
         })

@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use flow::agents::{Tool, fill};
 use serde::Deserialize;
 
-use crate::{ForkFailed, Forked};
+use decide::run::Failure;
+
+use crate::{ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkPreparation, ForkProblem, Forked};
 
 /// What a call of the tool asks: the work, the run and the round of it whose session is forked (the run's last that
 /// ended where no round is named), the block of the session's return the answer is written in, and the question.
@@ -50,8 +52,10 @@ pub fn said(tool: &Tool, name: &str, places: &[(&str, &str)]) -> String {
 pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>, String>) -> String {
     let forked = match asked {
         Ok(Ok(forked)) => forked,
-        Ok(Err(failed)) => return said(tool, "failed", &[("why", &failed.to_string())]),
-        Err(why) => return said(tool, "failed", &[("why", why)]),
+        Ok(Err(failed)) => return failure(tool, into, failed),
+        // default: the task's error text is the engine's own, not a fact verified of the fork, so the reply says only
+        // that the task failed and the cause is unknown; the engine's log holds the text.
+        Err(_) => return said(tool, "task_failed", &[]),
     };
     let more = if forked.took.unpriced {
         said(tool, "unpriced", &[])
@@ -89,8 +93,8 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
         }
         _ => said(tool, "unknown_cache", &[]),
     };
-    match written(forked.answer.as_deref(), into) {
-        Some(text) => said(
+    match block(forked.answer.as_deref(), into) {
+        Block::Text(text) => said(
             tool,
             "answered",
             &[
@@ -101,22 +105,202 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
                 ("cache", &cache),
             ],
         ),
-        None => said(
-            tool,
-            "nothing",
-            &[("into", into), ("cost", &cost), ("start", &start), ("cache", &cache)],
-        ),
+        block => {
+            let reason = match block {
+                Block::NoReturn => describe(tool, into, forked.diagnostic, None),
+                block => describe(
+                    tool,
+                    into,
+                    forked.diagnostic,
+                    Some(said(tool, block.message(), &[("into", into)])),
+                ),
+            };
+            said(
+                tool,
+                "unanswered",
+                &[
+                    ("reason", &reason),
+                    ("cost", &cost),
+                    ("start", &start),
+                    ("cache", &cache),
+                ],
+            )
+        }
     }
 }
 
-/// What the fork's return holds in the text block `into` of its outcome's outputs: its text, where it is not blank. A
-/// fork is asked only to write in a block that holds a text, so a value of another kind is no answer; the tool and the
-/// command line both say a fork wrote nothing by this.
+/// The tool uses only the facts in the diagnostic. The internal failure text is for the command line.
+pub fn failure(tool: &Tool, into: &str, failed: &ForkFailed) -> String {
+    let reply = describe(tool, into, *failed.diagnostic, None);
+    if let Some(took) = failed.took {
+        let more = if took.unpriced {
+            said(tool, "unpriced", &[])
+        } else {
+            String::new()
+        };
+        let cost = format!("{:.4}{more}", took.usd_micros as f64 / 1e6);
+        said(tool, "failed_cost", &[("reason", &reply), ("cost", &cost)])
+    } else {
+        reply
+    }
+}
+
+fn describe(tool: &Tool, into: &str, diagnostic: ForkDiagnostic, returned: Option<String>) -> String {
+    let last = attempt(tool, into, diagnostic.attempt, returned);
+    match diagnostic.earlier {
+        Some(earlier) => said(
+            tool,
+            "retried",
+            &[("first", &attempt(tool, into, earlier, None)), ("second", &last)],
+        ),
+        None => last,
+    }
+}
+
+fn attempt(tool: &Tool, into: &str, attempt: ForkAttempt, returned: Option<String>) -> String {
+    let progress = match attempt {
+        ForkAttempt::Started(progress) => progress,
+        ForkAttempt::NotStarted(problem) => {
+            let name = match problem {
+                ForkPreparation::Unknown => "unknown_cause",
+                ForkPreparation::EmptyQuestion => "empty_question",
+                ForkPreparation::MissingDestination => "missing_destination",
+                ForkPreparation::InvalidDestination => "invalid_destination",
+                ForkPreparation::RoundUnavailable => "round_unavailable",
+                ForkPreparation::RoundUnderWay => "round_under_way",
+                ForkPreparation::SessionUnavailable => "session_unavailable",
+                ForkPreparation::SessionBusy => "session_busy",
+                ForkPreparation::WorktreeUnavailable => "worktree_unavailable",
+                ForkPreparation::CredentialUnavailable => "credential_unavailable",
+                ForkPreparation::EngineStopping => "engine_stopping",
+                ForkPreparation::EngineEnded => "engine_ended",
+                ForkPreparation::BeginningNotRecorded => "beginning_not_recorded",
+                ForkPreparation::GivenUp => "given_up",
+                ForkPreparation::SpawnFailed => "spawn_failed",
+            };
+            return said(tool, "not_started", &[("reason", &said(tool, name, &[("into", into)]))]);
+        }
+    };
+    let end = match progress.end {
+        // default: an end that returned, with no block read from the return to tell, is told as a missing return, as
+        // nothing of the return is known to say more.
+        ForkEnd::Returned => returned.unwrap_or_else(|| said(tool, "missing_return", &[])),
+        ForkEnd::PlainText => said(tool, "plain_text", &[]),
+        ForkEnd::MissingReturn => said(tool, "missing_return", &[]),
+        ForkEnd::UnreadableReturn => said(tool, "unreadable_return", &[]),
+        ForkEnd::ProgramError => said(tool, "program_error", &[]),
+        ForkEnd::Incomplete { ended, expected } => said(
+            tool,
+            "incomplete",
+            &[("ended", &ended.to_string()), ("expected", &expected.to_string())],
+        ),
+        ForkEnd::Stopped => said(tool, "stopped", &[]),
+        ForkEnd::StoppedAsItBegan => said(tool, "stopped_as_it_began", &[]),
+        ForkEnd::ProcessIo => said(tool, "process_io", &[]),
+        ForkEnd::OutputIo => said(tool, "output_io", &[]),
+    };
+    let name = match progress.problem {
+        Some(ForkProblem::SessionUnavailable) => Some("session_unavailable"),
+        Some(ForkProblem::AuthenticationRejected | ForkProblem::OpeningReported(Failure::CannotRun)) => {
+            Some("authentication_rejected")
+        }
+        Some(ForkProblem::Reported(kind) | ForkProblem::OpeningReported(kind)) => match kind {
+            Failure::UsageLimit => Some("usage_limit"),
+            Failure::Unavailable => Some("service_unavailable"),
+            Failure::PromptTooLong => Some("prompt_too_long"),
+            Failure::Unreadable if progress.end != ForkEnd::UnreadableReturn => Some("unreadable_return"),
+            Failure::Offline => Some("offline"),
+            Failure::NoModel => Some("no_model"),
+            Failure::Flagged => Some("flagged"),
+            _ => None,
+        },
+        None => None,
+    };
+    let why = name.or_else(|| {
+        matches!(
+            progress.end,
+            ForkEnd::ProgramError | ForkEnd::Incomplete { .. } | ForkEnd::Stopped | ForkEnd::ProcessIo
+        )
+        .then_some("unknown_cause")
+    });
+    let activity = match progress.question_calls {
+        Some(true) => "question_call",
+        Some(false) => "no_question_call",
+        None => "unknown_question_call",
+    };
+    let activity = said(tool, activity, &[]);
+    let progress_text = if matches!(progress.problem, Some(ForkProblem::OpeningReported(_))) {
+        "progress_with_opening_cause"
+    } else {
+        "progress_with_cause"
+    };
+    match why {
+        Some(why) => said(
+            tool,
+            progress_text,
+            &[
+                ("stage", &end),
+                ("cause", &said(tool, why, &[])),
+                ("activity", &activity),
+            ],
+        ),
+        None => said(tool, "progress", &[("stage", &end), ("activity", &activity)]),
+    }
+}
+
+/// What the fork wrote in the requested text block, for the command line as well as the tool.
 pub fn written(answer: Option<&str>, into: &str) -> Option<String> {
-    // default: an answer that is no JSON holds nothing in the block, and the fork is said to have written nothing there.
-    let answer: serde_json::Value = serde_json::from_str(answer?).ok()?;
-    let text = answer.get("outcome")?.get("outputs")?.get(into)?.as_str()?;
-    (!text.trim().is_empty()).then(|| text.to_string())
+    match block(answer, into) {
+        Block::Text(text) => Some(text),
+        _ => None,
+    }
+}
+
+enum Block {
+    Text(String),
+    NoReturn,
+    Unreadable,
+    Tools,
+    NoOutcome,
+    Missing,
+    Blank,
+    WrongType,
+}
+
+impl Block {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Text(_) | Self::NoReturn => unreachable!("these results have their own text"),
+            Self::Unreadable => "unreadable_return",
+            Self::Tools => "tools_return",
+            Self::NoOutcome => "no_outcome",
+            Self::Missing => "omitted_block",
+            Self::Blank => "blank_block",
+            Self::WrongType => "wrong_block_type",
+        }
+    }
+}
+
+fn block(answer: Option<&str>, into: &str) -> Block {
+    use serde_json::Value;
+    let Some(answer) = answer else { return Block::NoReturn };
+    // default: an answer that is no JSON is told as unreadable, which the reply says.
+    let Ok(answer) = serde_json::from_str::<Value>(answer) else {
+        return Block::Unreadable;
+    };
+    let Some(outcome) = answer.get("outcome").filter(|outcome| outcome.is_object()) else {
+        return if answer.get("tools").is_some_and(|tools| tools.is_object()) {
+            Block::Tools
+        } else {
+            Block::NoOutcome
+        };
+    };
+    match outcome.get("outputs").and_then(|outputs| outputs.get(into)) {
+        None | Some(Value::Null) => Block::Missing,
+        Some(Value::String(text)) if text.trim().is_empty() => Block::Blank,
+        Some(Value::String(text)) => Block::Text(text.clone()),
+        Some(_) => Block::WrongType,
+    }
 }
 
 #[cfg(test)]
@@ -129,6 +313,239 @@ mod tests {
             "/../../flow/agents/tools/fork.toml"
         )))
         .expect("the file of fork reads")
+    }
+
+    fn returned() -> ForkDiagnostic {
+        ForkDiagnostic::started(crate::ForkProgress {
+            end: ForkEnd::Returned,
+            question_calls: None,
+            problem: None,
+        })
+    }
+
+    #[test]
+    fn a_fork_refused_before_start_says_which_part_of_the_request_is_unavailable() {
+        let tool = tool();
+        for (problem, reason) in [
+            (
+                ForkPreparation::InvalidDestination,
+                "The session's return form does not allow `found` as a text block.",
+            ),
+            (
+                ForkPreparation::SessionUnavailable,
+                "The requested session or its starting point is unavailable.",
+            ),
+            (
+                ForkPreparation::WorktreeUnavailable,
+                "The work's checkout is unavailable.",
+            ),
+            (ForkPreparation::Unknown, "The specific cause is unknown."),
+            (ForkPreparation::EngineStopping, "The engine is stopping."),
+            (ForkPreparation::EngineEnded, "The engine has ended."),
+            (
+                ForkPreparation::BeginningNotRecorded,
+                "The engine could not record the fork's beginning.",
+            ),
+        ] {
+            let failed = ForkFailed::before_start("internal detail", problem);
+            let reply = result(&tool, "found", &Ok(Err(failed)));
+            assert_eq!(reply, format!("The fork's program did not start. {reason}"));
+        }
+    }
+
+    #[test]
+    fn a_fork_says_authentication_was_rejected_and_limits_process_errors_to_the_known_stage() {
+        let tool = tool();
+        for (end, problem, reason) in [
+            (
+                ForkEnd::ProgramError,
+                Some(ForkProblem::AuthenticationRejected),
+                "The program reported an error and gave no structured return. The model service rejected authentication.",
+            ),
+            (
+                ForkEnd::Incomplete { ended: 1, expected: 2 },
+                Some(ForkProblem::OpeningReported(Failure::CannotRun)),
+                concat!(
+                    "The program started but ended only 1 of 2 messages. It gave no result for the question. ",
+                    "The opening message failed. The model service rejected authentication."
+                ),
+            ),
+            (
+                ForkEnd::ProcessIo,
+                None,
+                "The program started, but the engine could not finish the run. The specific cause is unknown.",
+            ),
+        ] {
+            let failed = ForkFailed {
+                why: "sensitive program error".to_string(),
+                diagnostic: Box::new(ForkDiagnostic::started(crate::ForkProgress {
+                    end,
+                    problem,
+                    question_calls: None,
+                })),
+                took: None,
+                left: 0,
+            };
+            let reply = result(&tool, "found", &Ok(Err(failed)));
+            assert_eq!(
+                reply,
+                format!("{reason} Whether the question reached the model is unknown.")
+            );
+        }
+    }
+
+    // Whatever the carrier kept of a failure besides the diagnostic (the program's own text, an error's words, an attempted
+    // return, the line that stopped the program) is for the command line: the caller's reply holds none of it.
+    const PRIVATE_DETAILS: [&str; 4] = [
+        "unrelated-comment",
+        "/private/fork-test/credential",
+        "rejected-attempt",
+        "raw-stop-line",
+    ];
+
+    fn spent() -> work::Took {
+        work::Took {
+            usd_micros: 81_000,
+            ..work::Took::NOTHING
+        }
+    }
+
+    fn progress(end: ForkEnd, problem: Option<ForkProblem>, question_calls: Option<bool>) -> crate::ForkProgress {
+        crate::ForkProgress {
+            end,
+            problem,
+            question_calls,
+        }
+    }
+
+    /// A fork whose program ended with its own text and no structured return.
+    fn text_without_return(end: ForkEnd, problem: Option<ForkProblem>, question_calls: bool) -> Forked {
+        Forked {
+            into: "found".to_string(),
+            answer: None,
+            text: PRIVATE_DETAILS.join(" "),
+            diagnostic: ForkDiagnostic::started(progress(end, problem, Some(question_calls))),
+            took: spent(),
+            read: None,
+            first_context: None,
+            compacted_first: false,
+            held: None,
+            expired: None,
+            round: (decide::RunId(1), 1),
+            later: Vec::new(),
+            kept: String::new(),
+            account: String::new(),
+            instead: None,
+            usage: None,
+            left: 0,
+        }
+    }
+
+    /// A fork that failed after its program started, the failure's words the private details.
+    fn interrupted(end: ForkEnd, problem: Option<ForkProblem>) -> ForkFailed {
+        ForkFailed {
+            why: PRIVATE_DETAILS.join(" "),
+            diagnostic: Box::new(ForkDiagnostic::started(progress(end, problem, None))),
+            took: Some(spent()),
+            left: 0,
+        }
+    }
+
+    // A fork that ended without a structured return is told by what the diagnostic knows of it: the stage, a recognized
+    // cause or that it is unknown, and whether the question had a model call; each kind of end the carrier gives is worded
+    // so. Fails where a fact is not said, an unknown cause is left unsaid, a reported call is said of a program that
+    // reported none, or any of the private details is in the reply.
+    #[test]
+    fn a_fork_without_a_return_is_told_by_its_stage_cause_and_model_call_and_by_none_of_the_programs_words() {
+        let tool = tool();
+        let reached_unknown = "Whether the question reached the model is unknown.";
+        for (asked, said) in [
+            (
+                Ok(text_without_return(
+                    ForkEnd::ProgramError,
+                    Some(ForkProblem::Reported(Failure::Unavailable)),
+                    true,
+                )),
+                [
+                    "The program reported an error",
+                    "The model service was unavailable.",
+                    "The program reported a model call for the question.",
+                ],
+            ),
+            (
+                Ok(text_without_return(ForkEnd::ProgramError, None, true)),
+                [
+                    "The program reported an error",
+                    "The specific cause is unknown.",
+                    "The program reported a model call for the question.",
+                ],
+            ),
+            (
+                Ok(text_without_return(ForkEnd::PlainText, None, false)),
+                [
+                    "The program ended with plain text and no structured return.",
+                    "The program reported no model call for the question.",
+                    reached_unknown,
+                ],
+            ),
+            (
+                Err(interrupted(ForkEnd::Incomplete { ended: 1, expected: 2 }, None)),
+                [
+                    "ended only 1 of 2 messages",
+                    "The specific cause is unknown.",
+                    reached_unknown,
+                ],
+            ),
+            (
+                Err(interrupted(
+                    ForkEnd::Stopped,
+                    Some(ForkProblem::Reported(Failure::PromptTooLong)),
+                )),
+                [
+                    "The program started and was stopped.",
+                    "The prompt exceeded the model's limit.",
+                    reached_unknown,
+                ],
+            ),
+        ] {
+            let reply = result(&tool, "found", &Ok(asked));
+            for fact in said {
+                assert!(reply.contains(fact), "missing {fact:?} in {reply}");
+            }
+            for detail in PRIVATE_DETAILS {
+                assert!(!reply.contains(detail), "{reply}");
+            }
+        }
+    }
+
+    // A fork that ran twice, its first start met by the usage limit and its second refused before its program ran, is
+    // told as two attempts in order, and what it cost once. Fails where an attempt is left out or told after the other,
+    // where the cost is said twice, or where any of the private details is in the reply.
+    #[test]
+    fn a_fork_that_ran_twice_is_told_as_its_two_attempts_in_order_with_its_one_cost() {
+        let mut failed = ForkFailed::before_start(PRIVATE_DETAILS.join(" "), ForkPreparation::CredentialUnavailable);
+        failed.diagnostic.earlier = Some(ForkAttempt::Started(progress(
+            ForkEnd::ProgramError,
+            Some(ForkProblem::Reported(Failure::UsageLimit)),
+            Some(true),
+        )));
+        failed.took = Some(spent());
+        let reply = result(&tool(), "found", &Ok(Err(failed)));
+        assert!(
+            reply.starts_with("First attempt: The program reported an error"),
+            "{reply}"
+        );
+        assert!(reply.contains("The account reached its usage limit."), "{reply}");
+        assert!(
+            reply.contains(
+                "\nSecond attempt: The fork's program did not start. The account's credential could not be supplied."
+            ),
+            "{reply}"
+        );
+        assert_eq!(reply.matches("The fork cost $0.0810.").count(), 1, "{reply}");
+        for detail in PRIVATE_DETAILS {
+            assert!(!reply.contains(detail), "{reply}");
+        }
     }
 
     // The block named is read from the outcome's outputs; an empty text, a block the return lacks, a return of tools and
@@ -157,6 +574,7 @@ mod tests {
             into: "found".to_string(),
             answer: Some(answer.to_string()),
             text: String::new(),
+            diagnostic: returned(),
             took: work::Took {
                 usd_micros: 1_234_500,
                 ..work::Took::NOTHING
@@ -186,13 +604,42 @@ mod tests {
         assert!(answered.starts_with("found:\nReads two ways."), "{answered}");
         assert!(answered.contains("The fork cost $1.2345."), "{answered}");
         assert!(answered.contains("read 90% of the session"), "{answered}");
-        let empty = result(&tool, "found", &Ok(Ok(forked(r#"{"outcome": {"outputs": {}}}"#, 300))));
-        assert!(empty.starts_with("The fork wrote nothing in `found`."), "{empty}");
+        let cases = [
+            (
+                r#"{"outcome":{"outputs":{}}}"#,
+                "The fork returned an outcome that omitted `found`.",
+            ),
+            (
+                r#"{"outcome":{"outputs":{"found":null}}}"#,
+                "The fork returned an outcome that omitted `found`.",
+            ),
+            (
+                r#"{"outcome":{"outputs":{"found":" \t"}}}"#,
+                "The fork returned blank text in `found`.",
+            ),
+            (
+                r#"{"outcome":{"outputs":{"found":false}}}"#,
+                "The fork returned a value other than text in `found`.",
+            ),
+            (
+                r#"{"tools":{"query":[]}}"#,
+                "The fork asked for tools without returning an outcome.",
+            ),
+            (r#"{"outcome":null}"#, "The fork returned no outcome."),
+            ("bad JSON", "The program's structured return could not be read."),
+        ];
         // A low share, with no expired cache, claims no cause.
-        assert!(empty.contains("read 30% of the session"), "{empty}");
-        assert!(!empty.contains("only") && !empty.contains("did not begin"), "{empty}");
+        for (answer, expected) in cases {
+            let empty = result(&tool, "found", &Ok(Ok(forked(answer, 300))));
+            assert!(empty.starts_with(expected), "{empty}");
+            assert!(empty.contains("read 30% of the session"), "{empty}");
+            assert!(!empty.contains("only") && !empty.contains("did not begin"), "{empty}");
+        }
         let failed = result(&tool, "found", &Err("The fork's task failed: gone".to_string()));
-        assert_eq!(failed, "No answer was given: The fork's task failed: gone");
+        assert_eq!(
+            failed,
+            "The fork's task failed. Whether the program started and the specific cause are unknown."
+        );
     }
 
     // A result says what was measured of how the fork began, each where it holds and neither as the cause of the other
@@ -208,6 +655,7 @@ mod tests {
             into: "found".to_string(),
             answer: Some(r#"{"outcome": {"outputs": {"found": "Two."}}}"#.to_string()),
             text: String::new(),
+            diagnostic: returned(),
             took: work::Took::NOTHING,
             read: Some(read),
             first_context: Some(first),

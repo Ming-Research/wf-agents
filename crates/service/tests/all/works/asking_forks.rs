@@ -4,8 +4,11 @@
 //! the test says; the first work the trial adds is the second work of its store (the home the items stand under is the
 //! first), and the second item's is the fourth.
 
-use decide::HaltId;
-use service::{Act, Forked, Script, Scripted};
+use decide::{HaltId, run::Failure};
+use service::{
+    Act, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkPreparation, ForkProblem, ForkProgress, Forked, Script,
+    Scripted,
+};
 use store::WorkNumber;
 use work::{Ask, Halt, Work};
 
@@ -100,7 +103,8 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
     };
     let before = unchanged(trial.work(first));
 
-    trial.will_answer(Ok(wrote("Two readings of `later`.")));
+    let answer = "DECIDE: Keep {into}.\nReason: Preserve the same meaning.";
+    trial.will_answer(Ok(wrote(answer)));
     let (_, second) = trial.add("Greet the user again", &[]);
     assert_eq!(second, WorkNumber(5));
     trial.act(second, Act::Resume { why: None }).unwrap();
@@ -108,7 +112,10 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
 
     let (_, result) = fork_call(&trial.work(second));
     let result = result.expect("the call has its result");
-    assert!(result.starts_with("found:\nTwo readings of `later`."), "{result}");
+    assert_eq!(
+        result.split("\n\nThe fork cost").next(),
+        Some(format!("found:\n{answer}").as_str())
+    );
     assert!(result.contains("The fork cost $0.0810."), "{result}");
     assert!(result.contains("read 100% of the session"), "{result}");
     let asked = trial.forks.asked.lock().expect("the forks asked").clone();
@@ -201,7 +208,7 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
         ),
         (
             r#"{"work": 3, "run": 9, "into": "found", "question": "Which?"}"#,
-            "No answer was given: ",
+            "The fork's program did not start. The requested run has no such completed round.",
         ),
     ];
     for (request, said) in cases {
@@ -265,6 +272,14 @@ async fn asked_once(
     trial.act(first, Act::Resume { why: None }).unwrap();
     trial.drive(first).await;
     trial.until_released().await;
+    ask_again(trial, answers).await
+}
+
+/// Asks the same target from a new work once the original work has ended.
+async fn ask_again(
+    trial: &mut Trial,
+    answers: Vec<Result<Forked, service::ForkFailed>>,
+) -> (WorkNumber, String, Vec<service::Fork>) {
     let own = trial.forks.asked.lock().expect("the forks asked").len();
     for answer in answers {
         trial.will_answer(answer);
@@ -300,30 +315,106 @@ async fn a_request_that_names_a_round_asks_the_fork_of_that_round_and_not_the_ru
     assert_eq!((asked[0].work, asked[0].run.0, asked[0].round), (WorkNumber(3), 1, 1));
 }
 
-// Reads: a fork that cannot be asked, whether refused before its program ran (nothing taken) or failed after it ran
-// (something taken), is the call's result in the file's `failed` words, with the cause the carrier gave, and a work that
-// asked is let go on, not paused (plan B2: "comes back as the tool's text, not a pause"). What a fork that ran took is
-// kept with the work it was asked of, and a refused one leaves nothing there. Fails where the call has another result,
-// where the work is paused (`asked_once` takes the work to its end, and `Trial::drive` fails where a work stops at a
-// pause), or where a refused fork is recorded.
+// Reads: a fork refused before its program ran or failed after it ran gives the call's result in the file's words
+// for the stage and known cause, and a work that asked is let go on, not paused (plan B2: "comes back as the tool's
+// text, not a pause"). What a fork that ran took is kept with the work it was asked of, and a refused one leaves
+// nothing there. The result tells the diagnostic's facts and none of the words the carrier kept of the failure, which
+// are for the command line, and a fork that ran twice, its first start met by the usage limit, is told in order with
+// its one cost, one beginning, one spend and the processes it left. The words each diagnostic is told in are the unit
+// tests of the tool's. Fails where the call has another result, where the work is paused (`asked_once` takes the work
+// to its end, and `Trial::drive` fails where a work stops at a pause), where a refused fork is recorded, where the
+// program's text or the failure's words reach the caller, or where the two starts are counted more or less than once.
 #[tokio::test(start_paused = true)]
 async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_pauses_nothing() {
-    let refused = service::ForkFailed::from("The line of the session is busy.");
-    let broke = service::ForkFailed {
+    let refused = ForkFailed::before_start("The line of the session is busy.", ForkPreparation::SessionBusy);
+    let broke = ForkFailed {
         why: "The program ended with no answer.".to_string(),
+        diagnostic: Box::new(ForkDiagnostic::started(ForkProgress {
+            end: ForkEnd::MissingReturn,
+            question_calls: None,
+            problem: None,
+        })),
         took: Some(took()),
         left: 0,
     };
-    for (failed, kept) in [(refused, 0), (broke, 1)] {
-        let why = failed.why.clone();
-        let mut trial = Trial::asking_forks(REQUEST);
-        let (_, result, asked) = asked_once(&mut trial, vec![Err(failed)]).await;
-        assert!(result.starts_with("No answer was given: "), "{result}");
-        assert!(result.contains(&why), "{result}");
-        assert_eq!(asked.len(), 1, "the fork was asked once");
-        // The first work's own call asked a fork too.
-        assert_eq!(trial.work(WorkNumber(3)).forked.len(), kept + 1, "{why}");
-    }
+    let mut trial = Trial::asking_forks(REQUEST);
+    let (_, result, asked) = asked_once(&mut trial, vec![Err(refused)]).await;
+    assert!(
+        result.starts_with("The fork's program did not start. The session is busy"),
+        "{result}"
+    );
+    assert_eq!(asked.len(), 1, "the fork was asked once");
+    assert_eq!(
+        trial.work(WorkNumber(3)).forked.len(),
+        1,
+        "only the first work's own call"
+    );
+    let (_, result, asked) = ask_again(&mut trial, vec![Err(broke)]).await;
+    assert!(
+        result.starts_with("The program ended without a structured return."),
+        "{result}"
+    );
+    assert_eq!(asked.len(), 1, "the fork was asked once");
+    assert_eq!(trial.work(WorkNumber(3)).forked.len(), 2, "keep the call that ran");
+    // These strings come from different parts of the carrier's diagnostic and the program's attempted answer.
+    let private = [
+        "unrelated-comment",
+        "/private/fork-test/credential",
+        "rejected-attempt",
+        "raw-stop-line",
+    ];
+    let details = private.join(" ");
+    let no_details = |result: &str| {
+        for detail in private {
+            assert!(!result.contains(detail), "{result}");
+        }
+    };
+    let text_only = Forked {
+        answer: None,
+        text: details.clone(),
+        diagnostic: ForkDiagnostic::started(ForkProgress {
+            end: ForkEnd::ProgramError,
+            problem: Some(ForkProblem::Reported(Failure::Unavailable)),
+            question_calls: Some(true),
+        }),
+        ..answered(took())
+    };
+    let (_, result, _) = ask_again(&mut trial, vec![Ok(text_only)]).await;
+    assert!(result.contains("The model service was unavailable."), "{result}");
+    no_details(&result);
+    let mut twice = ForkFailed::before_start(details, ForkPreparation::CredentialUnavailable);
+    twice.diagnostic.earlier = Some(ForkAttempt::Started(ForkProgress {
+        end: ForkEnd::ProgramError,
+        problem: Some(ForkProblem::Reported(Failure::UsageLimit)),
+        question_calls: Some(true),
+    }));
+    twice.took = Some(took());
+    twice.left = 2;
+    let (began, spent) = {
+        let target = trial.work(WorkNumber(3));
+        (target.fork_began.len(), target.forked.len())
+    };
+    let (_, result, asked) = ask_again(&mut trial, vec![Err(twice)]).await;
+    assert!(
+        result.starts_with("First attempt: The program reported an error"),
+        "{result}"
+    );
+    assert!(result.contains("The account reached its usage limit."), "{result}");
+    assert!(
+        result.contains(
+            "\nSecond attempt: The fork's program did not start. The account's credential could not be supplied."
+        ),
+        "{result}"
+    );
+    assert_eq!(result.matches("The fork cost $0.0810.").count(), 1, "{result}");
+    no_details(&result);
+    assert_eq!(asked.len(), 1);
+    let target = trial.work(WorkNumber(3));
+    assert_eq!(target.fork_began.len(), began + 1, "one beginning for the call");
+    assert_eq!(target.forked.len(), spent + 1, "one spend for the call");
+    assert_eq!(target.forked[spent].took, took());
+    assert_eq!(target.left_behind.len(), 1);
+    assert_eq!(target.left_behind[0].processes, 2);
 }
 
 // Reads: the file's words say how a result is worded: `read` for the share of the session the fork's first request read

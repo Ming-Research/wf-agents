@@ -369,8 +369,18 @@ impl Fields {
 /// reported of it, in no word of the engine's, which the kind of the failure is told by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoReturn {
+    pub kind: NoReturnKind,
     pub why: String,
     pub report: String,
+}
+
+/// What the reader established when it could not take a structured return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoReturnKind {
+    MissingResult,
+    ProgramError,
+    MissingReturn,
+    Unreadable,
 }
 
 /// What a line at the end of a kept stream is, as the page reads a try's result back from the stream's end.
@@ -441,6 +451,14 @@ pub trait Reader: Send {
     fn answer(&self) -> Option<String>;
     /// What the stream said of the round's failure in its own fields.
     fn fields(&self) -> Fields;
+    /// The program's error report for a message that has no result yet, where the stream gave one.
+    fn unfinished_error(&self) -> Option<&str> {
+        None
+    }
+    /// The error reported by the completed message before the current one, where that message failed.
+    fn previous_message_failure(&self) -> Option<(String, Fields)> {
+        None
+    }
     /// Whether the service has answered a call of the round's main loop with a message that is no error.
     fn answered(&self) -> bool;
     /// What the program said of itself as it began, once it has read its input; none before.

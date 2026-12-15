@@ -27,7 +27,7 @@ A session's system prompt is made as it starts, from the project's files as they
 - replaced: The guide as a datum every agent cell watched, so that a session open when it changed was told of the change, was on main; the owner changed it, because the guide is part of the system prompt and not a block, and as a block it brought a series of faults.
 
 ### decision a-fork-says-the-block-it-answers-in
-A fork is asked to write its answer in a block of its session's return that holds a text, saying there why it has nothing to point out; one that wrote nothing in it is said to have written nothing.
+A fork is asked to write its answer in a text block of its session's return, saying there why it has nothing to point out; where it wrote none, the tool says why and the command line says so.
 - replaced: A fork asked with no block to write its answer in was on main; the owner changed it, because "say why where there is nothing to point out" had no place to be said, and two forks of one work returned only an empty list of what they dealt with.
 
 ### decision a-fork-goes-on-from-the-records

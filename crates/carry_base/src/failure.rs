@@ -110,15 +110,28 @@ impl Class {
 /// counted, and the bound on tries in a row pauses its work. One that did neither is the program itself failing to
 /// run, which no work's round runs past.
 pub fn of(report: &str, said: &Fields, spent: Option<&work::Spent>, program: &dyn Program) -> Failure {
+    classified(report, said, spent, program).1
+}
+
+/// The cause the program's output identifies, where it identifies one, and the kind used to decide what to do.
+/// Retry policy can infer a kind from the lack of output or from spend, which does not establish a cause.
+pub fn classified(
+    report: &str,
+    said: &Fields,
+    spent: Option<&work::Spent>,
+    program: &dyn Program,
+) -> (Option<Failure>, Failure) {
     let words = program.words(report);
     // A return the program gave up on is sent back, whatever the service said of the calls before it.
     if program.gave_up(report, said) {
-        return Failure::Unreadable;
+        return (Some(Failure::Unreadable), Failure::Unreadable);
     }
     let reached = spent.is_some_and(|s| s.took.uncached_tokens + s.took.cached_tokens + s.took.output_tokens > 0);
     let class = (said.status.and_then(Class::of)).or_else(|| said.limited.then_some(Class::Limit));
-    let told = (said.kind()).or_else(|| class.map(|class| class.kind(words)));
-    match (told, words) {
+    let typed = said.kind();
+    let status = class.map(|class| class.kind(words));
+    let told = typed.or(status);
+    let kind = match (told, words) {
         // A connection that failed after the round had spent tokens is that round's own, cut or ended early, and no
         // sign the network has gone.
         (Some(Failure::Offline), _) if reached => Failure::Passing,
@@ -131,7 +144,16 @@ pub fn of(report: &str, said: &Fields, spent: Option<&work::Spent>, program: &dy
         // It ended before it began and reached nothing: the command line itself fails to run.
         (None, None) if !reached && !said.began => Failure::CannotRun,
         (None, None) => Failure::Passing,
-    }
+    };
+    // A broad policy kind such as "try again" can mask a status or a more specific error in the report.
+    let specific = |kind: &Failure| !matches!(kind, Failure::Passing | Failure::Other | Failure::CannotRun);
+    let reported = typed
+        .filter(specific)
+        // Only an explicit authentication status makes `CannotRun` a specific reported cause.
+        .or((said.status == Some(401)).then_some(Failure::CannotRun))
+        .or(status.filter(specific))
+        .or(words.filter(specific));
+    (reported, kind)
 }
 
 /// How long after a time it said a reset is still taken as just passed, and so as now: the time read and the clock

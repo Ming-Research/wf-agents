@@ -14,7 +14,7 @@
 //! service answered part of it, and Codex counts as billed only a request that completed or one with that usage.
 
 use flow::agents::{ProgramWords, fill};
-use program::{Begin, Begun, Call, Fields, Line, NoReturn, Reported, Said, Tokens, Usage};
+use program::{Begin, Begun, Call, Fields, Line, NoReturn, NoReturnKind, Reported, Said, Tokens, Usage};
 use serde_json::Value;
 
 use crate::{failure, strict};
@@ -114,12 +114,14 @@ impl program::Reader for Read {
     fn returned(&self, words: &ProgramWords) -> Result<Value, NoReturn> {
         if let Some(failed) = &self.failed {
             return Err(NoReturn {
+                kind: NoReturnKind::ProgramError,
                 why: fill(&words.error, &[("said", failed.as_str())]),
                 report: failed.clone(),
             });
         }
         let Some(said) = &self.said else {
             return Err(NoReturn {
+                kind: NoReturnKind::MissingReturn,
                 why: words.no_return.clone(),
                 report: String::new(),
             });
@@ -127,6 +129,11 @@ impl program::Reader for Read {
         match serde_json::from_str::<Value>(said) {
             Ok(value) => Ok(strict::from_strict(value)),
             Err(e) => Err(NoReturn {
+                kind: if said.trim_start().starts_with(['{', '[']) || said.trim_start().starts_with("```json") {
+                    NoReturnKind::Unreadable
+                } else {
+                    NoReturnKind::MissingReturn
+                },
                 why: fill(
                     &words.last_attempt,
                     &[
@@ -157,6 +164,10 @@ impl program::Reader for Read {
             began: self.begun.is_some(),
             ..Fields::default()
         }
+    }
+
+    fn unfinished_error(&self) -> Option<&str> {
+        if self.has_result() { None } else { self.error.as_deref() }
     }
 
     fn answered(&self) -> bool {
@@ -764,6 +775,27 @@ mod tests {
             Some(true)
         );
         assert!(returned["tools"].get("run_tests").is_none());
+    }
+
+    #[test]
+    fn plain_text_and_an_unreadable_json_object_give_different_failures() {
+        let words = words();
+        for (text, kind, detail) in [
+            ("I have no answer.", NoReturnKind::MissingReturn, "expected value"),
+            ("{\"outcome\":", NoReturnKind::Unreadable, "EOF while parsing a value"),
+        ] {
+            let mut read = Read::default();
+            read.line(
+                json!({"type":"item.completed", "item":{"type":"agent_message", "text":text}})
+                    .to_string()
+                    .as_bytes(),
+            );
+            read.line(br#"{"type":"turn.completed"}"#);
+            let no = read.returned(&words).expect_err("no structured return");
+            assert_eq!(no.kind, kind);
+            assert!(no.why.contains(detail), "{}", no.why);
+            assert!(no.report.is_empty());
+        }
     }
 
     // A failed turn holds no return, and says why in the program's words, which tell its kind; a stream that waits for
