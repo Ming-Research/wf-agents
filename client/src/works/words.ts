@@ -3526,9 +3526,9 @@ export const SYSTEM_TIMELINE = {
   <h1>System</h1>
   <div class="project-picker">
     <select id="project" aria-label="Project" title="Filter all charts by project"></select>
-    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 3.5 6 8.5 11 3.5"/></svg>
+    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M 1 3.5 6 8.5 11 3.5"/></svg>
   </div>
-  <div class="date-span" id="dates" aria-label="Selected interval"><time id="from"></time><svg width="19" height="12" viewBox="0 0 19 12" aria-hidden="true"><path d="M1 6H17M12 1l5 5-5 5"/></svg><time id="until"></time><span class="quiet" id="zone-name"></span></div>
+  <div class="date-span" id="dates" aria-label="Selected interval"><time id="from"></time><svg width="19" height="12" viewBox="0 0 19 12" aria-hidden="true"><path d="M 1 6H17M12 1l5 5-5 5"/></svg><time id="until"></time><span class="quiet" id="zone-name"></span></div>
   <span class="grow"></span>
   <span class="mono" id="duration"></span>
   <div class="buttons" id="period" role="group" aria-label="Window duration"></div>
@@ -3536,7 +3536,7 @@ export const SYSTEM_TIMELINE = {
   <button type="button" id="more-details" title="Open live status and the detailed reports">Details</button>
   <span role="status" id="read-notice"></span>
   <div id="time-pick" role="group" aria-label="Time navigation">
-    <button id="time-before" type="button"><svg viewBox="0 0 12 12"><path d="M8 1 3 6 8 11"/></svg></button>
+    <button id="time-before" type="button"><svg viewBox="0 0 12 12"><path d="M 8 1 3 6 8 11"/></svg></button>
     <div id="timescale" role="group" aria-label="Merged PRs · Drag to select a window, move the selection or resize either edge. Scroll sideways to pan or vertically to zoom.">
       <svg id="overview-bars" role="img" aria-label="Merged PRs in surrounding history"></svg>
       <span id="overview-tip" aria-hidden="true"></span>
@@ -3544,9 +3544,9 @@ export const SYSTEM_TIMELINE = {
       <div id="left-edge" class="handle" role="slider" tabindex="0" aria-label="Window start"></div>
       <div id="right-edge" class="handle" role="slider" tabindex="0" aria-label="Window end"></div>
     </div>
-    <button id="time-after" type="button"><svg viewBox="0 0 12 12"><path d="M4 1 9 6 4 11"/></svg></button>
-    <button id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 12 12"><path d="M1 6H11"/></svg></button>
-    <button id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 12 12"><path d="M1 6H11M6 1V11"/></svg></button>
+    <button id="time-after" type="button"><svg viewBox="0 0 12 12"><path d="M 4 1 9 6 4 11"/></svg></button>
+    <button id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 12 12"><path d="M 1 6H11"/></svg></button>
+    <button id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 12 12"><path d="M 1 6H11M6 1V11"/></svg></button>
   </div>
 </div>
 <main>

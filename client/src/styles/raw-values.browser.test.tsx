@@ -5,7 +5,7 @@
 // browser's parser, and the question whether a word is a colour or a unit is a length is asked of the browser
 // (`CSS.supports`), not of a list written in the test. It judges by the same rule as the principle
 // no-raw-values-in-styles: no colour, length or line size written out outside tokens.css, but the `@media`
-// breakpoints of works.css and settings.css, which a media condition cannot read from a custom property.
+// breakpoints of works.css, settings.css and timeline.css, which a media condition cannot read from a custom property.
 
 import { describe, expect, it } from 'vitest';
 
@@ -154,13 +154,16 @@ describe('a second reading of the page’s stylesheets by the browser’s own pa
     expect(found.filter((r) => /: \d+px \}/.test(r)).length).toBeGreaterThan(10);
   });
 
-  it('finds, in every other stylesheet, only the three media breakpoints of works.css and the one of settings.css', () => {
+  it('finds, in every other stylesheet, only the listed media breakpoints', () => {
     const found = Object.entries(SHEETS)
       .filter(([file]) => file !== 'styles/tokens.css')
       .flatMap(([file, css]) => rawInSheet(css).map((r) => `${file} ${r}`))
       .sort();
     expect(found).toEqual([
       'styles/settings.css @media: 1200px',
+      // The timeline stacks the axes, legends and date controls independently.
+      ...['1040', '379', '500', '540', '540', '635', '680', '680', '681', '708', '760', '850', '890', '920', '940', '950']
+        .map((width) => `styles/timeline.css @media: ${width}px`),
       'styles/works.css @media: 1200px',
       'styles/works.css @media: 480px',
       'styles/works.css @media: 760px',

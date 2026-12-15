@@ -85,6 +85,7 @@ pub(crate) async fn read(
     query: Result<Query<Window>, QueryRejection>,
     samples: Result<Extension<store::Samples>, ExtensionRejection>,
 ) -> Response {
+    // default: refuse an invalid window before reading any records.
     let Ok(Query(window)) = query else {
         return fail(
             StatusCode::BAD_REQUEST,
@@ -114,6 +115,7 @@ pub(crate) async fn read(
             Ok(Err(e)) => result.load_error = Some(e.to_string()),
             Err(e) => result.load_error = Some(e.to_string()),
         },
+        // default: a server without the sample store can still give all the other charts.
         Err(_) => result.load_error = Some("The engine keeps no load samples.".to_string()),
     }
     Json(result).into_response()
@@ -141,12 +143,8 @@ fn page(driver: &Driver, parts: &mut Parts, now: Time, window: Window) -> Result
         if part.work_added >= until {
             continue;
         }
-        let kept = driver
-            .work(id)
-            .ok_or_else(|| Broken(format!("W{} has no records", part.work)))?;
-        let tally = driver
-            .tally(id)
-            .ok_or_else(|| Broken(format!("W{} has no tally", part.work)))?;
+        let kept = driver.work(id).ok_or_else(|| Broken(format!("{id} has no records")))?;
+        let tally = driver.tally(id).ok_or_else(|| Broken(format!("{id} has no tally")))?;
         let series = series(part, kept.work, tally, from, until)?;
         if series.merged.is_some()
             || !series.charges.is_empty()
@@ -197,7 +195,7 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
     let time = |place| {
         work.time_of(place)
             .map(|t| t.0)
-            .ok_or_else(|| Broken(format!("W{} has an entry without a time", part.work)))
+            .ok_or_else(|| Broken(format!("{} has an entry without a time", store::WorkNumber(part.work))))
     };
     let mut pings = BTreeMap::<u64, u32>::new();
     for ping in &work.pinged[work
@@ -211,8 +209,9 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
     }
     for &(at, kind, spent) in span.beside {
         if within(at) {
-            // default: compactions at a shared time are charged to the first ping there. Forks cannot compact.
+            // Forks cannot compact. Count all pings at a shared instant together.
             let k = if kind == work::BesideKind::Ping {
+                // default: the first ping at this instant already counted all its compactions.
                 pings.remove(&at).unwrap_or(0)
             } else {
                 0
@@ -289,7 +288,7 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
                 .detail()
                 .started
                 .get(&key.0)
-                .ok_or_else(|| Broken(format!("W{} has a round without a run", part.work)))?,
+                .ok_or_else(|| Broken(format!("{} has a round without a run", store::WorkNumber(part.work))))?,
             r.number,
         );
         let sessions = &tally.used().sessions;
@@ -350,14 +349,17 @@ impl Request {
         for job in &r.jobs {
             if job.passed == Some(false) {
                 self.failed
+                    // default: a failed job still has a name when the workflow gives no step.
                     .insert(job.failed_step.as_ref().map_or_else(|| job.name.clone(), Clone::clone));
                 if self.run.is_none() {
                     self.run = r.run
                 }
             }
             if let (Some(start), Some(queue), Some(elapsed)) = (job.created_at, job.queued_millis, job.millis) {
+                // default: the first timed job sets the start of the run.
                 self.first = Some(self.first.map_or(start, |t| t.min(start)));
                 let end = start.saturating_add(queue).saturating_add(elapsed);
+                // default: the first timed job sets the end until a later job finishes.
                 self.last = Some(self.last.map_or(end, |t| t.max(end)));
             } else {
                 self.incomplete = true
@@ -461,6 +463,7 @@ fn merge(
             incomplete = true;
             continue;
         }
+        // default: with no recorded first round there is no lower boundary to clip to.
         active.push((start.map_or(a.0, |s| a.0.max(s)), b.0.min(at)))
     }
     let elapsed = start.and_then(|t| at.checked_sub(t));
@@ -470,6 +473,7 @@ fn merge(
             .iter()
             .flatten()
             .filter(move |s| s.cause == Cause::Wait(cause))
+            // default: a wait keeps its own start when the first round is unknown.
             .map(|s| (start.map_or(s.from, |a| a.max(s.from)), s.until.min(at)))
             .collect::<Vec<_>>()
     };
@@ -500,7 +504,7 @@ fn merge(
     for ping in work.pinged.iter() {
         let when = work
             .time_of(ping.at)
-            .ok_or_else(|| Broken(format!("W{} has a ping without a time", part.work)))?;
+            .ok_or_else(|| Broken(format!("{} has a ping without a time", store::WorkNumber(part.work))))?;
         if when.0 <= at {
             compactions += u64::from(ping.spent.compactions)
         }

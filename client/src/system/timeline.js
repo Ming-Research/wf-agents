@@ -1887,7 +1887,7 @@ export function mountTimeline(host, db, request, openDetails) {
   }
   // Measure the whole detail area, including its spacing. Keep the chart above it still.
   const inFlight = new WeakMap(),
-    reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   // Only discrete switches replace a plot with a fade. Dragging and scrolling stay direct.
   function reveal(element) {
     if (reducedMotion.matches || !element?.animate) return;
