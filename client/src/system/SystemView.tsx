@@ -221,12 +221,12 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   const sections = [
     { value: 'overview', name: SYSTEM_CHARTS.overview },
     { value: 'produced', name: SYSTEM_WORDS.partProduced },
-    ...(span.value?.waited ? [{ value: 'waited', name: SYSTEM_WORDS.partWaited }] : []),
+    ...(span.value === null || span.value.waited ? [{ value: 'waited', name: SYSTEM_WORDS.partWaited }] : []),
     { value: 'spent', name: SYSTEM_WORDS.partSpent },
     { value: 'wrong', name: SYSTEM_WORDS.partGoneWrong },
-    ...(span.value?.load ? [{ value: 'load', name: SYSTEM_WORDS.partLoad }] : []),
+    ...(span.value === null || span.value.load ? [{ value: 'load', name: SYSTEM_WORDS.partLoad }] : []),
   ];
-  const part = span.value && !sections.some((option) => option.value === choice) ? 'overview' : choice;
+  const part = sections.some((option) => option.value === choice) ? choice : 'overview';
   return (
     <>
       <div className="view-line">
@@ -338,24 +338,34 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going, ch
       : last.kind === 'expected'
         ? NOW_WORDS.endsExpected(last.ms)
         : NOW_WORDS.endsLonger;
-  const needsAttention = stopping !== null || shared !== null || copiesFailed !== null ||
-    (copies !== null && isShown(copies) && copiesTone(copies) !== 'quiet') ||
-    !!system?.redMain?.length || !!system?.unreadableMain?.length || !!system?.nightlyUnknown?.length;
-  const facts = (
-    <dl className="pairs view-pairs">
-      <dt>{NOW_WORDS.engine}</dt>
+  const copyIssue = copiesFailed !== null || (copies !== null && isShown(copies) && copiesTone(copies) !== 'quiet');
+  const copyRow = (copies === null || isShown(copies)) && (
+    <>
+      <dt>{NOW_WORDS.copies}</dt>
       <dd>
-        {engine === null
-          ? NOW_WORDS.notGiven
-          : stopping !== null
-            ? NOW_WORDS.stopping(stopping.since, stopping.atOnce, ends)
-            : NOW_WORDS.engineSaid(
-                engine.going,
-                engine.pausedTogether.byOwner + engine.pausedTogether.byEngine,
-                engine.pausedTogether.byEngine,
-                engine.pausedTogether.since,
-              )}
+        {copiesFailed !== null && <span className="failed">{copiesFailedWords(copiesFailed)}</span>}
+        {copiesFailed !== null && copies !== null && ' '}
+        {copies !== null ? <CopiesFacts copies={copies} /> :
+          copiesFailed === null && <span className="muted">{NOW_WORDS.reading}</span>}
       </dd>
+    </>
+  );
+  // Only the fact needing attention comes out of the fold. Keep the charts in place as other readings change.
+  const routine = (
+    <dl className="pairs view-pairs">
+      {stopping === null && (
+        <>
+          <dt>{NOW_WORDS.engine}</dt>
+          <dd>
+            {engine === null ? NOW_WORDS.notGiven : NOW_WORDS.engineSaid(
+              engine.going,
+              engine.pausedTogether.byOwner + engine.pausedTogether.byEngine,
+              engine.pausedTogether.byEngine,
+              engine.pausedTogether.since,
+            )}
+          </dd>
+        </>
+      )}
       {/* Each project's slots, which bound its works alone: how many are taken of how many, and how many are free. */}
       {engine === null || engine.slots.length === 0 ? (
         <>
@@ -370,71 +380,66 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going, ch
           </Fragment>
         ))
       )}
-      <dt>{NOW_WORDS.shared}</dt>
-      <dd className={shared === null ? undefined : 'failed'}>{shared === null ? NONE_WORD : <Coded text={shared} />}</dd>
-      {/* A project whose main fails a test or a check on its head, which its works wait on, and no change of theirs mends; and
-          one whose head could not be read at the latest look: each project once, with what is true of it. */}
-      {/* default: no system read yet has no main to name, and `Reading the system` is said until it is. */}
-      {mainEntries(system?.redMain ?? [], system?.unreadableMain ?? []).map((main) => (
-        <Fragment key={main.project}>
-          <dt>{NOW_WORDS.mainOf(main.project)}</dt>
-          <dd className="failed">{main.said}</dd>
-        </Fragment>
-      ))}
-      {/* A nightly workflow that failed on main: no work waits for it, and the end of what each failed job's step
-          printed is a click away. */}
-      {/* default: no system read yet has no red main to name, and `Reading the system` is said until it is. */}
-      {nightlyReds(system?.redMain ?? []).map(({ project, since, nightly }) => (
-        <Fragment key={`${project}/${nightly.workflow}`}>
-          <dt>{NOW_WORDS.nightlyOf(nightly.workflow, project)}</dt>
-          <dd className="failed">
-            {nightlyRedWords(nightly, since)}{' '}
-            <a className="link" href={nightly.url} target="_blank" rel="noreferrer">
-              {NOW_WORDS.theRun}
-            </a>
-            {nightly.jobs
-              .filter((job) => job.tail !== undefined)
-              .map((job, at) => (
-                // A matrix runs jobs of one name, so the name alone is no key.
-                <details key={`${at}:${job.name}`}>
-                  <summary>{job.name}</summary>
-                  <pre className="content">{job.tail}</pre>
-                </details>
-              ))}
-          </dd>
-        </Fragment>
-      ))}
-      {/* A nightly workflow the engine cannot say as it is: one that has not run as it usually does, one that ran once, and
-          one GitHub could not be read for; orange, but for what GitHub refused. */}
-      {/* default: an engine that does not say of its nightly workflows sends none it cannot say. */}
-      {(system?.nightlyUnknown ?? []).map((unknown) => (
-        <Fragment key={`${unknown.project}/${unknown.workflow}`}>
-          <dt>{NOW_WORDS.nightlyOf(unknown.workflow, unknown.project)}</dt>
-          <dd className={nightlyUnknownTone(unknown) === 'failed' ? 'failed' : 'warn-text'}>
-            {nightlyUnknownWords(unknown)}
-          </dd>
-        </Fragment>
-      ))}
-      {/* An engine that keeps no copies, one that runs a script, has none to show: no copies row is drawn for it. */}
-      {(copies === null || isShown(copies)) && (
-        <>
-          <dt>{NOW_WORDS.copies}</dt>
-          <dd>
-            {copies === null ? (
-              <span className={copiesFailed ? 'failed' : 'muted'}>
-                {copiesFailed ? copiesFailedWords(copiesFailed) : NOW_WORDS.reading}
-              </span>
-            ) : (
-              <CopiesFacts copies={copies} />
-            )}
-          </dd>
-        </>
-      )}
+      {shared === null && <><dt>{NOW_WORDS.shared}</dt><dd>{NONE_WORD}</dd></>}
+      {!copyIssue && copyRow}
     </dl>
   );
   return (
     <PanelPart label={SYSTEM_WORDS.partNow}>
-      {needsAttention || engine === null ? facts : (
+      <dl className="pairs system-alerts">
+        {stopping !== null && (
+          <>
+            <dt>{NOW_WORDS.engine}</dt>
+            <dd className="warn-text">{NOW_WORDS.stopping(stopping.since, stopping.atOnce, ends)}</dd>
+          </>
+        )}
+        {shared !== null && <><dt>{NOW_WORDS.shared}</dt><dd className="failed"><Coded text={shared} /></dd></>}
+        {/* A project whose main fails a test or a check on its head, which its works wait on, and no change of theirs mends; and
+            one whose head could not be read at the latest look: each project once, with what is true of it. */}
+        {/* default: no system read yet has no main to name, and `Reading the system` is said until it is. */}
+        {mainEntries(system?.redMain ?? [], system?.unreadableMain ?? []).map((main) => (
+          <Fragment key={main.project}>
+            <dt>{NOW_WORDS.mainOf(main.project)}</dt>
+            <dd className="failed">{main.said}</dd>
+          </Fragment>
+        ))}
+        {/* A nightly workflow that failed on main: no work waits for it, and the end of what each failed job's step
+            printed is a click away. */}
+        {/* default: no system read yet has no red main to name, and `Reading the system` is said until it is. */}
+        {nightlyReds(system?.redMain ?? []).map(({ project, since, nightly }) => (
+          <Fragment key={`${project}/${nightly.workflow}`}>
+            <dt>{NOW_WORDS.nightlyOf(nightly.workflow, project)}</dt>
+            <dd className="failed">
+              {nightlyRedWords(nightly, since)}{' '}
+              <a className="link" href={nightly.url} target="_blank" rel="noreferrer">
+                {NOW_WORDS.theRun}
+              </a>
+              {nightly.jobs
+                .filter((job) => job.tail !== undefined)
+                .map((job, at) => (
+                  // A matrix runs jobs of one name, so the name alone is no key.
+                  <details key={`${at}:${job.name}`}>
+                    <summary>{job.name}</summary>
+                    <pre className="content">{job.tail}</pre>
+                  </details>
+                ))}
+            </dd>
+          </Fragment>
+        ))}
+        {/* A nightly workflow the engine cannot say as it is: one that has not run as it usually does, one that ran once, and
+            one GitHub could not be read for; orange, but for what GitHub refused. */}
+        {/* default: an engine that does not say of its nightly workflows sends none it cannot say. */}
+        {(system?.nightlyUnknown ?? []).map((unknown) => (
+          <Fragment key={`${unknown.project}/${unknown.workflow}`}>
+            <dt>{NOW_WORDS.nightlyOf(unknown.workflow, unknown.project)}</dt>
+            <dd className={nightlyUnknownTone(unknown) === 'failed' ? 'failed' : 'warn-text'}>
+              {nightlyUnknownWords(unknown)}
+            </dd>
+          </Fragment>
+        ))}
+        {copyIssue && copyRow}
+      </dl>
+      {engine === null ? routine : (
         <details className="system-status">
           <summary title={SYSTEM_CHARTS.details}>
             <strong>{SYSTEM_CHARTS.active(engine.going)}</strong>
@@ -450,7 +455,7 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going, ch
               </span>
             ))}
           </summary>
-          {facts}
+          {routine}
         </details>
       )}
       <Tiles>
@@ -494,7 +499,7 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going, ch
         </ViewTable>
       )}
       {children}
-      <h4 className="view-sub label" id="system-rounds">
+      <h4 className="view-sub label system-rounds">
         {NOW_WORDS.roundsUnder} {running.length}
       </h4>
       {running.length === 0 ? (

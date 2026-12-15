@@ -458,6 +458,8 @@ describe('the System view', () => {
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const now = part(container, 'Now');
+    expect(now.querySelector('details.system-status')?.hasAttribute('open')).toBe(false);
+    expect(now.querySelector('.system-alerts')?.textContent).toContain('Stopping since');
     expect(texts(now, 'dd')[0]).toMatch(
       /^Stopping since [^:]+:\d\d\. Queued works can still merge\. Current rounds expected to finish in about 12m 0s$/,
     );
@@ -987,7 +989,8 @@ describe('the System view', () => {
     s.works.loadItems = async () => ({ ...items, outage: sharedWait(true) });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
-    const shared = part(container, 'Now').querySelectorAll('dd')[2] as HTMLElement;
+    const shared = part(container, 'Now').querySelector('.system-alerts dd.failed') as HTMLElement;
+    expect(shared.closest('details')).toBeNull();
     expect([...shared.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['claude auth status']);
     expect(shared.textContent).not.toContain('`');
     expect(shared.textContent).toMatch(

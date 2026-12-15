@@ -106,7 +106,9 @@ function Plot({ points, names, unit, title }: {
           {max > 0 && <><span>{unit(max)}</span><span>{unit(max / 2)}</span></>}
           <span>{unit(0)}</span>
         </div>
-        <div className="system-lines" onMouseLeave={() => look(null)}>
+        <div className="system-lines" onMouseLeave={(e) => {
+          if (!e.currentTarget.contains(document.activeElement)) look(null);
+        }}>
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
             {names.map((name, j) => {
               const path = points.map((p, i) => {
@@ -161,7 +163,9 @@ function Merges({ s }: { s: System }) {
   // default: an older engine with no timings offers no project.
   const projects = (s.tests ?? []).filter((t) => t.merges.length);
   // default: start with the project with the most checks in the available history.
-  const selected = projects.find((t) => t.project === project) ?? projects.reduce<TestTimes | undefined>((a, b) => a === undefined || b.checks > a.checks ? b : a, undefined);
+  const selected = projects.find((t) => t.project === project) ?? projects.reduce<TestTimes | undefined>(
+    (a, b) => a === undefined || b.checks > a.checks ? b : a, undefined,
+  );
   const jobs = what === 'job';
   const time = what === 'time';
   const title = jobs ? words.ciTitle : time ? words.timeTitle : words.costTitle;
