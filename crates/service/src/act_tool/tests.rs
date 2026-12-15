@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::Level;
+use driver::batch::Refusal;
 
 /// The engine's project, which an observation of a fault of the flow or the engine is of.
 const ENGINE: &str = "the-engine";
@@ -467,5 +468,117 @@ fn a_write_refused_as_not_the_architects_is_said_in_the_words_of_the_tools_file(
     let why = said(tool, "not_yours", &[("block", "outside_step")]);
     assert!(why.contains("`outside_step`"), "the file's words name the block: {why}");
     let line = said(tool, "at", &[("n", "1"), ("act", "change"), ("why", &why)]);
-    assert_eq!(result(&acting, &read, &batched), refusals(tool, &[line]));
+    // The one act is refused, so the result ends with the sentence that says the reasons are the batch's.
+    let expected = format!("{}\n{}", refusals(tool, &[line]), relative());
+    assert_eq!(result(&acting, &read, &batched), expected);
+}
+
+/// The request of an answer, then a remark, on one question of #5, read.
+fn answer_then_remark() -> Read {
+    let input = request(concat!(
+        r##"{"answer": "#5", "question": "fair-scope", "version": 3, "option": 1}, "##,
+        r##"{"remark": "#5", "question": "fair-scope", "version": 3, "text": "Chosen."}"##,
+    ));
+    read(&acting(), &input, ENGINE).expect("the request is read")
+}
+
+/// A refusal of the act at this place of the batch, for a reason that needs no item.
+fn refusal(at: Option<usize>) -> Refusal {
+    Refusal {
+        at,
+        why: BatchRefused::OutOfReach(OutOfReach::NotARoot),
+    }
+}
+
+/// The sentence of the tool's file that says every reason is judged on what the batch's acts leave.
+fn relative() -> String {
+    said(&acting().tool, "relative", &[])
+}
+
+// A batch refused at its second act says that each reason is judged on the items as the batch's acts would leave them,
+// and names the first act as not made though no reason names it, so that a reason that says a question is answered is
+// not read as the question's state when the answer it speaks of is the batch's own. Fails where either line is left
+// out, or where the act named is not the one no reason names.
+#[test]
+fn a_batch_refused_at_one_act_says_its_reasons_are_the_batchs_and_names_the_acts_not_made() {
+    let batched = Batched {
+        refused: vec![refusal(Some(1))],
+        ..Batched::default()
+    };
+    let said = result(&acting(), &answer_then_remark(), &batched);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines[0], "Nothing was done, as the batch was refused:");
+    assert!(lines[1].starts_with("- act 2, `remark`: "), "{said}");
+    assert_eq!(lines[2], relative());
+    assert_eq!(lines[3], "- not made, though not refused: 1 `answer`.");
+    assert_eq!(lines.len(), 4, "{said}");
+}
+
+// A refusal of what the whole batch leaves names no act, so every act of the request is not made and is named. Fails
+// where an act is left out of the line.
+#[test]
+fn a_batch_refused_as_a_whole_names_every_act_as_not_made() {
+    let batched = Batched {
+        refused: vec![refusal(None)],
+        ..Batched::default()
+    };
+    let said = result(&acting(), &answer_then_remark(), &batched);
+    assert!(
+        said.ends_with("- not made, though not refused: 1 `answer`, 2 `remark`."),
+        "{said}"
+    );
+    assert!(said.contains(&relative()), "{said}");
+}
+
+// A batch of which every act is refused has no act left to name as not made, and still says its reasons are the
+// batch's. Fails where the line of acts is said with none.
+#[test]
+fn a_batch_with_every_act_refused_says_its_reasons_are_the_batchs_and_names_no_act() {
+    let batched = Batched {
+        refused: vec![refusal(Some(0)), refusal(Some(1))],
+        ..Batched::default()
+    };
+    let said = result(&acting(), &answer_then_remark(), &batched);
+    assert!(said.ends_with(&relative()), "{said}");
+    assert!(!said.contains("not made"), "{said}");
+}
+
+// A batch that was made says neither: its result is as it was. Fails where either line is added to it.
+#[test]
+fn a_batch_made_says_neither_the_relative_sentence_nor_the_acts_not_made() {
+    let said = result(&acting(), &answer_then_remark(), &Batched::default());
+    assert_eq!(said, "Every act was made.");
+}
+
+// A request refused as it is read was never judged act by act: its other acts were read but not tried, so neither line
+// is said, and it does not call them "not refused". Fails where either line is added to a refusal of the reading.
+#[test]
+fn a_request_refused_as_it_is_read_says_neither_line() {
+    let said = refused(&request(concat!(
+        r##"{"answer": "#5", "question": "fair-scope", "version": 3, "option": 1}, "##,
+        r##"{"resume": "#5", "pause": "#5"}"##,
+    )));
+    assert!(
+        said.starts_with("Nothing was done, as the batch was refused:"),
+        "{said}"
+    );
+    assert!(!said.contains(&relative()), "{said}");
+    assert!(!said.contains("not made"), "{said}");
+}
+
+// A question really answered before the batch gives the same reason words for the remark, and the answer act is not
+// among the acts not made: here the batch holds the remark alone. Fails where the line names an act the batch does not
+// hold.
+#[test]
+fn a_reason_of_a_question_answered_earlier_is_told_the_same_with_no_answer_among_the_acts_not_made() {
+    let input = request(r##"{"remark": "#5", "question": "fair-scope", "version": 3, "text": "Chosen."}"##);
+    let read = read(&acting(), &input, ENGINE).expect("the request is read");
+    let batched = Batched {
+        refused: vec![refusal(Some(0))],
+        ..Batched::default()
+    };
+    let said = result(&acting(), &read, &batched);
+    assert!(said.contains("- act 1, `remark`: "), "{said}");
+    assert!(!said.contains("answer"), "{said}");
+    assert!(!said.contains("not made"), "{said}");
 }

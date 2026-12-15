@@ -1,8 +1,8 @@
 //! Tool-only runs that account for progress when their last result arrives.
 
 use super::{Index, Indexed, Part, SharedMap, SharedVec};
-use crate::flow::{BlockId, CellId};
-use crate::records::{CallEvidence, HaltId, Records, RunId, Seq};
+use crate::flow::CellId;
+use crate::records::{CallEvidence, HaltId, Records, RunId, Seq, WaitDisposition};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Progress {
@@ -166,16 +166,19 @@ impl<'a> Indexed<'a> {
 }
 
 impl Records {
-    /// The slice a tool-only finish was given to work on.
-    pub fn call_progress_input(&self, run: RunId) -> Option<(&BlockId, Option<Seq>, Seq)> {
-        self.with_index(|index, _, _| {
-            let entry = self.call_progress.at(*index.progress.tracked.get(&run)?);
-            match &entry.evidence {
-                CallEvidence::Track {
-                    block, from, through, ..
-                } => Some((block, *from, *through)),
-                CallEvidence::Disposed { .. } => None,
-            }
-        })
+    /// The verified dispositions that the results of calls kept after this place: the waits a made act of a batch
+    /// cleared, or explained why only the owner can clear. A run that asks for calls ends, and the cell's next run is
+    /// given the results, so the calls of a cell's runs since it last dealt with a datum are what its next return is
+    /// held to. Read from the newest evidence back, so that it grows with those runs and not with the work's history.
+    pub fn dispositions_since(&self, since: Seq) -> Vec<WaitDisposition> {
+        (self.call_progress.iter().rev())
+            .take_while(|progress| progress.at > since)
+            .filter_map(|progress| match &progress.evidence {
+                CallEvidence::Disposed { waits, .. } => Some(waits),
+                CallEvidence::Track { .. } => None,
+            })
+            .flatten()
+            .cloned()
+            .collect()
     }
 }

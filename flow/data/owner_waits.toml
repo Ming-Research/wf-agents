@@ -1,10 +1,15 @@
 # Per-work waits from the same list the owner's page counts. The engine writes these for the project's architect
 # while Architects answer is on, including the waits that stand when the switch is enabled or the watch first installed.
 # The first line identifies the wait when the engine checks for a queued copy.
+# `verifies_dispositions`: the engine verifies what a cell does about each entry. A made `act` that clears the wait, or
+# explains why only the owner can, ends a streak of calls; and a return that names this block in `dealt_with` while an
+# entry its run was given still stands, with no such act among the calls made since the cell last dealt with this
+# block, is sent back naming the entry. It is not checked while the architects do not answer: the waits are the
+# owner's then.
 what = "Work in the project that waits on the owner."
 from = "owner_waits"
 records_entries = true
-verifies_call_progress = true
+verifies_dispositions = true
 
 [writes]
 entry = """

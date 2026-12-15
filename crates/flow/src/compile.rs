@@ -489,8 +489,10 @@ pub struct Given {
 /// A block of a work's state, as the engine needs to know it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
-    /// Verified dispositions of entries of this source end a streak of calls.
-    pub verifies_call_progress: bool,
+    /// The entries of this block are waits whose disposition the engine verifies: a verified disposition of one ends
+    /// a streak of calls, and a return of the cell that names the block as dealt with while an entry the run was given
+    /// still stands with no disposition is sent back, where the architects answer.
+    pub verifies_dispositions: bool,
     /// The file it is declared in, from the flow's directory: its own in `blocks/` or `../data/`.
     pub file: String,
     /// The values of a block that is a choice; a block with none is not one.
@@ -2019,7 +2021,7 @@ impl<'a> Definition<'a> {
             }
             for (key, said) in [
                 ("records_entries", block.records_entries),
-                ("verifies_call_progress", block.verifies_call_progress),
+                ("verifies_dispositions", block.verifies_dispositions),
                 ("interrupts", block.interrupts),
                 ("names_item", block.names_item),
                 ("stops_acts", block.stops_acts),
@@ -2032,9 +2034,9 @@ impl<'a> Definition<'a> {
                     faults.push(at(key, what));
                 }
             }
-            if block.verifies_call_progress && !block.records_entries {
+            if block.verifies_dispositions && !block.records_entries {
                 faults.push(at(
-                    "verifies_call_progress",
+                    "verifies_dispositions",
                     FaultKind::NotARecord { block: name.clone() },
                 ));
             }
@@ -3517,7 +3519,7 @@ impl<'a> Definition<'a> {
                 let uses = &self.uses[name.as_str()];
                 let writers: Vec<&str> = uses.writers.iter().map(|&(_, id)| id).collect();
                 let block = Block {
-                    verifies_call_progress: declared.verifies_call_progress,
+                    verifies_dispositions: declared.verifies_dispositions,
                     file: self.places.file("blocks", name),
                     values: declared.values.clone(),
                     default: declared.default.clone(),

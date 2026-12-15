@@ -6,7 +6,7 @@
 use flow::FLOW_FILE;
 use flow::FaultKind::*;
 
-use crate::support::{at, compiled, edit, faults, set, valid};
+use crate::support::{at, compiled, edit, faults, set, unknown_key, valid};
 
 /// The file of the small flow's datum of main, which the source `main` writes.
 const MAIN: &str = "../data/main.toml";
@@ -76,7 +76,7 @@ fn a_block_a_source_writes_is_a_record_and_turns_to_the_cells_only_where_its_fil
 // does nothing.
 #[test]
 fn a_block_no_source_writes_is_refused_the_keys_that_say_how_a_sources_versions_are_read() {
-    let keys = "records_entries = true\ninterrupts = true";
+    let keys = "records_entries = true\nverifies_dispositions = true\ninterrupts = true";
     for (file, block, from, to) in [
         (
             "blocks/owner/confirmed.toml",
@@ -99,11 +99,46 @@ fn a_block_no_source_writes_is_refused_the_keys_that_say_how_a_sources_versions_
             faults(&source),
             [
                 at(file, "records_entries", without("records_entries")),
+                at(file, "verifies_dispositions", without("verifies_dispositions")),
                 at(file, "interrupts", without("interrupts")),
             ],
             "{file}"
         );
     }
+}
+
+// A block a source writes says its entries are waits whose disposition the engine verifies (`verifies_dispositions`)
+// only as a record of entries, which main is not: refused at the key; as a record it compiles. The name the key had
+// before it said the second thing too is no key. Fails where the key is taken without a record, or the old name is
+// still read.
+#[test]
+fn a_block_verifies_dispositions_only_as_a_record_and_the_old_name_is_no_key() {
+    let said = edit(
+        valid(),
+        MAIN,
+        "from = \"main\"",
+        "from = \"main\"\nverifies_dispositions = true",
+    );
+    let what = NotARecord {
+        block: "main".to_string(),
+    };
+    assert_eq!(faults(&said), [at(MAIN, "verifies_dispositions", what)]);
+
+    let record = edit(
+        valid(),
+        MAIN,
+        "from = \"main\"",
+        "from = \"main\"\nrecords_entries = true\nverifies_dispositions = true",
+    );
+    assert!(compiled(&record).blocks[&decide::BlockId::from("main")].verifies_dispositions);
+
+    let old = edit(
+        valid(),
+        MAIN,
+        "from = \"main\"",
+        "from = \"main\"\nrecords_entries = true\nverifies_call_progress = true",
+    );
+    unknown_key(&old, MAIN, "verifies_call_progress");
 }
 
 // A block a source writes names an item in each version only where its file says so (`names_item`), and only where a

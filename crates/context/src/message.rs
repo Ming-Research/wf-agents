@@ -1122,6 +1122,7 @@ impl Build<'_> {
                 let ticked: Vec<String> = blocks.iter().map(|b| format!("`{b}`")).collect();
                 vec![("blocks", ticked.join(&words.between))]
             }
+            Unmet::WaitStands { block: b, reference } => vec![block(b), ("reference", reference.clone())],
             Unmet::TooManyRequests { name, count, most } => {
                 vec![
                     ("name", name.clone()),

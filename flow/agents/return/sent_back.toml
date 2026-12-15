@@ -112,6 +112,9 @@ no_point = "`{block}` is `{value}`, but the return gives no `{name}`: give there
 # The return meets everything else, and with it taken the work could not go on, and a version of one of these blocks the
 # cell may write, none of which holds anything yet, would let it: each between backticks, joined by `between`.
 would_stall = "After this return the work cannot go on: none of these blocks holds anything yet: {blocks}. Hand in each that your task says you write."
+# A block of waits, `{block}`, named in `dealt_with` while the wait of its entry `{reference}`, given to the run, still
+# stands, and none of the calls made since the cell last dealt with the block cleared it or explained why only the owner can.
+wait_stands = "`{block}` is named in `dealt_with`, but the wait `{reference}` still stands and no `act` of yours cleared it or said why only the owner can: clear it; or, if only the owner can, say why with a `remark` on its question or a `talk` that gives `wait` as `{reference}`; or leave `{block}` out of `dealt_with`."
 
 # Why what came back could not be read as a return, said in `{why}` of `unreadable`: `{error}` what the reading of its
 # JSON says, `{name}` a tool's name.

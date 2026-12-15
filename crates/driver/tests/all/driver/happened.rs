@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use decide::BlockId;
+use decide::run::Unmet;
 use driver::batch::{Adding, BatchAct, Changing, Named};
 use driver::entries::HAPPENED;
 use driver::{Asked, NewItem};
@@ -345,6 +347,11 @@ fn architect_flow(watches_waits: bool, calls: Option<u32>) -> flow::Compiled {
             .collect::<Vec<_>>()
             .join("\n");
     }
+    compile_architect(&source)
+}
+
+/// The architect's flow as this source of it says, compiled against what the engine has for it.
+fn compile_architect(source: &Source) -> flow::Compiled {
     let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
     let has = flow::Has {
         sources: names(&[
@@ -365,7 +372,7 @@ fn architect_flow(watches_waits: bool, calls: Option<u32>) -> flow::Compiled {
         texts: driver::texts(),
         ..Default::default()
     };
-    compile(&source, &has).expect("the architect's flow compiles")
+    compile(source, &has).expect("the architect's flow compiles")
 }
 
 fn with_project_architect() -> (H, ItemNumber, WorkNumber) {
@@ -580,9 +587,14 @@ const WORDS: &str = "Only you can decide when this work starts.";
 /// The architect, and a work of its project that asks three questions of the owner, `scope` and `timing` of which only
 /// the owner answers: the architect has been told of each. The work, its item and the architect's work are given.
 fn three_questions_asked() -> (H, WorkNumber, ItemNumber, WorkNumber) {
+    three_questions_asked_in(project_architect(true))
+}
+
+/// As [`three_questions_asked`], the architect's flow being this one.
+fn three_questions_asked_in(architect: flow::Compiled) -> (H, WorkNumber, ItemNumber, WorkNumber) {
     let mut reserved = asking();
     reserved.owner_only_questions = vec!["scope".to_string(), "timing".to_string()];
-    let mut h = H::with_slots(vec![project_architect(true), reserved], SLOTS);
+    let mut h = H::with_slots(vec![architect, reserved], SLOTS);
     let (top, ours) = start_architect(&mut h);
     h.set_architect_answers(true);
     h.hands_in(ours, &[]);
@@ -1786,4 +1798,363 @@ fn the_last_result_of_three_calls_settles_the_run_whatever_it_is() {
     let completed = records.done.last().unwrap().at;
     assert!(decide::streaks(&records.before(completed)).is_empty());
     assert_eq!(call_samples(&h, ours), [(completed, 1)]);
+}
+
+/// The architect's round under way returns, dealing with everything it was given, the waits among it.
+fn deals_with_everything(h: &mut H, ours: WorkNumber) -> Vec<Todo> {
+    let (run, ..) = h.round(ours);
+    let kept = h.d().work(ours).expect("the architect's work");
+    let given: Vec<_> = (kept.work.records.started_of(run))
+        .expect("the run's start")
+        .basis
+        .keys()
+        .cloned()
+        .collect();
+    h.returns(ours, Came::works(given, Vec::new()))
+}
+
+/// The references of the waits that the round under way, the architect's, was sent back for as standing, in order; none
+/// where it was sent back for none, or not sent back.
+fn sent_back_for(h: &H, ours: WorkNumber) -> Vec<String> {
+    sent_back_by(h, ours, "owner_waits")
+}
+
+/// As [`sent_back_for`], each wait said of the block of this name, as the return named it: the name the flow gives the
+/// block of waits, or a group's that holds it.
+fn sent_back_by(h: &H, ours: WorkNumber, name: &str) -> Vec<String> {
+    let (.., given) = h.round(ours);
+    let Given::SentBack(unmet) = given else {
+        return Vec::new();
+    };
+    let mut references: Vec<String> = (unmet.into_iter())
+        .filter_map(|unmet| match unmet {
+            Unmet::WaitStands {
+                block: named,
+                reference,
+            } => {
+                assert_eq!(named, block(name), "the name the return gave the block");
+                Some(reference)
+            }
+            _ => None,
+        })
+        .collect();
+    references.sort();
+    references
+}
+
+/// The references of the architect's entries of waits, in order.
+fn references_of_all(h: &H, ours: WorkNumber, waits: &str) -> Vec<String> {
+    let mut references: Vec<String> = (entries(h, ours, waits).iter())
+        .map(|entry| entry.lines().next().expect("an entry has a first line").to_string())
+        .collect();
+    references.sort();
+    references
+}
+
+/// Whether the architect's return was taken: no round of its work that is to be given is one that sends it back.
+fn was_taken(h: &H, ours: WorkNumber) -> bool {
+    h.d().pending().iter().all(|todo| {
+        todo.work != ours
+            || !matches!(
+                &todo.effect,
+                Effect::Round {
+                    given: Given::SentBack(_),
+                    ..
+                }
+            )
+    })
+}
+
+// A batch that answers a question and then writes a remark on it is refused at the remark, so that it makes nothing
+// and the question stays open. A return that then names the waits as dealt with is sent back naming each wait that
+// stands, though the architect was told of each before the batch. Fails where the return is taken, or the sent-back
+// names a wait that does not stand, or leaves one out.
+#[test]
+fn a_return_that_deals_with_the_waits_after_a_refused_batch_is_sent_back_naming_the_waits_that_stand() {
+    let (mut h, ours, item, work) = three_questions_asked();
+    let standing = references_of_all(&h, ours, "owner_waits");
+    assert_eq!(standing.len(), 3);
+    let version = version_of(&h, work, "other");
+    let answer = BatchAct::Answer {
+        item: Named::Item(item),
+        question: "other".to_string(),
+        version,
+        option: 1,
+    };
+    let note = remark_on(item, "other", version, "Chosen.");
+    assert!(!one_batch(&mut h, ours, "Answer and note.", vec![answer, note]));
+    assert_eq!(version_of(&h, work, "other"), version, "the question stays open");
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_for(&h, ours), standing);
+}
+
+// A wait that stands only once the work reaches its merge is told then, and a batch refused after that, here for an
+// answer to the question at a version that is not its latest, leaves it standing: a return that names the waits as dealt
+// with is sent back naming it. Fails where the return is taken.
+#[test]
+fn a_return_that_deals_with_a_wait_standing_only_at_the_merge_is_sent_back_after_a_refused_answer() {
+    let mut h = H::with_slots(vec![project_architect(true), asking_with_merge_gate(true)], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "a work with a merge gate", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", false)];
+    h.returns(work, came);
+    assert!(entries(&h, ours, "owner_waits").is_empty());
+    let todos = h.hands_in(work, &[("checked", None)]);
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    let standing = references_of_all(&h, ours, "owner_waits");
+    assert_eq!(standing.len(), 1);
+
+    let old = BatchAct::Answer {
+        item: Named::Item(item),
+        question: "scope".to_string(),
+        version: version_of(&h, work, "scope") + 1,
+        option: 1,
+    };
+    assert!(!one_batch(&mut h, ours, "Answer an old version.", vec![old]));
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_for(&h, ours), standing);
+}
+
+// A return is sent back for a wait that stands whatever the batch before it did to the question, and a batch made that
+// answers the question clears the wait, so that the same return is taken. Fails where either does the other's.
+#[test]
+fn a_return_that_deals_with_a_wait_the_architect_answered_is_taken() {
+    let mut h = H::with_slots(vec![project_architect(true), asking_with_merge_gate(true)], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "a work with a merge gate", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", false)];
+    h.returns(work, came);
+    h.hands_in(work, &[("checked", None)]);
+    let answer = scope_answer(&h, item);
+    assert!(one_batch(&mut h, ours, "Answer it.", vec![answer]));
+    assert!(waits_on_owner(&h, work).is_empty());
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+}
+
+// A remark on the question of a wait only the owner clears, and a talk that names the reference of such a wait, each
+// explain it: a return that names the waits as dealt with is sent back for the wait nothing was done about alone, here
+// the question the architect may answer, and taken once it is answered too. Fails where an explanation does not count,
+// or counts for a wait it is not of.
+#[test]
+fn a_return_is_sent_back_only_for_the_waits_nothing_was_done_about() {
+    let (mut h, ours, item, work) = three_questions_asked();
+    let timing = reference_of(&h, ours, "timing");
+    let other = reference_of(&h, ours, "other");
+    let scope = remark_on(
+        item,
+        "scope",
+        version_of(&h, work, "scope"),
+        "Only you can approve the scope.",
+    );
+    let talk = talk_about(item, WORDS, Some(timing));
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Explain what only the owner clears.",
+        vec![scope, talk]
+    ));
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_for(&h, ours), std::slice::from_ref(&other));
+
+    let answer = BatchAct::Answer {
+        item: Named::Item(item),
+        question: "other".to_string(),
+        version: version_of(&h, work, "other"),
+        option: 1,
+    };
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Answer the one the architect may answer.",
+        vec![answer]
+    ));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+}
+
+// A wait whose item is cancelled before the return is taken no longer stands, though no verified disposition of it was
+// made: the return that names the waits is taken. Fails where a wait that is gone is sent back for.
+#[test]
+fn a_return_that_deals_with_a_wait_that_is_gone_is_taken() {
+    let (mut h, ours, item, _) = three_questions_asked();
+    assert!(one_batch(&mut h, ours, "It is not wanted.", vec![cancelling(item)]));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+}
+
+// The cell that asked the questions answers one of them and withdraws the others, as the architect's round goes on: the
+// waits are gone, the return that names them is taken. Fails where a withdrawn question's wait is sent back for.
+#[test]
+fn a_return_that_deals_with_waits_whose_questions_were_withdrawn_is_taken() {
+    let (mut h, ours, item, work) = three_questions_asked();
+    let version = version_of(&h, work, "other");
+    h.on(
+        work,
+        Event::Answer {
+            question: "other".to_string(),
+            version,
+            option: 1,
+            why: None,
+        },
+    );
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = ["scope", "timing"]
+        .map(|name| Question::Withdrawn {
+            name: name.to_string(),
+            why: "It no longer matters.".to_string(),
+        })
+        .to_vec();
+    h.returns(work, came);
+    assert!(waits_on_owner(&h, work).is_empty(), "{item}'s work waits for no one");
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+}
+
+// Whether a wait stands is not known while its work's cell runs, as the check of a delivered wait says: the return that
+// names the waits is taken, not sent back on an unknown. Fails where a wait is sent back for while its cell runs.
+#[test]
+fn a_return_that_deals_with_waits_of_a_work_whose_cell_runs_is_taken() {
+    let (mut h, ours, _, work) = three_questions_asked();
+    let version = version_of(&h, work, "other");
+    let todos = h.on(
+        work,
+        Event::Answer {
+            question: "other".to_string(),
+            version,
+            option: 1,
+            why: None,
+        },
+    );
+    assert_eq!(rounds(&todos), [(work, "write".to_string(), 1)]);
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+}
+
+// With the architects not answering, the waits are the owner's and no act of the run could clear one or explain it: a
+// return that names the waits, given before the switch was turned off, is taken, and the work does not stop. Fails where
+// it is sent back for waits that nothing the architect does can end.
+#[test]
+fn a_return_that_deals_with_waits_after_the_switch_was_turned_off_is_taken() {
+    let (mut h, ours, ..) = three_questions_asked();
+    h.set_architect_answers(false);
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+}
+
+// A return sent back for a wait that stands again and again reaches the limit of returns of one run, and the work waits
+// for the owner to let it go on: it is not sent back without end. Fails where the work goes round past the limit.
+#[test]
+fn a_return_sent_back_for_a_standing_wait_again_and_again_stops_the_work_at_the_limit_of_returns() {
+    let (mut h, ours, ..) = three_questions_asked();
+    for number in [2, 3, 4] {
+        let todos = deals_with_everything(&mut h, ours);
+        assert_eq!(rounds(&todos), [(ours, "K1".to_string(), number)]);
+        assert!(!sent_back_for(&h, ours).is_empty());
+    }
+    let todos = deals_with_everything(&mut h, ours);
+    let calls = (todos.iter())
+        .filter(|todo| matches!(todo.effect, Effect::Halt { .. }))
+        .count();
+    assert_eq!(calls, 1, "the limit of returns was not reached: {todos:?}");
+    assert!(
+        waits_on_owner(&h, ours)
+            .iter()
+            .any(|wait| matches!(wait.ends, driver::owner::Ends::GoOn { .. })),
+        "the work waits for the owner to let it go on"
+    );
+}
+
+// The check names no block: where the flow gives the block of waits another name, a return that names it is sent back
+// for the wait that stands all the same. Fails where the check finds the waits by the block's name.
+#[test]
+fn the_check_of_standing_waits_holds_where_the_flow_names_the_block_of_waits_otherwise() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
+    let mut source = flow::read(&dir).expect("the architect's flow is read");
+    let data = "../data/owner_waits.toml";
+    let file = source.files.remove(data).expect("the block's file");
+    source.files.insert("../data/pending_waits.toml".to_string(), file);
+    source.flow = source.flow.replace("\"owner_waits\"", "\"pending_waits\"");
+    for text in source.cells.values_mut().chain(source.files.values_mut()) {
+        if !text.contains("from = \"owner_waits\"") {
+            *text = text.replace("owner_waits", "pending_waits");
+        }
+    }
+    let (mut h, ours, ..) = three_questions_asked_in(compile_architect(&source));
+    let standing = references_of_all(&h, ours, "pending_waits");
+    assert_eq!(standing.len(), 3);
+
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_by(&h, ours, "pending_waits"), standing);
+}
+
+/// The architect's flow where K1 watches the block of waits and the talks as one group, `to_answer`, and no longer by
+/// the name of either.
+fn architect_watching_a_group() -> flow::Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
+    let mut source = flow::read(&dir).expect("the architect's flow is read");
+    assert!(source.flow.contains("\n[limits]\n"), "the flow writes its limits");
+    source.flow = source.flow.replace(
+        "\n[limits]\n",
+        "\n[groups]\nto_answer = [\"owner_waits\", \"talks\"]\n\n[limits]\n",
+    );
+    let k1 = source.cells.get_mut("K1").expect("K1 has a file");
+    assert!(k1.contains("\"owner_waits\", \"talks\""), "K1 watches both");
+    *k1 = k1
+        .replace("\"owner_waits\", \"talks\"", "\"to_answer\"")
+        .lines()
+        .filter(|line| !line.starts_with("owner_waits = \"\"\""))
+        .map(|line| match line.starts_with("talks = \"\"\"") {
+            true => line.replacen("talks", "to_answer", 1),
+            false => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    compile_architect(&source)
+}
+
+// A return that names a group of the flow that holds the block of waits as dealt with is sent back for the waits that
+// stand by the group's name, as it named the block, and the next return that leaves the group out is not held to it: the
+// block of waits is not among what that return dealt with, so its entries are not marked dealt with. Fails where the
+// sent-back names the block of waits and not the group, so that the name is carried into the next return and the waits
+// are marked dealt with though they stand.
+#[test]
+fn a_return_that_names_a_group_of_the_block_of_waits_is_sent_back_by_the_groups_name_and_the_next_is_not_held_to_it() {
+    let (mut h, ours, ..) = three_questions_asked_in(architect_watching_a_group());
+    let standing = references_of_all(&h, ours, "owner_waits");
+    assert_eq!(standing.len(), 3);
+    let (run, ..) = h.round(ours);
+    let kept = h.d().work(ours).expect("the architect's work");
+    let others: Vec<BlockId> = (kept.work.records.started_of(run))
+        .expect("the run's start")
+        .basis
+        .keys()
+        .filter(|name| !["owner_waits", "talks"].contains(&name.as_str()))
+        .cloned()
+        .collect();
+    assert!(!others.is_empty(), "the round was given blocks besides the group's");
+
+    h.returns(ours, Came::works(vec![block("to_answer")], Vec::new()));
+    assert_eq!(sent_back_by(&h, ours, "to_answer"), standing);
+
+    h.returns(ours, Came::works(others, Vec::new()));
+    assert!(was_taken(&h, ours));
+    let records = &h.d().work(ours).expect("the architect's work").work.records;
+    let finished = records.finished.last().expect("the run finished");
+    assert!(
+        !finished
+            .dealt_with
+            .iter()
+            .flatten()
+            .any(|name| name.as_str() == "owner_waits"),
+        "the run dealt with the waits that stand: {finished:?}"
+    );
 }

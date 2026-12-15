@@ -3043,6 +3043,7 @@ impl Driver {
             return Err(Failed::NoSuchWork(work));
         }
         let event = self.with_calls_line(work, event);
+        let event = self.with_standing_waits(now, work, event);
         // A work whose round ends keeps the slot it held for the round it begins next.
         let room = self.room(Some(work), true, now);
         // A round that fails for a cause every work shares begins the wait as it is taken: its own work's next round
@@ -4126,6 +4127,21 @@ impl Driver {
         {
             came.calls_line = self.calls_line(work, &started.cell);
         }
+        Event::Returned { run, came, spent }
+    }
+
+    /// The event with, among what was found wrong with a return that does the cell's work, each wait of the block of
+    /// waits it names as dealt with that was given to its run and still stands with no verified disposition among the
+    /// calls made since the cell last dealt with the block ([`Driver::standing_waits`]): the engine's look at the waits as the round ends, which only the
+    /// driver, holding every work, can make. The return is sent back for each, as for any other thing found.
+    fn with_standing_waits(&self, now: Time, work: WorkNumber, event: Event) -> Event {
+        let Event::Returned { run, mut came, spent } = event else {
+            return event;
+        };
+        let standing = self.standing_waits(now, work, run, came.dealt_with.as_deref());
+        came.found.extend(
+            (standing.into_iter()).map(|(block, reference)| decide::run::Unmet::WaitStands { block, reference }),
+        );
         Event::Returned { run, came, spent }
     }
 

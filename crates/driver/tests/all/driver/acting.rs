@@ -1066,6 +1066,29 @@ fn with_the_switch_on_answer_on_the_root_is_refused() {
     assert_eq!(refusals(&batched), [out(0, OutOfReach::OnRoot(root))]);
 }
 
+// A batch of an answer and then a remark on the same question is refused at the remark alone, the question as the
+// answer before it in the batch would leave it being answered, and so the whole batch makes nothing: the question stays
+// unanswered. Pins what the result of a refused batch tells (`relative`, `not_made` of `agents/tools/act.toml`). Fails
+// where the answer is made, or the refusal is at the answer, or both are refused.
+#[test]
+fn an_answer_then_a_remark_on_the_same_question_is_refused_at_the_remark_and_the_question_stays_open() {
+    let mut h = harness();
+    let (planned, work, keeper, _, other) = asking(&mut h);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeper);
+    let mut acts = answering(planned, "other", other, 1);
+    acts.push(BatchAct::Remark {
+        item: Named::Item(planned),
+        question: "other".to_string(),
+        version: other,
+        text: "Chosen.".to_string(),
+    });
+    let batched = h.act_batch(keeper, call, "Answer and note.", acts);
+    let at: Vec<Option<usize>> = refusals(&batched).into_iter().map(|(at, _)| at).collect();
+    assert_eq!(at, [Some(1)], "{batched:?}");
+    assert!(h.d().work(work).expect("the work").work.records.answers.is_empty());
+}
+
 // The owner may answer a question the architect answered, taking another option, and the answer is kept beside it: the
 // work goes by the option last taken. Fails where the owner's answer is refused as already answered.
 #[test]

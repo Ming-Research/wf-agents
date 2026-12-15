@@ -634,6 +634,12 @@ pub enum Unmet {
     /// a version of any one of them that holds something would let the work go on, or, where none alone would, all of
     /// them are needed together.
     WouldStall { blocks: Vec<BlockId> },
+    /// The return names as dealt with, as `block`, a block of waits the flow says it verifies the dispositions of
+    /// (`verifies_dispositions`), or a group of the cell's watches that holds it, and the wait of the entry given to the run with this reference still stands, with no
+    /// act among the calls made since the cell last dealt with the block that cleared it or explained why only the owner can: as the engine found it, looking
+    /// at the waits as the round ended. A later return is not held to the block's dealing with: it names it again
+    /// only where it deals with it, and is looked at again.
+    WaitStands { block: BlockId, reference: String },
 }
 
 /// What a thing wrong with a return records, as a value of it.
@@ -693,6 +699,7 @@ impl Unmet {
             Unmet::TreeForm { .. } => "tree_form",
             Unmet::Unanswered { .. } => "unanswered",
             Unmet::WouldStall { .. } => "would_stall",
+            Unmet::WaitStands { .. } => "wait_stands",
         }
     }
 
@@ -782,6 +789,7 @@ impl Unmet {
             Unmet::NotAnEntry { line, .. } => vec![text("line", line)],
             Unmet::TreeForm { lines } => lines.iter().map(|line| text("faults", line)).collect(),
             Unmet::WouldStall { blocks } => blocks.iter().map(|b| text("blocks", b.as_str())).collect(),
+            Unmet::WaitStands { block: b, reference } => vec![block(b), text("reference", reference)],
             Unmet::TooManyRequests { name, count, most } => vec![
                 text("name", name),
                 text("count", &count.to_string()),
@@ -903,7 +911,8 @@ impl Unmet {
             | Unmet::NotAnEntry { block: None, .. }
             | Unmet::TreeForm { .. }
             | Unmet::Unanswered { .. }
-            | Unmet::WouldStall { .. } => (Vec::new(), Vec::new()),
+            | Unmet::WouldStall { .. }
+            | Unmet::WaitStands { .. } => (Vec::new(), Vec::new()),
         }
     }
 
@@ -925,6 +934,7 @@ impl Unmet {
     fn wrongly_dealt_with(&self) -> Option<&str> {
         match self {
             Unmet::NotAnswered { name } => Some(name),
+            Unmet::WaitStands { block, .. } => Some(block.as_str()),
             _ => None,
         }
     }

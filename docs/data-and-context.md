@@ -160,7 +160,11 @@ new session lacks it.
     - **The latest entries.** Of a record of entries, each version an entry beside those before it, as a cell's words
       and its questions are, the latest so many versions, as many as the cell's file writes with the kind
       (`{ latest_entries = 20 }`), or every one where there are fewer: so that a work that never ends is not given
-      more each round. Which data are records of entries their files say (`records_entries`).
+      more each round. Which data are records of entries their files say (`records_entries`). Of a record of waits the
+      owner is to clear, its file also says that what a cell does about each entry is verified (`verifies_dispositions`):
+      an act that clears a wait or explains why only the owner can breaks a streak of calls, and a return that names the
+      datum as dealt with while an entry its run was given still stands, with no such act among the calls made since the cell last dealt with it, is sent
+      back, where the architects answer.
     - **The new entries.** Of a record of entries the cell watches, each version later than the one the cell last
       worked from, up to as many as the cell's file writes with the kind (`{ new_entries = 100 }`): the earliest of
       them where more are new. The run is told of those alone, and dealing with the datum consumes only them (8); the

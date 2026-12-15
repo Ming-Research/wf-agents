@@ -482,3 +482,27 @@ fn the_name_of_the_owners_words_a_return_was_sent_back_for_is_not_carried_into_t
     // What the next return completes holds no `spoken` either.
     assert_eq!(carried(&[before], None).dealt_with, Vec::<BlockId>::new());
 }
+
+// A return sent back because a wait of a block it names as dealt with still stands is sent back for the name, as it
+// named the block, a datum or a group: the next return is not held to it and names it again only where it deals with it,
+// and what completes the first holds no such name. Fails where the name is carried, so that a return that leaves the
+// block out is sent back for it again.
+#[test]
+fn the_name_of_a_block_of_waits_a_return_was_sent_back_for_is_not_carried_into_the_next() {
+    let mut s = must_write(&["verdict"]);
+    s.told.ran_by = vec!["request".into(), "owner_waits".into()];
+    let standing = vec![Unmet::WaitStands {
+        block: "owner_waits".into(),
+        reference: "#4/question/9".to_string(),
+    }];
+    let before = told(standing, works(&["owner_waits"], vec![]));
+    let verdict = works(&["request"], vec![valued("verdict", "yes")]);
+    assert_eq!(
+        step(vec![before.clone(), verdict], &s),
+        Step::Finish {
+            dealt_with: vec!["request".into()],
+            writes: vec![valued("verdict", "yes")],
+        }
+    );
+    assert_eq!(carried(&[before], None).dealt_with, Vec::<BlockId>::new());
+}

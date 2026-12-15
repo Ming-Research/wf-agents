@@ -74,6 +74,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "refused",
             "at",
             "whole",
+            "relative",
+            "not_made",
             "new_labelled",
             "new_unlabelled",
             "no_act",
@@ -2743,6 +2745,9 @@ pub struct SentBackFaults {
     /// `{blocks}` the blocks the cell may write that have no version yet, each between backticks, joined by `between`,
     /// where the work could not go on with the return taken.
     pub would_stall: String,
+    /// `{block}` a block of waits named as dealt with by a return while the wait of its entry `{reference}`, given to
+    /// the run, still stands and no act among the calls made since the cell last dealt with the block cleared it or explained why only the owner can.
+    pub wait_stands: String,
 }
 
 impl SentBackFaults {

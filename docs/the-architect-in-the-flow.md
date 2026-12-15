@@ -184,6 +184,15 @@ reserved to the owner, a remark on its current question or a talk linked to its 
 a delivered wait has gone, use its reference in the `look` owner view. Each occurrence counts once, even if it was
 delivered again. K1 acknowledges its input with its usual outcome after it has handled the batch.
 
+The engine looks at that acknowledgement. Where the architects answer, a return that names `owner_waits` as dealt with
+while a wait it was given in this run still stands, with no such answer, release, remark or talk among the calls made since it last dealt with the block (the calls of the runs that asked for them end those runs, and the results go to the next),
+is sent back, naming each standing wait by its reference: a batch refused as a whole makes none of its acts, so a K1 that
+only said in the talk that it answered has left the wait where it was. The check is of the declaration the block's file
+makes (`verifies_dispositions`), which also says that a verified disposition breaks the streak of calls, and it counts
+against the limit of returns sent back like any other thing wrong with a return. It is not made while the switch is off
+(the waits are the owner's then, and no act could clear one), for a wait of a work whose cell is running (whether it
+stands is not known), or for a return that does not say what it dealt with. It does not read what K1 says in a talk.
+
 The owner's words in an item's talk reach K1 with the item whole, given by the engine with the entry, so that K1 reads
 the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
 item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
@@ -403,7 +412,12 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   such as an item with more open children than `items.children_warn`. What the store judges by what the whole batch
   leaves, the batch judges so too, whatever the order of its acts: an observation taken into an item the batch cancels
   is refused, and so is a close of a pull request that an item the batch adds continues. A change the store still
-  refuses as the batch is kept refuses the batch, nothing being kept, and does not stop the engine.
+  refuses as the batch is kept refuses the batch, nothing being kept, and does not stop the engine. Each reason is
+  judged on the items as the batch's acts before it, and the whole batch, would leave them, not as they stand: an
+  `answer` and then a `remark` on one question is refused at the remark, with the reason that the question is answered
+  already, though the answer was never made. So the result of a batch the driver refused says so after the refusals, and
+  names each act of the request that no refusal names as not made. A request refused as it is read says neither, as its
+  acts were not judged.
 - The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result, with the number
   each of its adds gave its item, under the call that asked for it, in the same store transaction as its changes, so
   that a call given again after a stop gets the same result and nothing is done twice (principle

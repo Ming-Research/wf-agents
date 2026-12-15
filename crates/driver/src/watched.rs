@@ -823,36 +823,41 @@ impl Driver {
     }
 
     /// The wait entries the calling run was given and its cell has yet to acknowledge.
-    pub(crate) fn delivered_waits(
-        &self,
-        work: WorkNumber,
-        halt: HaltId,
-    ) -> BTreeMap<String, (ItemNumber, decide::records::WaitDisposition)> {
-        let Some(held) = self.works.get(&work).filter(|held| held.on.stands_at_root()) else {
+    pub(crate) fn delivered_waits(&self, work: WorkNumber, halt: HaltId) -> GivenWaits {
+        let Some(run) = (self.works.get(&work)).and_then(|held| held.work.records.halted_of(halt).map(|call| call.run))
+        else {
             return BTreeMap::new();
         };
+        let Some((.., waits)) = self.waits_given(work, run) else {
+            return BTreeMap::new();
+        };
+        waits
+    }
+
+    /// The block of waits the flow says the dispositions of are verified (`verifies_dispositions`) that the run of the
+    /// work was given new entries of, and the wait each entry tells of, by its reference: the entries from the one its
+    /// cell last dealt with to the one the run's basis names. None where the run was given none, or the work is no
+    /// project's root.
+    fn waits_given(&self, work: WorkNumber, run: RunId) -> Option<(BlockId, Seq, GivenWaits)> {
+        let held = self.works.get(&work).filter(|held| held.on.stands_at_root())?;
         let records = &held.work.records;
-        let Some(run) = records.halted_of(halt).map(|call| call.run) else {
-            return BTreeMap::new();
+        let decide::records::CallEvidence::Track {
+            block, from, through, ..
+        } = engine::handle::track_calls(&held.flow, records, run)?
+        else {
+            return None;
         };
-        let Some((block, from, through)) = records.call_progress_input(run) else {
-            return BTreeMap::new();
-        };
-        let Some(start) = records.started_of(run) else {
-            return BTreeMap::new();
-        };
-        if !record_of(&held.flow, OWNER_WAITS).is_some_and(|(declared, _)| declared == block) {
-            return BTreeMap::new();
-        }
+        let start = records.started_of(run)?;
         let from = from
-            .max(decide::view::consumed_version(records, &start.cell, block))
+            .max(decide::view::consumed_version(records, &start.cell, &block))
             // default: where the cell dealt with none of the block and none was given, the slice begins before the
             // first version, which no place is before.
             .unwrap_or_default();
         if from >= through {
-            return BTreeMap::new();
+            return Some((block, from, BTreeMap::new()));
         }
-        held.work
+        let waits = held
+            .work
             .contents
             .range((Excluded((block.clone(), from)), Included((block.clone(), through))))
             .filter_map(|(_, text)| {
@@ -874,7 +879,66 @@ impl Driver {
                     ),
                 ))
             })
+            .collect();
+        Some((block, from, waits))
+    }
+
+    /// Of a return of the work's run that names these as dealt with, each wait it was given that still stands though
+    /// it names the block of waits, with the name it names it by: the references of the entries of the run's slice whose wait stands
+    /// now and that no verified disposition cleared or explained among the calls made since the cell last dealt with
+    /// the block (a run that asks for calls ends, so those calls are of the runs before this one).
+    ///
+    /// None are found, and the return is taken as before, where the owner has not switched on that the architects
+    /// answer (the waits are the owner's then, and no act of the run could clear or explain one), where the return does
+    /// not say what it dealt with (the engine's acts, and returns read before a return named it), where it names no
+    /// block of waits the run was given, and for an entry whose work's cell is running, which waits for no one, so that
+    /// whether its wait stands is not known.
+    pub(crate) fn standing_waits(
+        &self,
+        now: Time,
+        work: WorkNumber,
+        run: RunId,
+        dealt_with: Option<&[BlockId]>,
+    ) -> Vec<(BlockId, String)> {
+        let Some(dealt_with) = dealt_with.filter(|named| !named.is_empty() && self.architect_answers) else {
+            return Vec::new();
+        };
+        let Some((block, since, waits)) = self.waits_given(work, run) else {
+            return Vec::new();
+        };
+        let held = &self.works[&work];
+        let spec = (held.work.records.started_of(run))
+            .and_then(|start| held.flow.flow.place(&start.cell))
+            .map(|place| &held.flow.cells[place]);
+        // A name in `dealt_with` is a datum, or a group of the cell's watches, which stands for the blocks it holds.
+        let names = |named: &BlockId| match spec.and_then(|spec| spec.watches.iter().find(|w| w.name == named.as_str()))
+        {
+            Some(watched) => watched.blocks.contains(&block),
+            None => *named == block,
+        };
+        // The name the return gave the block by, which is what it is sent back for and what a later return is not held
+        // to: the group's, where it named the block by one.
+        let Some(named) = dealt_with.iter().find(|named| names(named)) else {
+            return Vec::new();
+        };
+        let disposed = held.work.records.dispositions_since(since);
+        waits
+            .into_iter()
+            .filter(|(_, (_, proof))| !disposed.contains(proof))
+            .filter(|(reference, (item, _))| self.wait_stands(*item, reference, now) == Some(true))
+            .map(|(reference, _)| (named.clone(), reference))
             .collect()
+    }
+
+    /// Whether the wait of this reference stands now, as the live decision of its item's work says it: none where the
+    /// work's cell is running, which waits for no one, or the decision cannot be read.
+    fn wait_stands(&self, item: ItemNumber, reference: &str, now: Time) -> Option<bool> {
+        let held = self.held_of(item)?;
+        let (going_on, waits) = current_state(held, self.room(Some(held.head.number), true, now))?;
+        if going_on {
+            return None;
+        }
+        Some(waits.iter().any(|(key, _)| key.reference(item) == reference))
     }
 
     /// Checks an exact delivered wait using the live decision, before the tool renders its bounded result.
@@ -1748,6 +1812,10 @@ impl Driver {
 }
 
 /// The flow's block that is the record of what happened ([`HAPPENED`]), with its definition, where it has one.
+/// The waits the entries a run was given tell of, by the entry's reference: the item each is of, and the disposition
+/// that clears it, as the engine keeps one.
+type GivenWaits = BTreeMap<String, (ItemNumber, decide::records::WaitDisposition)>;
+
 fn record_of<'a>(flow: &'a flow::Compiled, source: &str) -> Option<(&'a BlockId, &'a flow::Block)> {
     (flow.blocks.iter())
         .find(|(block, declared)| declared.writers.outside.as_deref() == Some(source) && flow.flow.adds_entries(block))

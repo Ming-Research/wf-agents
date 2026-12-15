@@ -13,6 +13,10 @@ A return that does the cell's work names in `dealt_with` which of what ran the r
 - replaced: Counting every trigger a round was told of as dealt with once the round ended was on main; the owner changed it, because a cell stopped during its run could not be told apart from one with nothing to change, and then one rule covers stopping, waiting on a call and answering first alike.
 - replaced: Sending back a return that names a thing its cell is given that did not run the round, or names one twice, or lists in `meaning_unchanged` an output it does not write, was on main; the owner changed it, because these change nothing and rewording the send-back did not lessen them.
 
+### decision a-wait-left-standing-is-sent-back
+A return that names as dealt with a block of waits, while a wait given to the run stands with no verified disposition and the architects answer, is sent back naming it; the send-back limit bounds it.
+- rejected: an agent proposed taking a talk that says the wait is dealt with as the disposition; the architect rejected it for the owner, because the check must not parse the talk, and a remark or a talk with the wait's reference is what the engine already verifies.
+
 ### decision one-form-for-a-line
 All rounds of a line are given one form of return: the engine's fields, the flow's tools, and each block the line's cells write, as a field of `outputs` under the block's name, in its own shape.
 - replaced: One form for the whole flow, which listed no block and let each name in `outputs` hold a text or a value with its why, was on main; the owner changed it, because a block with its own shape, such as the questions, then needed its own field, which every cell's form and words carried.

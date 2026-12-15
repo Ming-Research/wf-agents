@@ -260,7 +260,8 @@ async fn a_batch_the_driver_refuses_says_every_refusal_in_the_tools_words() {
         results,
         ["Nothing was done, as the batch was refused:\n\
              - act 1, `change`: #2 is of another project, or of none: you reach only your project's items.\n\
-             - act 2, `pause`: #1 is your root: on it you only `talk` and change which items it depends on."]
+             - act 2, `pause`: #1 is your root: on it you only `talk` and change which items it depends on.\n\
+             Each reason is judged on the items as this batch's acts would leave them, not as they stand now."]
     );
     let title = (trial.service.driver().works())
         .find(|kept| kept.head.item == other)

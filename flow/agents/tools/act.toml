@@ -50,7 +50,10 @@ words = '''
 # `pull_failed` (`{why}` what the host said), or `pull_unknown` where the host said nothing of it. `comment` is what is
 # said on a pull request as it is closed, `{comment}` the act's `comment`, or else the batch's `why`.
 # Of a batch refused: `refused` first, then each refusal: `at` of an act, `{n}` the act counted from one, `{act}` its
-# name and `{why}` why; `whole` of what the whole batch leaves. `unreadable` where the request is no batch, `{error}`
+# name and `{why}` why; `whole` of what the whole batch leaves. Then, of a batch the driver judged act by act (not of
+# one refused as it was read, whose acts were not judged), `relative`: each reason is judged on the items as the batch's
+# acts would leave them, not as they stand; and `not_made`, `{acts}` each act of the request that has no refusal, as its
+# place and name (`2 `answer``), none when every act was refused. `unreadable` where the request is no batch, `{error}`
 # what the reading said; `second` where the return asked for a batch before it, which only a call kept before a return
 # held at most one request of `act` can be.
 # Why an act is not read: `no_act`, `two_acts` (`{acts}` those it names), `not_taken` (`{keys}` the keys `{act}` does
@@ -85,6 +88,8 @@ crowded = "{item} has {children} open children now, more than {limit} (`items.ch
 refused = "Nothing was done, as the batch was refused:"
 at = "- act {n}, `{act}`: {why}."
 whole = "- what the batch leaves: {why}."
+relative = "Each reason is judged on the items as this batch's acts would leave them, not as they stand now."
+not_made = "- not made, though not refused: {acts}."
 new_labelled = "`{label}`"
 new_unlabelled = "the item act {n} adds"
 no_act = "it names no act"

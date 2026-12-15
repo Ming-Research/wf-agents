@@ -1535,13 +1535,16 @@ fn finish(
     }
 }
 
-/// The watched entries the cell was given and can still dispose of through its calls.
-fn track_calls(flow: &Compiled, records: &decide::Records, run: RunId) -> Option<CallEvidence> {
+/// The watched entries the cell was given and can still dispose of through its calls: of the first block its run was
+/// given as new entries, which the cell watches and its flow says the dispositions of are verified
+/// (`verifies_dispositions`), the versions from the one its cell consumed before the run to the one the run's basis
+/// names.
+pub fn track_calls(flow: &Compiled, records: &decide::Records, run: RunId) -> Option<CallEvidence> {
     let start = records.started_of(run)?;
     let spec = &flow.cells[flow.flow.place(&start.cell)?];
     for given in &spec.given {
         if !matches!(given.kind, flow::InputKind::NewEntries(_))
-            || !flow.blocks[&given.block].verifies_call_progress
+            || !flow.blocks[&given.block].verifies_dispositions
             || !spec.watches.iter().any(|watch| watch.blocks.contains(&given.block))
         {
             continue;

@@ -11,7 +11,7 @@
 //! ([`closed`]). No key of an act is named `why`, which is the batch's reason alone: what a pause waits for is its
 //! `until`, and what is said on a pull request is its `comment`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use decide::BlockId;
 use driver::batch::{Adding, BatchAct, BatchRefused, Batched, Changing, Hearer, Named, Observing, OutOfReach, Twice};
@@ -714,6 +714,9 @@ pub fn result(acting: &Acting, read: &Read, batched: &Batched) -> String {
         }
         return out;
     }
+    // The acts of the request a refusal names; the acts the driver judged are every act of the request, as the request
+    // was read whole.
+    let mut named: BTreeSet<usize> = BTreeSet::new();
     let each: Vec<String> = (batched.refused.iter())
         .map(|refusal| {
             let why = words.refused(&refusal.why);
@@ -721,6 +724,7 @@ pub fn result(acting: &Acting, read: &Read, batched: &Batched) -> String {
                 Some(at) => {
                     // default: each act of the batch was read from an act of the request, so its place is found.
                     let of = read.origin.get(at).copied().unwrap_or(at);
+                    named.insert(of);
                     // default: each act of the request has its name, so the name is found.
                     let act = read.names.get(of).copied().unwrap_or("?");
                     let n = (of + 1).to_string();
@@ -730,7 +734,20 @@ pub fn result(acting: &Acting, read: &Read, batched: &Batched) -> String {
             }
         })
         .collect();
-    refusals(tool, &each)
+    let mut out = refusals(tool, &each);
+    // Each reason was judged on the batch's own copies, so it may speak of a state no act of the batch made real: the
+    // result says so, and names the acts no reason names, which were not made either.
+    out.push('\n');
+    out.push_str(&said(tool, "relative", &[]));
+    let unnamed: Vec<String> = (read.names.iter().enumerate())
+        .filter(|(of, _)| !named.contains(of))
+        .map(|(of, act)| format!("{} `{act}`", of + 1))
+        .collect();
+    if !unnamed.is_empty() {
+        out.push('\n');
+        out.push_str(&said(tool, "not_made", &[("acts", &unnamed.join(", "))]));
+    }
+    out
 }
 
 /// The result of a batch made that closes pull requests, once the host of its project said what came of each close, in
