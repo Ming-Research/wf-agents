@@ -1039,7 +1039,14 @@ impl Inner {
                 // What the round may be given, so that nothing is worked out below that neither entry reads.
                 let compared = branch::compared(flow);
                 let needs = context::needs(flow, work, round.run, round.number, &compared);
-                let looked = branch::changes((flow, work), (round.run, round.number), at, &read_with, &needs.since);
+                let command = of.beside.given.command.as_str();
+                let looked = branch::changes(
+                    (flow, work),
+                    (round.run, round.number),
+                    at,
+                    (&read_with, command),
+                    &needs.since,
+                );
                 let looked = looked.await?;
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
                 // tool `query` longer than its file says a message gives, cut as the tool cuts it, the work holding

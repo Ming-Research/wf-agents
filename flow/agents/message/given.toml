@@ -27,6 +27,10 @@ since = "; you last worked from version {last_number}"
 # what stands at `{against}` of that kind's texts, `{command}` the command that shows it. It is said once in a message,
 # after the latest whole where that is sent, else after what changed; the places stand empty where it is not said.
 against = "\n\nThe whole change of this version against the main it holds: {command}"
+# The command that shows what a head of the work changed between two commits, `{from}` the commit it starts at and `{to}`
+# the one it ends at. This one form is the command the head is given as `{diff}` above, where it shows what the work
+# itself changed, and as `{command}` of `against`, where it shows the whole change from the main the version holds.
+command = "`git diff {from} {to}`"
 # Who wrote a version, as the round is told it: the line of the cell whose run wrote it, `{line}`, the design tree and
 # the work's head a round's end read among them; or a person: the owner, the architect of the project `{project}`, a
 # session by its name `{name}`, or someone who was not kept. Nothing where none of them did: what an act of the engine

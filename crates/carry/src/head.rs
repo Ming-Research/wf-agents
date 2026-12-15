@@ -208,16 +208,27 @@ pub(crate) async fn base_from(dir: &Path, main: &str, was: &str, held: &str) -> 
 
 /// The command that shows what the work itself changed from its head `was` to its head `now`, without main's code: the
 /// diff from its [`base_from`] to `now`, the whole change against main where the two cannot be compared so. `held` is the
-/// main `now` holds ([`held`]).
-pub(crate) async fn between(dir: &Path, main: &str, was: &str, now: &str, held: &str) -> Result<String, String> {
+/// main `now` holds ([`held`]). `command` is the words the flows give the command in, `{from}` and `{to}` filled.
+pub(crate) async fn between(
+    dir: &Path,
+    main: &str,
+    (was, now): (&str, &str),
+    (held, command): (&str, &str),
+) -> Result<String, String> {
     let base = base_from(dir, main, was, held).await?;
-    Ok(format!("`git diff {} {now}`", base.taken_from()))
+    Ok(shown(command, base.taken_from(), now))
 }
 
 /// The command that shows the whole change of the work's head `now` against main: the diff from the main it holds,
-/// `held` ([`held`]), to `now`. It names commits, so it reads the same wherever the repository's own main branch stands.
-pub(crate) fn whole(held: &str, now: &str) -> String {
-    format!("`git diff {held} {now}`")
+/// `held` ([`held`]), to `now`, in the words `command` gives it. It names commits, so it reads the same wherever the
+/// repository's own main branch stands.
+pub(crate) fn whole(command: &str, held: &str, now: &str) -> String {
+    shown(command, held, now)
+}
+
+/// The command's words with the commit it starts at and the one it ends at filled in.
+fn shown(command: &str, from: &str, to: &str) -> String {
+    flow::agents::fill(command, &[("from", from), ("to", to)])
 }
 
 #[cfg(test)]

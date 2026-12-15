@@ -68,19 +68,19 @@ impl Datum {
     /// What changed from the version that says `was` to the one that says `now`, as a round is given it: the files of
     /// the design tree, one to a line; of the head, the command that shows what the work itself changed, `held` being
     /// the main `now` holds, which the round worked out for the head before it asked what changed: a head with none
-    /// worked out is an error, not a second look at main.
+    /// worked out is an error, not a second look at main. `command` is the words the flows give that command in.
     async fn changed(
         self,
         dir: &Path,
         reading: &Reading,
         (was, now): (&str, &str),
-        held: Option<&str>,
+        (held, command): (Option<&str>, &str),
     ) -> Result<String, String> {
         match self {
             Datum::Tree => tree::changed(dir, &reading.tree, was, now).await,
             Datum::Head => {
                 let held = held.ok_or_else(|| format!("the main that the head {now} holds was not worked out"))?;
-                head::between(dir, &reading.main, was, now, held).await
+                head::between(dir, &reading.main, (was, now), (held, command)).await
             }
         }
     }
@@ -422,12 +422,13 @@ pub(crate) struct Looked {
 ///
 /// Of each block of the head that the cell is given in the kind that says what changed, the whole change is the diff
 /// from the main the latest version holds to it, that main worked out once for the round, whether or not a change is
-/// given: where the round is given one, it is worked out from the same main.
+/// given: where the round is given one, it is worked out from the same main. Both are said in `command`, the words the
+/// flows give the command in (`command` of `agents/message/given.toml`).
 pub(crate) async fn changes(
     (flow, work): (&Compiled, &Work),
     (run, number): (RunId, usize),
     (project, place): (&Project, &Place),
-    reading: &Reading,
+    (reading, command): (&Reading, &str),
     since: &BTreeSet<(BlockId, Seq)>,
 ) -> Result<Looked, String> {
     let dir = &place.dir;
@@ -459,7 +460,9 @@ pub(crate) async fn changes(
             refused = true;
         }
         let main = head::held(dir, &reading.main, now).await?;
-        looked.against.insert(given.block.clone(), head::whole(&main, now));
+        looked
+            .against
+            .insert(given.block.clone(), head::whole(command, &main, now));
         held.insert(given.block.clone(), main);
     }
     for (block, version) in since {
@@ -476,7 +479,12 @@ pub(crate) async fn changes(
             continue;
         }
         let changed = datum
-            .changed(dir, reading, (&**was, &**now), held.get(block).map(String::as_str))
+            .changed(
+                dir,
+                reading,
+                (&**was, &**now),
+                (held.get(block).map(String::as_str), command),
+            )
             .await?;
         looked.changes.insert((block.clone(), *version), changed);
     }

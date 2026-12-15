@@ -17,6 +17,9 @@ const WHOSE: crate::commit_lines::Whose = crate::commit_lines::Whose {
     work: WORK,
 };
 
+/// The words the flows give the command that shows a change in, as `agents/message/given.toml` does.
+const COMMAND: &str = "`git diff {from} {to}`";
+
 /// The reference that holds main's head in the tests' repository, its own main branch.
 const MAIN: &str = "refs/heads/main";
 
@@ -34,7 +37,7 @@ async fn built() -> (Repo, Place, String) {
 /// a round is given it.
 async fn shown_between(dir: &Path, main: &str, was: &str, now: &str) -> Result<String, String> {
     let held = held(dir, main, now).await?;
-    between(dir, main, was, now, &held).await
+    between(dir, main, (was, now), (&held, COMMAND)).await
 }
 
 /// The content of the work's new version of its head after `last`, the branch's head read first as the read of the
@@ -239,7 +242,7 @@ async fn the_whole_change_is_taken_from_the_main_the_head_holds_not_from_the_bra
     let now = commit(&place.dir, "weather.txt", "Sunny.\n");
     let held = held(&place.dir, ENGINES, &now).await.unwrap();
     assert_eq!(held, gained, "the main the head holds is the one the engine read");
-    let command = whole(&held, &now);
+    let command = whole(COMMAND, &held, &now);
     let from = command
         .strip_prefix("`git diff ")
         .and_then(|rest| rest.strip_suffix(&format!(" {now}`")))
@@ -253,6 +256,23 @@ async fn the_whole_change_is_taken_from_the_main_the_head_holds_not_from_the_bra
         "farewell.txt\nother.txt\nweather.txt",
         "the diff against the stale `main` lists what main gained"
     );
+}
+
+// The command is said in the words the flows give it, only with the two commits filled in: words unlike git's are
+// given as they are written, for what the work itself changed and for the whole change alike.
+#[tokio::test]
+async fn the_command_is_said_in_the_words_it_is_given_with_the_two_commits_filled_in() {
+    let (repo, place, built) = built().await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let now = commit(&place.dir, "weather.txt", "Sunny.\n");
+    let command = "show {from} up to {to}";
+    let held = held(&place.dir, MAIN, &now).await.unwrap();
+    assert_eq!(held, main);
+    let between = between(&place.dir, MAIN, (&built, &now), (&held, command))
+        .await
+        .unwrap();
+    assert_eq!(between, format!("show {built} up to {now}"));
+    assert_eq!(whole(command, &held, &now), format!("show {main} up to {now}"));
 }
 
 // A commit that shares no history with main holds none of it: there is no whole change to say, which is told, not

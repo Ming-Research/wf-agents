@@ -72,6 +72,9 @@ head = "last_and_latest"
     flow::compile(&source, &has).expect("the flow compiles")
 }
 
+/// The words the flows give the command that shows a change of the head in, as `agents/message/given.toml` does.
+const COMMAND: &str = "`git diff {from} {to}`";
+
 /// What the branch's data are read with in the tests' repository.
 fn reading() -> Reading {
     Reading {
@@ -281,7 +284,7 @@ async fn a_round_is_given_what_changed_from_the_version_named_of_the_tree_and_th
         (&reading_the_branch(), &work),
         (RunId(1), 1),
         (&repo.project, &place),
-        &reading(),
+        (&reading(), COMMAND),
         &since,
     )
     .await
@@ -344,7 +347,11 @@ async fn the_main_the_head_holds_is_worked_out_once_for_a_round() {
     let one: BTreeSet<_> = [(BlockId::from("head"), Seq(1))].into_iter().collect();
     let work = head_versions(&[&first, &second], true);
     let main = run(&place.dir, &["merge-base", "refs/heads/main", &second]);
-    let (looked, starts) = counted(&repo, changes((&flow, &work), (RunId(1), 1), at, &reading, &none)).await;
+    let (looked, starts) = counted(
+        &repo,
+        changes((&flow, &work), (RunId(1), 1), at, (&reading, COMMAND), &none),
+    )
+    .await;
     let looked = looked.unwrap();
     assert!(looked.changes.is_empty());
     assert_eq!(
@@ -354,7 +361,11 @@ async fn the_main_the_head_holds_is_worked_out_once_for_a_round() {
     made(&starts, &[("git read", 3)]);
     // The change since the first version is worked out from the same main: the one start beside the look at the
     // first version's main, which it is compared with.
-    let (looked, starts) = counted(&repo, changes((&flow, &work), (RunId(1), 1), at, &reading, &one)).await;
+    let (looked, starts) = counted(
+        &repo,
+        changes((&flow, &work), (RunId(1), 1), at, (&reading, COMMAND), &one),
+    )
+    .await;
     let looked = looked.unwrap();
     assert_eq!(
         looked.changes.get(&(BlockId::from("head"), Seq(1))),
@@ -367,7 +378,11 @@ async fn the_main_the_head_holds_is_worked_out_once_for_a_round() {
     made(&starts, &[("git read", 4)]);
     // A work whose cell is not known is given no head: nothing is worked out for it.
     let unknown = head_versions(&[&first, &second], false);
-    let (looked, starts) = counted(&repo, changes((&flow, &unknown), (RunId(1), 1), at, &reading, &none)).await;
+    let (looked, starts) = counted(
+        &repo,
+        changes((&flow, &unknown), (RunId(1), 1), at, (&reading, COMMAND), &none),
+    )
+    .await;
     assert_eq!(looked.unwrap(), Looked::default());
     made(&starts, &[]);
 }
@@ -386,7 +401,13 @@ async fn a_change_asked_of_a_head_the_round_worked_no_main_out_for_is_an_error_a
     let at = (&repo.project, &place);
     let (looked, starts) = counted(
         &repo,
-        changes((&reading_the_branch(), &unknown), (RunId(1), 1), at, &reading(), &one),
+        changes(
+            (&reading_the_branch(), &unknown),
+            (RunId(1), 1),
+            at,
+            (&reading(), COMMAND),
+            &one,
+        ),
     )
     .await;
     let why = looked.unwrap_err();
@@ -725,7 +746,7 @@ async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_c
         (&reading_the_branch(), &work),
         (RunId(1), 1),
         (&repo.project, &place),
-        &reading(),
+        (&reading(), COMMAND),
         &since,
     )
     .await;

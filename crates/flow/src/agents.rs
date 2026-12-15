@@ -3637,6 +3637,11 @@ pub struct Given {
     /// What the places `{against}` of a datum given `last_and_latest` say where the round is told the command that
     /// shows the whole change of the datum's latest version: `{command}` that command. Nothing where it is not told.
     pub against: String,
+    /// The command that shows what a head of the work changed, between two commits: `{from}` the commit it starts at,
+    /// `{to}` the one it ends at. The one form is given both of what the work itself changed, as the text of
+    /// `last_and_latest` says it at `{diff}`, and of the whole change from the main the latest version holds, at
+    /// `{command}` of `against`.
+    pub command: String,
     /// Who wrote a version, as a round is told it at `{by}` in each heading of a version: the line of the cell whose
     /// run wrote it, `{line}`; of a person, the owner, the architect of `{project}`, a session by `{name}`, or no one the
     /// work kept (`by_unknown`). Nothing where none of them did (design document `data-and-context`, 29).
