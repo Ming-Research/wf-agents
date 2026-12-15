@@ -423,12 +423,9 @@ jobs:
           role: lint
       - name: Format
         run: cargo fmt --all --check
-      # The page is built into the binary (crates/page/build.rs), so it is built before that crate is compiled. Its
-      # build of the files as they are is kept for every job of the machine (as fast.yml keeps it), and its dependencies
-      # are installed only where it is not kept and their lock changed.
+      # Rust embeds the page. Its own job still builds it from scratch.
       - name: Build the page
-        working-directory: client
-        run: npm run build
+        run: python3 -I ci/fast_lint.py --page-for page
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -460,8 +457,7 @@ jobs:
           role: test
       - name: Build the page
         id: page
-        working-directory: client
-        run: npm run build
+        run: python3 -I ci/fast_lint.py --page-for page
       - name: Test
         id: tests
         env:

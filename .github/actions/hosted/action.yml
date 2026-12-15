@@ -4,6 +4,9 @@ inputs:
   role:
     description: lint, test or page
     required: true
+  warm:
+    description: Prepare a build for publication using only the same manifest and lock
+    default: 'false'
 outputs:
   key:
     description: The build of this source tree
@@ -40,9 +43,12 @@ runs:
       shell: bash
       env:
         ROLE: ${{ inputs.role }}
-        SETTINGS: ${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'Cargo.lock', 'Cargo.toml') }}
+        SETTINGS: ${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}
+        DEPS: ${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       run: |
-        prefix="rust-v1-$RUNNER_OS-$RUNNER_ARCH-$ROLE-${SETTINGS:?}-"
+        base="rust-v2-$RUNNER_OS-$RUNNER_ARCH-$ROLE-${SETTINGS:?}-"
+        prefix="$base${DEPS:?}-"
+        echo "base=$base" >> "$GITHUB_OUTPUT"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
         echo 'CARGO_INCREMENTAL=0' >> "$GITHUB_ENV"
@@ -54,13 +60,25 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           target
+          client/dist
         key: ${{ steps.build.outputs.key }}
-        restore-keys: ${{ steps.build.outputs.prefix }}
+        # Only readers may start from another lock. Cargo checks each input against this checkout.
+        restore-keys: |
+          ${{ steps.build.outputs.prefix }}
+          ${{ inputs.warm != 'true' && steps.build.outputs.base || '' }}
 
     - if: inputs.role != 'page'
       shell: bash
+      env:
+        NODE_KEY: ${{ steps.packages.outputs.cache-primary-key }}
       run: |
         python3 -I "$GITHUB_ACTION_PATH/migrations.py"
+        # A new file can change what Vite imports without changing any file named in the old stamp.
+        page="${NODE_KEY:?}-$(git rev-parse HEAD:client)"
+        if [[ -d client/dist && ( ! -s target/page-inputs || $(<target/page-inputs) != "$page" ) ]]; then
+          mv client/dist "$RUNNER_TEMP/previous-page"
+        fi
+        echo "$page" > target/page-inputs
         rustc --version
         # Only a whole lint of a known tree provides a base. A missing commit means a whole lint.
         if [[ -f target/lint-base ]]; then
