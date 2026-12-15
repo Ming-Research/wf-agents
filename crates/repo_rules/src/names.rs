@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use flow::{BLOCKS_DIR, CELLS_DIR, DATA_DIR, FLOW_FILE, Has, LINES_DIR, OF_A_CELL, TESTS_DIR};
 
-use crate::{root, silent};
+use crate::{root, silent, white_space};
 
 /// A string literal of a source: what stands between its quotes, the line it begins on, counted from one, and the
 /// marker of an external format whose item it stands in, as its place in `Scanned::external`.
@@ -186,12 +186,33 @@ impl<'a> Scanner<'a> {
         self.starts_at(self.at, s)
     }
 
-    /// The index past the white space that begins at `i`.
+    /// The index past the white space that begins at `i`, as the language of the text gives it: Rust's white space
+    /// between tokens, or the page's code's.
     fn skip_white(&self, mut i: usize) -> usize {
         while let Some(c) = self.char_at(i)
-            && c.is_whitespace()
+            && self.white(c)
         {
             i += c.len_utf8();
+        }
+        i
+    }
+
+    /// Whether `c` is white space in the text the scan reads: Rust's white space between tokens in a Rust file, and
+    /// the page's code's white space otherwise.
+    fn white(&self, c: char) -> bool {
+        if self.rust {
+            white_space::separates_tokens(c)
+        } else {
+            c.is_whitespace()
+        }
+    }
+
+    /// The index past the blanks that a line continuation in a string passes over, from `i`.
+    fn skip_continuation(&self, mut i: usize) -> usize {
+        while let Some(b) = self.byte(i)
+            && white_space::continuation_blank(b)
+        {
+            i += 1;
         }
         i
     }
@@ -680,9 +701,9 @@ impl<'a> Scanner<'a> {
     }
 
     /// In a Rust string, the escape that begins at the `\` at `i`: the characters it stands for are added to the text,
-    /// and the index after it is given. A `\` before a line break takes the break and the blanks after it; one before a
-    /// character no escape names is left as it is, and a malformed `\x` or `\u{..}` is read as its characters, which
-    /// the compiler refuses before the text means anything.
+    /// and the index after it is given. A `\` before a line break takes the break and the space, tab, line feed and
+    /// carriage return after it; one before a character no escape names is left as it is, and a malformed `\x` or
+    /// `\u{..}` is read as its characters, which the compiler refuses before the text means anything.
     fn escape(&self, i: usize, text: &mut String) -> usize {
         let Some(next) = self.char_at(i + 1) else {
             return i + 1;
@@ -692,7 +713,7 @@ impl<'a> Scanner<'a> {
             'r' => text.push('\r'),
             't' => text.push('\t'),
             '0' => text.push('\0'),
-            '\n' | '\r' => return self.skip_white(i + 1),
+            '\n' | '\r' => return self.skip_continuation(i + 1),
             'x' => {
                 let digits: String = self.text[i + 2..].chars().take(2).collect();
                 // default: an escape that is no character is kept as the letter after the backslash; rustc rejects

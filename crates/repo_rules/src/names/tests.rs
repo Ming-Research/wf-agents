@@ -350,6 +350,31 @@ fn a_string_written_with_escapes_is_read_as_the_text_it_stands_for() {
     assert_eq!(literals_of(continued), ["git"], "{continued}");
 }
 
+// rustc skips only the ASCII blanks after a line continuation (space, tab, line feed, carriage return): a no-break
+// space, a form feed or a bidi mark after the break stays in the string, and rustc warns of it.
+#[test]
+fn a_line_continuation_skips_only_the_ascii_blanks() {
+    let kept = "fn f() { run(\"a\\\n\u{a0}b\"); run(\"c\\\n\u{c}d\"); run(\"e\\\n\t f\"); run(\"g\\\n\u{200e}h\"); }\n";
+    assert_eq!(literals_of(kept), ["a\u{a0}b", "c\u{c}d", "ef", "g\u{200e}h"], "{kept}");
+}
+
+// rustc takes a bidi mark as white space between two tokens (the `Pattern_White_Space` set), so an item marked
+// `#[cfg(test)]` begins past one: the scan reads the item as test code, and so reads nothing in it.
+#[test]
+fn a_bidi_mark_between_rust_tokens_is_white_space_before_a_test_item() {
+    let item =
+        "#[cfg(test)]\n\u{200e}impl Pair<A, B> for u8 { fn f() { run(\"in_test\"); } }\nfn g() { run(\"seen\"); }\n";
+    assert_eq!(literals_of(item), ["seen"], "{item}");
+}
+
+// rustc takes a bidi mark as white space between two tokens, so an `else` after a `}` is found past one, and the test
+// statement goes on to the `else` block.
+#[test]
+fn a_bidi_mark_between_rust_tokens_is_white_space_before_an_else() {
+    let statement = "fn f(a: bool) { #[cfg(test)] let x = if a { 1 }\u{200e}else { \"in_test\" }; run(\"seen\"); }\n";
+    assert_eq!(literals_of(statement), ["seen"], "{statement}");
+}
+
 // The Rust Reference ("Conditional compilation"): a statement or a match arm marked `#[cfg(test)]` is taken away whole,
 // whatever blocks its expression holds, so a literal in a branch after the first block is no code of the sources.
 #[test]

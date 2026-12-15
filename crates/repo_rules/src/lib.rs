@@ -16,6 +16,7 @@ pub mod names;
 pub mod silent;
 pub mod test_programs;
 pub mod third_party;
+mod white_space;
 
 use std::path::{Path, PathBuf};
 

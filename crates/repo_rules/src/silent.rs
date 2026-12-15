@@ -68,6 +68,7 @@ use syn::{
 use carry_base::programs::{self, Git};
 
 use crate::names::text_of;
+use crate::white_space;
 
 /// What a reason begins with, after `//`.
 const MARKER: &str = "default:";
@@ -2004,22 +2005,31 @@ fn gap(bytes: &[u8], mut i: usize) -> usize {
     }
 }
 
-/// The length in bytes of the white space at `i`, which Rust takes between tokens (`Pattern_White_Space`, as the Rust
-/// reference's "Whitespace" gives it): ASCII white space and the vertical tab, or a non-ASCII character of that set, in
-/// UTF-8. Zero where there is none.
+/// The length in bytes of the white space at `i`, which Rust takes between tokens: the character that begins at `i`,
+/// when it is one of those (`white_space::separates_tokens`), in UTF-8. Zero where there is none.
 fn white_space_len(bytes: &[u8], i: usize) -> usize {
-    const NON_ASCII: [&str; 5] = ["\u{0085}", "\u{200E}", "\u{200F}", "\u{2028}", "\u{2029}"];
-    if bytes
-        .get(i)
-        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0B)
-    {
-        return 1;
+    let Some(&first) = bytes.get(i) else {
+        return 0;
+    };
+    if first.is_ascii() {
+        return usize::from(white_space::separates_tokens(char::from(first)));
     }
-    NON_ASCII
-        .iter()
-        .find(|white| bytes[i..].starts_with(white.as_bytes()))
+    // The length of a character comes from its first byte; a byte that begins no character, such as a continuation
+    // byte, is no white space.
+    let width = match first {
+        0xC2..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF4 => 4,
+        _ => return 0,
+    };
+    bytes
+        .get(i..i + width)
+        // default: bytes that are no character of the text are no white space, as the doc above says.
+        .and_then(|whole| std::str::from_utf8(whole).ok())
+        .and_then(|text| text.chars().next())
+        .filter(|c| white_space::separates_tokens(*c))
         // default: no white space at this place is a length of zero, as the doc above says.
-        .map_or(0, |white| white.len())
+        .map_or(0, char::len_utf8)
 }
 
 /// Whether a byte can be part of a name: an identifier's letters, digits and `_`, and every byte of a non-ASCII
