@@ -80,11 +80,11 @@ use work::{Ask, Halt, RanOn, Time};
 pub use act_tool::Acting;
 pub use carriers::{
     Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
-    FileChanged, Fork, ForkAttempt, ForkBegins, ForkDiagnostic, ForkEnd, ForkFailed, ForkLeft, ForkPreparation,
-    ForkProblem, ForkProgress, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, Network,
-    OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid,
-    PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling,
-    Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    FileChanged, Fork, ForkAttempt, ForkBegins, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft,
+    ForkPreparation, ForkProblem, ForkProgress, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login,
+    Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged,
+    PullMergedSaid, PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen,
+    Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -3600,6 +3600,11 @@ async fn run_fork(
         for event in fork_events(run, round, &forked, began.recorded()) {
             // default: the send fails only where the loop has ended, so no one is left to tell.
             let _ = sent.send(Message::Happened { work, event });
+        }
+        // The tool's reply gives only the facts known of the fork's failure; the text the failure gave, a path in it, is
+        // kept here.
+        if let Err(failed) = &forked {
+            engine_log::say!("{work}: the fork failed: {}", failed.why);
         }
         forked
     });

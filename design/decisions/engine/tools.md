@@ -44,7 +44,7 @@ A cell of the engineer or the study flow asks a fork of a past round by the tool
 - rejected: an agent proposed no datum of the calls, the implementation giving the fork's answer in its evidence; the owner rejected it, because the test review could then only trust what the implementation wrote, which breaks article 2.
 
 ### decision a-fork-tool-failure-gives-only-known-facts
-A fork tool result with no answer gives what it knows of the start, stage, recognized error, model-call evidence and what the block lacks, says what is unknown, and omits raw program output.
+A fork tool result with no answer gives what it knows: start, stage, recognized error, a file the engine could not keep and why, model calls, what the block lacks; says what is unknown; no raw output.
 - rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.
 
 ### decision tests-run-where-the-host-checks

@@ -14,6 +14,9 @@ words = '''
 # `unreadable`: the request is not of that shape, `{error}` what the reading said. `no_work`: the work asked of is not
 # among the engine's, `{work}` its number. A failure says what the engine knows about each attempt's start, end,
 # cause and model calls for the question. Its text uses these facts alone, never the program's raw output.
+# `output_io`: the program ran, but the engine could not keep or read a file of the fork, `{action}` as `action_keep` or
+# `action_read` say it, `{file}` as a `file_` text names it, `{kind}` the system's words for the failure, never a path.
+# `own_files_unwritable`: the same before the program started, the engine unable to write that file.
 # `answered`: `{into}` the block asked, `{text}` what the fork wrote in it, `{cost}` what it cost in dollars, `{start}`
 # what was measured of how the fork began, as `compacted` and `shorter` say it, each followed by a space, and empty
 # where neither holds, `{cache}` what its first request read, as `read`, `expired` or `unknown_cache` say it, and
@@ -63,7 +66,16 @@ incomplete = "The program started but ended only {ended} of {expected} messages.
 stopped = "The program started and was stopped."
 stopped_as_it_began = "The program was stopped as it began because the engine could not set up process tracking."
 process_io = "The program started, but the engine could not finish the run."
-output_io = "The program started, but the engine could not read or keep its output."
+output_io = "The program started, but the engine could not {action} its {file}: {kind}."
+action_keep = "keep"
+action_read = "read"
+own_files_unwritable = "The engine could not write its {file}: {kind}."
+file_directory = "directory for the fork's files"
+file_question = "file of the question"
+file_start_files = "files the program is started with"
+file_stream = "record of the program's stream"
+file_calls = "record of the program's calls"
+file_answer = "copy of the fork's answer"
 tools_return = "The fork asked for tools without returning an outcome."
 no_outcome = "The fork returned no outcome."
 omitted_block = "The fork returned an outcome that omitted `{into}`."

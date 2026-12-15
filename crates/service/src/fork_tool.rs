@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use decide::run::Failure;
 
-use crate::{ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkPreparation, ForkProblem, Forked};
+use crate::{ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkPreparation, ForkProblem, Forked};
 
 /// What a call of the tool asks: the work, the run and the round of it whose session is forked (the run's last that
 /// ended where no round is named), the block of the session's return the answer is written in, and the question.
@@ -177,8 +177,15 @@ fn attempt(tool: &Tool, into: &str, attempt: ForkAttempt, returned: Option<Strin
                 ForkPreparation::BeginningNotRecorded => "beginning_not_recorded",
                 ForkPreparation::GivenUp => "given_up",
                 ForkPreparation::SpawnFailed => "spawn_failed",
+                ForkPreparation::OwnFilesUnwritable(_) => "own_files_unwritable",
             };
-            return said(tool, "not_started", &[("reason", &said(tool, name, &[("into", into)]))]);
+            let (file, kind) = match problem {
+                ForkPreparation::OwnFilesUnwritable(io) => io_words(tool, io),
+                // default: only a file of the fork that could not be written names a file and a kind of failure.
+                _ => Default::default(),
+            };
+            let reason = said(tool, name, &[("into", into), ("file", &file), ("kind", &kind)]);
+            return said(tool, "not_started", &[("reason", &reason)]);
         }
     };
     let end = match progress.end {
@@ -197,7 +204,18 @@ fn attempt(tool: &Tool, into: &str, attempt: ForkAttempt, returned: Option<Strin
         ForkEnd::Stopped => said(tool, "stopped", &[]),
         ForkEnd::StoppedAsItBegan => said(tool, "stopped_as_it_began", &[]),
         ForkEnd::ProcessIo => said(tool, "process_io", &[]),
-        ForkEnd::OutputIo => said(tool, "output_io", &[]),
+        ForkEnd::OutputIo(io) => {
+            let (file, kind) = io_words(tool, io);
+            let action = match io.file {
+                ForkFile::Calls => "action_read",
+                _ => "action_keep",
+            };
+            said(
+                tool,
+                "output_io",
+                &[("action", &said(tool, action, &[])), ("file", &file), ("kind", &kind)],
+            )
+        }
     };
     let name = match progress.problem {
         Some(ForkProblem::SessionUnavailable) => Some("session_unavailable"),
@@ -246,6 +264,20 @@ fn attempt(tool: &Tool, into: &str, attempt: ForkAttempt, returned: Option<Strin
         ),
         None => said(tool, "progress", &[("stage", &end), ("activity", &activity)]),
     }
+}
+
+/// The file of a fork the engine could not write or read, and the kind of failure the system gave, in the tool's words.
+/// No path is in them: the failure's whole text is in the engine's log and the command line's.
+fn io_words(tool: &Tool, io: ForkIo) -> (String, String) {
+    let file = match io.file {
+        ForkFile::Directory => "file_directory",
+        ForkFile::Question => "file_question",
+        ForkFile::StartFiles => "file_start_files",
+        ForkFile::Stream => "file_stream",
+        ForkFile::Calls => "file_calls",
+        ForkFile::Answer => "file_answer",
+    };
+    (said(tool, file, &[]), io.kind.to_string())
 }
 
 /// What the fork wrote in the requested text block, for the command line as well as the tool.
@@ -350,6 +382,58 @@ mod tests {
             let failed = ForkFailed::before_start("internal detail", problem);
             let reply = result(&tool, "found", &Ok(Err(failed)));
             assert_eq!(reply, format!("The fork's program did not start. {reason}"));
+        }
+    }
+
+    // A file the engine could not keep or read after the program ran is named, with the system's words for the failure
+    // and no path or program text; one the engine could not write before the program started says the same of the
+    // file. Fails where the tool says only that the output could not be read or kept, or the cause is unknown.
+    #[test]
+    fn a_fork_says_which_of_its_files_the_engine_could_not_keep_or_read_and_the_kind_of_failure() {
+        use std::io::ErrorKind;
+        let tool = tool();
+        let silent = "Whether the question reached the model is unknown.";
+        for (file, kind, reason) in [
+            (
+                ForkFile::Stream,
+                ErrorKind::PermissionDenied,
+                "could not keep its record of the program's stream: permission denied.",
+            ),
+            (
+                ForkFile::Calls,
+                ErrorKind::IsADirectory,
+                "could not read its record of the program's calls: is a directory.",
+            ),
+            (
+                ForkFile::Answer,
+                ErrorKind::StorageFull,
+                "could not keep its copy of the fork's answer: no storage space.",
+            ),
+        ] {
+            let failed = interrupted(ForkEnd::OutputIo(ForkIo { file, kind }), None);
+            let reply = result(&tool, "found", &Ok(Err(failed)));
+            assert_eq!(
+                reply,
+                format!("The program started, but the engine {reason} {silent}\n\nThe fork cost $0.0810."),
+                "{file:?}"
+            );
+            assert!(PRIVATE_DETAILS.iter().all(|detail| !reply.contains(detail)), "{reply}");
+        }
+        for (file, name) in [
+            (ForkFile::Directory, "directory for the fork's files"),
+            (ForkFile::Question, "file of the question"),
+            (ForkFile::StartFiles, "files the program is started with"),
+            (ForkFile::Stream, "record of the program's stream"),
+        ] {
+            let io = ForkIo {
+                file,
+                kind: ErrorKind::NotADirectory,
+            };
+            let refused = ForkFailed::before_start("/private/path: details", ForkPreparation::OwnFilesUnwritable(io));
+            assert_eq!(
+                result(&tool, "found", &Ok(Err(refused))),
+                format!("The fork's program did not start. The engine could not write its {name}: not a directory.")
+            );
         }
     }
 

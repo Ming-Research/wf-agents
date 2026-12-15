@@ -125,8 +125,8 @@ use engine::Came;
 use flow::agents::Declaration;
 use serde::{Deserialize, Serialize};
 use service::{
-    Clock, Doings, Fork, ForkDiagnostic, ForkEnd, ForkFailed, ForkLeft, ForkPreparation, ForkProblem, ForkProgress,
-    Forked, Mark, Ping, PingReply, Round, RoundReply, Rounds, SystemClock, Teller, Telling, Tokens, Told,
+    Clock, Doings, Fork, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation, ForkProblem,
+    ForkProgress, Forked, Mark, Ping, PingReply, Round, RoundReply, Rounds, SystemClock, Teller, Telling, Tokens, Told,
 };
 use store::WorkNumber;
 use tokio::process::Command;
@@ -2719,7 +2719,8 @@ impl Inner {
         if let Some(parent) = base.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
-                .map_err(|e| format!("{}: {e}", parent.display()))?;
+                .map_err(|e| KeptFailed::of(parent, &e))
+                .map_err(KeptFailed::before_start(ForkFile::Directory))?;
         }
         let compacted = at("compacted");
         let words = Words {
@@ -2734,9 +2735,13 @@ impl Inner {
             fork.question,
             flow::agents::fill(&of.beside.cost.fork.into, &[("block", fork.into.as_str())])
         );
-        write(&at("message.md"), question.as_bytes()).await?;
+        write_kept(&at("message.md"), question.as_bytes())
+            .await
+            .map_err(KeptFailed::before_start(ForkFile::Question))?;
         // The stream is kept as it comes, so that what a fork the engine ended on took is read from it.
-        write(&at("stream.jsonl"), b"").await?;
+        write_kept(&at("stream.jsonl"), b"")
+            .await
+            .map_err(KeptFailed::before_start(ForkFile::Stream))?;
         let round = RoundStart {
             model: &made.on.model,
             effort: made.on.effort.as_deref(),
@@ -2753,7 +2758,9 @@ impl Inner {
         let start = using
             .program
             .fork(&round, begins, &of.beside.cost.fork.first, &question);
-        write_files(&start.files).await?;
+        write_files_kept(&start.files)
+            .await
+            .map_err(KeptFailed::before_start(ForkFile::StartFiles))?;
         let command = self.started(&using, &start, dir, of, credential, &[]);
         let messages = start.messages;
         let mut stream = cli::Stream::of(&using.program);
@@ -2761,7 +2768,7 @@ impl Inner {
         // prices a call its result does not tell, as a round's calls are, at the prices the work's own reports tell, by
         // the version of its flow the work is on.
         stream.learned = self.learned_in(&fork.outline, &fork.kept, using.program.as_ref());
-        let mut lines = Lines::of(&at("stream.jsonl"))?;
+        let mut lines = Lines::of(&at("stream.jsonl")).map_err(KeptFailed::before_start(ForkFile::Stream))?;
         // The lines a hook appends for the calls come in the order they were made, before the program's own after
         // them ([`Keeping::calls_in`]).
         let mut calls = Tail::of(&calls_at);
@@ -2776,10 +2783,10 @@ impl Inner {
         // uncounted: why, the first time.
         let mut unread = None;
         let mut calls_in =
-            |stream: &mut cli::Stream, lines: &mut Lines, unread: &mut Option<String>| match calls.lines() {
+            |stream: &mut cli::Stream, lines: &mut Lines, unread: &mut Option<KeptFailed>| match calls.lines() {
                 Ok(calls) => calls.iter().for_each(|call| take(call, stream, lines)),
                 Err(e) => {
-                    unread.get_or_insert_with(|| format!("{}: {e}", calls_at.display()));
+                    unread.get_or_insert_with(|| KeptFailed::of(&calls_at, &e));
                 }
             };
         // A program its stream says will not end by itself is stopped, as a round's is.
@@ -2804,7 +2811,7 @@ impl Inner {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
             let _ = tokio::fs::remove_file(file).await;
         }
-        let saved = write(&at("stream.jsonl"), &lines.bytes).await;
+        let saved = write_kept(&at("stream.jsonl"), &lines.bytes).await;
         let took = |stream: &cli::Stream| {
             let known = stream.fork_took();
             if unread.is_some() {
@@ -2869,11 +2876,11 @@ impl Inner {
                 return Err(failed(why, end, None, took(&stream), 0).into());
             }
         };
-        if let Err(why) = saved {
-            return Err(failed(why, ForkEnd::OutputIo, None, took(&stream), left).into());
+        if let Err(lost) = saved {
+            return Err(failed(lost.why.clone(), lost.ends(ForkFile::Stream), None, took(&stream), left).into());
         }
-        if let Some(why) = &unread {
-            return Err(failed(why.clone(), ForkEnd::OutputIo, None, took(&stream), left).into());
+        if let Some(lost) = &unread {
+            return Err(failed(lost.why.clone(), lost.ends(ForkFile::Calls), None, took(&stream), left).into());
         }
         let words = &of.beside.cost.program;
         let read = stream.read(words);
@@ -3009,9 +3016,9 @@ impl Inner {
         };
         let kept = at("answer");
         // default: where the program gave no structured answer, its text is what is kept as the answer.
-        write(&kept, answer.as_deref().unwrap_or(&text).as_bytes())
+        write_kept(&kept, answer.as_deref().unwrap_or(&text).as_bytes())
             .await
-            .map_err(|why| failed(why, ForkEnd::OutputIo, problem, Some(took), left))?;
+            .map_err(|lost| failed(lost.why.clone(), lost.ends(ForkFile::Answer), problem, Some(took), left))?;
         Ok(Forking {
             answer,
             text,
@@ -3680,12 +3687,12 @@ struct Lines {
 
 impl Lines {
     /// No line yet, each line to be kept in the file at this path too as it is taken.
-    fn of(path: &Path) -> Result<Lines, String> {
+    fn of(path: &Path) -> Result<Lines, KeptFailed> {
         let file = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
             .open(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+            .map_err(|e| KeptFailed::of(path, &e))?;
         Ok(Lines {
             bytes: Vec::new(),
             file,
@@ -3985,8 +3992,12 @@ fn own_files(base: &Path, of: &str) -> PathBuf {
 /// Writes each file a start of the program names, before the program is started, making its directory where there
 /// is none.
 async fn write_files(files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+    write_files_kept(files).await.map_err(|lost| lost.why)
+}
+
+async fn write_files_kept(files: &[(PathBuf, Vec<u8>)]) -> Result<(), KeptFailed> {
     for (path, bytes) in files {
-        write(path, bytes).await?;
+        write_kept(path, bytes).await?;
     }
     Ok(())
 }
@@ -4154,14 +4165,48 @@ fn said(beside: &Beside, told: &Telling) -> String {
 
 /// Writes the file, making its directory where there is none.
 async fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_kept(path, bytes).await.map_err(|lost| lost.why)
+}
+
+/// Why a file the engine keeps for a fork could not be written or read: what the failure says, with the path, for the
+/// command line and the engine's log, and the kind of it, which holds no path, for the tool's reply.
+struct KeptFailed {
+    why: String,
+    kind: std::io::ErrorKind,
+}
+
+impl KeptFailed {
+    fn of(path: &Path, error: &std::io::Error) -> Self {
+        KeptFailed {
+            why: format!("{}: {error}", path.display()),
+            kind: error.kind(),
+        }
+    }
+
+    /// The end of a fork whose program ran, that could not keep or read this file of it.
+    fn ends(&self, file: ForkFile) -> ForkEnd {
+        ForkEnd::OutputIo(ForkIo { file, kind: self.kind })
+    }
+
+    /// The fork refused before its program started, as this file of it could not be written.
+    fn before_start(file: ForkFile) -> impl FnOnce(KeptFailed) -> ForkFailed {
+        move |lost| {
+            let io = ForkIo { file, kind: lost.kind };
+            ForkFailed::before_start(lost.why, ForkPreparation::OwnFilesUnwritable(io))
+        }
+    }
+}
+
+/// Writes a file, its directory made first: a failure of either is the file's.
+async fn write_kept(path: &Path, bytes: &[u8]) -> Result<(), KeptFailed> {
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir)
             .await
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+            .map_err(|e| KeptFailed::of(dir, &e))?;
     }
     tokio::fs::write(path, bytes)
         .await
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .map_err(|e| KeptFailed::of(path, &e))
 }
 
 /// The blocks of a form of return, as the program is given it (`flow::form`), that hold a text: those of the outcome's
@@ -5879,6 +5924,139 @@ mod tests {
         assert_eq!(
             using("nobody"),
             Err("the engine's binary registers no agents' program named nobody".to_string())
+        );
+    }
+
+    // A file the engine keeps for a fork that it could not write or read is named, with the kind of failure the system
+    // gave, where the fork's program ran (the calls' record, the answer's copy) as where it did not (the question, the
+    // stream's record): the text with its path stays in `why`. Each is made to fail
+    // by what the system itself refuses: a directory where a file is to be written, a file where a directory is to be
+    // made, a link to nowhere. Fails where the cause is dropped, as `Unknown` before the program started, or as one
+    // end that names no file.
+    #[tokio::test]
+    async fn a_fork_whose_file_cannot_be_written_or_read_says_which_file_and_why() {
+        use std::io::ErrorKind::{IsADirectory, NotFound};
+        type Spoil = fn(&Path, &Path);
+        let cases: [(&str, ForkFile, std::io::ErrorKind, bool, Spoil); 4] = [
+            ("the question", ForkFile::Question, NotFound, false, |data, base| {
+                let to = data.join("nowhere").join("message.md");
+                std::os::unix::fs::symlink(to, base.with_file_name(format!("{}.fork.1.message.md", name_of(base))))
+                    .expect("a link to nowhere");
+            }),
+            ("the stream", ForkFile::Stream, IsADirectory, false, |_, base| {
+                std::fs::create_dir(base.with_file_name(format!("{}.fork.1.stream.jsonl", name_of(base))))
+                    .expect("a directory where the file is to be");
+            }),
+            ("the calls", ForkFile::Calls, IsADirectory, true, |_, base| {
+                std::fs::create_dir(base.with_file_name(format!("{}.fork.1.calls", name_of(base))))
+                    .expect("a directory where the file is to be");
+            }),
+            ("the answer", ForkFile::Answer, IsADirectory, true, |_, base| {
+                std::fs::create_dir(base.with_file_name(format!("{}.fork.1.answer", name_of(base))))
+                    .expect("a directory where the file is to be");
+            }),
+        ];
+        for (what, file, kind, ran, spoil) in cases {
+            let dir = tempfile::tempdir().expect("a directory");
+            let data = std::path::absolute(dir.path()).expect("absolute");
+            let (agents, _repo, fork) = forking(&data);
+            let base = kept::base(&data, fork.work, fork.run, fork.round);
+            std::fs::create_dir_all(base.parent().expect("a directory")).expect("made");
+            spoil(&data, &base);
+            let failed = agents.inner.fork(&fork).await.expect_err("the fork fails");
+            let io = ForkIo { file, kind };
+            match (failed.diagnostic.attempt, ran) {
+                (ForkAttempt::Started(progress), true) => assert_eq!(progress.end, ForkEnd::OutputIo(io), "{what}"),
+                (ForkAttempt::NotStarted(why), false) => {
+                    assert_eq!(why, ForkPreparation::OwnFilesUnwritable(io), "{what}")
+                }
+                (attempt, _) => panic!("{what}: {attempt:?}"),
+            }
+            // What the system said, and where, is in the text for the command line and the log, not in the facts.
+            assert!(
+                failed.why.contains(data.to_str().expect("a path")),
+                "{what}: {}",
+                failed.why
+            );
+        }
+    }
+
+    fn name_of(base: &Path) -> String {
+        base.file_name().expect("a name").to_string_lossy().to_string()
+    }
+
+    // The files of a fork that the stand-in cannot make fail are covered where each is written: the directory the fork's
+    // files are in (the work's other files are read from it, so it cannot be spoiled in a fork that runs), the start
+    // files (Claude has none; Codex's are written to a directory), and the stream's record that could not be opened or
+    // saved. A directory that cannot be made is told by its own path, and each failure carries the system's kind. Fails
+    // where a failure of the directory is told as another file, or where one of these carries no kind.
+    #[tokio::test]
+    async fn a_file_that_cannot_be_kept_gives_its_path_and_the_systems_kind() {
+        use std::io::ErrorKind::{IsADirectory, NotADirectory};
+        let dir = tempfile::tempdir().expect("a directory");
+        let (standing, under) = (
+            dir.path().join("standing"),
+            dir.path().join("standing").join("deeper").join("file"),
+        );
+        std::fs::write(&standing, "").expect("a file");
+        let lost = write_kept(&under, b"x").await.expect_err("under a file");
+        assert_eq!(lost.kind, NotADirectory);
+        let refused = KeptFailed::before_start(ForkFile::Directory)(KeptFailed {
+            why: lost.why.clone(),
+            kind: lost.kind,
+        });
+        assert_eq!(
+            refused.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::OwnFilesUnwritable(ForkIo {
+                file: ForkFile::Directory,
+                kind: NotADirectory
+            }))
+        );
+        assert!(
+            lost.why
+                .starts_with(&dir.path().join("standing").join("deeper").display().to_string()),
+            "{}",
+            lost.why
+        );
+        // The first of the start files that cannot be written is the failure, and an earlier one stays written.
+        let first = dir.path().join("first");
+        let files = [(first.clone(), b"1".to_vec()), (under.clone(), b"2".to_vec())];
+        let lost = write_files_kept(&files).await.expect_err("the second cannot be");
+        assert_eq!(lost.kind, NotADirectory);
+        assert_eq!(std::fs::read(&first).expect("the first"), b"1");
+        // Opened where a directory stands.
+        let opened = Lines::of(dir.path())
+            .err()
+            .expect("a directory cannot be opened as a file");
+        assert_eq!(opened.kind, IsADirectory);
+        assert!(
+            opened.why.starts_with(&dir.path().display().to_string()),
+            "{}",
+            opened.why
+        );
+        // The fork's two ways to name it.
+        let (stream, answer) = (lost.ends(ForkFile::Stream), opened.ends(ForkFile::Answer));
+        assert_eq!(
+            stream,
+            ForkEnd::OutputIo(ForkIo {
+                file: ForkFile::Stream,
+                kind: NotADirectory
+            })
+        );
+        assert_eq!(
+            answer,
+            ForkEnd::OutputIo(ForkIo {
+                file: ForkFile::Answer,
+                kind: IsADirectory
+            })
+        );
+        let refused = KeptFailed::before_start(ForkFile::StartFiles)(opened);
+        assert_eq!(
+            refused.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::OwnFilesUnwritable(ForkIo {
+                file: ForkFile::StartFiles,
+                kind: IsADirectory
+            }))
         );
     }
 

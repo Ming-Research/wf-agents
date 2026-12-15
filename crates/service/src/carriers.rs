@@ -379,6 +379,33 @@ pub enum ForkPreparation {
     BeginningNotRecorded,
     GivenUp,
     SpawnFailed,
+    /// A file the engine keeps for the fork could not be written before its program started.
+    OwnFilesUnwritable(ForkIo),
+}
+
+/// A file the engine keeps for a fork.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkFile {
+    /// The directory the fork's files are in.
+    Directory,
+    /// The file of the question.
+    Question,
+    /// The files the program is started with.
+    StartFiles,
+    /// The record of the program's stream.
+    Stream,
+    /// The record of the calls the program's hook reports.
+    Calls,
+    /// The copy of the fork's answer.
+    Answer,
+}
+
+/// The file of a fork that the engine could not write or read, and the kind of failure the system gave, which holds no
+/// path: the whole text, with the path, is in [`ForkFailed::why`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForkIo {
+    pub file: ForkFile,
+    pub kind: std::io::ErrorKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -409,7 +436,7 @@ pub enum ForkEnd {
     Stopped,
     StoppedAsItBegan,
     ProcessIo,
-    OutputIo,
+    OutputIo(ForkIo),
 }
 
 /// What a fork answered: its return, as JSON, where it wrote one, and what its program said at its end; what the fork
