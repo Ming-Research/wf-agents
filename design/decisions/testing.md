@@ -84,9 +84,9 @@ Each night this repository measures the whole rebuild at each commit main took s
 - rejected: an agent proposed only the `rust-build` measurement an agent asks for; the owner rejected it, because the merge that makes the whole rebuild grow must be named without anyone watching.
 - rejected: an agent proposed measuring each commit twice under the gate and taking the smaller; the owner rejected it, because a unit that swings draws its own line from its own history, and twice would double the gate's hold (data: `research/whole-rebuild-per-merge-measured.md`).
 
-### decision the-cold-build-is-measured-on-the-nuc-and-under-the-gate-on-the-build-machine
-The tests' and the lint's cold build is the measurement `cold-build` on the NUC and `cold-build-ci` on the build machine, which times it under the machine's gate.
-- rejected: an agent proposed measuring the cold build on the NUC alone; the owner rejected it, because the build machine's clock would be worked out from each crate's seconds, and one such estimate gave 24 s where 31.8 s were measured (data: `research/cold-build-measured.md`).
+### decision the-cold-build-is-measured-on-the-nuc
+The `cold-build` measurement on the NUC compares processor time for building the tests or running Clippy.
+- replaced: Timing cold builds on the former CI machine as well as the NUC was on main; the owner changed it, because GitHub now runs CI and the idle machine blocked installation when offline.
 - rejected: an agent proposed measuring it on the build machine alone; the owner rejected it, because each try would hold the machine's other jobs 8 to 11 minutes, and the NUC's processor seconds, undisturbed by other jobs, would not be seen.
 
 ### decision tests-take-the-repositorys-deliver-flow-compiled-once-from-one-crate

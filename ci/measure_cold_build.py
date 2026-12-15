@@ -1,11 +1,9 @@
 #!/usr/bin/env -S python3 -I
-"""The measurements `cold-build` and `cold-build-ci` (`measure/cold-build`, which runs this command): the cold build of
-the checkout it is run in, by `ci/whole_rebuild.py --cold`, of the tests (the piece `tests`) or of the lint (the piece
-`lint`). The cold build is every member of the workspace compiled again from its start, with no incremental cache, the
-third-party crates kept built. It is counted by its processor seconds with every core busy and by the clock, and by the
-seconds of each crate and test program. It is run by the measure workflow's harness (`ci/measure.py`), which gives it
-what it reads in its environment, and names nothing of the project it runs in; `measure/cold-build` gives what is the
-project's.
+"""The `cold-build` script (`measure/cold-build`) calls `ci/whole_rebuild.py --cold` in the checkout
+to build the tests (`piece=tests`) or run Clippy (`piece=lint`). It rebuilds every workspace member without
+the incremental cache and keeps third-party crates built. It reports elapsed time, processor time with every
+core busy and the time each crate and test program takes. The harness (`ci/measure.py`) supplies the request
+through the environment. The script supplies this project's build arguments.
 
     measure_cold_build.py pieces  --tests-profile NAME --clippy ARGS
     measure_cold_build.py prepare --tests-profile NAME --clippy ARGS
