@@ -66,6 +66,9 @@ pub(crate) struct Fake {
     branches: Mutex<Option<Vec<(String, String)>>>,
     /// What it says of closing a pull request; with none set, that it keeps no pull requests, as the local repository.
     closing: Mutex<Option<service::PullClosedSaid>>,
+    /// How many times it was asked for the verdict by the whole check through [`Host::verdict`], which a host that makes
+    /// a record of the whole check overrides: every such request is judged as `judge` judges the whole check.
+    whole_verdicts: Mutex<usize>,
 }
 
 /// What the stop a host was given told it of the head of main.
@@ -160,7 +163,13 @@ impl Fake {
             pushes: Mutex::new(VecDeque::new()),
             branches: Mutex::new(None),
             closing: Mutex::new(None),
+            whole_verdicts: Mutex::new(0),
         }
+    }
+
+    /// How many times it was asked for the verdict by the whole check through [`Host::verdict`].
+    pub(crate) fn whole_verdicts(&self) -> usize {
+        *lock(&self.whole_verdicts)
     }
 
     pub(crate) fn squashing(mut self) -> Self {
@@ -339,6 +348,20 @@ impl Host for Fake {
         }
         let next = lock(&self.verdicts).pop_front();
         next.unwrap_or_else(|| Err("the fake host has no verdict to give".into()))
+    }
+
+    async fn verdict(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        asking: Asking,
+        repository: &tokio::sync::Mutex<()>,
+        stop: &mut Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        *lock(&self.whole_verdicts) += 1;
+        self.judge(branch, manifest, settings, &Part::Whole, asking, repository, stop)
+            .await
     }
 
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, _: &mut Stop) -> Result<String, NotMerged> {

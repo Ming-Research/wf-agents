@@ -1117,6 +1117,34 @@ fn one_optional_lot_input_is_shared_by_the_fast_and_full_workflows() {
     }
 }
 
+// A project that has the engine publish the runs a lot's check was judged by sets `publish_runs` of `[ci.full]`: left out
+// it is false, and set it needs `lot_input` of `[ci]`, because the record names the manifest the full workflows were
+// given. One that sets it with no `lot_input` is refused with a fault that names both keys; one that sets both is read.
+// Well under a millisecond alone.
+#[test]
+fn a_declaration_that_publishes_the_runs_of_a_check_must_also_name_the_lot_manifests_input() {
+    let text = declaration_text();
+    let ci = |before: &str, publish: &str| {
+        format!(
+            "{text}\n[ci]\n{before}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n{publish}\n"
+        )
+    };
+    let none = declared(&ci("", "")).unwrap().ci.expect("it declares both");
+    assert!(
+        !none.full.publish_runs,
+        "a declaration that says nothing publishes nothing"
+    );
+    let off = declared(&ci("lot_input = \"manifest\"", "publish_runs = false")).unwrap();
+    assert!(!off.ci.expect("it declares both").full.publish_runs);
+    let both = declared(&ci("lot_input = \"manifest\"", "publish_runs = true")).unwrap();
+    assert!(both.ci.expect("it declares both").full.publish_runs);
+    let refused = declared(&ci("", "publish_runs = true")).unwrap_err();
+    for key in ["ci.full.publish_runs", "ci.lot_input"] {
+        assert!(refused.contains(key), "{key} is not in {refused}");
+    }
+}
+
 // A project that holds the tests run before every merge to a time declares it as `test_too_long` of `[ci]`, a time in
 // milliseconds or longer such as `200ms`, `2s` or `1m`: the engine reads it as whole milliseconds, and a project that
 // declares none has none. A value that is no time, is zero, or does not fit is refused with its key. Every time of the

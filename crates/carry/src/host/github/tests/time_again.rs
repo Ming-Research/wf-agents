@@ -429,6 +429,49 @@ async fn a_round_tried_again_after_the_run_again_for_time_asks_for_no_third_run(
     assert_eq!(calls_of(&hub).len(), 2, "{:?}", calls_of(&hub));
 }
 
+// The tests were past the history of their machine in the first run and within it in the run again, and the project has
+// the runs a check judged a commit by recorded on it: the check run names the run again alone, and a round tried again,
+// which reads the same two runs, finds the check run the round before made and makes no second. Fails where the first
+// run is named, or where each round makes one.
+#[tokio::test]
+async fn the_record_of_a_run_again_for_time_names_it_and_a_round_tried_again_makes_no_second_check_run() {
+    let hub = Hub::new().with(super::record::publishing);
+    let head = hub.committed().await;
+    hub.github()
+        .of_workflow_in_turn("ci.yml", &head, vec![run_on_m(500), run_on_m(150)]);
+    at_most(&hub, 2);
+    let Asking::Round(run, number) = hub.round() else {
+        panic!("a round of the check")
+    };
+    for tried in [number, number + 1] {
+        let mut stop = Stop::never().suites(super::ends::history_of_m_suites(20));
+        let (place, main) = (hub.place(), hub.main_on_github());
+        let verdict = (hub.host)
+            .verdict_at(
+                &branch(&place),
+                &head,
+                &main,
+                Asking::Round(run, tried),
+                &Mutex::new(()),
+                &mut stop,
+            )
+            .await
+            .expect("checked")
+            .expect("nothing stopped it");
+        assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    }
+    let made = hub.github().check_runs_made();
+    assert_eq!(made.len(), 1, "{made:?}");
+    let record: serde_json::Value = serde_json::from_str(&made[0].1.text).expect("the record is JSON");
+    assert_eq!(
+        record["runs"],
+        serde_json::json!([{"workflow": "ci.yml", "run": 1001, "attempt": 1}])
+    );
+    let calls = hub.github().calls();
+    let count = |name: &str| calls.iter().filter(|call| **call == name).count();
+    assert_eq!((count("check_runs"), count("create_check_run")), (2, 1), "{calls:?}");
+}
+
 impl Hub {
     /// As [`Hub::judged_by_history`] where the project runs its lint first, beside the full workflows: its runs go on
     /// until the full run is cancelled, as the lint failed, and are finished at once from then.

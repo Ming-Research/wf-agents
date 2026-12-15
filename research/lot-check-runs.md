@@ -1,8 +1,9 @@
 # Which runs judged a lot and what main can read
 
-This is evidence for the ordered manifest in #1089 and for the separate work that will publish the
-runs a check used. Keep it while the host uses GitHub Actions to check the commit it lands. The
-readings below are from 2026-12-12. The proposed GitHub trial has no results yet.
+This is evidence for the ordered manifest in #1089 and for #1098, which publishes the runs a check
+used. Keep it while the host uses GitHub Actions to check the commit it lands. Most readings below are
+from 2026-12-12. The proposed GitHub trial has no results yet. The section
+[Where the record can be published](#where-the-record-can-be-published) adds the readings of 2026-12-14.
 
 ## What a search step needs before dispatch
 
@@ -137,6 +138,52 @@ their checkout before doing any work. Observe the full tail, the first two entri
 search, a search of a single workflow, and a whole check of that prefix after an inconclusive step.
 Reject an incorrect boundary, a digest of another prefix, any later entry, or a different first
 failing work. Keep the run links and observations here when the trial is made.
+
+## Where the record can be published
+
+These readings are from 2026-12-14, at `b744c7cd4a`. An agent's round has no GitHub sign-in, and its git
+refuses the file transport too (`GIT_ALLOW_PROTOCOL`), so neither the GitHub trial above nor a local
+atomic push could be run in it. What follows was read from public pages, the code and a local repository.
+
+- GitHub's run object gives `run_attempt`, `actor`, `triggering_actor` and `conclusion`. That was read in a
+  list of runs of a public repository, run 49449167114 of `actions/checkout`, without a sign-in. The engine's
+  `api::Run` (`crates/carry/src/host/github/api.rs`) keeps none of the attempt, and `gh::run` does not read it.
+- The run each full workflow is judged by is decided in `Full::of` and `GitHub::judge_ran`
+  (`crates/carry/src/host/github/fast.rs`). It is the run again for a red job nothing explains, or the
+  first run. The run again for time replaces the whole set. A run asked for anew after a first check was
+  cancelled counts too. Only the `Full` that `judge_ran` was given when it returned knows which runs judged.
+- The check deletes its branch as soon as it has a verdict (`GitHub::judge` in
+  `crates/carry/src/host/github.rs`). Up to then the branch is the only reference on GitHub that holds the
+  tail. A record that is attached to the commit on GitHub, not pushed with it, has to be made before that.
+- An annotated tag on main's head becomes what `git describe` gives. With git 2.56.1, a tag made by
+  `git mktag` on the head of a local repository was the answer of `git describe`, and
+  `git describe --exclude 'wf-checked/*'` found no name. The same input given to `git mktag` twice gave the
+  same tag object, so a retried push carries the same tag. By git's documentation, `git fetch` also fetches
+  every tag that points into the history it fetches. A plain `git clone` fetches every tag. The engine itself
+  fetches with `--no-tags`. Each tag pushed to GitHub is a push event of its own, and a workflow `on: push`
+  with no branch filter runs for it. wf-agents' workflows filter by branch.
+- A tag lives until someone deletes it. #853 aims at about 16 works an hour in lots of up to four, which is
+  about four tags an hour while the engine runs. Keeping their number down would take a further rule for
+  deleting them. That rule would also have to wait until the reader of each tag has read it.
+- The GitHub API reads a tag object whole, including its message, without a sign-in on a public repository.
+  An example is `git/git`'s `junio-gpg-pub`, read from `/git/ref/tags/…` and then `/git/tags/{sha}`.
+- GitHub's REST documentation, read on 2026-12-14, says this of check runs. Only a GitHub App can create
+  one. Each check run says which App made it (`app`), and nobody else can set that field. `output.text` holds
+  up to 65,535 characters. The list for a commit (`GET /repos/{owner}/{repo}/commits/{ref}/check-runs`) filters
+  by `check_name` and `app_id`. A check run stays on its commit and changes no reference, so no clone or
+  `git describe` sees it. Making one needs the App's Checks permission at write. `docs/installing.md` gives the
+  engine's App Checks at read only.
+- A commit status also names the account that made it. But a status holds only a state, a link and a
+  description of up to 140 characters, so one status is needed for each run. A run the check judged red, where
+  only its failed tests passed when run again, would also mark main's new head red on GitHub. Making a
+  status needs the App's Commit statuses permission at write.
+
+A record attached to the commit is true whenever it is made after a passing verdict: it names the
+commit, and a commit the check did not pass never lands. A record made for a tail that never lands has no
+reader, since no push to main has that head. A reader that checks every named run against GitHub's own
+data needs no proof of who published the record. That data is the run's workflow, its event, the App as its
+actor, the conclusion of the named attempt, and the commit and digest in its artifacts. A forged record could
+only name runs that the App really dispatched on that commit and that passed.
 
 ## Cost of rechecking a lot
 

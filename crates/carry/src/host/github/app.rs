@@ -142,6 +142,11 @@ impl App {
         self
     }
 
+    /// The App's id, which GitHub gives each check run it makes as the App that made it.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     /// The installation's token for a call: the one held, where more than [`FRESH_FOR`] of it is left; else a new one,
     /// which is held from then on. Where none can be got, why, of the kind GitHub's answer tells.
     pub async fn token(&self) -> Result<String, Failed> {

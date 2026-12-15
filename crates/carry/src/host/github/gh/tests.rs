@@ -409,6 +409,7 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
             url: "https://github.com/o/r/actions/runs/43658592831".to_string(),
             took: None,
             created: 1_795_661_998_000,
+            attempt: None,
         }
     );
     let queued = run("queued", None);
@@ -419,6 +420,31 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
         let ended = run("completed", Some(judged));
         assert!(ended.completed && !ended.cancelled, "{judged}");
     }
+}
+
+// A run is read with the attempt GitHub says it is (`run_attempt`): 1 for the first of a run, and the next for each rerun in
+// the same run. A run GitHub gives no attempt for has none, and is no other: the check that publishes the runs it judged by
+// refuses such a run, where the number would otherwise be made up. Reference: GitHub's workflow run object, read on
+// 2026-12-14 (`research/lot-check-runs.md`). Under a millisecond alone.
+#[test]
+fn a_run_is_read_with_the_attempt_github_gives_and_none_where_it_gives_none() {
+    let read = |attempt: Value| {
+        run(&json!({
+            "id": 49449167114u64,
+            "display_title": "ci 0f3a",
+            "status": "completed",
+            "conclusion": "success",
+            "html_url": "https://github.com/o/r/actions/runs/49449167114",
+            "created_at": "2026-11-26T02:59:58Z",
+            "run_attempt": attempt,
+        }))
+        .expect("a run")
+        .attempt
+    };
+    assert_eq!(read(json!(1)), Some(1));
+    assert_eq!(read(json!(3)), Some(3));
+    assert_eq!(read(Value::Null), None, "a run with no attempt has none");
+    assert_eq!(read(json!("2")), None, "an attempt that is no number is none");
 }
 
 // A run that completed and was not cancelled took the time from its start to its last change, as GitHub records them;
@@ -844,6 +870,7 @@ fn run_11() -> Value {
     json!({
         "id": 11, "display_title": "fast 0f3a", "status": "in_progress", "conclusion": null,
         "html_url": "https://github.com/o/r/actions/runs/11", "created_at": "2026-11-26T02:59:58Z",
+        "run_attempt": 1,
     })
 }
 
@@ -907,6 +934,7 @@ async fn a_look_at_the_runs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         url: "https://github.com/o/r/actions/runs/11".to_string(),
         took: None,
         created: 1_795_661_998_000,
+        attempt: Some(1),
     };
     let tagged = Listed::Runs {
         runs: vec![run],
@@ -2654,4 +2682,103 @@ fn a_curl_that_could_not_write_or_read_on_the_machine_is_not_a_failure_to_connec
         .filter(|why| told_by_the_command(why.to_string()).kind.is_some())
         .collect();
     assert!(taken.is_empty(), "held as the network's: {taken:#?}");
+}
+
+/// A check run as GitHub's REST API gives it: its name, the App that made it by id, and the text it holds.
+fn check_run_of(name: &str, app: u64, text: Value) -> Value {
+    json!({
+        "id": 5, "name": name, "html_url": "https://github.com/o/r/runs/5", "app": { "id": app },
+        "output": { "title": "t", "summary": "s", "text": text },
+    })
+}
+
+// The check runs of a commit are asked for by name and by the App that made them, every one whatever became of it, and
+// are read with the App's id and the text each holds, a null text read as none. Reference: GitHub's REST documentation of
+// the check runs of a commit (`research/lot-check-runs.md`, 2026-12-14). A script stands in for `gh`; milliseconds.
+#[tokio::test]
+async fn the_check_runs_of_a_commit_are_asked_for_by_name_and_app_and_read_with_their_app_and_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({
+        "total_count": 2,
+        "check_runs": [check_run_of("wf-agents check", 7, json!("{\"version\":1}")), check_run_of("wf-agents check", 8, Value::Null)],
+    });
+    let gh = gh_with_body(dir.path(), &body);
+    let listed = gh
+        .check_runs("c0ffee", "wf-agents check", 7)
+        .await
+        .expect("the check runs");
+    let said = |app: u64, text: &str| CheckRun {
+        name: "wf-agents check".to_string(),
+        app: Some(app),
+        url: "https://github.com/o/r/runs/5".to_string(),
+        text: text.to_string(),
+    };
+    assert_eq!(listed, [said(7, "{\"version\":1}"), said(8, "")]);
+    let asked = looks_asked(dir.path());
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let path = "repos/o/r/commits/c0ffee/check-runs?check_name=wf-agents%20check&app_id=7&filter=all&per_page=100";
+    assert!(asked[0].iter().any(|a| a == path), "{:?}", asked[0]);
+}
+
+// The check run the host records is a completed one that succeeded, on the commit, with its title, summary and text, sent
+// by POST to the repository's check runs; GitHub's 201 gives it back, with the App that made it. Reference: GitHub's REST
+// documentation of creating a check run (2026-12-14). Under a millisecond for the request; a script for the answer.
+#[tokio::test]
+async fn a_check_run_is_recorded_as_a_completed_success_on_the_commit_and_read_back() {
+    let made = NewCheckRun {
+        name: "wf-agents check".to_string(),
+        commit: "c0ffee".to_string(),
+        title: "The runs".to_string(),
+        summary: "- ci.yml".to_string(),
+        text: "{\"version\":1}".to_string(),
+    };
+    assert_eq!(
+        recording("o/r", &made),
+        (
+            "POST",
+            "repos/o/r/check-runs".to_string(),
+            json!({
+                "name": "wf-agents check", "head_sha": "c0ffee", "status": "completed", "conclusion": "success",
+                "output": { "title": "The runs", "summary": "- ci.yml", "text": "{\"version\":1}" },
+            })
+        )
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_answer(
+        dir.path(),
+        "201 Created",
+        &check_run_of("wf-agents check", 7, json!("{\"version\":1}")),
+    );
+    let created = gh.create_check_run(&made).await.expect("created");
+    assert_eq!(created.app, Some(7));
+    assert_eq!(created.text, "{\"version\":1}");
+}
+
+// A refusal of the check run for want of the permission is GitHub's 403, which says its words, of the kind no wait mends:
+// the one thing the check words with the permission the App needs. Another refusal, as a 422, is not one. Reference:
+// the words GitHub gave a call the App had no permission for, `Resource not accessible by integration`.
+#[tokio::test]
+async fn a_403_to_a_check_run_is_the_refusal_for_want_of_the_permission_and_a_422_is_not() {
+    let made = NewCheckRun {
+        name: "wf-agents check".to_string(),
+        commit: "c0ffee".to_string(),
+        title: String::new(),
+        summary: String::new(),
+        text: String::new(),
+    };
+    for (status, message, forbidden) in [
+        ("403 Forbidden", "Resource not accessible by integration", true),
+        ("422 Unprocessable Entity", "Validation Failed", false),
+        ("403 Forbidden", "You have exceeded a secondary rate limit", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = gh_with_answer(dir.path(), status, &json!({ "message": message }));
+        let failed = gh.create_check_run(&made).await.expect_err("refused");
+        assert!(failed.why.ends_with(message), "{}", failed.why);
+        assert_eq!(
+            super::super::record::forbidden(&failed),
+            forbidden,
+            "{status}: {failed:?}"
+        );
+    }
 }

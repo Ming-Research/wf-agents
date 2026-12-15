@@ -77,6 +77,22 @@ impl<H: Host> Host for Answering<H> {
         verdict
     }
 
+    async fn verdict(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        asking: Asking,
+        repository: &Mutex<()>,
+        stop: &mut Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        let verdict = (self.host)
+            .verdict(branch, manifest, settings, asking, repository, stop)
+            .await;
+        self.tell(matches!(verdict, Ok(Some(_))));
+        verdict
+    }
+
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
         let merged = self.host.merge(branch, checked, stop).await;
         self.tell(merged.is_ok());

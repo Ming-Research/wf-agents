@@ -1333,7 +1333,8 @@ impl Declaration {
     /// session names that it does not have, a merge method the host does not take, a check or a lock command that
     /// names none, a lock file that is no path inside the checkout, what is wrong with the paths it protects
     /// ([`Protected::faults`]), a workflow's time limit that is not a time, what is wrong with the checks run first
-    /// ([`CiFull::first_checks`]), and what is wrong with a measurement ([`Measurement::faults`]).
+    /// ([`CiFull::first_checks`]), what is wrong with the lot manifest's input and with the key that publishes the runs
+    /// ([`CiFull::publish_runs`]), and what is wrong with a measurement ([`Measurement::faults`]).
     pub fn faults(&self, beside: &Agents) -> Vec<String> {
         let mut faults = Vec::new();
         for part in &beside.session.parts {
@@ -1726,9 +1727,18 @@ pub struct Ci {
 }
 
 impl Ci {
+    /// What is wrong with `lot_input`, each in words with its key, and with the key that publishes the runs of a lot's
+    /// check, which names the lot manifest the full workflows were given and so needs `lot_input`.
     fn lot_input_faults(&self) -> Vec<String> {
         let Some(input) = &self.lot_input else {
-            return Vec::new();
+            return match self.full.publish_runs {
+                true => vec![
+                    "ci.full.publish_runs: the record names the lot manifest the full workflows were given, so \
+                     ci.lot_input must name their input for it"
+                        .to_string(),
+                ],
+                false => Vec::new(),
+            };
         };
         if input.trim().is_empty() {
             return vec!["ci.lot_input: names a workflow input".to_string()];
@@ -2234,6 +2244,11 @@ pub struct CiFull {
     /// full runs. None, as where it is left out, runs the full workflows alone.
     #[serde(default)]
     pub first_checks: Vec<String>,
+    /// Whether, once a lot's last commit passes the check, the engine publishes on that commit the runs of the full
+    /// workflows it was judged by (the app's check run of `docs/installing.md`); false, as where it is left out, none.
+    /// It names the lot manifest those runs were given, so it needs `ci.lot_input`.
+    #[serde(default)]
+    pub publish_runs: bool,
 }
 
 impl CiFull {
@@ -3928,6 +3943,30 @@ pub struct Check {
     pub values: CheckValues,
     pub found: Found,
     pub lot: CheckLot,
+    pub record: CheckRecord,
+}
+
+/// What the check records on the last commit of a lot that passed it, where the project declares it (`publish_runs` of
+/// `[ci.full]`): a check run of the engine's GitHub App that names the runs of the full workflows the check judged the
+/// commit by. All of it is written on GitHub, and none of it is sent to an agent.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CheckRecord {
+    /// The check run's name, by which a reader finds it: a text with no place.
+    pub name: String,
+    pub title: String,
+    /// Its summary: `{runs}` a line for each full workflow, each as `run_line` says it.
+    pub summary: String,
+    /// A workflow's run in the summary: `{workflow}` its file, `{run}` the run's number, `{attempt}` its attempt and `{url}`
+    /// the run's address.
+    pub run_line: String,
+    /// Said among the check's notes once the check run is made: `{commit}` the commit and `{url}` the check run's address.
+    pub published: String,
+    /// Where GitHub gave no attempt for a run the check judged by: `{workflow}`, `{run}`, `{url}` and `{commit}`.
+    pub no_attempt: String,
+    /// Where the declaration gave the full workflows no input for the lot manifest, which the record names.
+    pub no_manifest: String,
+    /// Where GitHub refused the check run: `{commit}` and `{why}`, GitHub's words with its status.
+    pub refused: String,
 }
 
 /// What the check says of a work checked in a lot of more than one, the works the engine checks and merges together.

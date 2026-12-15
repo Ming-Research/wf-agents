@@ -65,6 +65,7 @@ mod nightly_steps;
 mod picks;
 mod pushed;
 mod queued;
+mod record;
 mod red;
 mod reran;
 mod schedule_forms;
@@ -168,6 +169,7 @@ fn ci() -> flow::agents::Ci {
             work_input: String::new(),
             results: "test-results".to_string(),
             first_checks: Vec::new(),
+            publish_runs: false,
         },
         measure: std::collections::BTreeMap::new(),
         lot_input: None,
@@ -215,6 +217,7 @@ fn config(bare: &std::path::Path) -> Config {
         fast_poll: Duration::from_millis(1),
         slow_poll: Duration::from_millis(1),
         credential: None,
+        app_id: super::fake::APP,
         withheld: Vec::new(),
         words: words(),
         installation: INSTALLATION,

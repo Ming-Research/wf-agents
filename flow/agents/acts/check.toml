@@ -156,3 +156,24 @@ between = ", "
 left = "The work's branch merges into {main} at {head}, but not onto {before}, which the works before it among {works} make: {why}\n\nNothing was run. The work is checked again, without those works, once they have merged or been sent back."
 conflict = "these files conflict:\n{files}\n{kinds}"
 red = "The commit {last} of the works {works} failed, and {commit}, this work's commit, is the first of them that fails: {before}, the commit before it, passed what failed. Run the tests on {commit} to see the failure, and on {before} to compare. {steps} commits were checked to find it.\n\n{why}"
+
+# What the engine records on the last commit of a lot whose check passed, where the project declares it (`publish_runs`
+# of `[ci.full]`): a check run of the engine's GitHub App on that commit, made once the check passed and before its
+# branch is deleted, which names the runs of the full workflows the check judged the commit by. Everything here is
+# written on GitHub, none of it is sent to an agent. `name` is the check run's name, by which a reader finds it, and
+# is no text with places; `title` its title; `summary` its summary, `{runs}` a line for each workflow, each as
+# `run_line` says it: `{workflow}` the workflow's file, `{run}` the run's number, `{attempt}` its attempt and `{url}` the
+# run's address, to which `/attempts/{attempt}` makes the attempt's. `published` is among the check's notes once it is
+# made: `{commit}` the commit and `{url}` the check run's address. Where the record cannot be made, the check fails
+# saying so: `no_attempt` where GitHub gave no attempt for a run judged (`{workflow}`, `{run}`, `{url}`, `{commit}`),
+# `no_manifest` where the declaration gave the full workflows no input for the lot manifest the record names, and
+# `refused` where GitHub refused the check run (`{commit}`, `{why}` GitHub's words, which name its status).
+[record]
+name = "wf-agents check"
+title = "The runs of the full workflows this commit was judged by"
+summary = "The check passed this commit, the last of its lot, by these runs of the full workflows. The text of this check run is the record: the lot manifest with its digest, and each run with its attempt.\n\n{runs}"
+run_line = "- {workflow}: run {run}, attempt {attempt}: {url}/attempts/{attempt}"
+published = "The runs the check judged {commit} by are recorded on it as the check run {url}."
+no_attempt = "GitHub gave no attempt for the run {run} of {workflow} ({url}), one of the runs the check judged {commit} by, so the runs it judged the commit by cannot be recorded."
+no_manifest = "The declaration has the runs the check judged a commit by recorded on it (`publish_runs` of `[ci.full]`) but names no input that gives the full workflows the lot manifest the record names (`lot_input` of `[ci]`), so nothing is recorded."
+refused = "GitHub did not take the check run that records the runs the check judged {commit} by: {why}. A refusal with the status 403 means the engine's GitHub App lacks the permission Checks at read and write on the repository: the owner gives it in the App's settings and approves it where the App is installed."

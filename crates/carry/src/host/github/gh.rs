@@ -18,8 +18,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::Credential;
 use super::api::{
-    Api, COMMITS, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, RateLimit, Run,
-    Runner, Runners, State, WINDOW, Window,
+    Api, COMMITS, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, OPEN_PULLS, One, Outcome, Past,
+    Pull, RateLimit, Run, Runner, Runners, State, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -659,6 +659,69 @@ impl Api for Gh {
         let (method, path, asked) = reopening(&self.repository, number);
         self.want(method, &path, Some(asked), &[200]).await.map(|_| ())
     }
+
+    async fn check_runs(&self, commit: &str, name: &str, app: u64) -> Result<Vec<CheckRun>, Failed> {
+        let path = format!(
+            "repos/{}/commits/{commit}/check-runs?check_name={}&app_id={app}&filter=all&per_page={CHECK_RUNS_PAGE}",
+            self.repository,
+            query_value(name)
+        );
+        let first = self.json("GET", &path, None, &[200]).await?;
+        let listed = self.listed(&path, "check_runs", first, CHECK_RUNS_PAGE).await?;
+        Ok(listed.iter().map(check_run).collect::<Result<_, String>>()?)
+    }
+
+    async fn create_check_run(&self, made: &NewCheckRun) -> Result<CheckRun, Failed> {
+        let (method, path, asked) = recording(&self.repository, made);
+        Ok(check_run(&self.json(method, &path, Some(asked), &[201]).await?)?)
+    }
+}
+
+/// How many check runs a page of GitHub's list of a commit's holds, at most.
+const CHECK_RUNS_PAGE: usize = 100;
+
+/// The text as a value of a query's parameter: its letters, digits and `-._~` as they are, every other byte as `%` and
+/// its two hexadecimal digits.
+fn query_value(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => encoded.push(char::from(byte)),
+            other => encoded.push_str(&format!("%{other:02X}")),
+        }
+    }
+    encoded
+}
+
+// external-format(conclusion): GitHub's REST API
+/// The request that records a check run on a commit as a completed one that succeeded: `GET` of it lists it on the
+/// commit, with the App that made it, which GitHub sets and nobody else can.
+pub(crate) fn recording(repository: &str, made: &NewCheckRun) -> Request {
+    let path = format!("repos/{repository}/check-runs");
+    let asked = json!({
+        "name": made.name,
+        "head_sha": made.commit,
+        "status": "completed",
+        "conclusion": "success",
+        "output": { "title": made.title, "summary": made.summary, "text": made.text },
+    });
+    ("POST", path, asked)
+}
+
+/// A check run, as GitHub's REST API gives it; why not where it has no name or address.
+fn check_run(value: &Value) -> Result<CheckRun, String> {
+    let text = |at: &Value, what: &str| {
+        at.as_str()
+            .map(str::to_string)
+            .ok_or(format!("a check run has no {what}"))
+    };
+    Ok(CheckRun {
+        name: text(&value["name"], "name")?,
+        app: value["app"]["id"].as_u64(),
+        url: text(&value["html_url"], "address")?,
+        // default: a check run with no text says nothing, as GitHub gives a null `text`.
+        text: value["output"]["text"].as_str().unwrap_or_default().to_string(),
+    })
 }
 
 /// The request that opens the closed pull request again.
@@ -1024,6 +1087,7 @@ fn run(run: &Value) -> Option<Run> {
         url: run["html_url"].as_str()?.to_string(),
         took,
         created: millis(run["created_at"].as_str()?)?,
+        attempt: run["run_attempt"].as_u64(),
     })
 }
 

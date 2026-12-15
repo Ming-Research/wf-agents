@@ -847,3 +847,37 @@ async fn a_lot_checked_again_after_main_moved_is_made_on_the_new_main_and_the_me
     assert_eq!(pushes(&host), Vec::<Vec<String>>::new(), "nothing landed");
     drop(merging);
 }
+
+// The host as the act of a round reaches it gives the whole check on a lot's last commit to the host's own `verdict`, not
+// only to its `judge`, and tells the round once the host has answered it. Fails where the wrapper forwards `judge` alone,
+// so that a host that makes a record of the whole check (GitHub's does) is never asked for it.
+#[tokio::test]
+async fn the_host_of_a_round_is_asked_for_the_verdict_by_the_whole_check_through_its_own_verdict() {
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let teller = service::RoundReply::new(WorkNumber(1), RunId(1), to).teller();
+    let fake = Arc::new(Fake::new("m").judges(Ok(Some(Verdict::default()))));
+    let host = Answering::new(fake.clone(), teller);
+    let place = git::Place {
+        branch: "w/1".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let entry = LotEntry {
+        work: 1,
+        item: 101,
+        head: "h1".to_string(),
+        commit: "c1".to_string(),
+    };
+    crate::host::lot_verdict(
+        &host,
+        &branch_of(&place, WorkNumber(1)),
+        &[entry],
+        "m",
+        (Asking::Round(RunId(1), 1), &Mutex::new(())),
+        &mut Stop::never(),
+    )
+    .await
+    .expect("the host judges")
+    .expect("not stopped");
+    assert_eq!(fake.whole_verdicts(), 1);
+    assert!(said.try_recv().is_ok(), "the round was told the host answered");
+}

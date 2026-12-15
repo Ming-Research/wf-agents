@@ -20,6 +20,8 @@ struct Body<'a> {
 pub(super) struct LotInput<'a> {
     pub(super) name: &'a str,
     pub(super) sha256: String,
+    /// The manifest's JSON, the text the digest is of.
+    manifest: String,
     value: String,
 }
 
@@ -53,7 +55,17 @@ impl<'a> LotInput<'a> {
             .map_err(|why| Failed::refused(format!("the lot manifest could not be encoded: {why}")))?;
         let sha256 = format!("{:x}", Sha256::digest(json.as_bytes()));
         let value = format!(r#"{{"manifest":{json},"sha256":"{sha256}"}}"#);
-        Ok(Self { name, sha256, value })
+        Ok(Self {
+            name,
+            sha256,
+            manifest: json,
+            value,
+        })
+    }
+
+    /// The manifest as the workflows were given it: its compact JSON, the text its digest is of.
+    pub(super) fn manifest(&self) -> &str {
+        &self.manifest
     }
 
     /// Adds the manifest to the other inputs and checks the map that GitHub receives, including JSON escaping.

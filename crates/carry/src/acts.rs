@@ -68,7 +68,7 @@ use crate::programs::Git;
 use crate::protected;
 use crate::settings::Project;
 
-use flow::agents::{AskHold, AskProtected, fill};
+use flow::agents::{AskHold, AskProtected, Piece, fill};
 
 /// The acts' words, and those of the check, as `flow::agents` reads them.
 pub use flow::agents::{Acts as Words, Check as CheckWords, CheckValues, Deliver};
@@ -1835,23 +1835,59 @@ fn commit_in(content: &str, words: &CheckWords) -> Option<String> {
     line.strip_prefix(before).map(|commit| commit.trim().to_string())
 }
 
-/// What is wrong with the check's words for the merge, which reads back from the first line of the check's choice the
-/// commit it is to merge: `first`, filled as the check fills it, must give that commit back whole. The engine is not
-/// run with words that do not.
+/// What is wrong with the check's words: for the merge, which reads back from the first line of the check's choice the
+/// commit it is to merge, `first`, filled as the check fills it, must give that commit back whole; and for the record
+/// of the runs a check judged a commit by, which the check writes on GitHub, the name of its check run must be a text
+/// with no place, and each other text only the places the check fills it with. The engine is not run with words that
+/// do not.
 pub fn word_faults(words: &CheckWords) -> Vec<String> {
     let commit = "0123456789abcdef0123456789abcdef01234567";
+    let file = format!("{}/{}/check.toml", flow::agents::AGENTS_DIR, flow::agents::ACTS_DIR);
     let first = fill(
         &words.first,
         &[("commit", commit), ("main", "main"), ("head", "fedcba9876543210")],
     );
-    if commit_in(&first, words).as_deref() == Some(commit) {
-        return Vec::new();
+    let mut faults = Vec::new();
+    if commit_in(&first, words).as_deref() != Some(commit) {
+        faults.push(format!(
+            "{file}: its first must hold {{commit}} on its first line with nothing after it, so that the merge reads back \
+             the commit the check passed: it gives `{first}` for the commit {commit}"
+        ));
     }
-    let file = format!("{}/{}/check.toml", flow::agents::AGENTS_DIR, flow::agents::ACTS_DIR);
-    vec![format!(
-        "{file}: its first must hold {{commit}} on its first line with nothing after it, so that the merge reads back \
-         the commit the check passed: it gives `{first}` for the commit {commit}"
-    )]
+    let record = &words.record;
+    if record.name.trim().is_empty()
+        || flow::agents::pieces(&record.name)
+            .iter()
+            .any(|p| matches!(p, Piece::Place(_)))
+    {
+        faults.push(format!(
+            "{file}: [record] name must be a text with no place, by which a reader finds the check run"
+        ));
+    }
+    for (key, text, places) in [
+        ("title", &record.title, &[][..]),
+        ("summary", &record.summary, &["runs"][..]),
+        ("run_line", &record.run_line, &["workflow", "run", "attempt", "url"][..]),
+        ("published", &record.published, &["commit", "url"][..]),
+        (
+            "no_attempt",
+            &record.no_attempt,
+            &["workflow", "run", "url", "commit"][..],
+        ),
+        ("no_manifest", &record.no_manifest, &[][..]),
+        ("refused", &record.refused, &["commit", "why"][..]),
+    ] {
+        for piece in flow::agents::pieces(text) {
+            if let Piece::Place(place) = piece
+                && !places.contains(&place)
+            {
+                faults.push(format!(
+                    "{file}: [record] {key} has the place {{{place}}}, which the check does not fill it with"
+                ));
+            }
+        }
+    }
+    faults
 }
 
 /// What the work says of itself where the host shows it: what it wrote in the blocks the flow's check names to
@@ -1998,6 +2034,44 @@ pub(crate) mod tests {
             let faults = word_faults(&check);
             assert_eq!(faults.len(), 1, "{first}: {faults:?}");
             assert!(faults[0].starts_with("agents/acts/check.toml: "), "{}", faults[0]);
+        }
+    }
+
+    // The words of the record a check writes on GitHub: the repository's own have no fault, a name with a place or no name
+    // cannot be found by a reader, and a place no one fills would be written as it stands on GitHub. Fails where the
+    // repository's words are faulted, or where one of those is not.
+    #[test]
+    fn the_words_of_the_record_of_the_runs_have_a_name_with_no_place_and_only_the_places_the_check_fills() {
+        assert_eq!(word_faults(&words().check), Vec::<String>::new());
+        for (key, wrong) in [
+            ("name", "wf-agents {commit}"),
+            ("name", " "),
+            ("title", "{commit}"),
+            ("summary", "{commit}"),
+            ("run_line", "{runs}"),
+            ("published", "{why}"),
+            ("no_attempt", "{why}"),
+            ("no_manifest", "{commit}"),
+            ("refused", "{url}"),
+        ] {
+            let mut check = words().check;
+            match key {
+                "name" => check.record.name = wrong.to_string(),
+                "title" => check.record.title = wrong.to_string(),
+                "summary" => check.record.summary = wrong.to_string(),
+                "run_line" => check.record.run_line = wrong.to_string(),
+                "published" => check.record.published = wrong.to_string(),
+                "no_attempt" => check.record.no_attempt = wrong.to_string(),
+                "no_manifest" => check.record.no_manifest = wrong.to_string(),
+                _ => check.record.refused = wrong.to_string(),
+            }
+            let faults = word_faults(&check);
+            assert_eq!(faults.len(), 1, "{key} {wrong:?}: {faults:?}");
+            assert!(
+                faults[0].starts_with("agents/acts/check.toml: [record] ") && faults[0].contains(key),
+                "{}",
+                faults[0]
+            );
         }
     }
 

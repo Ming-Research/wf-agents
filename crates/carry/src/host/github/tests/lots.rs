@@ -423,10 +423,11 @@ async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check
 // A lot of four whose last commit fails by the full workflow `slow.yml` alone, a job of it red with nothing of its own
 // to explain it, red again when run again, and green on main's head: each commit the search judges runs `slow.yml`
 // alone, run again where it is red again, and never `ci.yml`, which passed. Fails where a step runs a workflow that did
-// not fail the last commit.
+// not fail the last commit, or where the step that passed has the runs it was judged by recorded on its commit, as the
+// lot's last would, the project asking for it (`publish_runs`).
 #[tokio::test]
 async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_alone() {
-    let hub = Hub::new().with(super::again::two_full).with(with_manifest);
+    let hub = Hub::new().with(super::again::two_full).with(super::record::publishing);
     let commits = four(&hub).await;
     let green = || Some(("test-results", fast::junit_green()));
     for commit in &commits {
@@ -481,6 +482,13 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_
     assert_eq!(prefix.len(), 1);
     assert_eq!(prefix[0].0, "slow.yml");
     assert_manifest_inputs(&hub, &commits);
+    // The second commit passed `slow.yml` as a step of the search, and nothing was recorded for it or the failed last.
+    let calls = hub.github().calls();
+    assert!(hub.github().check_runs_made().is_empty(), "{calls:?}");
+    assert!(
+        !calls.contains(&"check_runs") && !calls.contains(&"create_check_run"),
+        "{calls:?}"
+    );
 }
 
 // A lot of four whose last commit fails `tools::tests::b` again, which passes on main's head: the second commit has no

@@ -145,6 +145,9 @@ pub struct Run {
     pub took: Option<u64>,
     /// When GitHub made it, in milliseconds since 1970, to the second.
     pub created: u64,
+    /// Which attempt of the run GitHub says this is (`run_attempt`): 1 for the first, and each rerun of the same run is
+    /// the next; none where GitHub gives none.
+    pub attempt: Option<u64>,
 }
 
 /// What GitHub answered to a look at the runs of a workflow.
@@ -252,6 +255,29 @@ pub struct Runners {
     pub repository: Layer,
     /// The runners registered for the organisation that owns the repository; none where its owner is no organisation.
     pub organisation: Option<Layer>,
+}
+
+/// A check run of a commit, as GitHub gives it: the result a GitHub App records on the commit's page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckRun {
+    /// Its name.
+    pub name: String,
+    /// The id of the GitHub App that made it, as GitHub records it; none where GitHub gives none.
+    pub app: Option<u64>,
+    /// Where a person sees it.
+    pub url: String,
+    /// The long text it holds (`output.text`); empty where it holds none.
+    pub text: String,
+}
+
+/// A check run the host asks GitHub to record on a commit, with the conclusion `success`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewCheckRun {
+    pub name: String,
+    pub commit: String,
+    pub title: String,
+    pub summary: String,
+    pub text: String,
 }
 
 /// How many requests the engine's GitHub App may still make to GitHub's REST API, and when the count starts again.
@@ -382,4 +408,17 @@ pub trait Api: Send + Sync + 'static {
 
     /// Opens the closed pull request again.
     fn reopen(&self, number: u64) -> impl Future<Output = Result<(), Failed>> + Send;
+
+    /// The check runs of this name on the commit that the GitHub App of this id made, each, whatever became of it
+    /// (`filter=all`): a check run of another App, or of another name, is none of them.
+    fn check_runs(
+        &self,
+        commit: &str,
+        name: &str,
+        app: u64,
+    ) -> impl Future<Output = Result<Vec<CheckRun>, Failed>> + Send;
+
+    /// Records a check run on the commit, completed with the conclusion `success`, as the App the host acts as; gives it
+    /// as GitHub made it. GitHub refuses it where the App has no write access to checks (403).
+    fn create_check_run(&self, made: &NewCheckRun) -> impl Future<Output = Result<CheckRun, Failed>> + Send;
 }

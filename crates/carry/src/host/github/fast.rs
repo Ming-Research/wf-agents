@@ -635,6 +635,50 @@ impl Full {
     }
 }
 
+/// The run of a full workflow that a verdict was judged by: the one the check read last of it, which is the run again where
+/// the workflow was run again for a job nothing explains or for the time its tests took, and the run asked for anew where
+/// a check run beside it cancelled the first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Adopted {
+    /// The workflow's file.
+    pub(super) workflow: String,
+    /// The run's number, and where a person sees it.
+    pub(super) run: u64,
+    pub(super) url: String,
+    /// The attempt GitHub says the run was when it was read; none where it gave none.
+    pub(super) attempt: Option<u64>,
+}
+
+/// A verdict of the whole check with the runs of the full workflows it was judged by, in the order the workflows are
+/// declared: none for a verdict that no run of a full workflow judged, as a step of the search that ran the fast
+/// workflow alone.
+pub(super) struct Judgment {
+    pub(super) verdict: Verdict,
+    pub(super) runs: Vec<Adopted>,
+}
+
+impl Judgment {
+    /// A verdict that no run of a full workflow judged.
+    fn alone(verdict: Verdict) -> Judgment {
+        Judgment {
+            verdict,
+            runs: Vec::new(),
+        }
+    }
+}
+
+/// The runs `ran` holds, each with the workflow it is of.
+fn adopted(workflows: &[String], ran: &[Ran]) -> Vec<Adopted> {
+    (workflows.iter().zip(ran))
+        .map(|(workflow, one)| Adopted {
+            workflow: workflow.clone(),
+            run: one.run.id,
+            url: one.run.url.clone(),
+            attempt: one.run.attempt,
+        })
+        .collect()
+}
+
 /// What the first run of the full workflows on a commit was, where the check runs them again because the tests that
 /// passed were past the history of their machine and nothing else failed: the links of its runs, the machines that were
 /// past their history, and what its jobs said of themselves, which the run again says too.
@@ -2755,7 +2799,8 @@ impl<A: Api> GitHub<A> {
     /// how long the tests main already has took is judged as well, by the history of the machine each ran on
     /// ([`slower`]); where they took longer by it, the full workflows are run again once on the same commit and
     /// machine ([`GitHub::again_for_time`]) and the run again is judged whole in place of the first, a commit that took
-    /// longer by it in both runs failing. None where it was told to stop.
+    /// longer by it in both runs failing. None where it was told to stop. The verdict comes with the runs of the full
+    /// workflows it was judged by ([`Judgment`]), which the record of a check that passed is made of.
     ///
     /// Where the project runs some checks first ([`CiFull::first_checks`]), the fast workflow runs them beside the full
     /// workflows, and the verdict is as [`GitHub::judge_first`] gives it; where the fast workflow cannot run them, the
@@ -2765,7 +2810,7 @@ impl<A: Api> GitHub<A> {
         request: Request<'_>,
         main: &str,
         stop: &Stop,
-    ) -> Result<Option<Verdict>, Failed> {
+    ) -> Result<Option<Judgment>, Failed> {
         let given = request.given;
         let full = match self.full_role(given.ci.as_ref())? {
             Ok(full) => full,
@@ -2788,14 +2833,14 @@ impl<A: Api> GitHub<A> {
         let Some(ran) = self.execute_full(full, request, main, None, Vec::new(), stop).await? else {
             return Ok(None);
         };
-        let Some(mut verdict) = self
+        let Some(mut judged) = self
             .judge_ran(full, request, main, Full::of(&full.workflows, ran), None, stop)
             .await?
         else {
             return Ok(None);
         };
-        verdict.notes.extend(not_run);
-        Ok(Some(verdict))
+        judged.verdict.notes.extend(not_run);
+        Ok(Some(judged))
     }
 
     /// The verdict of the check before a merge where the fast workflow runs the checks the project runs first on the
@@ -2819,7 +2864,7 @@ impl<A: Api> GitHub<A> {
         request: Request<'_>,
         main: &str,
         stop: &Stop,
-    ) -> Result<Option<Verdict>, Failed> {
+    ) -> Result<Option<Judgment>, Failed> {
         let commit = request.commit;
         let words = &self
             .tool()?
@@ -2871,7 +2916,7 @@ impl<A: Api> GitHub<A> {
         let failed = red.borrow().clone();
         if failed.is_empty() {
             let ran = Full::of(&full.workflows, full_ran);
-            let Some(mut verdict) = self.judge_ran(full, request, main, ran, None, stop).await? else {
+            let Some(mut judged) = self.judge_ran(full, request, main, ran, None, stop).await? else {
                 return Ok(None);
             };
             let unjudged: Vec<String> = (full.first_checks.iter())
@@ -2881,9 +2926,9 @@ impl<A: Api> GitHub<A> {
             if !unjudged.is_empty() {
                 let checks = named_checks(&unjudged);
                 let slots = [("checks", checks.as_str()), ("commit", commit), ("url", &urls)];
-                verdict.notes.push(fill(&check.first_checks_not_judged, &slots));
+                judged.verdict.notes.push(fill(&check.first_checks_not_judged, &slots));
             }
-            return Ok(Some(verdict));
+            return Ok(Some(judged));
         }
         let (run, checks) = (
             said(words, &Role::Fast, commit, &first_ran, named, None, None),
@@ -2905,7 +2950,7 @@ impl<A: Api> GitHub<A> {
         let Some(again) = self.again(request, main, failing, &slow, words, stop).await? else {
             return Ok(None);
         };
-        let mut verdict = match (again.failed, again.held) {
+        let mut judged = match (again.failed, again.held) {
             (None, None) => {
                 // The round's runs have `again` and, where run again, one more: a run asked for anew has a call of its
                 // own.
@@ -2916,25 +2961,25 @@ impl<A: Api> GitHub<A> {
                 let Some(ran) = self.execute_full(full, anew, main, None, full_ran, stop).await? else {
                     return Ok(None);
                 };
-                let Some(verdict) = self
+                let Some(judged) = self
                     .judge_ran(full, anew, main, Full::of(&full.workflows, ran), None, stop)
                     .await?
                 else {
                     return Ok(None);
                 };
-                verdict
+                judged
             }
-            (failed, held) => Verdict {
+            (failed, held) => Judgment::alone(Verdict {
                 failed,
                 held,
                 part: again.part,
                 ..Verdict::default()
-            },
+            }),
         };
-        verdict.notes.extend(again.flaky.iter().cloned());
-        verdict.notes.extend(again.notes);
-        verdict.observations.extend(again.flaky);
-        Ok(Some(verdict))
+        judged.verdict.notes.extend(again.flaky.iter().cloned());
+        judged.verdict.notes.extend(again.notes);
+        judged.verdict.observations.extend(again.flaky);
+        Ok(Some(judged))
     }
 
     /// The verdict of the check before a merge on what the full workflows came to, as [`GitHub::judge_full`] says it;
@@ -2950,7 +2995,7 @@ impl<A: Api> GitHub<A> {
         ran: Full,
         again_for_time: Option<&ForTime>,
         stop: &Stop,
-    ) -> Result<Option<Verdict>, Failed> {
+    ) -> Result<Option<Judgment>, Failed> {
         let (commit, named) = (request.commit, Named::default());
         let given = request.given;
         let role = Role::Full;
@@ -2960,6 +3005,8 @@ impl<A: Api> GitHub<A> {
             reran,
             summing,
         } = ran;
+        // The runs this verdict is judged by, which a verdict of the run again for time says of that run again instead.
+        let runs = adopted(&workflows, &ran);
         let words = &self
             .tool()?
             .result
@@ -3047,7 +3094,7 @@ impl<A: Api> GitHub<A> {
             // The time of the tests main has is judged on the whole check alone.
             verdict.part = by_history.as_ref().map(|_| Part::Whole);
             verdict.failed = by_history;
-            return Ok(Some(verdict));
+            return Ok(Some(Judgment { verdict, runs }));
         }
         // What the full workflows found, then what a workflow found again that was run again and did not pass again.
         let first = red.then(|| {
@@ -3077,7 +3124,7 @@ impl<A: Api> GitHub<A> {
                 verdict.held = on_main.held;
                 verdict.part = on_main.part;
                 verdict.notes.extend(unconfirmed(check, &slow));
-                return Ok(Some(verdict));
+                return Ok(Some(Judgment { verdict, runs }));
             };
             failed
         } else {
@@ -3110,7 +3157,7 @@ impl<A: Api> GitHub<A> {
         verdict.notes.extend(again.flaky.iter().cloned());
         verdict.notes.extend(again.notes);
         verdict.observations.extend(again.flaky);
-        Ok(Some(verdict))
+        Ok(Some(Judgment { verdict, runs }))
     }
 
     /// The verdict of the check before a merge where the tests that passed in the full workflows' first run on the
@@ -3127,7 +3174,7 @@ impl<A: Api> GitHub<A> {
         main: &str,
         first: ForTime,
         stop: &Stop,
-    ) -> Result<Option<Verdict>, Failed> {
+    ) -> Result<Option<Judgment>, Failed> {
         let mut pinned = full.clone();
         pinned.runners.retain(|runner| first.machines.contains(runner));
         if pinned.runners.is_empty() {
@@ -3143,17 +3190,17 @@ impl<A: Api> GitHub<A> {
         // The run again is judged by the function that asked for it, which a future cannot hold inside itself unboxed.
         let ran = Full::of(&full.workflows, ran);
         let judging = Box::pin(self.judge_ran(full, again, main, ran, Some(&first), stop));
-        let Some(mut verdict) = judging.await? else {
+        let Some(mut judged) = judging.await? else {
             return Ok(None);
         };
         // What the first run's jobs said stands, before what the run again says.
         let said: Vec<String> = (first.flaky.iter())
-            .filter(|said| !verdict.observations.contains(said))
+            .filter(|said| !judged.verdict.observations.contains(said))
             .cloned()
             .collect();
-        verdict.notes.splice(0..0, said.iter().cloned());
-        verdict.observations.splice(0..0, said);
-        Ok(Some(verdict))
+        judged.verdict.notes.splice(0..0, said.iter().cloned());
+        judged.verdict.observations.splice(0..0, said);
+        Ok(Some(judged))
     }
 
     /// Runs again by the fast workflow the tests and the checks run by name the full workflows failed, they alone having
@@ -3684,7 +3731,7 @@ impl<A: Api> GitHub<A> {
         main: &str,
         part: &Part,
         stop: &Stop,
-    ) -> Result<Option<Verdict>, Failed> {
+    ) -> Result<Option<Judgment>, Failed> {
         let searched = match part {
             Part::Whole => return self.judge_full(request, main, stop).await,
             Part::Named {
@@ -3696,16 +3743,16 @@ impl<A: Api> GitHub<A> {
         };
         match searched {
             None => Ok(None),
-            Some(Searched::Judged(verdict)) => Ok(Some(verdict)),
+            Some(Searched::Judged(verdict)) => Ok(Some(Judgment::alone(verdict))),
             Some(Searched::Unjudged(why)) => {
                 let check = (self.config.check.as_ref())
                     .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
-                let Some(mut verdict) = self.judge_full(request, main, stop).await? else {
+                let Some(mut judged) = self.judge_full(request, main, stop).await? else {
                     return Ok(None);
                 };
                 let slots = [("commit", request.commit), ("why", why.as_str())];
-                verdict.notes.insert(0, fill(&check.search_not_judged, &slots));
-                Ok(Some(verdict))
+                judged.verdict.notes.insert(0, fill(&check.search_not_judged, &slots));
+                Ok(Some(judged))
             }
         }
     }
@@ -5714,6 +5761,7 @@ mod machines {
             url: "https://github.example/actions/runs/1".to_string(),
             took: Some(90),
             created: 0,
+            attempt: Some(1),
         };
         let ran = Ran {
             machine: "14900k".to_string(),

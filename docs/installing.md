@@ -226,9 +226,12 @@ the App (`crates/carry/install.sample.toml`). It is needed where a project's rep
 are on GitHub, and is set up once, by the owner of the account that holds those repositories:
 
 1. Make the App under that account (its settings, then Developer settings, then GitHub Apps), with no webhook, and
-   give it these permissions: on repositories, Actions, Contents, Pull requests and Workflows read and write, and
-   Checks and Commit statuses read; on the organisation, Self-hosted runners read, so that the engine can tell whether
-   a runner is online and busy, which it says of a machine's load beside the waits and jobs it keeps.
+   give it these permissions: on repositories, Actions, Contents, Pull requests and Workflows read and write, Checks
+   read, and Commit statuses read; on the organisation, Self-hosted runners read, so that the engine can tell whether
+   a runner is online and busy, which it says of a machine's load beside the waits and jobs it keeps. Checks is read
+   and write, instead, before any project sets `publish_runs` in `[ci.full]`, which has the engine make a check run
+   (the section on the lot manifest below): change it once in the App's settings, then approve the change at each
+   installation.
 
    The engine lists a machine's runners in two lists: the repository's, and, where an organisation owns the
    repository, the organisation's. GitHub's table of the permissions an App needs (docs.github.com, REST API,
@@ -330,6 +333,52 @@ that commit, with their own `tail` and digest. The check uses one declaration fo
 loads the workflow files from main at dispatch. Main comparisons, tool requests and measurements omit the input.
 Keep the complete [dispatch inputs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 within 25 keys and 65,535 characters in compact JSON.
+
+### The runs a lot's check was judged by
+
+A project whose own check on main is to skip what the engine's check ran already can have the engine record, for each
+lot whose check passed, which runs of the full workflows judged its last commit. It sets `publish_runs = true` in
+`[ci.full]`, which needs `lot_input` in `[ci]`: the record names the manifest the full workflows were given, which a
+reader compares with the one each run holds, and the declaration is refused where `lot_input` is missing. The engine's
+GitHub App needs the permission Checks at read and write first (the section on the App above). Where it does not have
+it, the first lot that passes fails its round with GitHub's refusal and the permission it names, and does not merge.
+A project that does not set the key gets no call and no change.
+
+Once the whole check passes the lot's last commit, and before the check's branch is deleted, the engine makes one check
+run on that commit as its App: named `wf-agents check`, completed, `success`, with a summary that links each run and the
+record in its text (`output.text`). Nothing else is written: no tag, no trailer on the commit, which would change the
+commit the check judged. A step of the search for the first commit that fails records nothing, nor does a tail that
+failed or is held. A round the engine tries again finds the check run it made, of the same text, and makes no second.
+A tail that passed and then did not land keeps its check run, which no push to main has as its head, so none reads it.
+The words are in `flow/agents/acts/check.toml`, `[record]`.
+
+The text is compact JSON, in this order: `version` (1); `manifest`, exactly as the runs were given it; `sha256`, its
+digest; and `runs`, one `{"workflow", "run", "attempt"}` for each full workflow, in the order the declaration lists
+them, each the run the check read last of that workflow, which is the run again where the check ran it again (for a job
+nothing explains, or for the time its tests took), and `attempt` the one GitHub gave when the engine read the run. A run
+for which GitHub gave no attempt fails the round, with no check run. For the lot of research/lot-check-runs.md, with
+the runs `full.yml` 7 attempt 1 and `proof.yml` 8 attempt 2, it is this one line:
+
+```json
+{"version":1,"manifest":{"version":1,"base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","works":[{"work":31,"item":71,"head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","commit":"1111111111111111111111111111111111111111"},{"work":12,"item":52,"head":"cccccccccccccccccccccccccccccccccccccccc","commit":"2222222222222222222222222222222222222222"}],"tail":"2222222222222222222222222222222222222222"},"sha256":"99bc03033b2e830d5d43671290c759bdaed15e2566ebaf6d831de861d81f24ed","runs":[{"workflow":"full.yml","run":7,"attempt":1},{"workflow":"proof.yml","run":8,"attempt":2}]}
+```
+
+A reader, such as a project's check on main, takes a record as true only where each of these holds, and otherwise runs
+the checks as if there were none: a missing record, a conflict, a late read and a mismatch are the same.
+
+1. On the head the push to main gives, exactly one check run of that name that the engine's App made (the list of a
+   commit's check runs takes `check_name`, `app_id` and `filter=all`). GitHub records which App made a check run and
+   nobody else can set it, so no rule about who may write is needed. The reader's workflow needs `checks: read`.
+2. Its text parses as above, `manifest.tail` is the head, and `sha256` is the SHA-256 of the compact JSON of `manifest`.
+3. For each workflow the declaration lists, one entry of `runs` names it, and `/actions/runs/{run}/attempts/{attempt}`
+   says the run is of that workflow's file, was started by `workflow_dispatch`, by the engine's App, and concluded
+   `success`. The commit and digest that attempt checked are read from its own artifact, never from the list of the
+   run's artifacts, which is per run and not per attempt: the project's workflows check `lot_input` against their
+   checkout and name the attempt in what they upload.
+
+A tail the check judged passing where a full workflow's run failed tests that the fast workflow then ran by name and
+passed names that run, which did not succeed, so a reader finds no success there and checks. The runs of `first_checks`
+are not listed. A workflow of the project that runs `on: check_run` runs when the engine makes the check run.
 
 On each project's repository, a rule of main that only pull requests or passing checks may change it, kept by branch
 protection or by a ruleset, refuses that push: give the engine's GitHub App the right to bypass each such rule. A rule

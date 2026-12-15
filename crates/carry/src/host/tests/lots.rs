@@ -208,3 +208,28 @@ async fn each_step_of_a_search_is_judged_on_the_part_that_failed_the_last_commit
         assert_eq!((found.red, found.steps), (Some((2, third)), 2), "{part:?}");
     }
 }
+
+// A host shared by `Arc`, as the acts and the tools share it, gives the whole check on a lot's last commit to the host's
+// own `verdict`, not only to its `judge`: a host that makes a record of the whole check (GitHub's does) overrides it. Fails
+// where the shared host forwards `judge` alone, so that the host's `verdict` is never asked.
+#[tokio::test]
+async fn a_shared_host_is_asked_for_the_verdict_by_the_whole_check_through_its_own_verdict() {
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let host = Arc::new(Fake::new("m").judges(Ok(Some(Verdict::default()))));
+    lot_verdict(
+        &host,
+        &last(&place),
+        &entries(),
+        "m",
+        (Asking::Round(RunId(9), 1), &Mutex::new(())),
+        &mut Stop::never(),
+    )
+    .await
+    .expect("the host judges")
+    .expect("not stopped");
+    assert_eq!(host.whole_verdicts(), 1);
+    assert_eq!(judged(&host), ["c4"]);
+}

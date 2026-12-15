@@ -14,7 +14,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::api::{
-    Api, Check, File, Jobs, Latest, Layer, Listed, One, Past, Pull, RateLimit, Run, Runners, State, WINDOW, Window,
+    Api, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull, RateLimit, Run, Runners,
+    State, WINDOW, Window,
 };
 use crate::host::Failed;
 
@@ -42,6 +43,15 @@ struct Kept {
     refuses_listing: Option<String>,
     /// Why the read of one pull request by its number is refused, where it is.
     refuses_pull: Option<String>,
+    /// The attempt GitHub says a run by hand is, by its workflow and by how many runs of the same workflow on the same
+    /// commit the host asked for before it; a run named by none is attempt 1, the first of its run.
+    attempts: BTreeMap<(String, usize), Option<u64>>,
+    /// The check runs recorded on commits, each with its commit, in the order they were made.
+    check_runs: Vec<(String, CheckRun)>,
+    /// What the host asked to have recorded, in the order it asked, whatever became of it.
+    recorded: Vec<NewCheckRun>,
+    /// Why recording a check run is refused, where it is.
+    refuses_check_run: Option<String>,
     /// What an open pull request reads once a push puts its head on its base, as GitHub shows a pull request merged
     /// where it sees its head reach the base: merged where no test said, closed or open where a test says so.
     reaches: Option<State>,
@@ -201,9 +211,23 @@ const PAGE: usize = 100;
 /// each.
 pub(crate) const CLOCK_START: u64 = 1_796_040_000_000;
 
+/// The id of the GitHub App the fake's check runs are made by, which the tests' host acts as.
+pub(crate) const APP: u64 = 7;
+
 /// What GitHub was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Asked {
+    /// The check runs of this name on the commit made by the App of this id.
+    CheckRuns {
+        commit: String,
+        name: String,
+        app: u64,
+    },
+    /// A check run of this name recorded on the commit.
+    CheckRun {
+        commit: String,
+        name: String,
+    },
     Pulls(String),
     OpenPulls,
     /// Which pull requests into the branch these commits are part of.
@@ -361,9 +385,31 @@ impl Fake {
                 url: format!("https://github.example/actions/runs/{id}"),
                 took: None,
                 created: created(id),
+                attempt: Some(1),
             },
             taken: true,
         });
+    }
+
+    /// Makes the run by hand of this workflow, the `nth` the host asks for on one commit (the first is 0), say it is this
+    /// attempt, or none, as GitHub says one that a person ran again in its own run, or gives none.
+    pub(crate) fn attempt_of(&self, workflow: &str, nth: usize, attempt: Option<u64>) {
+        self.kept().attempts.insert((workflow.to_string(), nth), attempt);
+    }
+
+    /// Every check run recorded on a commit through the host, with its commit, in the order made.
+    pub(crate) fn check_runs_made(&self) -> Vec<(String, CheckRun)> {
+        self.kept().check_runs.clone()
+    }
+
+    /// What the host asked to have recorded as check runs, in order.
+    pub(crate) fn check_runs_asked(&self) -> Vec<NewCheckRun> {
+        self.kept().recorded.clone()
+    }
+
+    /// Refuses to record a check run, with these words, from now on.
+    pub(crate) fn refuse_check_run(&self, why: &str) {
+        self.kept().refuses_check_run = Some(why.to_string());
     }
 
     /// Refuses to list the runs by hand of any workflow, with these words, from now on.
@@ -498,6 +544,7 @@ impl Fake {
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: Some(*took),
                     created: created(id),
+                    attempt: Some(1),
                 },
                 taken: true,
             });
@@ -1175,6 +1222,11 @@ impl Api for Fake {
             let nth = (kept.runs.iter())
                 .filter(|d| !d.another && d.workflow == workflow && d.commit == commit)
                 .count();
+            let attempt = kept
+                .attempts
+                .get(&(workflow.to_string(), nth))
+                .copied()
+                .unwrap_or(Some(1));
             kept.runs.push(Dispatched {
                 workflow: workflow.to_string(),
                 branch: branch.to_string(),
@@ -1190,6 +1242,7 @@ impl Api for Fake {
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: None,
                     created: created(id),
+                    attempt,
                 },
                 taken: ran || requeued,
             });
@@ -1362,6 +1415,41 @@ impl Api for Fake {
         }
         pull.state = State::Closed;
         Ok(())
+    }
+
+    async fn check_runs(&self, commit: &str, name: &str, app: u64) -> Result<Vec<CheckRun>, Failed> {
+        let mut kept = self.kept();
+        kept.calls.push("check_runs");
+        kept.asked.push(Asked::CheckRuns {
+            commit: commit.to_string(),
+            name: name.to_string(),
+            app,
+        });
+        Ok((kept.check_runs.iter())
+            .filter(|(on, made)| on == commit && made.name == name && made.app == Some(app))
+            .map(|(_, made)| made.clone())
+            .collect())
+    }
+
+    async fn create_check_run(&self, made: &NewCheckRun) -> Result<CheckRun, Failed> {
+        let mut kept = self.kept();
+        kept.calls.push("create_check_run");
+        kept.asked.push(Asked::CheckRun {
+            commit: made.commit.clone(),
+            name: made.name.clone(),
+        });
+        kept.recorded.push(made.clone());
+        if let Some(why) = &kept.refuses_check_run {
+            return Err(answered(why));
+        }
+        let created = CheckRun {
+            name: made.name.clone(),
+            app: Some(APP),
+            url: format!("https://github.example/checks/{}", kept.check_runs.len()),
+            text: made.text.clone(),
+        };
+        kept.check_runs.push((made.commit.clone(), created.clone()));
+        Ok(created)
     }
 
     async fn reopen(&self, number: u64) -> Result<(), Failed> {

@@ -32,6 +32,10 @@ A look between the check and the merge sends the work back where main's head is 
 On GitHub the check pushes each commit it judges, forced, to a branch only the engine writes, `wf-check/<the branch>/run/<run>`, a lot's last work's, and deletes it once it has a verdict.
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
+### decision a-passing-lot-records-the-runs-it-was-judged-by-on-its-last-commit
+Where a project declares it, a passing lot's last commit gets a check run of the engine's App, made before the check's branch is deleted, naming each full workflow's run and attempt it was judged by.
+- rejected: an agent proposed an annotated tag on the tail, pushed with main in one atomic push; the owner rejected it, because each lot would leave a tag for good that clones and git describe see, and keeping them few and their writer proven needs a deletion rule and a tag ruleset in every project.
+
 ### decision the-check-before-the-merge-is-the-full-workflows-once
 The full workflows run together on a lot's last commit, again once for a red job or slow tests, by JUnit and jobs, first checks beside; one red cancels them; a search's steps run only what failed.
 - replaced: Running the whole check on each commit a search judges was on main; the owner changed it, because a step of only what failed took 341 s and 29.8 job-minutes against 457 s and 78.9 whole at Whitefoot, 1.09 times the works an hour (data: `research/lot-search-steps-measured.md`).

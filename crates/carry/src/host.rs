@@ -842,6 +842,20 @@ impl<H: Host> Host for Arc<H> {
             .await
     }
 
+    async fn verdict(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        asking: Asking,
+        repository: &Mutex<()>,
+        stop: &mut Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        (**self)
+            .verdict(branch, manifest, settings, asking, repository, stop)
+            .await
+    }
+
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
         (**self).merge(branch, checked, stop).await
     }

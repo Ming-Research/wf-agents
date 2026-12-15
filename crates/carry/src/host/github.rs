@@ -32,6 +32,8 @@
 //! - `api`: what is asked of GitHub besides pushing and fetching, and `gh`, which asks it with the `gh` command line.
 //! - `building`: the build of the program the engine's own project's main made, which installing a new build reads.
 //! - `output`: what a test said, as a reader wants it.
+//! - `record`: the check run the engine's App makes on the last commit of a lot whose check passed, which names the full
+//!   workflows' runs it was judged by, where the project's declaration asks for it.
 //! - `log`: what a job's log says of the step that failed it, which is said of a job that failed with no failed test
 //!   of its own to say why.
 //! - `looks`: the looks at a workflow's runs, which every wait for a run of that workflow shares.
@@ -55,6 +57,7 @@ mod merging;
 mod metrics;
 mod nightly;
 mod output;
+mod record;
 mod results;
 mod schedule;
 mod workflow;
@@ -146,6 +149,8 @@ pub struct Config {
     /// What gives the token that git's pushes and fetches are given in their environment, the engine's GitHub App's;
     /// none where the address needs none, as a repository on disk does.
     pub credential: Option<Credential>,
+    /// The id of the GitHub App the engine acts as, by which a check run it made is told from another App's.
+    pub app_id: u64,
     /// The paths of this machine that nothing the engine publishes on GitHub names: the data directory, the project's
     /// local repository and the home directory, each said by what it is instead.
     pub withheld: Vec<(String, String)>,
@@ -171,6 +176,7 @@ impl std::fmt::Debug for Config {
             .field("fast_poll", &self.fast_poll)
             .field("slow_poll", &self.slow_poll)
             .field("credential", &self.credential)
+            .field("app_id", &self.app_id)
             .field("withheld", &self.withheld)
             .field("words", &self.words)
             .field("installation", &self.installation)
@@ -252,6 +258,7 @@ impl GitHub<Gh> {
     ) -> Result<GitHub<Gh>, String> {
         let app = app.ok_or(NO_APP)?;
         std::fs::create_dir_all(gh_dir).map_err(|e| format!("{}: {e}", gh_dir.display()))?;
+        let app_id = app.id();
         let credential = Credential::App(app);
         let config = Config {
             url: github.url(),
@@ -266,6 +273,7 @@ impl GitHub<Gh> {
             fast_poll: FAST_POLL,
             slow_poll: SLOW_POLL,
             credential: Some(credential.clone()),
+            app_id,
             withheld: withheld(data, &project.repo, env("HOME"), &words.withheld),
             words,
             installation,
@@ -647,6 +655,63 @@ impl<A: Api> GitHub<A> {
     }
 }
 
+impl<A: Api> GitHub<A> {
+    /// The verdict on the last commit of `manifest`, judged on a branch of the engine's own, as [`Host::judge`] says.
+    /// `tail` says it is the whole check on the lot's last commit ([`Host::verdict`]), as against a step of the search
+    /// for the first commit that fails. Where it passed, neither failed nor held, and the declaration has the runs
+    /// recorded (`publish_runs` of `[ci.full]`), they are recorded on the commit before the check's branch is deleted,
+    /// so that the record exists once the commit can land and is made only for a commit the check passed. A record that
+    /// cannot be made fails the round, and the branch stays, as it does for any round with no verdict: the round tried
+    /// again reads the runs the round before asked for, judges as it did, and finds a record that was made already.
+    #[allow(clippy::too_many_arguments)]
+    async fn judged(
+        &self,
+        branch: &Branch<'_>,
+        manifest: super::Manifest<'_>,
+        given: &Arc<Given>,
+        part: &Part,
+        asking: Asking,
+        tail: bool,
+        stop: &mut Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        let commit = manifest.tail();
+        let lot_input = given
+            .ci
+            .as_ref()
+            .and_then(|ci| ci.lot_input.as_deref())
+            .map(|name| lot::LotInput::new(name, manifest))
+            .transpose()?;
+        let checking = check_branch(branch, asking);
+        self.push_to(commit, &format!("refs/heads/{checking}"), true).await?;
+        let request = fast::Request {
+            work: branch.work,
+            commit,
+            asking,
+            again: 0,
+            runs: fast::Runs::Own,
+            given,
+            lot_input: lot_input.as_ref(),
+        };
+        let Some(fast::Judgment { mut verdict, runs }) = self.judge_part(request, manifest.base, part, stop).await?
+        else {
+            return Ok(None);
+        };
+        let recording = given.ci.as_ref().is_some_and(|ci| ci.full.publish_runs);
+        if tail && recording && verdict.failed.is_none() && verdict.held.is_none() {
+            let words = &(self.config.check.as_ref())
+                .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?
+                .record;
+            let made = record::publish(&self.api, words, self.config.app_id, commit, lot_input.as_ref(), &runs).await?;
+            verdict
+                .notes
+                .push(fill(&words.published, &[("commit", commit), ("url", &made.url)]));
+        }
+        // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
+        let _ = self.api.delete(&checking).await;
+        Ok(Some(verdict))
+    }
+}
+
 impl<A: Api> Host for GitHub<A> {
     type CheckSettings = Arc<Given>;
 
@@ -726,7 +791,8 @@ impl<A: Api> Host for GitHub<A> {
     /// round of the same run may make another commit, main having moved meanwhile. The branch is deleted once a verdict
     /// is read; where none is, as for a round stopped or failed, the runs it asked for may still check the commit out,
     /// and the branch is left to the next round, or to the end of the work ([`Host::end`]). A step of the search of a
-    /// lot judges its commit on that branch as well, the part of the check named alone ([`GitHub::judge_part`]).
+    /// lot judges its commit on that branch as well, the part of the check named alone ([`GitHub::judge_part`]), and
+    /// records nothing ([`GitHub::judged`]).
     async fn judge(
         &self,
         branch: &Branch<'_>,
@@ -737,30 +803,22 @@ impl<A: Api> Host for GitHub<A> {
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        let commit = manifest.tail();
-        let lot_input = given
-            .ci
-            .as_ref()
-            .and_then(|ci| ci.lot_input.as_deref())
-            .map(|name| lot::LotInput::new(name, manifest))
-            .transpose()?;
-        let checking = check_branch(branch, asking);
-        self.push_to(commit, &format!("refs/heads/{checking}"), true).await?;
-        let request = fast::Request {
-            work: branch.work,
-            commit,
-            asking,
-            again: 0,
-            runs: fast::Runs::Own,
-            given,
-            lot_input: lot_input.as_ref(),
-        };
-        let verdict = self.judge_part(request, manifest.base, part, stop).await?;
-        if verdict.is_some() {
-            // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
-            let _ = self.api.delete(&checking).await;
-        }
-        Ok(verdict)
+        self.judged(branch, manifest, given, part, asking, false, stop).await
+    }
+
+    /// The whole check on the last commit of a lot, which a merge of the lot lands ([`GitHub::judged`]), and where the
+    /// verdict is a pass, the runs it was judged by recorded on the commit where the declaration says so.
+    async fn verdict(
+        &self,
+        branch: &Branch<'_>,
+        manifest: super::Manifest<'_>,
+        given: &Self::CheckSettings,
+        asking: Asking,
+        _: &tokio::sync::Mutex<()>,
+        stop: &mut Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        self.judged(branch, manifest, given, &Part::Whole, asking, true, stop)
+            .await
     }
 
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
