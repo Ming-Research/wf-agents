@@ -1366,9 +1366,7 @@ fn a_file_before_the_text_of_a_runs_observation_was_kept_in_its_row_is_migrated_
         let tx = file.unchecked_transaction().expect("a transaction begins");
         tx.execute("UPDATE observations SET n = 9 WHERE number = 2", [])
             .expect("the row is changed by hand");
-        let fault = store::bring(&tx, &store::known(), None)
-            .err()
-            .expect("the migration went through");
+        let fault = store::bring(&tx, &store::known(), None).expect_err("the migration went through");
         assert!(format!("{fault:?}").contains("observations.text"), "{fault:?}");
     }
     assert_eq!(dump_of(&file), before, "the file was changed");
