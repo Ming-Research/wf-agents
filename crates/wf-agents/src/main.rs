@@ -129,6 +129,19 @@ enum FlowCommand {
         /// The definition's directory.
         dir: PathBuf,
     },
+    /// Writes the definition in a directory to a file as the owner's flow page gives it (`GET /api/v1/flows/<name>`),
+    /// one value to a line with the keys in the order of their names, which is the form the page's tests keep their
+    /// copy of the engineer flow in (`client/src/graph/engineer-flow.json`): run it where a change to the flow's words
+    /// makes that copy differ. The file is written only where the definition compiles, whole or not at all; where it
+    /// does not, each fault is said, as `flow check` says it, and the file is left as it was. It compiles with this
+    /// program's code, so a program older than the checkout reads the flow's files as it did, and says so where it
+    /// cannot read them.
+    Definition {
+        /// The definition's directory.
+        dir: PathBuf,
+        /// The file written.
+        file: PathBuf,
+    },
     /// Serves the owner's flow page for the definitions in these directories, on the loopback address: the list of the
     /// flows, in the order given, and each flow as a chart, or its faults when it does not compile. Each directory is
     /// read again for every request, so an edit shows when the page is loaded again.
@@ -187,6 +200,7 @@ fn main() -> ExitCode {
             }
         }
         Command::Flow(FlowCommand::Check { dir }) => check(&dir),
+        Command::Flow(FlowCommand::Definition { dir, file }) => definition(&dir, &file),
         Command::Flow(FlowCommand::Page { dirs, port }) => page(dirs, port),
         Command::Flow(FlowCommand::Situations {
             dir,
@@ -754,31 +768,29 @@ fn has_of(dir: &Path, source: &Source) -> Has {
     has(read_beside(dir, source).as_ref().ok())
 }
 
-#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
-fn check(dir: &Path) -> ExitCode {
-    let source = match flow::read(dir) {
-        Ok(source) => source,
-        Err(e) => {
-            eprintln!("{}: {e}", dir.display());
-            return ExitCode::FAILURE;
-        }
-    };
-    // Where there is an `agents` directory beside the flows, what is in it names the parts of the system prompt the
-    // definition may use: where it cannot be read, the parts are not checked, which the check does not say as it passes.
+/// The definition in this directory compiled as the engine compiles it, or each fault that keeps it from compiling, one
+/// line each. Where there is an `agents` directory beside the flows, what is in it names the parts of the system prompt
+/// the definition may use: where it cannot be read, the parts are not checked, so the definition is not passed.
+fn compiled(dir: &Path) -> Result<flow::Compiled, Vec<String>> {
+    let source = flow::read(dir).map_err(|e| vec![format!("{}: {e}", dir.display())])?;
     // It is read once, from the files the source holds, which compiling the definition reads.
     let beside = read_beside(dir, &source);
     if let Some(root) = dir.parent().filter(|root| root.join("agents").is_dir())
         && let Err(why) = &beside
     {
-        eprintln!(
+        return Err(vec![format!(
             "{}: what is beside the flows cannot be read, so the parts of the system prompt are not checked: {why}",
             root.display()
-        );
-        return ExitCode::FAILURE;
+        )]);
     }
     // default: where what is beside the flows cannot be read there are no reserved names, as `has` says, and the check
     // above says why where there is an `agents` directory.
-    match flow::compile(&source, &has(beside.as_ref().ok())) {
+    flow::compile(&source, &has(beside.as_ref().ok())).map_err(|faults| faults.iter().map(line).collect())
+}
+
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
+fn check(dir: &Path) -> ExitCode {
+    match compiled(dir) {
         Ok(compiled) => {
             let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
             println!(
@@ -791,10 +803,35 @@ fn check(dir: &Path) -> ExitCode {
             compiled.reminders.iter().for_each(|r| println!("{}", reminder_line(r)));
             ExitCode::SUCCESS
         }
-        Err(faults) => {
-            for fault in &faults {
-                eprintln!("{}", line(fault));
-            }
+        Err(lines) => {
+            lines.iter().for_each(|line| eprintln!("{line}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Writes the page's text of the definition in this directory ([`web::definition_copy`]) to `file`, whole or not at all:
+/// it is written beside the file and renamed over it. Where the definition does not compile, nothing is written.
+fn write_definition(dir: &Path, file: &Path) -> Result<(), Vec<String>> {
+    let text = web::definition_copy(&compiled(dir)?).map_err(|why| vec![why])?;
+    let mut writing = file.as_os_str().to_owned();
+    writing.push(".writing");
+    let writing = PathBuf::from(writing);
+    std::fs::write(&writing, text)
+        .and_then(|()| std::fs::rename(&writing, file))
+        .map_err(|e| {
+            // default: a file that was not written is not there, and the fault said is the write's.
+            let _ = std::fs::remove_file(&writing);
+            vec![format!("{}: {e}", file.display())]
+        })
+}
+
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
+fn definition(dir: &Path, file: &Path) -> ExitCode {
+    match write_definition(dir, file) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(lines) => {
+            lines.iter().for_each(|line| eprintln!("{line}"));
             ExitCode::FAILURE
         }
     }

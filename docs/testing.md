@@ -273,6 +273,12 @@ of each part.
    answer stubs `fetch` itself.
    One test in Node reads every stylesheet of the page and fails on a raw colour, size or space in any but `tokens.css`
    (principle no-raw-values-in-styles); a value that cannot be a named one is listed in that test with its reason.
+   The page's tests of the flowchart read a copy of the engineer flow as the route gives it
+   (`client/src/graph/engineer-flow.json`). A work that changes the flow's words writes the copy with `wf-agents flow
+   definition flow/engineer client/src/graph/engineer-flow.json`; a test in `crates/web` holds the copy to the route's
+   answer and, where they differ, says that command and only the lines to change, for the case where the installed
+   program is older than the work's code and writes the old text (decision
+   the-pages-copy-of-the-engineer-flow-is-written-by-a-command).
 
 9. A test that fails and then passes on the same commit is a fault of the test or of the code, never noise: it is
    kept as an observation that becomes an item (decision a-red-the-change-did-not-make-is-not-sent-back). The repair

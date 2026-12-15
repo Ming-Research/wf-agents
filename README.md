@@ -14,7 +14,9 @@ wf-agents runs coding agents through a defined flow.
   `migrations/`, named by the minute it was written and what it does. The build lists the directory by name, and the
   store runs the ones a database has not done in that order, so no list or number is edited.
 - `crates/`: the engine's Rust crates. `crates/wf-agents` is the `wf-agents` command; `wf-agents flow page <dir>...`
-  serves the owner's flow page for the definitions in these directories, and `wf-agents run` runs the engine with the
+  serves the owner's flow page for the definitions in these directories, `wf-agents flow definition <dir> <file>` writes
+  the page's text of one definition to a file (the page's copy of the engineer flow, `client/src/graph/engineer-flow.json`,
+  is written with it), and `wf-agents run` runs the engine with the
   owner's pages, on every flow the program carries, built in from the source it was built from, in the order of their
   names, or, given `--flow <directory>` for each, on the flows in those directories. `wf-agents --version` says the
   commit it was built from, as the build was given it in `WF_BUILD_COMMIT`. The engine keeps each run of itself in its store, with that

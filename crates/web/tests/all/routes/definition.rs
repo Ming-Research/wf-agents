@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::routes::given::the_engineer_s_flow;
+use crate::routes::given::{the_engine_s, the_engineer_s_flow};
 use crate::routes::{SHOWN, Shared, ask, edit, get_json, has, serve, set, tiny};
 
 #[tokio::test]
@@ -892,17 +892,132 @@ fn kinds_json(kinds: &BTreeMap<String, String>) -> Value {
 
 // The page's tests of the flowchart read the engineer flow from a copy of what this route gives for it
 // (`client/src/graph/engineer-flow.json`), so that what the chart draws of the real flow is known. The copy must be
-// what the route gives now: kept from an earlier flow, those tests would test a flow that is not there.
+// what the route gives now: kept from an earlier flow, those tests would test a flow that is not there. It is kept in
+// the form `wf-agents flow definition` writes it in, which is [`web::definition_copy`]: a work that changes the flow's
+// words writes the copy with that command, and where the program that runs it is older than the work's code, the
+// failure says the lines to change.
+
+/// What the copy must hold: the route's body, one value to a line, its keys in order of their names, and a line break
+/// at the end.
+fn the_copy_wanted(body: &[u8]) -> String {
+    let value: Value = serde_json::from_slice(body).expect("the route's body is JSON");
+    let mut text = serde_json::to_string_pretty(&value).expect("the value is written");
+    text.push('\n');
+    text
+}
+
+/// The lines of `kept` that are not those of `wanted` and the lines that take their place, as `git diff` tells them with
+/// two lines around each change, from the first hunk on; none where the texts are the same. It starts a process only
+/// where the texts differ: the difference of two texts is what git computes, and a library for it would be one more
+/// dependency of the workspace (root manifest, the crate `third-party` and the lock) for the failure of one test.
+fn lines_to_change(kept: &str, wanted: &str) -> Option<String> {
+    if kept == wanted {
+        return None;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let (kept_at, wanted_at) = (dir.path().join("kept"), dir.path().join("wanted"));
+    std::fs::write(&kept_at, kept).expect("the kept text is written");
+    std::fs::write(&wanted_at, wanted).expect("the wanted text is written");
+    let out = std::process::Command::new("git")
+        .args(["diff", "--no-index", "--no-color", "--no-ext-diff", "--unified=2"])
+        .arg(&kept_at)
+        .arg(&wanted_at)
+        .output()
+        .expect("git starts");
+    // Exit status 1 is `git diff --no-index` saying the files differ.
+    assert!(
+        out.status.code() == Some(1),
+        "git diff --no-index failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let said = String::from_utf8_lossy(&out.stdout);
+    Some(
+        said.lines()
+            .skip_while(|l| !l.starts_with("@@"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// What the failure of the copy says: how to write it, then the lines that change where it is written by hand.
+fn stale_copy_report(kept: &str, wanted: &str) -> Option<String> {
+    let lines = lines_to_change(kept, wanted)?;
+    Some(format!(
+        "client/src/graph/engineer-flow.json is not what the route gives for flow/engineer. Write it with `wf-agents \
+         flow definition flow/engineer client/src/graph/engineer-flow.json`. Where that program is older than this \
+         commit's code it writes the old text: change the file by hand instead, so that its lines are those marked + \
+         below and no line marked - is left (a line that begins with + or - stands in the file without it):\n{lines}"
+    ))
+}
+
 #[tokio::test]
 async fn the_page_s_copy_of_the_engineer_flow_is_what_the_route_gives_for_it() {
     let (status, _, body) = ask(&the_engineer_s_flow(), Method::GET, "/api/v1/flows/engineer").await;
     assert_eq!(status, StatusCode::OK);
-    let copy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/src/graph/engineer-flow.json");
-    let kept = std::fs::read(&copy).unwrap();
+    let wanted = the_copy_wanted(&body);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
+    let source = flow::read(&dir).expect("the engineer flow is read");
+    let compiled = flow::compile(&source, &the_engine_s(&source)).expect("the engineer flow compiles");
     assert!(
-        kept == body,
-        "client/src/graph/engineer-flow.json is not what the route gives for flow/engineer; it must hold this one line \
-         (between the markers):\n>>>\n{}\n<<<",
-        String::from_utf8_lossy(&body)
+        web::definition_copy(&compiled).expect("the copy is made") == wanted,
+        "the command's text is not the route's body"
     );
+    let copy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/src/graph/engineer-flow.json");
+    let kept = std::fs::read_to_string(&copy).unwrap();
+    if let Some(report) = stale_copy_report(&kept, &wanted) {
+        panic!("{report}");
+    }
+}
+
+// The copy's failure gives the lines that differ and none of those between two changes: two texts that differ at two
+// places far apart give the two places, each with its two lines around it, not the lines in between. Fails where the
+// whole text is given or the lines between the changes are.
+#[test]
+fn the_report_of_a_stale_copy_gives_only_the_lines_that_differ() {
+    let line = |n: usize| format!("  \"line {n}\": {n},\n");
+    let text = |changed: &[usize]| {
+        (1..=60)
+            .map(|n| {
+                if changed.contains(&n) {
+                    format!("  \"line {n}\": 0,\n")
+                } else {
+                    line(n)
+                }
+            })
+            .collect::<String>()
+    };
+    let (kept, wanted) = (text(&[]), text(&[3, 57]));
+    let report = lines_to_change(&kept, &wanted).expect("the texts differ");
+    for n in [3, 57] {
+        assert!(report.contains(&format!("-  \"line {n}\": {n},")), "{report}");
+        assert!(report.contains(&format!("+  \"line {n}\": 0,")), "{report}");
+    }
+    assert!(!report.contains("\"line 30\""), "{report}");
+    assert!(lines_to_change(&kept, &kept).is_none());
+}
+
+// A change of one word in one cell's task, in the route's body of the real flow, is told in a few lines, not as the
+// whole of a body that is over ninety thousand characters. Fails where the failure holds more of the text than the
+// lines that changed.
+#[tokio::test]
+async fn a_one_word_change_in_a_cell_s_task_makes_a_report_of_a_few_lines() {
+    let (_, _, body) = ask(&the_engineer_s_flow(), Method::GET, "/api/v1/flows/engineer").await;
+    let wanted = the_copy_wanted(&body);
+    let mut kept: Value = serde_json::from_slice(&body).unwrap();
+    let cell = kept["flow"]["cells"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["task"].is_string())
+        .expect("a cell with a task");
+    let task = cell["task"].as_str().unwrap().replacen("the", "thy", 1);
+    cell["task"] = json!(task);
+    let kept = the_copy_wanted(&serde_json::to_vec(&kept).unwrap());
+    let report = stale_copy_report(&kept, &wanted).expect("the texts differ");
+    assert!(body.len() > 90_000, "the body is {} bytes", body.len());
+    assert!(report.len() < 4_000, "the report is {} characters", report.len());
+    assert!(report.starts_with("client/src/graph/engineer-flow.json is not what the route gives"));
+    assert!(report.contains("wf-agents flow definition flow/engineer"), "{report}");
+    assert!(report.contains("@@"), "{report}");
+    assert!(report.contains("+        \"task\": \""), "{report}");
 }

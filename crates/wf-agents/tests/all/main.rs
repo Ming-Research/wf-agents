@@ -8,6 +8,7 @@ extern crate test_support;
 
 mod build_script;
 mod check;
+mod definition;
 mod deliver;
 mod engine;
 mod engineer;

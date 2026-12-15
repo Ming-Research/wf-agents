@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, which of them run beside a fast request, when the full workflow runs for a pull request, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, and how a test's instructions are counted.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, which of them run beside a fast request, when the full workflow runs for a pull request, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, how a test's instructions are counted, and how the page's copy of the engineer flow is kept.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -101,3 +101,8 @@ The tests take the repository's deliver flow, the root flows derived from it and
 ### decision a-tests-instructions-are-counted-by-a-declared-measurement-on-the-nuc
 A test's instructions are counted in user space by the declared measurement `test-instructions` on the NUC, one piece for each named test, and not by a probe in the tested programs.
 - rejected: an agent proposed counting them with a probe in the tested programs' allocator, run through `run_tests` on the 14900K; the owner rejected it, because the 14900K is a virtual machine that gives no counter, and the count belongs on the NUC, by a measurement the engine declares.
+
+### decision the-pages-copy-of-the-engineer-flow-is-written-by-a-command
+The page's copy of the engineer flow is written by `wf-agents flow definition`; the test that holds it to the route's answer names that command and, where they differ, gives only the lines to change.
+- rejected: an agent proposed giving only the lines to change in the failure and adding no command; the architect rejected it for the owner, because the work would still read a failure text and change lines by hand, which the item meant to end.
+- rejected: an agent proposed keeping no copy in the repository and having CI write it before the page tests; the architect rejected it for the owner, because it needs a change to the protected CI files and more compiling in the fast check, and the owner's page tests would need the file made first.

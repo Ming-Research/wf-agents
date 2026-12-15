@@ -105,6 +105,24 @@ pub struct Offered {
 /// Where the page's definitions come from: the flows it offers, in the order the engine was given them.
 pub struct Flows(pub Vec<Offered>);
 
+/// The text of a compiled definition as `GET /api/v1/flows/{name}` gives it, in the form the page's tests keep their copy
+/// of it in: the JSON of the route's answer for a flow no engine runs beside the page, one value to a line, its keys in
+/// order of their names, and a line break at the end. `wf-agents flow definition` writes it, and the test that holds the
+/// copy to what the route gives is held to this text, so what the command writes is what that test wants.
+pub fn definition_copy(compiled: &Compiled) -> Result<String, String> {
+    let shown = Shown {
+        installed: None,
+        definition: Definition::Compiled {
+            flow: Box::new(Flow::of(compiled)),
+        },
+    };
+    let value = serde_json::to_value(&shown).map_err(|e| format!("the definition cannot be made JSON: {e}"))?;
+    let mut text =
+        serde_json::to_string_pretty(&value).map_err(|e| format!("the definition cannot be written: {e}"))?;
+    text.push('\n');
+    Ok(text)
+}
+
 /// The version of the flow the engine runs, which it keeps the flow by.
 pub fn installed_version(flow: &Compiled) -> String {
     work::version_of(&flow.files).version
