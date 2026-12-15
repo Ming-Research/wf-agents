@@ -2,6 +2,7 @@
 // give them: the types here follow those, field for field. Every time is in milliseconds since the start of 1970.
 //
 // The routes:
+// - `GET /api/v1/system/charts?from=&before=`: events in a half-open interval, at most seven days per read.
 // - `GET  /api/v1/system?weeks=`: how the system went over the weeks given, each by when it begins, the earliest first,
 //   until now (`System`). The page cuts the weeks at Monday's midnight in the browser's time zone.
 // - `GET  /api/v1/system/under-way`: what the calls of each agent's round under way have come to so far (`Going`),
@@ -26,6 +27,7 @@
 
 import { createContext, useContext } from 'react';
 
+import type { ChartReader } from './series';
 import { read } from '../api';
 import { projectsAsked, usesFixtures } from '../mock-data';
 import type { Against, Failure, Judged, Line, Refusal, Spent, Unmet } from '../works-api';
@@ -889,6 +891,8 @@ async function sendOnly(path: string, body: unknown): Promise<void> {
 
 /// What the system's and the settings' views read and send.
 export interface SystemSource {
+  /// A source of weekly totals alone cannot give the individual instants on the timeline.
+  loadChartPage?: ChartReader;
   /// How the system went over these weeks, each by when it begins, the earliest first.
   loadSystem(weeks: number[]): Promise<System>;
   /// What the calls of each agent's round under way have come to so far.
@@ -908,6 +912,12 @@ export interface SystemSource {
 
 /// The interface.
 export const INTERFACE: SystemSource = {
+  loadChartPage: (from, before) => {
+    const query = new URLSearchParams();
+    if (from !== undefined) query.set('from', String(from));
+    if (before !== undefined) query.set('before', String(before));
+    return read(`/api/v1/system/charts${query.size ? '?' + query : ''}`);
+  },
   loadSystem: (weeks) => read<System>(`/api/v1/system?weeks=${weeks.join(',')}`),
   loadUnderWay: () => read<Going[]>('/api/v1/system/under-way'),
   loadWorksSpent: (days) => read<WorksSpent | null>(`/api/v1/system/works-spent?days=${days}`),

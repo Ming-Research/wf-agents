@@ -3,6 +3,22 @@
    that the views sit together as one page. */
 
 :root {
+  /* System chart dimensions. The handle's hit area extends beyond its visible mark. */
+  --system-number-spacing: -.02em;
+  --system-title-spacing: -.01em;
+  --system-tight: 1;
+  --system-pointer: 1.5;
+  --system-meter-height: 6px;
+  --system-meter-width: 66px;
+  --system-prose: 110ch;
+  --system-load-height: 134px;
+  --system-agent-width: 450px;
+  --system-detail-width: 160px;
+  --system-work-width: 6ch;
+  --system-value-width: 5ch;
+  --system-handle-width: 14px;
+  --system-project-width: 128px;
+
   /* Type: one family for words, one for names and values; four sizes, two weights. */
   --font: -apple-system, 'SF Pro Text', 'Inter', system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;

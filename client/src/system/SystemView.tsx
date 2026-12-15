@@ -1,4 +1,4 @@
-// The System view: how the whole system stands, in parts, each for what the owner does with it. Now says whether the
+// The reports behind the System charts: how the whole system stands, in parts, each for what the owner does with it. Now says whether the
 // owner needs to step in: the engine, the slots of each project, the wait every work shares, the copies of the
 // database, the works by where they stand, and the rounds under way, each with what its calls have come to so far against the lines it is
 // judged by, read again as the engine says it changed. Produced says what got done, Waited what the works stopped for and
@@ -52,6 +52,7 @@ import {
   SPENT_WORDS,
   SYSTEM_SHARED_WORDS,
   SYSTEM_CHARTS,
+  SYSTEM_TIMELINE,
   SYSTEM_WORDS,
   systemReadFailedWords,
   STANDING_WORDS,
@@ -77,6 +78,7 @@ import {
   useSystemSource,
 } from './api';
 import { copiesTone, copiesWords, isShown, type ShownCopies } from './copies';
+import { Charts } from './Charts';
 import { Overview } from './Overview';
 import { LoadPart } from './LoadPart';
 import { ItemName, ProjectName, ShareBar, Tile, Tiles, ViewTable, WorkLink } from './parts';
@@ -122,6 +124,19 @@ const SPANS: { value: Period; name: string; href: string; title: string }[] = [
 const ROWS = LISTED;
 
 export function SystemView({ period, active = true }: { period: Period; active?: boolean }) {
+  const { loadChartPage } = useSystemSource();
+  const [details, showDetails] = useState(period !== 'week');
+  const openDetails = useCallback(() => showDetails(true), []);
+  if (!loadChartPage) return <SystemDetails period={period} active={active} />;
+  return (
+    <>
+      <Charts read={loadChartPage} openDetails={openDetails} active={active && !details} hidden={details} />
+      {details && <SystemDetails period={period} active={active} back={() => showDetails(false)} />}
+    </>
+  );
+}
+
+function SystemDetails({ period, active, back }: { period: Period; active: boolean; back?: () => void }) {
   const works = useSource();
   const system = useSystemSource();
   const items = useItems();
@@ -231,6 +246,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
     <>
       <div className="view-line">
         <span className="view-name">{SYSTEM_WORDS.name}</span>
+        {back && <button title={SYSTEM_TIMELINE.backTitle} onClick={back}>{SYSTEM_TIMELINE.back}</button>}
         <span className="system-jumps">
           <Switch label={SYSTEM_CHARTS.sections} value={part} onChange={show}
             choices={sections.map((entry) => ({ ...entry, title: SYSTEM_CHARTS.jump(entry.name) }))} />

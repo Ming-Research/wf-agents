@@ -2,6 +2,7 @@
 import './dom-setup';
 
 import { act } from 'react';
+import { Look } from './system/settings/OthersSection';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -1016,7 +1017,7 @@ describe('the page round the view', () => {
     localStorage.clear();
   });
 
-  it('shows the views in the bar, the one shown marked, and switches light and dark, drawn dark until it is picked', () => {
+  it('marks the current view in the bar and switches the theme in Settings', () => {
     // The bar reads the items and the engine; this test has none to give it, and what the bar says of them is not its.
     vi.stubGlobal(
       'fetch',
@@ -1035,6 +1036,8 @@ describe('the page round the view', () => {
     unmount = () => act(() => root.unmount());
     expect(texts(container, '.bar-tab')).toEqual(['Console', 'Works', 'Flow', 'Observations', 'System', 'Settings']);
     expect(texts(container, '.bar-tab[aria-current="page"]')).toEqual(['Works']);
+    expect(container.querySelector('.bar')?.textContent).not.toContain('Light');
+    act(() => root.render(<Look />));
     // The page is dark while the owner has picked nothing; `auto`, the system's, is a pick of its own.
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     click([...container.querySelectorAll('.switch-choice')].find((b) => b.textContent === 'Light'));

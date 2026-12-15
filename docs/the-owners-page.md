@@ -55,6 +55,15 @@ and those of its look.
     Usage limits count for works whose rounds would use the limited account. Where older records cannot establish the
     cause, the time bar and Waited show that the cause is unknown.
 
+    System opens on a rolling day. The time bar shows nearby merges. The owner can move either edge, pan or zoom
+    the window, step by its width, or go back to the latest data. Each chart follows the window and the project.
+    Activity, Failures and retries and Agent efficiency share a time cursor. Totals use clock intervals. A finer
+    cursor lets the owner check short peaks without splitting the totals. Merged work and Compactions per work
+    share a second cursor at the selected merge. Pointing shows a guide. Clicking or dragging sets the cursor.
+    Pointing at a series reveals its own scale. Lines join successive observations even far apart. A missing
+    measurement leaves a gap. Delivery time excludes pauses. Agent time counts overlapping rounds only once.
+
+    Details opens the weekly reports. Charts returns to the same window and selections.
     Overview puts live work and faults beside results for the chosen period. The owner can open the engine details
     when they are quiet. A fault shows without a click. Switching parts keeps the selected chart and open lists.
     Period totals cover all records. Recent merges shows up to twenty works in merge order, each a link to the work.
