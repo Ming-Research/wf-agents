@@ -303,7 +303,7 @@ pub(super) const HOSTED: &str = "github";
 
 /// How much earlier than its call began a run of the call is looked for: the clock GitHub stamps a run with and the
 /// clock the work's records stamp the call with differ by seconds, and a wide bound costs only a few runs more read.
-const RUN_CLOCK_MARGIN: Duration = Duration::from_secs(60);
+pub(super) const RUN_CLOCK_MARGIN: Duration = Duration::from_secs(60);
 
 /// The fewest runs a workflow's usual time is worked out of: with fewer, the median is one or two runs' time, and the
 /// workflow has none.
@@ -1446,6 +1446,7 @@ struct SliceRan {
     asked: Slice,
     ran: Ran<Table>,
     hold: Option<MachineHold>,
+    previous_wait_ms: u64,
 }
 
 /// How a slice that ends the measurement ended: its number from 0, how its run ended, and whether its file could not be
@@ -1835,6 +1836,9 @@ impl<A: Api> GitHub<A> {
         declared: &[String],
         stop: &Stop,
     ) -> Result<Option<(Option<String>, Vec<Run>)>, Failed> {
+        if let Some(asked) = self.looks.recovered(workflow, &self.project.main, call) {
+            return Ok(Some((machine_found(&asked, declared), asked)));
+        }
         let Some((asked, _, _)) = self
             .runs_for(workflow, call, Duration::ZERO, Seeking::Earlier, stop)
             .await?
@@ -1905,6 +1909,9 @@ impl<A: Api> GitHub<A> {
         let since = machines.now()?;
         let mut changes = machines.changes();
         loop {
+            if let Some(why) = machines.recovery_fault(declared) {
+                return Err(Failed::refused(why));
+            }
             let listed = self.listed_for(declared).await;
             // What was read is told as it was, a list that could not be read included, so that a machine whose runners
             // cannot be counted is seen where no run waits for it.
@@ -2076,6 +2083,11 @@ impl<A: Api> GitHub<A> {
         else {
             return Ok(None);
         };
+        let fresh = asked.iter().all(|run| run.cancelled);
+        let running = asked.iter().any(|run| !run.cancelled && !run.completed);
+        if fresh && !stop.can_measure().await {
+            return Ok(None);
+        }
         let (machine, measurement_why) = match found {
             Some(machine) => (machine, Why::Found),
             None => (
@@ -2089,6 +2101,45 @@ impl<A: Api> GitHub<A> {
                 },
             ),
         };
+        let asking = request.asking.name();
+        let earlier_holds = stop.slice_holds(&asking, measuring.name, measuring.again);
+        let ended = earlier_holds.clone().filter(|hold| hold.slice == Some(number));
+        let selected = asked.iter().filter(|run| !run.cancelled).min_by_key(|run| run.id);
+        let saved = selected.filter(|run| run.completed).and_then(|run| {
+            let recorded_result = |hold: &&MachineHold| {
+                hold.machine == machine && matches!(hold.how, HoldEnd::Finished | HoldEnd::JobFailed)
+            };
+            ended
+                .clone()
+                .filter(recorded_result)
+                .max_by_key(|hold| hold.visit)
+                .or_else(|| {
+                    // A legacy turn did not name its slice. Use its time only if the whole second of the
+                    // run's creation is inside that turn; a run created at a boundary could be either slice.
+                    let mut matching = earlier_holds.filter(recorded_result).filter(|hold| {
+                        hold.slice.is_none()
+                            && hold.began.is_some_and(|began| began.0 <= run.created)
+                            && run.created.saturating_add(999) < hold.ended.0
+                    });
+                    let first = matching.next()?;
+                    matching.next().is_none().then_some(first)
+                })
+        });
+        let next_visit = ended
+            .clone()
+            .map(|hold| hold.visit)
+            .chain(
+                stop.slice_turns(&asking, measuring.name, measuring.again)
+                    .filter(|turn| turn.slice == Some(number))
+                    .map(|turn| turn.visit),
+            )
+            .max()
+            // default: a slice with no visit kept has its first visit now, which is visit 0.
+            .map_or(0, |visit| visit + 1);
+        let waited: u64 = ended
+            .filter(|hold| hold.began.is_none() && !hold.unseen)
+            .map(|hold| hold.ended.0.saturating_sub(hold.asked.0))
+            .sum();
         // Whether a runner of the machine was seen busy with a job that is none of the run's, which the wait for the run
         // sets and the turn's record keeps.
         let beside = Arc::new(AtomicBool::new(false));
@@ -2113,39 +2164,48 @@ impl<A: Api> GitHub<A> {
             placed: None,
             measures: true,
             beside: Some(beside.as_ref()),
-            earlier: None,
+            earlier: Some(asked),
             part: None,
             notes: None,
             beside_first: None,
         };
         // What each way out of this leaves of the turn asked for: the engine keeps it, as it ended ([`HoldRecord`]).
         let mut record = None;
-        let turn = match machine == HOSTED {
+        let turn = match machine == HOSTED || saved.is_some() {
             true => None,
             false => {
-                let mut hold = (self.config.machines).hold(
+                let mut hold = (self.config.machines).hold_slice(
                     stop,
                     HoldOf {
                         machine: &machine,
                         work: request.work,
-                        asking: request.asking.name(),
+                        asking: asking.clone(),
                         measure: measuring.name,
                         again: measuring.again,
+                        slice: number,
+                        visit: next_visit,
                         cores: declared.cores,
                     },
+                    fresh,
                 )?;
                 hold.watch(beside.clone());
-                let turn = match asked.iter().any(|run| !run.cancelled) {
+                let turn = match !fresh {
                     // Its run is on the machine already, so the engine's turns do not know of it and it takes none. Where
                     // the engine kept the turn it took before it stopped, that is this slice's turn, with the times it
                     // asked for it and took it; where it kept none, what was on the machine before it asked is not
                     // known.
                     true => {
-                        match stop.turn_lost(&request.asking.name(), measuring.name, measuring.again) {
+                        match stop.turn_lost(
+                            &request.asking.name(),
+                            measuring.name,
+                            measuring.again,
+                            number,
+                            &machine,
+                        ) {
                             Some(lost) => hold.restore(lost),
                             None => hold.unseen(),
                         }
-                        None
+                        running.then(|| self.config.machines.measure_found(&machine, request.work))
                     }
                     false => match (self.config.machines)
                         .turn_held(&mut hold, self.config.fast_poll)
@@ -2186,14 +2246,18 @@ impl<A: Api> GitHub<A> {
         };
         let hold = match record.as_mut() {
             Some(record) => Some(record.end(how_ended(&ran).hold_end())?),
-            None => None,
+            None => saved.cloned(),
         };
+        // default: where no record of this slice's turn was kept, no visit of it was ended by a pause, so none of its
+        // wait is a paused wait.
+        let previous_wait_ms = waited + record.as_ref().map_or(0, |record| record.paused_wait_ms);
         drop(held);
         stop.timed(measure_reading(&ran, of, number));
         Ok(Some(SliceRan {
             asked: slice.clone(),
             ran,
             hold,
+            previous_wait_ms,
         }))
     }
 
@@ -4010,6 +4074,12 @@ impl<A: Api> GitHub<A> {
             if stop.was_told() {
                 return Ok(None);
             }
+            if plan.measures && plan.runner == HOSTED && !stop.can_measure().await {
+                return Ok(None);
+            }
+            if !plan.measures && !self.config.machines.wait_for_recovery(plan.runner, stop).await? {
+                return Ok(None);
+            }
             (self.api.dispatch(workflow, main, &plan.inputs).await).map_err(|failed| {
                 failed.said(|why| {
                     fill(
@@ -4908,7 +4978,8 @@ fn held_said(said: &MeasurementWords, ran: &[SliceRan], ended: &Ended<'_>) -> St
         .filter_map(|hold| hold.began.map(|began| (hold, began)))
         .collect();
     if let Some((first, _)) = turns.first() {
-        let (mut waited, mut held) = (0u64, 0u64);
+        let mut waited: u64 = ran.iter().map(|slice| slice.previous_wait_ms).sum();
+        let mut held = 0u64;
         for (hold, began) in &turns {
             waited += began.0.saturating_sub(hold.asked.0);
             held += hold.ended.0.saturating_sub(began.0);

@@ -423,6 +423,34 @@ impl Api for Gh {
         Ok(Window { runs, complete: false })
     }
 
+    async fn nonterminal_runs(&self, workflow: &str, branch: &str) -> Result<Window, Failed> {
+        let mut runs = std::collections::BTreeMap::new();
+        let mut complete = true;
+        for status in ["queued", "in_progress", "waiting", "pending", "requested"] {
+            let path = format!(
+                "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch&status={status}&per_page={PAGE}",
+                self.repository
+            );
+            let listed = self.json("GET", &path, None, &[200]).await?;
+            let entries = listed["workflow_runs"]
+                .as_array()
+                .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
+            let total = listed["total_count"]
+                .as_u64()
+                .ok_or_else(|| format!("GitHub's answer to GET {path} has no `total_count`"))?;
+            complete &= total == entries.len() as u64 && entries.len() <= PAGE;
+            for run in read_all(&path, "workflow_runs", entries, run)? {
+                if !run.completed {
+                    runs.insert(run.id, run);
+                }
+            }
+        }
+        Ok(Window {
+            runs: runs.into_values().collect(),
+            complete,
+        })
+    }
+
     async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
         let path = format!("repos/{}/actions/runs/{id}", self.repository);
         let condition = tag.map(|tag| format!("If-None-Match: {tag}"));
@@ -1069,8 +1097,14 @@ fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Opt
 /// A run of a workflow, as GitHub's REST API lists it; none for one with no number, title, status, address or time it
 /// was made.
 fn run(run: &Value) -> Option<Run> {
-    let status = Some(run["status"].as_str()?);
-    let completed = status == Some("completed");
+    let status = run["status"].as_str()?;
+    if !matches!(
+        status,
+        "queued" | "in_progress" | "waiting" | "pending" | "requested" | "completed"
+    ) {
+        return None;
+    }
+    let completed = status == "completed";
     let cancelled = completed && run["conclusion"].as_str() == Some("cancelled");
     let took = match completed && !cancelled {
         true => (run["run_started_at"].as_str())
@@ -1081,7 +1115,7 @@ fn run(run: &Value) -> Option<Run> {
     Some(Run {
         id: run["id"].as_u64()?,
         title: run["display_title"].as_str()?.to_string(),
-        started: matches!(status, Some("in_progress" | "completed")),
+        started: matches!(status, "in_progress" | "completed"),
         completed,
         cancelled,
         url: run["html_url"].as_str()?.to_string(),

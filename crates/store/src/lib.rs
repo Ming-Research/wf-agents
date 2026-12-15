@@ -63,6 +63,7 @@ mod items;
 mod launches;
 mod main_readings;
 mod mains;
+mod measurement_recovery;
 mod migrate;
 mod nightly;
 mod nightly_lists;
@@ -99,6 +100,7 @@ pub use items::{
 pub use launches::{EndHow, LaunchEnd, LaunchRecord};
 pub use main_readings::{MainReadings, OfProject};
 pub use mains::{Detour, Mains, detours, settled};
+pub use measurement_recovery::{Recovery, RecoveryTarget};
 pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration_names};
 pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
@@ -129,6 +131,8 @@ pub enum HoldEnd {
     Unended,
     /// The engine was told to stop while it waited for the turn or its run went on.
     Stopped,
+    /// The measurement left the queue on pause, before dispatch.
+    Paused,
     /// The host or its clock failed while it waited for the turn or its run went on, or the request was dropped before
     /// it said how it ended.
     Failed,
@@ -136,13 +140,14 @@ pub enum HoldEnd {
 
 impl HoldEnd {
     /// Every way, in the order the schema lists them.
-    pub const ALL: [HoldEnd; 7] = [
+    pub const ALL: [HoldEnd; 8] = [
         HoldEnd::Finished,
         HoldEnd::JobFailed,
         HoldEnd::Cancelled,
         HoldEnd::OverLimit,
         HoldEnd::Unended,
         HoldEnd::Stopped,
+        HoldEnd::Paused,
         HoldEnd::Failed,
     ];
 
@@ -155,6 +160,7 @@ impl HoldEnd {
             HoldEnd::OverLimit => "over_limit",
             HoldEnd::Unended => "unended",
             HoldEnd::Stopped => "stopped",
+            HoldEnd::Paused => "paused",
             HoldEnd::Failed => "failed",
         }
     }
@@ -173,6 +179,10 @@ pub struct MachineHold {
     pub asking: String,
     pub measure: String,
     pub again: u32,
+    /// The slice this wait was for, absent in legacy records.
+    pub slice: Option<u32>,
+    /// The visit to the queue within that slice.
+    pub visit: u32,
     pub machine: String,
     pub asked: Time,
     pub began: Option<Time>,
@@ -193,10 +203,19 @@ pub struct TurnTaken {
     pub asking: String,
     pub measure: String,
     pub again: u32,
+    pub slice: Option<u32>,
+    pub visit: u32,
     pub machine: String,
     pub asked: Time,
     pub began: Time,
     pub cores: Option<u32>,
+}
+
+/// The measurement visits already kept for one call.
+#[derive(Clone, Debug, Default)]
+pub struct MeasurementTurns {
+    pub ended: Vec<MachineHold>,
+    pub unfinished: Vec<TurnTaken>,
 }
 
 /// What came of a batch of the tool `act` the engine answered, kept under the call that asked for it (the tables
@@ -796,6 +815,9 @@ pub trait Storage {
     /// Every turn on a machine that a measurement asked for and the engine saw end, the earliest asked first.
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault>;
 
+    /// The ended turns and waits for one asking, by work and asking, in the order they began.
+    fn machine_holds_for(&self, work: WorkNumber, asking: &str) -> Result<Vec<MachineHold>, Fault>;
+
     /// Keeps a turn on a machine that a measurement asked for, which ended; one kept before for the same work, asking,
     /// measurement, entry and time asked is kept as it was.
     fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault>;
@@ -808,6 +830,16 @@ pub trait Storage {
     /// row of the same work, asking, measurement, entry and time asked): those under way, or lost at a stop; the earliest
     /// asked first. Only that asking's rows are read, by the key of the table, however many turns the work has kept.
     fn turns_without_end(&self, work: WorkNumber, asking: &str) -> Result<Vec<TurnTaken>, Fault>;
+
+    /// Startup checks that still need evidence from the host.
+    fn measurement_recoveries(&self) -> Result<Vec<Recovery>, Fault> {
+        Ok(Vec::new())
+    }
+
+    /// Keeps a new startup check, a wider search, or the clearance of an outstanding check.
+    fn keep_measurement_recoveries(&mut self, _recoveries: &[Recovery], _cleared: bool) -> Result<(), Fault> {
+        Ok(())
+    }
 
     /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
     /// Nothing but those is read.
@@ -1184,7 +1216,65 @@ impl Store {
     }
 }
 
+fn read_machine_holds(
+    query: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<MachineHold>, Fault> {
+    let rows = query.query_map(params, |row| {
+        Ok((
+            WorkNumber(row.get(0)?),
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, u32>(3)?,
+            row.get::<_, String>(4)?,
+            Time(row.get(5)?),
+            row.get::<_, Option<u64>>(6)?.map(Time),
+            Time(row.get(7)?),
+            row.get::<_, Option<u32>>(8)?,
+            row.get::<_, String>(9)?,
+            row.get::<_, bool>(10)?,
+            row.get::<_, bool>(11)?,
+            row.get::<_, Option<u32>>(12)?,
+            row.get::<_, u32>(13)?,
+        ))
+    })?;
+    let mut holds = Vec::new();
+    for row in rows {
+        let (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, slice, visit) =
+            row?;
+        let how = HoldEnd::named(&how).ok_or_else(|| Fault::Value {
+            table: "machine_holds",
+            message: format!("{how:?} is no way a turn on a machine ends"),
+        })?;
+        holds.push(MachineHold {
+            work,
+            asking,
+            measure,
+            again,
+            slice,
+            visit,
+            machine,
+            asked,
+            began,
+            ended,
+            cores,
+            how,
+            unseen,
+            disturbed,
+        });
+    }
+    Ok(holds)
+}
+
 impl Storage for Store {
+    fn measurement_recoveries(&self) -> Result<Vec<Recovery>, Fault> {
+        measurement_recovery::outstanding(&self.db)
+    }
+
+    fn keep_measurement_recoveries(&mut self, recoveries: &[Recovery], cleared: bool) -> Result<(), Fault> {
+        self.write(|db| measurement_recovery::keep(db, recoveries, cleared))
+    }
+
     fn add(
         &mut self,
         item: &First,
@@ -1560,48 +1650,21 @@ impl Storage for Store {
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault> {
         let mut query = cached(
             &self.db,
-            "SELECT work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed FROM machine_holds \
-             ORDER BY asked, machine, work, asking, measure, again",
+            "SELECT work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, \
+                    NULLIF(slice, -1), visit FROM machine_holds \
+             ORDER BY asked, machine, work, asking, measure, again, slice, visit",
         )?;
-        let rows = query.query_map([], |row| {
-            Ok((
-                WorkNumber(row.get(0)?),
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, u32>(3)?,
-                row.get::<_, String>(4)?,
-                Time(row.get(5)?),
-                row.get::<_, Option<u64>>(6)?.map(Time),
-                Time(row.get(7)?),
-                row.get::<_, Option<u32>>(8)?,
-                row.get::<_, String>(9)?,
-                row.get::<_, bool>(10)?,
-                row.get::<_, bool>(11)?,
-            ))
-        })?;
-        let mut holds = Vec::new();
-        for row in rows {
-            let (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed) = row?;
-            let how = HoldEnd::named(&how).ok_or_else(|| Fault::Value {
-                table: "machine_holds",
-                message: format!("{how:?} is no way a turn on a machine ends"),
-            })?;
-            holds.push(MachineHold {
-                work,
-                asking,
-                measure,
-                again,
-                machine,
-                asked,
-                began,
-                ended,
-                cores,
-                how,
-                unseen,
-                disturbed,
-            });
-        }
-        Ok(holds)
+        read_machine_holds(&mut query, [])
+    }
+
+    fn machine_holds_for(&self, work: WorkNumber, asking: &str) -> Result<Vec<MachineHold>, Fault> {
+        let mut query = cached(
+            &self.db,
+            "SELECT work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, \
+                    NULLIF(slice, -1), visit FROM machine_holds WHERE work = ?1 AND asking = ?2 \
+             ORDER BY asked, machine, measure, again, slice, visit",
+        )?;
+        read_machine_holds(&mut query, rusqlite::params![work.0, asking])
     }
 
     fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault> {
@@ -1609,8 +1672,8 @@ impl Storage for Store {
             execute(
                 db,
                 "INSERT OR IGNORE INTO machine_holds \
-                 (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, slice, visit) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, COALESCE(?13, -1), ?14)",
                 rusqlite::params![
                     hold.work.0,
                     hold.asking,
@@ -1623,7 +1686,9 @@ impl Storage for Store {
                     hold.cores,
                     hold.how.as_str(),
                     hold.unseen,
-                    hold.disturbed
+                    hold.disturbed,
+                    hold.slice,
+                    hold.visit
                 ],
             )?;
             Ok(())
@@ -1634,9 +1699,10 @@ impl Storage for Store {
         self.write(|db| {
             execute(
                 db,
-                "INSERT INTO turns_taken (work, asking, measure, again, machine, asked, began, cores) \
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (SELECT 1 FROM turns_taken t \
-                 WHERE t.work = ?1 AND t.asking = ?2 AND t.measure = ?3 AND t.again = ?4 AND t.asked = ?6)",
+                "INSERT INTO turns_taken (work, asking, measure, again, machine, asked, began, cores, slice, visit) \
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(?9, -1), ?10 WHERE NOT EXISTS ( \
+                    SELECT 1 FROM turns_taken t WHERE t.work = ?1 AND t.asking = ?2 AND t.measure = ?3 \
+                    AND t.again = ?4 AND t.asked = ?6 AND t.slice = COALESCE(?9, -1) AND t.visit = ?10)",
                 rusqlite::params![
                     turn.work.0,
                     turn.asking,
@@ -1645,7 +1711,9 @@ impl Storage for Store {
                     turn.machine,
                     turn.asked.0,
                     turn.began.0,
-                    turn.cores
+                    turn.cores,
+                    turn.slice,
+                    turn.visit
                 ],
             )?;
             Ok(())
@@ -1655,10 +1723,10 @@ impl Storage for Store {
     fn turns_without_end(&self, work: WorkNumber, asking: &str) -> Result<Vec<TurnTaken>, Fault> {
         let mut query = cached(
             &self.db,
-            "SELECT t.measure, t.again, t.machine, t.asked, t.began, t.cores FROM turns_taken t \
+            "SELECT t.measure, t.again, t.machine, t.asked, t.began, t.cores, NULLIF(t.slice, -1), t.visit FROM turns_taken t \
              WHERE t.work = ?1 AND t.asking = ?2 AND NOT EXISTS (SELECT 1 FROM machine_holds h WHERE h.work = t.work \
-             AND h.asking = t.asking AND h.measure = t.measure AND h.again = t.again AND h.asked = t.asked) \
-             ORDER BY t.asked, t.measure, t.again",
+             AND h.asking = t.asking AND h.measure = t.measure AND h.again = t.again AND h.asked = t.asked \
+             AND h.slice = t.slice AND h.visit = t.visit) ORDER BY t.asked, t.measure, t.again, t.slice, t.visit",
         )?;
         let rows = query.query_map(rusqlite::params![work.0, asking], |row| {
             Ok(TurnTaken {
@@ -1670,6 +1738,8 @@ impl Storage for Store {
                 asked: Time(row.get(3)?),
                 began: Time(row.get(4)?),
                 cores: row.get(5)?,
+                slice: row.get(6)?,
+                visit: row.get(7)?,
             })
         })?;
         let mut turns = Vec::new();

@@ -412,6 +412,8 @@ pub enum ItemChanged {
     Account { account: Option<Pin> },
     /// Its work came to stop, or came no more to stop, before the check that precedes the merge.
     HoldsBeforeMerge { holds: bool },
+    /// The item was linked to an occurrence of a failure on main, or the link was cleared.
+    RepairsMain { failure: Option<String> },
 }
 
 /// A work in brief.
@@ -3274,6 +3276,9 @@ impl ItemChanged {
                 account: account.as_ref().map(Pin::of),
             },
             store::ItemChange::HoldsBeforeMerge(holds) => ItemChanged::HoldsBeforeMerge { holds: *holds },
+            store::ItemChange::RepairsMain(failure) => ItemChanged::RepairsMain {
+                failure: failure.clone(),
+            },
         }
     }
 }

@@ -902,6 +902,14 @@ impl Storage for Failing {
         self.store.machine_holds()
     }
 
+    fn machine_holds_for(
+        &self,
+        work: store::WorkNumber,
+        asking: &str,
+    ) -> Result<Vec<store::MachineHold>, store::Fault> {
+        self.store.machine_holds_for(work, asking)
+    }
+
     fn keep_machine_hold(&mut self, hold: &store::MachineHold) -> Result<(), store::Fault> {
         self.store.keep_machine_hold(hold)
     }

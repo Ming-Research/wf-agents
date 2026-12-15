@@ -613,6 +613,25 @@ pub trait Host: Send + Sync + 'static {
     /// the host again: where a work's change begins is worked out from it.
     fn kept_main(&self) -> String;
 
+    fn measurement_recovery(&self, _call: &service::RecoveryCall<'_>, _named: &Named) -> Vec<store::Recovery> {
+        Vec::new()
+    }
+
+    fn read_measurement_recovery(
+        &self,
+        _recoveries: &[store::Recovery],
+    ) -> impl Future<Output = Result<service::RecoveryRead, Failed>> + Send {
+        async { Err(Failed::refused("This project's host cannot read GitHub workflow runs")) }
+    }
+
+    fn follow_measurement_recovery(&self, _run: u64) -> impl Future<Output = Result<(), Failed>> + Send {
+        async {
+            Err(Failed::refused(
+                "This project's host cannot follow GitHub workflow runs",
+            ))
+        }
+    }
+
     /// What the agents' tool `run_tests` finds of the work, with the tests, checks and measurements the agent named, on
     /// the commit it named or else the work's last commit, in words for the agent whose call asks, whole; none where it
     /// was told to stop. A request that names none of them is run as nothing, and said so. An `Err` is why it could not run them, for the agent
@@ -891,6 +910,18 @@ impl<H: Host> Host for Arc<H> {
 
     fn kept_main(&self) -> String {
         (**self).kept_main()
+    }
+
+    fn measurement_recovery(&self, call: &service::RecoveryCall<'_>, named: &Named) -> Vec<store::Recovery> {
+        (**self).measurement_recovery(call, named)
+    }
+
+    async fn read_measurement_recovery(&self, recoveries: &[store::Recovery]) -> Result<service::RecoveryRead, Failed> {
+        (**self).read_measurement_recovery(recoveries).await
+    }
+
+    async fn follow_measurement_recovery(&self, run: u64) -> Result<(), Failed> {
+        (**self).follow_measurement_recovery(run).await
     }
 
     async fn run_tests(

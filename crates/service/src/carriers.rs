@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use decide::run::Failure;
 use decide::{BlockId, End, HaltId, Hindrance, Outsider, Pauser, RunId, Seq};
@@ -38,7 +38,7 @@ pub use engine::spoken::Telling;
 
 /// What carries out the rounds of cells of one kind: an agent's rounds, or the engine's own acts.
 ///
-/// Both methods are called inside the loop, between two things it takes: each returns at once, and does its work
+/// These methods are called inside the loop, between two things it takes: each returns at once, and does its work
 /// elsewhere, on a task or a thread of its own, so that the loop is held up by no round.
 pub trait Rounds: Send + Sync {
     /// Gives the round: an agent is given it in the session of the cell's line, or the act is done. The round ends when
@@ -887,6 +887,62 @@ pub trait Tools: Send + Sync {
     /// call has one result: where the reply it was made with is still held, that one is used and this one dropped,
     /// and where the call's result was sent already this one is dropped and nothing more is sent.
     fn withdraw(&self, call: ToolCall, reply: CallReply);
+
+    /// The machine and workflow pairs this open call could have dispatched a measurement to before startup.
+    fn measurement_recovery(&self, _call: &RecoveryCall<'_>) -> Vec<store::Recovery> {
+        Vec::new()
+    }
+
+    /// Reserve the machines before returning. Check them off the loop and report clearance or a fault.
+    fn recover_measurements(&self, _recoveries: Vec<store::Recovery>, _reply: RecoveryReply) {}
+
+    /// The host evidence for one workflow shared by one or more reserved machines.
+    fn read_measurement_recovery<'a>(
+        &'a self,
+        _recoveries: &'a [store::Recovery],
+    ) -> Pin<Box<dyn Future<Output = Result<RecoveryRead, String>> + Send + 'a>> {
+        Box::pin(async { Err("This project's host cannot read GitHub workflow runs".to_string()) })
+    }
+
+    /// Follows a run found during recovery until GitHub confirms that it ended.
+    fn follow_measurement_recovery(&self, _run: u64) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async { Err("This project's host cannot follow GitHub workflow runs".to_string()) })
+    }
+}
+
+pub struct RecoveryCall<'a> {
+    pub work: WorkNumber,
+    pub halt: HaltId,
+    pub project: &'a str,
+    pub input: &'a str,
+    pub since: Option<Time>,
+    pub turns: &'a [store::TurnTaken],
+}
+
+pub struct RecoveryRead {
+    pub runs: BTreeMap<String, BTreeSet<u64>>,
+    pub incomplete: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct RecoveryReply(mpsc::UnboundedSender<Message>);
+
+impl RecoveryReply {
+    pub fn new(to: mpsc::UnboundedSender<Message>) -> Self {
+        Self(to)
+    }
+
+    pub fn checked(&self, recoveries: Vec<store::Recovery>) {
+        // default: the send fails only where the loop has ended and the process is stopping, so no one is left to read
+        // the check, and the next start makes it again.
+        let _ = self.0.send(Message::MeasurementsRecovered(recoveries));
+    }
+
+    pub fn failed(&self, recovery: store::Recovery, why: String) {
+        // default: the send fails only where the loop has ended and the process is stopping, so no one is left to read
+        // the fault, and the next start checks again and reports it again.
+        let _ = self.0.send(Message::MeasurementRecoveryFailed { recovery, why });
+    }
 }
 
 /// The name of the tool by which a cell reads views of the items as the engine works them out at that moment
@@ -1348,6 +1404,60 @@ pub struct Round {
     pub named_items: BTreeMap<(BlockId, Seq), String>,
 }
 
+/// Whether a work's next measurement slice can be dispatched from the machine queue.
+#[derive(Clone, Debug, Default)]
+pub struct MeasurementStatus {
+    pub paused: bool,
+    /// Changes on each pause. A slice that was waiting before it has lost its place even if the work is running again.
+    pub pause: u64,
+    /// The first pause that ends a visit begun in this state, even when later states have already been published.
+    pub(crate) visit_end: Arc<OnceLock<Time>>,
+    /// The work is repairing a current failure on main.
+    pub repairs_main: bool,
+}
+
+impl MeasurementStatus {
+    /// Ends the queue visit of a running work and advances its pause number.
+    pub fn pause_at(&mut self, now: Time) {
+        self.paused = true;
+        self.pause += 1;
+        let ended = std::mem::take(&mut self.visit_end);
+        // default: a visit ends by the first pause, which sets this once; where states published since share the
+        // end and an earlier pause has set it, that time stands.
+        let _ = ended.set(now);
+    }
+
+    pub fn visit_end(&self) -> Arc<OnceLock<Time>> {
+        self.visit_end.clone()
+    }
+}
+
+/// A work's eligibility and the lock shared by the live states of this installation's works.
+#[derive(Clone, Debug)]
+pub struct MeasurementWatch {
+    pub receiver: watch::Receiver<MeasurementStatus>,
+    pub(crate) publication: Arc<Mutex<()>>,
+}
+
+impl MeasurementWatch {
+    /// A fixed state for a call that does not receive saved changes from the service.
+    pub fn fixed(paused: bool) -> Self {
+        Self {
+            receiver: watch::channel(MeasurementStatus {
+                paused,
+                ..MeasurementStatus::default()
+            })
+            .1,
+            publication: Arc::default(),
+        }
+    }
+
+    /// Keeps all queue eligibility stable while a machine chooses its next slice.
+    pub fn lock_publication(&self) -> std::sync::MutexGuard<'_, ()> {
+        locked(&self.publication)
+    }
+}
+
 /// A call of a run that a tool answers, to make or to withdraw.
 #[derive(Clone, Debug)]
 pub struct ToolCall {
@@ -1363,6 +1473,8 @@ pub struct ToolCall {
     pub item: Item,
     /// The work as it was kept when the call was handed out.
     pub kept: Arc<Work>,
+    /// How the saved state of the work changes while a measurement can still ask for a machine.
+    pub measurement: Option<MeasurementWatch>,
     /// For a call of the tool that runs the project's tests: how long one test may run before it is stopped, in
     /// milliseconds, as the history of the project's merged checks says it (crate `driver`, module `timed`).
     pub test_time: Option<f64>,
@@ -1394,6 +1506,8 @@ pub struct ToolCall {
     /// and no end was kept for, which a slice whose run is on the machine already after a stop takes its turn from;
     /// empty for any other call.
     pub turns_without_end: Vec<store::TurnTaken>,
+    /// For a call of `run_tests`: the measurement waits and turns that ended, for this call only.
+    pub ended_turns: Vec<store::MachineHold>,
 }
 
 /// The way to say once that a round ended, or that it failed.
@@ -1659,11 +1773,21 @@ impl Hosting {
 impl Saying {
     /// Where it stands now; none where it no longer stands anywhere it says, as once the CI run it ran as has ended.
     pub fn say(&self, along: Option<Along>) {
+        self.say_at_pause(along, None);
+    }
+
+    /// A wait belonging to the given visit to the measurement queue.
+    pub fn measurement_wait(&self, along: Along, pause: u64) {
+        self.say_at_pause(Some(along), Some(pause));
+    }
+
+    fn say_at_pause(&self, along: Option<Along>, measurement_pause: Option<u64>) {
         // default: where the loop has ended, the process is stopping: what is given again says it again.
         let _ = self.to.send(Message::Along {
             work: self.work,
             under: self.under,
             along,
+            measurement_pause,
         });
     }
 }
@@ -1678,6 +1802,7 @@ impl Teller {
             work: self.work,
             under: Under::Round { run: self.run, round },
             along: Some(Along::Going(going)),
+            measurement_pause: None,
         });
     }
 

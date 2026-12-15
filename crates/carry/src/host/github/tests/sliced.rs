@@ -13,6 +13,10 @@ use store::{HoldEnd, MachineHold};
 use super::fast::{FASTER, TWIN, hosted, measured, measuring, timings, uploaded};
 use super::*;
 use crate::host::Named;
+use crate::host::github::machines::Idle;
+use crate::projects::{ByProject, ProjectTools};
+use crate::tools::{Limits, Querying, Said, Tools};
+use service::Tools as _;
 
 /// A head whose requests a second are 3 in a hundred off the base's at most and 1 in a hundred off in four rounds of
 /// six: its interval of 6 rounds holds 1 and reaches past 2 in a hundred, and that of 12 lies within it.
@@ -65,6 +69,36 @@ pub(super) fn in_two_slices(hub: &Hub, head: &str, second: Vec<Check>) {
     );
 }
 
+/// What the head of `get` makes of the rounds that leave its interval of 12 rounds wider than the resolution: its
+/// requests a second are 5 in a hundred off the base's at most, so after 12 rounds the interval, which holds 1, reaches
+/// past 2 in a hundred, and a third slice runs.
+const UNSETTLED: [f64; 6] = [142500.0, 157500.0, 146250.0, 153750.0, 150000.0, 150000.0];
+
+/// Has the runs of `compare` on the commit measure in three slices: the first, whose job passed in 4 seconds, six rounds
+/// of `set`, whose head is told apart at once, and of `get`, which goes on; the second, rounds 7 to 12 of `get`, which
+/// goes on; the third, rounds 13 to 24 of `get`, whose head equals the base's in each, so that the interval of 24
+/// rounds lies within the resolution.
+pub(super) fn in_three_slices(hub: &Hub, head: &str) {
+    let first = bench(1..=6, &[("set", FASTER), ("get", UNSETTLED)]);
+    let second = bench(7..=12, &[("get", UNSETTLED)]);
+    let third = bench(13..=24, &[("get", [150_000.0; 6])]);
+    hub.github().of_workflow_in_turn(
+        "measure.yml",
+        head,
+        vec![
+            (
+                vec![Check {
+                    took: Some(4),
+                    ..passed("bench")
+                }],
+                Some(("measurement", uploaded(&first))),
+            ),
+            (vec![passed("bench")], Some(("measurement", uploaded(&second)))),
+            (vec![passed("bench")], Some(("measurement", uploaded(&third)))),
+        ],
+    );
+}
+
 /// The slice each run asked for was given, in the order asked: the input `slice` of `compare`, `{first} {rounds}
 /// {pieces}`.
 fn slices_asked(hub: &Hub) -> Vec<String> {
@@ -109,6 +143,479 @@ impl Hub {
             .expect("the call ran")
             .expect("nothing stopped it")
     }
+}
+
+// A measurement call given again while its work is paused can look for a run it already dispatched. When there is
+// none, its fresh slice leaves the machine open to other work and dispatches nothing. The placed job makes the
+// distinction between reserving the machine and dispatching the measurement visible without waiting for a job.
+#[tokio::test]
+async fn a_paused_measurement_with_no_dispatched_run_leaves_its_machine_open() {
+    let machine = "14900k".to_string();
+    let machines = Arc::new(Machines::new(Arc::new(service::SystemClock)).engine_only([machine.clone()]));
+    let hub = Hub::new()
+        .with(measuring)
+        .with(|config| config.machines = machines.clone());
+    hub.committed().await;
+    let declared = [machine];
+    let idle = |_: &str| Idle::Known(1);
+    let _running = machines.place(&declared, None, &idle).expect("a job is already placed");
+
+    let mut call = crate::tools::tests::run_tests_call();
+    call.input = r#"{"measure":[{"name":"compare"}]}"#.to_string();
+    let records = &mut Arc::make_mut(&mut call.kept).records;
+    records.push_halted(decide::Halted {
+        halt: call.call,
+        run: call.run,
+        on: None,
+        at: decide::Seq(1),
+    });
+    records.push_pauses(decide::Pause {
+        at: decide::Seq(2),
+        paused: true,
+        by: decide::Pauser::Person,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    let tools = Tools::new(
+        hub.host.clone(),
+        hub.repo.project.clone(),
+        hub.repo.data.clone(),
+        crate::git::tests::TAG.to_string(),
+        Arc::new(Mutex::new(())),
+        Querying::new(Limits::FIXED, None, &hub.repo.data, ""),
+        Said::of(&repo_flows::beside()).expect("the tool's words"),
+    );
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.call(call.clone(), service::CallReply::new(call.work, call.call, to.clone()));
+    tokio::select! {
+        () = until("the call looked for its existing workflow run", || !hub.github().looked().is_empty()) => {}
+        () = async {
+            while let Some(message) = heard.recv().await {
+                if let service::Message::Happened { event, .. } = message {
+                    panic!("the paused measurement should still be waiting: {event:?}");
+                }
+            }
+        } => panic!("the carrier stopped reporting"),
+    }
+    assert!(
+        machines.place(&declared, None, &idle).is_ok(),
+        "the paused measurement closed its engine-only machine"
+    );
+    assert!(
+        hub.dispatched().is_empty(),
+        "the paused measurement dispatched a workflow"
+    );
+    let reply = service::CallReply::new(call.work, call.call, to);
+    tools.withdraw(call, reply);
+}
+
+fn recovery_hub() -> Hub {
+    Hub::new().with(measuring).with(|config| {
+        config.machines = Arc::new(
+            Machines::new(Arc::new(service::SystemClock)).engine_only(["14900k".to_string(), "nuc".to_string()]),
+        );
+        config.ci.as_mut().unwrap().fast.runners = vec!["14900k".to_string()];
+    })
+}
+
+fn project_tools(hub: &Hub, machines: Arc<Machines>) -> ProjectTools {
+    let beside = repo_flows::beside();
+    let tools: Arc<dyn service::Tools> = Arc::new(Tools::new(
+        hub.host.clone(),
+        hub.repo.project.clone(),
+        hub.repo.data.clone(),
+        crate::git::tests::TAG.to_string(),
+        Arc::new(Mutex::new(())),
+        Querying::new(Limits::FIXED, None, &hub.repo.data, ""),
+        Said::of(&beside).unwrap(),
+    ));
+    ProjectTools {
+        projects: ByProject {
+            of: [("project".to_string(), Ok(tools))].into(),
+            said: beside.installation.no_project.clone(),
+            withdrawn: beside.halts.withdrawn.clone(),
+        },
+        machines,
+    }
+}
+
+fn recovery_of(tools: &ProjectTools, since: Option<work::Time>) -> Vec<store::Recovery> {
+    tools.measurement_recovery(&service::RecoveryCall {
+        work: WORK,
+        halt: HaltId(2),
+        project: "project",
+        input: r#"{"tests":["tools::tests::a"],"measure":[{"name":"compare"}]}"#,
+        since,
+        turns: &[],
+    })
+}
+
+#[tokio::test]
+async fn a_replayed_fast_and_measurement_call_waits_for_independent_recovery_then_runs_in_order() {
+    let hub = recovery_hub();
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("test")],
+        Some(("test-results", super::fast::junit_green())),
+    );
+    let metrics = bench(1..=6, &[("set", FASTER)]);
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", uploaded(&metrics))),
+    );
+    let machines = hub.host.config.machines.clone();
+    let tools = project_tools(&hub, machines.clone());
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let (began, release) = hub.github().hold_next_run_list();
+    let scope = recovery_of(&tools, None);
+    assert_eq!(
+        scope.len(),
+        1,
+        "a call without a recorded turn still reserves its only candidate"
+    );
+    tools.recover_measurements(scope.clone(), service::RecoveryReply::new(to));
+    let idle = |_: &str| Idle::Known(1);
+    let candidate = ["14900k".to_string()];
+    assert!(
+        machines.place(&candidate, None, &idle).is_err(),
+        "registration precedes the first host read"
+    );
+    assert!(machines.place(&["nuc".to_string()], None, &idle).is_ok());
+    began.await.expect("independent recovery reached GitHub");
+
+    let mut named = measured(&["compare"]);
+    named.tests.push("tools::tests::a".to_string());
+    let call = hub.call();
+    let mut stop = Stop::never();
+    let replay = hub.asked_as(&named, call, &mut stop);
+    tokio::pin!(replay);
+    tokio::select! {
+        _ = &mut replay => panic!("fast passed the recovery hold"),
+        () = until("fast looked for its earlier run", || !hub.github().looked().is_empty()) => {}
+    }
+    assert!(hub.dispatched().is_empty());
+    release.send(()).unwrap();
+    match heard.recv().await {
+        Some(service::Message::MeasurementsRecovered(cleared)) => assert_eq!(cleared, scope),
+        _ => panic!("the complete empty list should clear the reservation"),
+    }
+    replay.await;
+    let workflows: Vec<_> = hub
+        .dispatched()
+        .into_iter()
+        .filter_map(|ask| match ask {
+            Asked::Dispatch { workflow, .. } => Some(workflow),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(workflows, ["fast.yml", "measure.yml"]);
+}
+
+#[tokio::test]
+async fn recovery_stops_at_a_host_fault_and_another_launch_can_clear_the_same_scope() {
+    let hub = recovery_hub();
+    let machines = &hub.host.config.machines;
+    let tools = project_tools(&hub, machines.clone());
+    let scope = recovery_of(&tools, None);
+    hub.github().refuse_runs("HTTP 503: service unavailable");
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.recover_measurements(scope.clone(), service::RecoveryReply::new(to));
+    match heard.recv().await {
+        Some(service::Message::MeasurementRecoveryFailed { recovery, why }) => {
+            assert_eq!(recovery.target.machine, "14900k");
+            for detail in ["project/measure.yml", "503", "restart"] {
+                assert!(why.contains(detail), "{why}");
+            }
+        }
+        _ => panic!("one actionable recovery fault should be reported"),
+    }
+    assert!(heard.recv().await.is_none(), "this launch has no recovery attempt left");
+    assert_eq!(
+        hub.github().calls(),
+        ["runs"],
+        "a host error ends recovery at its first read"
+    );
+    hub.github().allow_runs();
+    let only = ["14900k".to_string()];
+    let idle = |_: &str| Idle::Known(1);
+    assert!(machines.place(&only, None, &idle).is_err());
+    assert!(machines.recovery_fault(&only).unwrap().contains("503"));
+
+    let next = Arc::new(Machines::new(Arc::new(service::SystemClock)).engine_only(only.clone()));
+    let tools = project_tools(&hub, next.clone());
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.recover_measurements(scope.clone(), service::RecoveryReply::new(to));
+    match heard.recv().await {
+        Some(service::Message::MeasurementsRecovered(cleared)) => assert_eq!(cleared, scope),
+        _ => panic!("the next launch's complete read clears the earlier scope"),
+    }
+    assert_eq!(hub.github().calls(), ["runs", "runs"]);
+    assert!(next.place(&only, None, &idle).is_ok());
+}
+
+// Two workflows of a project that could hold a measurement on the one machine, whose reads both fail: the machine's
+// one report of the fault names both of them, as what the owner has to restore and check, and no second report follows.
+// Fails where the report names only the workflow whose read failed first, or where each failed read is reported.
+#[tokio::test]
+async fn one_recovery_fault_on_a_machine_names_every_workflow_left_unconfirmed_on_it_and_is_reported_once() {
+    let hub = recovery_hub().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        let mut other = ci.measure.get("compare").expect("compare").clone();
+        other.workflow = "other.yml".to_string();
+        ci.measure.insert("other".to_string(), other);
+    });
+    let machines = &hub.host.config.machines;
+    let tools = project_tools(&hub, machines.clone());
+    let scope = tools.measurement_recovery(&service::RecoveryCall {
+        work: WORK,
+        halt: HaltId(2),
+        project: "project",
+        input: r#"{"tests":["tools::tests::a"],"measure":[{"name":"compare"},{"name":"other"}]}"#,
+        since: None,
+        turns: &[],
+    });
+    assert_eq!(
+        scope.len(),
+        2,
+        "one check for each workflow, both on the machine 14900k"
+    );
+    hub.github().refuse_runs("HTTP 503: service unavailable");
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.recover_measurements(scope, service::RecoveryReply::new(to));
+    match heard.recv().await {
+        Some(service::Message::MeasurementRecoveryFailed { recovery, why }) => {
+            assert_eq!(recovery.target.machine, "14900k");
+            for detail in [
+                "project/measure.yml on main",
+                "project/other.yml on main",
+                "503",
+                "restart",
+            ] {
+                assert!(why.contains(detail), "{why}");
+            }
+        }
+        _ => panic!("one actionable recovery fault should be reported"),
+    }
+    assert!(heard.recv().await.is_none(), "the machine's fault is reported once");
+    let only = ["14900k".to_string()];
+    let kept = machines
+        .recovery_fault(&only)
+        .expect("the machine stays closed by the fault");
+    assert!(
+        kept.contains("project/measure.yml on main") && kept.contains("project/other.yml on main"),
+        "{kept}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_follows_a_queued_run_outside_the_calls_history_window() {
+    let hub = recovery_hub();
+    hub.github().queue_runs();
+    hub.github()
+        .dispatch(
+            "measure.yml",
+            "main",
+            &[
+                ("commit".to_string(), "old".to_string()),
+                ("call".to_string(), "old-call".to_string()),
+                ("runner".to_string(), "14900k".to_string()),
+            ],
+        )
+        .await
+        .unwrap();
+    hub.github()
+        .ran_before("measure.yml", "main", &[1; super::super::api::WINDOW]);
+
+    let machines = &hub.host.config.machines;
+    let tools = project_tools(&hub, machines.clone());
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.recover_measurements(recovery_of(&tools, None), service::RecoveryReply::new(to));
+    until("recovery followed the old queued run by number", || {
+        hub.github().calls().contains(&"one_run")
+    })
+    .await;
+    assert!(
+        heard.try_recv().is_err(),
+        "the old queued run can still take the machine"
+    );
+    assert!(
+        machines
+            .place(&["14900k".to_string()], None, &|_| Idle::Known(1))
+            .is_err()
+    );
+    let calls = hub.github().calls();
+    for read in ["runs", "runs_since", "nonterminal_runs"] {
+        assert_eq!(
+            calls.iter().filter(|&&call| call == read).count(),
+            1,
+            "one list for {read}"
+        );
+    }
+    hub.github().finish_workflow("measure.yml");
+    match heard.recv().await {
+        Some(service::Message::MeasurementRecoveryFailed { why, .. }) => {
+            assert!(why.contains("does not cover all possibly submitted runs"), "{why}");
+        }
+        _ => panic!("the partial history remains unresolved when the known run ends"),
+    }
+}
+
+/// The numbers of the runs the startup check asked GitHub for by their numbers, in order.
+fn followed(hub: &Hub) -> Vec<u64> {
+    (hub.github().asked().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::One(id) => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Dispatches the workflow `measure.yml` on main as the engine does, as a run that waits for a runner, on this runner.
+async fn queued_on(hub: &Hub, call: &str, runner: &str) {
+    let input = |name: &str, value: &str| (name.to_string(), value.to_string());
+    hub.github()
+        .dispatch(
+            "measure.yml",
+            "main",
+            &[input("commit", "old"), input("call", call), input("runner", runner)],
+        )
+        .await
+        .expect("the run is dispatched");
+}
+
+// A run of the workflow that GitHub lists on the machine and has not completed holds the machine through the startup
+// check until it ends: the check follows that run by its number and clears only after it ended. Runs of the same
+// workflow on GitHub's own machines and on another machine of the engine's, which the history lists beside it, are not
+// followed and do not hold it. Reference: the plan's rule that the hold is released on host evidence that no relevant run
+// can still take the machine, and an in-flight run on that machine is waited for. Fails where the check clears with the run
+// still going, follows a run of another machine, or never clears.
+#[tokio::test(start_paused = true)]
+async fn recovery_holds_the_machine_for_a_listed_run_on_it_until_that_run_ends_and_for_no_run_beside_it() {
+    let hub = recovery_hub().with(|config| config.runners.push("nuc".to_string()));
+    hub.github().queue_runs();
+    queued_on(&hub, "on-github", "github").await;
+    queued_on(&hub, "on-nuc", "nuc").await;
+    queued_on(&hub, "on-14900k", "14900k").await;
+    let machines = &hub.host.config.machines;
+    let tools = project_tools(&hub, machines.clone());
+    let scope = recovery_of(&tools, None);
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.recover_measurements(scope.clone(), service::RecoveryReply::new(to));
+    until("the check followed the run on the machine by its number", || {
+        !followed(&hub).is_empty()
+    })
+    .await;
+    assert!(
+        followed(&hub).iter().all(|&id| id == 1002),
+        "only the run on 14900k is followed, the third of those made: {:?}",
+        followed(&hub)
+    );
+    assert!(heard.try_recv().is_err(), "the run is still going: nothing is cleared");
+    let idle = |_: &str| Idle::Known(1);
+    assert!(machines.place(&["14900k".to_string()], None, &idle).is_err());
+    assert!(
+        machines.place(&["nuc".to_string()], None, &idle).is_ok(),
+        "a run on another machine is no reason to keep this one closed"
+    );
+    hub.github().finish_workflow("measure.yml");
+    match heard.recv().await {
+        Some(service::Message::MeasurementsRecovered(cleared)) => assert_eq!(cleared, scope),
+        _ => panic!("the check clears once the run on the machine has ended"),
+    }
+    assert!(machines.place(&["14900k".to_string()], None, &idle).is_ok());
+}
+
+// A run that has not completed and cannot be told to be on any machine, one whose title names no runner the host knows,
+// holds every machine the check protects: it may be on any of them. Reference: the plan's rule that unclassifiable runs
+// and idle runners alone are insufficient evidence to release a machine. Fails where the check clears while such a run is
+// going.
+#[tokio::test(start_paused = true)]
+async fn recovery_does_not_clear_a_machine_while_a_listed_run_cannot_be_placed_on_any_machine() {
+    let hub = recovery_hub();
+    hub.github().queue_runs();
+    queued_on(&hub, "on-an-unknown-runner", "an-unknown-runner").await;
+    let machines = &hub.host.config.machines;
+    let tools = project_tools(&hub, machines.clone());
+    let scope = recovery_of(&tools, None);
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.recover_measurements(scope.clone(), service::RecoveryReply::new(to));
+    until("the check followed the run it cannot place", || {
+        !followed(&hub).is_empty()
+    })
+    .await;
+    assert!(
+        heard.try_recv().is_err(),
+        "the run may be on the machine: nothing is cleared"
+    );
+    assert!(
+        machines
+            .place(&["14900k".to_string()], None, &|_| Idle::Known(1))
+            .is_err()
+    );
+    hub.github().finish_workflow("measure.yml");
+    match heard.recv().await {
+        Some(service::Message::MeasurementsRecovered(cleared)) => assert_eq!(cleared, scope),
+        _ => panic!("the check clears once the run has ended"),
+    }
+}
+
+// The startup check protects the machines a call may have measured on: those its measurement declares and those of the
+// turns the call kept without an end, of that measurement alone and only where the installation names the machine
+// engine-only. Reference: the plan's rule to register the measurements that could have submitted work and their candidate
+// engine-only machines, with a saved turn, and the decision `a-measurement-times-while-no-other-job-runs-on-its-machine`
+// that only an engine-only machine is emptied by the engine. Fails where a turn of another measurement or of a machine
+// that is not engine-only is protected, or the turn of the measurement is not.
+#[tokio::test]
+async fn the_startup_check_covers_the_machines_of_a_calls_unfinished_turns_of_its_measurement_that_are_engine_only() {
+    let hub = recovery_hub();
+    let tools = project_tools(&hub, hub.host.config.machines.clone());
+    let turn = |measure: &str, machine: &str| store::TurnTaken {
+        work: WORK,
+        asking: "call/2".to_string(),
+        measure: measure.to_string(),
+        again: 0,
+        slice: Some(0),
+        visit: 0,
+        machine: machine.to_string(),
+        asked: work::Time(1_000),
+        began: work::Time(1_200),
+        cores: Some(1),
+    };
+    let turns = [
+        turn("compare", "nuc"),
+        turn("another", "14900k"),
+        turn("compare", "a-machine-that-is-not-engine-only"),
+    ];
+    let scope = tools.measurement_recovery(&service::RecoveryCall {
+        work: WORK,
+        halt: HaltId(2),
+        project: "project",
+        input: r#"{"tests":["tools::tests::a"],"measure":[{"name":"compare"}]}"#,
+        since: Some(work::Time(5_000)),
+        turns: &turns,
+    });
+    let machines: Vec<_> = scope.iter().map(|recovery| recovery.target.machine.as_str()).collect();
+    assert_eq!(
+        machines,
+        ["14900k", "nuc"],
+        "the declared machine and the turn's, each once"
+    );
+    assert!(
+        scope
+            .iter()
+            .all(|recovery| recovery.target.workflow == "measure.yml" && recovery.target.branch == "main"),
+        "{scope:?}"
+    );
+    assert!(
+        scope.iter().all(
+            |recovery| (recovery.work, recovery.halt, recovery.since) == (WORK, HaltId(2), Some(work::Time(5_000)))
+        ),
+        "{scope:?}"
+    );
 }
 
 // After the first slice, a piece told apart is measured no more and one that goes on is measured alone in rounds 7 to
@@ -418,6 +925,194 @@ async fn a_request_given_again_after_two_slices_ran_asks_for_no_run_and_judges_t
         "{again}"
     );
     assert!(!again.contains("turn(s)"), "{again}");
+}
+
+// After a stop between the second dispatch and its result, reading the first slice again must leave the
+// unfinished turn for the second slice. The store gives the carrier both the first slice's ended turn, the unfinished
+// turn and a visit of the second slice that a pause ended. All their times are used in the result, the wait of the
+// paused visit once, and only the unfinished turn is kept as ended.
+#[tokio::test]
+async fn replaying_a_completed_slice_does_not_take_the_turn_of_the_slice_still_running() {
+    use super::{again, loads};
+
+    let hub = Hub::new().with(for_an_hour).sharing();
+    let head = hub.committed().await;
+    in_two_slices(&hub, &head, vec![passed("bench")]);
+    hub.github().runs_go_on_after(1);
+    let asked = measured(&["compare"]);
+    let call = hub.call();
+    let (mut first, mut first_heard) = hosted(call, &[]);
+    tokio::select! {
+        said = hub.asked_as(&asked, call, &mut first) => panic!("the second slice is still running: {said}"),
+        () = again::asked_for(&hub, 2) => {}
+    }
+    let mut reports = loads::reports(&mut first_heard);
+    let taken = loads::taken_of(&mut reports);
+    let [_, second] = taken.as_slice() else {
+        panic!("one turn for each of the two dispatches: {taken:?}");
+    };
+    let ended: Vec<_> = loads::turns_of(&mut reports)
+        .into_iter()
+        .filter(|hold| hold.how == store::HoldEnd::Finished)
+        .collect();
+    assert_eq!(ended.len(), 1, "only the first slice finished before the stop");
+    // The second slice also waited in a visit a pause ended before the turn it took: three seconds, which the result
+    // adds once to the waits of the two turns.
+    let paused = MachineHold {
+        slice: Some(1),
+        visit: 0,
+        began: None,
+        asked: work::Time(1_000),
+        ended: work::Time(4_000),
+        how: HoldEnd::Paused,
+        ..ended[0].clone()
+    };
+    let waited = |hold: &MachineHold| hold.began.map_or(0, |began| began.0 - hold.asked.0);
+    let all_waits = waited(&ended[0]) + (second.began.0 - second.asked.0) + 3_000;
+    let mut earlier = ended.clone();
+    earlier.push(paused);
+
+    hub.github().finish_runs();
+    let (stop, mut heard) = hosted(call, &[]);
+    let said = hub
+        .asked_as(
+            &asked,
+            call,
+            &mut stop.turns_without_end(vec![second.clone()]).ended_turns(earlier),
+        )
+        .await;
+    let (readings, turns) = readings_and_turns(&mut heard);
+    assert_eq!(hub.dispatched().len(), 2, "both existing workflows are reused");
+    assert_eq!(readings.iter().map(|reading| reading.slice).collect::<Vec<_>>(), [0, 1]);
+    assert!(
+        said.contains("to 12 rounds: every job of every slice passed."),
+        "{said}"
+    );
+    assert!(said.contains("in 2 turn(s)"), "{said}");
+    let waits = super::super::span(std::time::Duration::from_millis(all_waits));
+    assert!(
+        said.contains(&format!("after waiting {waits} in all for them")),
+        "the paused visit's wait is added once: {said}"
+    );
+    let [restored] = turns.as_slice() else {
+        panic!("only the unfinished turn needs an end record: {turns:?}");
+    };
+    assert_eq!((restored.asked, restored.began), (second.asked, Some(second.began)));
+}
+
+// The engine starts again while the work is paused, after the first slice ended and the second was dispatched. The
+// call, given again, reads the first slice's run and follows the second's, each by its own slice, and the third slice,
+// which no run was asked for, is not dispatched while the work is paused; once the work goes on it is dispatched once,
+// and the measurement is judged by the rows of all three slices. Fails where a fresh slice is dispatched while the work
+// is paused, where a slice that ran is dispatched again, or where the slices after the restart are judged by fewer
+// rows than the three runs hold.
+#[tokio::test]
+async fn a_measurement_given_again_while_paused_reads_the_slices_that_ran_and_dispatches_the_next_only_once_the_work_goes_on()
+ {
+    use super::{again, loads};
+
+    let hub = Hub::new().with(for_an_hour).sharing();
+    let head = hub.committed().await;
+    in_three_slices(&hub, &head);
+    hub.github().runs_go_on_after(1);
+    let asked = measured(&["compare"]);
+    let call = hub.call();
+    let (mut first, mut first_heard) = hosted(call, &[]);
+    tokio::select! {
+        said = hub.asked_as(&asked, call, &mut first) => panic!("the second slice is still running: {said}"),
+        () = again::asked_for(&hub, 2) => {}
+    }
+    let mut reports = loads::reports(&mut first_heard);
+    let taken = loads::taken_of(&mut reports);
+    let [_, second] = taken.as_slice() else {
+        panic!("one turn for each of the two dispatches: {taken:?}");
+    };
+    let ended: Vec<_> = loads::turns_of(&mut reports)
+        .into_iter()
+        .filter(|hold| hold.how == store::HoldEnd::Finished)
+        .collect();
+    assert_eq!(ended.len(), 1, "only the first slice finished before the stop");
+
+    // The engine is started again with the work paused, and both runs on GitHub have ended.
+    hub.github().finish_runs();
+    let (work_status, receiver) = tokio::sync::watch::channel(service::MeasurementStatus::default());
+    work_status.send_modify(|status| status.paused = true);
+    let mut live = service::MeasurementWatch::fixed(true);
+    live.receiver = receiver;
+    let (stop, mut heard) = hosted(call, &[]);
+    let mut stop = stop
+        .turns_without_end(vec![second.clone()])
+        .ended_turns(ended)
+        .measurements(Some(live), false);
+    let mut again_asked = Box::pin(hub.asked_as(&asked, call, &mut stop));
+    let (mut readings, mut said_so_far) = (0, Vec::new());
+    tokio::select! {
+        said = &mut again_asked => panic!("the work is paused with a slice still to dispatch: {said}"),
+        () = async {
+            while readings < 2 {
+                let Some(message) = heard.recv().await else {
+                    panic!("the call said nothing more");
+                };
+                if matches!(
+                    message,
+                    service::Message::Happened { event: engine::Event::Timed { .. }, .. }
+                ) {
+                    readings += 1;
+                }
+                said_so_far.push(message);
+            }
+            // The call waits at the gate for a fresh slice, on a copy of the work's status that it holds while it waits.
+            tokio::select! {
+                () = until("the call waits at the gate for the work to go on", || work_status.receiver_count() > 1) => {}
+                () = again::asked_for(&hub, 3) => panic!("a third slice was dispatched while the work is paused"),
+            }
+            // Had the call no gate it would go on from there to the dispatch, in memory, within these turns; so a slice
+            // still undispatched after them is held back by the pause.
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    assert_eq!(
+        hub.dispatched().len(),
+        2,
+        "no slice is dispatched while the work is paused, and the two that ran are not dispatched again"
+    );
+    // The third run is asked for after the stop, and ends as it is asked for, as the first did.
+    hub.github().runs_go_on_after(usize::MAX);
+    work_status.send_modify(|status| status.paused = false);
+    let said = again_asked.await;
+    assert_eq!(
+        hub.dispatched().len(),
+        3,
+        "the third slice is dispatched once the work goes on"
+    );
+    assert_eq!(slices_asked(&hub), ["1 6 ", "7 6 get", "13 12 get"]);
+    assert!(
+        said.contains("every job of every slice passed") && said.contains("in 3 turn(s)"),
+        "the three slices are judged together: {said}"
+    );
+    // What the call said while it waited, and then what it said.
+    let (to, mut all_heard) = tokio::sync::mpsc::unbounded_channel();
+    for message in said_so_far {
+        to.send(message).expect("the receiver is held");
+    }
+    while let Ok(message) = heard.try_recv() {
+        to.send(message).expect("the receiver is held");
+    }
+    let (timed, turns) = readings_and_turns(&mut all_heard);
+    assert_eq!(timed.iter().map(|reading| reading.slice).collect::<Vec<_>>(), [0, 1, 2]);
+    let of_slice = |slice| turns.iter().filter(move |hold| hold.slice == Some(slice));
+    assert_eq!(
+        of_slice(0).count(),
+        0,
+        "the first slice's finished turn is not kept again"
+    );
+    let [restored] = of_slice(1).collect::<Vec<_>>()[..] else {
+        panic!("the second slice's unfinished turn is ended once: {turns:?}");
+    };
+    assert_eq!((restored.asked, restored.began), (second.asked, Some(second.began)));
+    assert_eq!(of_slice(2).count(), 1, "the third slice took its own turn");
 }
 
 // The result says once for each metric that decides the resolution its comparisons were judged by, and where the

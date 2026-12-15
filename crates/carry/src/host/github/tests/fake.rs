@@ -90,6 +90,7 @@ struct Kept {
     hides_runs: bool,
     /// Why listing the runs by hand of a workflow is refused, where it is.
     refuses_runs: Option<String>,
+    held_run_list: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
     /// Whether another request runs the workflow on the same branch and commit right after each one asked here, as
     /// another check of the same work may.
     another_call: bool,
@@ -445,6 +446,17 @@ impl Fake {
     /// Refuses to list the runs by hand of any workflow, with these words, from now on.
     pub(crate) fn refuse_runs(&self, why: &str) {
         self.kept().refuses_runs = Some(why.to_string());
+    }
+
+    pub(crate) fn allow_runs(&self) {
+        self.kept().refuses_runs = None;
+    }
+
+    pub(crate) fn hold_next_run_list(&self) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (began, waiting) = tokio::sync::oneshot::channel();
+        let (release, finish) = tokio::sync::oneshot::channel();
+        self.kept().held_run_list = Some((began, finish));
+        (waiting, release)
     }
 
     /// Lists none of the runs by hand from now on, though GitHub took them.
@@ -1088,7 +1100,15 @@ impl Api for Fake {
     }
 
     async fn runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Listed, Failed> {
-        self.kept().calls.push("runs");
+        let hold = {
+            let mut kept = self.kept();
+            kept.calls.push("runs");
+            kept.held_run_list.take()
+        };
+        if let Some((began, finish)) = hold {
+            let _ = began.send(());
+            let _ = finish.await;
+        }
         let mut kept = self.kept();
         if let Some(why) = &kept.refuses_runs {
             return Err(answered(why));
@@ -1137,6 +1157,23 @@ impl Api for Fake {
         Ok(Window {
             runs: made.into_iter().take(WINDOW).collect(),
             complete,
+        })
+    }
+
+    async fn nonterminal_runs(&self, workflow: &str, branch: &str) -> Result<Window, Failed> {
+        let mut kept = self.kept();
+        kept.calls.push("nonterminal_runs");
+        if let Some(why) = &kept.refuses_runs {
+            return Err(answered(why));
+        }
+        Ok(Window {
+            runs: kept
+                .runs
+                .iter()
+                .filter(|d| d.workflow == workflow && d.branch == branch && !d.run.completed)
+                .map(|d| d.run.clone())
+                .collect(),
+            complete: true,
         })
     }
 

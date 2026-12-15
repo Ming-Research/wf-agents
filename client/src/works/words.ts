@@ -1002,6 +1002,8 @@ export function changedPieces(what: ItemChanged): ChangePiece[] {
       return what.holds
         ? ['Made it stop before the check that precedes the merge']
         : ['Made it no longer stop before the check that precedes the merge'];
+    case 'repairsMain':
+      return what.failure === null ? ['Unlinked it from the failure on main'] : ['Linked it to a failure on main'];
   }
 }
 

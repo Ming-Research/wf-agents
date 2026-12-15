@@ -2252,3 +2252,81 @@ fn resume_lifts_the_engines_pause_and_leaves_a_limit_the_work_waits_at() {
     assert!(kept.work.records.let_go.is_empty(), "the cell was let go on");
     assert!(at_a_cell_limit(&h, work), "the limit went with the pause");
 }
+
+#[test]
+fn an_architect_can_link_a_repair_only_to_a_current_failure_of_its_project() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Repair the nightly check", root);
+    let _ = root_of_two(&mut h);
+    let calls = asks_many(&mut h, keeper, 4);
+    let workflow = "nightly.yml";
+    for project in [PROJECT, "two"] {
+        h.dm().declare_nightly(project, &[workflow.to_string()]);
+    }
+    let read = |h: &mut H, project: &str, id, state| {
+        let at = h.now();
+        h.dm()
+            .keep_nightly(store::NightlyRead {
+                project: project.to_string(),
+                workflow: workflow.to_string(),
+                read_at: at,
+                state,
+                run: Some(store::NightlyRun {
+                    id,
+                    url: format!("https://example.test/actions/runs/{id}"),
+                    commit: "same-head".to_string(),
+                    at,
+                }),
+                why: None,
+                held: false,
+                found: None,
+            })
+            .expect("keep the nightly verdict");
+    };
+    use store::NightlyState::{Failed, Passed};
+    read(&mut h, PROJECT, 1, Failed);
+    read(&mut h, "two", 1, Failed);
+    let current = |h: &H, project| {
+        h.d()
+            .main_failure_ids(project)
+            .into_iter()
+            .next()
+            .expect("the main failure")
+    };
+    let foreign = current(&h, "two");
+    let failure = current(&h, PROJECT);
+    let change = |failure: Option<String>| {
+        vec![BatchAct::Change {
+            item: Named::Item(own),
+            change: Changing::RepairsMain(failure),
+        }]
+    };
+    let refused = h.act_batch(keeper, calls[0], "Fix this check.", change(Some(foreign)));
+    assert_eq!(refusals(&refused), [out(0, OutOfReach::MainFailureNotCurrent)]);
+
+    let linked = h.act_batch(keeper, calls[1], "Fix this check.", change(Some(failure.clone())));
+    assert!(linked.made(), "{linked:?}");
+    let repair = item(&h, own);
+    assert_eq!(repair.repairs_main.as_deref(), Some(failure.as_str()));
+    let kept = repair.changes().last().expect("the attributed repair link");
+    assert_eq!(kept.what, ItemChange::RepairsMain(Some(failure.clone())));
+    assert_eq!(
+        kept.by,
+        Some(Actor::Architect {
+            project: PROJECT.to_string(),
+            work: keeper.0,
+            run: run_of(&h, keeper, calls[1]),
+            call: calls[1],
+        })
+    );
+
+    read(&mut h, PROJECT, 2, Passed);
+    read(&mut h, PROJECT, 3, Failed);
+    assert_ne!(current(&h, PROJECT), failure);
+    let refused = h.act_batch(keeper, calls[2], "Use the old reading.", change(Some(failure)));
+    assert_eq!(refusals(&refused), [out(0, OutOfReach::MainFailureNotCurrent)]);
+    let cleared = h.act_batch(keeper, calls[3], "Drop the repair link.", change(None));
+    assert!(cleared.made(), "{cleared:?}");
+    assert_eq!(item(&h, own).repairs_main, None);
+}

@@ -51,6 +51,7 @@ pub const ACTS: [(&str, &[&str]); 15] = [
             "no_longer_depends_on",
             "main",
             "continues",
+            "repairs_main",
             "merged_outside",
         ],
     ),
@@ -349,6 +350,9 @@ impl Reader<'_> {
                 }
                 if let Some(continues) = self.continues(faults) {
                     change(Changing::Continues(continues));
+                }
+                if let Some(failure) = self.optional_text("repairs_main", faults) {
+                    change(Changing::RepairsMain((!failure.is_empty()).then_some(failure)));
                 }
                 let writes = self.writes(faults);
                 let merged = self.number(name, "merged_outside", false, faults);
@@ -849,6 +853,7 @@ impl Words<'_> {
                 self.said("taken_in", &[("observation", &observation), ("item", &item)])
             }
             OutOfReach::Cancelled(item) => at_item("cancelled", item),
+            OutOfReach::MainFailureNotCurrent => self.said("main_failure_not_current", &[]),
             OutOfReach::NotYours(block) => self.said("not_yours", &[("block", block.as_str())]),
             OutOfReach::NoSuchAdd(k) | OutOfReach::AddRefused(k) => {
                 let text = match out {

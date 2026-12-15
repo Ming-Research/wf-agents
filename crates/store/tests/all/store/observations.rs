@@ -406,6 +406,8 @@ fn the_turns_asked_for_on_a_machine_are_kept_once_each_and_read_back_in_the_orde
         asking: "call/3".to_string(),
         measure: "rust-build".to_string(),
         again: 0,
+        slice: None,
+        visit: 0,
         machine: machine.to_string(),
         asked: Time(asked),
         began: Some(Time(asked + 100)),
@@ -455,6 +457,8 @@ fn taken(work: WorkNumber, measure: &str, asked: u64) -> store::TurnTaken {
         asking: "call/1".to_string(),
         measure: measure.to_string(),
         again: 0,
+        slice: None,
+        visit: 0,
         machine: "14900k".to_string(),
         asked: Time(asked),
         began: Time(asked + 200),
@@ -499,6 +503,8 @@ fn a_turn_taken_is_kept_once_and_is_read_as_without_an_end_until_a_turn_that_end
         asking: turn.asking.clone(),
         measure: turn.measure.clone(),
         again: turn.again,
+        slice: turn.slice,
+        visit: turn.visit,
         machine: turn.machine.clone(),
         asked: Time(asked),
         began: Some(turn.began),
@@ -560,6 +566,48 @@ fn a_turn_taken_is_kept_once_and_is_read_as_without_an_end_until_a_turn_that_end
         Ok(2),
         "read back from the file"
     );
+}
+
+// A clock tick can cover more than one slice or a renewed visit to the queue. Ending a wait must close the turn
+// with that same slice and visit, even when the other parts of the key are identical.
+#[test]
+fn turns_of_different_slices_and_visits_can_share_the_same_time() {
+    let (db, mut store, work) = with_an_item();
+    let first = store::TurnTaken {
+        slice: Some(0),
+        ..taken(work, "rust-build", 5_000)
+    };
+    let second = store::TurnTaken {
+        slice: Some(1),
+        ..first.clone()
+    };
+    let resumed = store::TurnTaken {
+        visit: 1,
+        ..first.clone()
+    };
+    for turn in [&first, &second, &resumed] {
+        store.keep_turn_taken(turn).expect("the turn is kept");
+    }
+    store
+        .keep_machine_hold(&store::MachineHold {
+            work,
+            asking: first.asking,
+            measure: first.measure,
+            again: first.again,
+            slice: first.slice,
+            visit: first.visit,
+            machine: first.machine,
+            asked: first.asked,
+            began: Some(first.began),
+            ended: Time(6_000),
+            cores: first.cores,
+            how: store::HoldEnd::Finished,
+            unseen: false,
+            disturbed: false,
+        })
+        .expect("the first turn ended");
+    drop(store);
+    assert_eq!(db.open().turns_without_end(work, "call/1"), Ok(vec![resumed, second]));
 }
 
 // What the engine reads of its own observations is read of them alone: their tags and their changes are theirs, an

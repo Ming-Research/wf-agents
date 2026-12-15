@@ -18,7 +18,10 @@ words = '''
     paused; `until` says what its pause waits for.
   - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
     `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
-    `merged_outside` (the pull request that merged it).
+    `merged_outside` (the pull request that merged it). For an item that repairs your project's main, set
+    `repairs_main` to one current failure ID from `look main`, including a nightly failure. Its measurements get
+    priority across projects on a shared machine while the engine confirms that failure. Slices already sent to CI
+    keep running. The priority ends when the failure clears. Use `""` to remove the link.
   - `{"pause": "#n", "until": "...", "waits_for": [...]}`, `{"resume": "#n"}` (also lifts the engine's pause, while the
     owner has switched on that you answer), `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
   - `{"go_on": "#n"}`: lets the work go on past the limit it waits at, a cell's or its run's, while the owner has
@@ -108,6 +111,7 @@ other_project = "{item} is of another project, or of none: you reach only your p
 on_root = "{item} is your root: on it you only `talk` and change which items it depends on"
 root_flow = "no item is added on the flow {flow}, whose items stand at a root"
 main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
+main_failure_not_current = "that failure is no longer confirmed on your project's main. Read `look main` for a current failure ID"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
 not_at_limit = "{item} waits at no limit that you let it go on past"
 go_on_off = "{item} waits at a limit: you let it go on past it only while the owner has switched on that you answer"
@@ -188,6 +192,7 @@ untags = { type = "array", items = { type = "string" } }
 depends_on = { type = "array", items = { type = "string" } }
 no_longer_depends_on = { type = "array", items = { type = "string" } }
 main = { type = "string" }
+repairs_main = { type = "string" }
 merged_outside = { type = "integer" }
 until = { type = "string" }
 waits_for = { type = "array", items = { type = "string" } }

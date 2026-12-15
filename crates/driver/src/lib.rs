@@ -5839,18 +5839,19 @@ impl Driver {
         Ok(machine_fault::not_placed(&faults, &unhandled))
     }
 
-    /// The turns that measurements of a call of `run_tests` of the work took and no end was kept for: what the call,
-    /// given again after the engine stopped, takes the turn of a slice whose run it finds on a machine already from. Only
-    /// the call's own turns are read, so what is read does not grow with the work. Where the store fails, the driver
-    /// stops.
-    pub fn turns_without_end(&mut self, work: WorkNumber, call: HaltId) -> Result<Vec<store::TurnTaken>, Fault> {
+    /// The waits and turns already kept for a call, when the call is handed out again.
+    pub fn measurement_turns(&mut self, work: WorkNumber, call: HaltId) -> Result<store::MeasurementTurns, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        match self
-            .store
-            .turns_without_end(work, &work::timed::Asked::Call(call).asking())
-        {
+        let asking = work::timed::Asked::Call(call).asking();
+        let turns = || -> Result<store::MeasurementTurns, store::Fault> {
+            Ok(store::MeasurementTurns {
+                ended: self.store.machine_holds_for(work, &asking)?,
+                unfinished: self.store.turns_without_end(work, &asking)?,
+            })
+        };
+        match turns() {
             Ok(turns) => Ok(turns),
             Err(fault) => {
                 let fault = Fault::Store(fault);
@@ -5858,6 +5859,39 @@ impl Driver {
                 Err(fault)
             }
         }
+    }
+
+    /// Recovery work kept apart from the calls that may have dispatched measurements.
+    pub fn measurement_recoveries(&self) -> Result<Vec<store::Recovery>, Fault> {
+        self.store.measurement_recoveries().map_err(Fault::Store)
+    }
+
+    /// Keeps the evidence still needed, or records which checks cleared.
+    pub fn keep_measurement_recoveries(&mut self, recoveries: &[store::Recovery], cleared: bool) -> Result<(), Fault> {
+        if recoveries.is_empty() {
+            return Ok(());
+        }
+        self.store
+            .keep_measurement_recoveries(recoveries, cleared)
+            .map_err(Fault::Store)
+    }
+
+    /// Reports a startup check that could not establish the machine's occupancy.
+    pub fn note_measurement_recovery_fault(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        recovery: &store::Recovery,
+        text: String,
+    ) -> Result<(), Fault> {
+        let title = format!("Measurement recovery stopped on {}", recovery.target.machine);
+        self.add_observed(
+            now,
+            recovery.work,
+            Some(recovery.target.project.clone()),
+            (title, text),
+            engine_project,
+        )
     }
 
     /// The works of a project, each with its number: those whose item belongs to it, or to none where none is given.

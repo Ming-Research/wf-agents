@@ -44,6 +44,7 @@ async fn the_figures_of_a_round_are_said_changed_alone_and_where_it_runs_the_wor
         work,
         under,
         along: Some(along),
+        measurement_pause: None,
     };
     let figures = Along::Going(Going {
         context: Some(12_000),

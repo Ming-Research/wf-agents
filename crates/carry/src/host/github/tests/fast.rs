@@ -2176,6 +2176,98 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
     );
 }
 
+// Another project's run has the machine's turn, and a slice of another work has asked for it. A request of a work that
+// repairs a current failure of its project's main then asks for the machine, and is the second to wait. The turn in hand
+// is not taken from its holder by the repair; once it has ended, the repair's run is asked for before the slice that
+// asked earlier, which gets the turn only once the repair's run has ended and been read. The two others take their turns
+// in the machines' queue directly, so that the test holds one host, its repository and its one run: the order of the
+// queue is the same whoever asks. Fails where the host does not give the queue its work's live status, so that the
+// repair waits behind the earlier slice, or where a request is asked for a run beside the turn in hand.
+#[tokio::test]
+async fn a_repair_of_main_is_run_before_an_earlier_slice_waiting_for_the_machine_and_after_the_turn_in_hand() {
+    let machines = super::machines();
+    let shared = |config: &mut Config| config.machines = machines.clone();
+    let orchid = Hub::new().with(measuring).with(shared).sharing();
+    let head = orchid.committed().await;
+    orchid.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    orchid.github().runs_go_on();
+    let asked = measured(&["compare"]);
+    let repository = tokio::sync::Mutex::new(());
+    let (repairs, receiver) = tokio::sync::watch::channel(service::MeasurementStatus::default());
+    repairs.send_modify(|status| status.repairs_main = true);
+    let mut live = service::MeasurementWatch::fixed(false);
+    live.receiver = receiver;
+    let call = orchid.call();
+    let (repairing, _heard) = hosted(call, &[]);
+    let mut repairing = repairing.measurements(Some(live), false);
+    let place = orchid.place();
+    let poll = Duration::from_millis(1);
+    let in_hand = machines
+        .turn("14900k", WorkNumber(2), poll, &Stop::never())
+        .await
+        .expect("the turn is asked for")
+        .expect("the turn is given");
+    let earlier_has_its_turn = std::cell::Cell::new(false);
+    let earlier = async {
+        let stop = Stop::never();
+        let turn = machines
+            .turn("14900k", WorkNumber(3), poll, &stop)
+            .await
+            .expect("the turn is asked for")
+            .expect("the turn is given");
+        earlier_has_its_turn.set(true);
+        drop(turn);
+    };
+    let repair_asks = async {
+        until("the earlier slice waits for the machine", || {
+            machines.queued("14900k") == 1
+        })
+        .await;
+        let on = branch(&place);
+        orchid
+            .host
+            .run_tests(&on, &asked, call, &repository, &mut repairing)
+            .await
+    };
+    let steps = async {
+        until("the repair waits behind the earlier slice", || {
+            machines.queued("14900k") == 2
+        })
+        .await;
+        assert!(
+            orchid.dispatched().is_empty(),
+            "no run is asked for beside the turn in hand"
+        );
+        drop(in_hand);
+        tokio::select! {
+            () = until("the repair's run", || !orchid.dispatched().is_empty()) => {}
+            () = until("the earlier slice's turn", || earlier_has_its_turn.get()) => {
+                panic!("the earlier slice was given the turn before the repair")
+            }
+        }
+        assert!(
+            !earlier_has_its_turn.get() && machines.queued("14900k") == 1,
+            "the earlier slice waits while the repair's run goes on"
+        );
+        orchid.github().finish_runs();
+    };
+    let (said, (), ()) = tokio::join!(repair_asks, earlier, steps);
+    let said = said
+        .unwrap_or_else(|failed| panic!("the repair's request failed: {}", failed.why))
+        .expect("the repair's request was not stopped");
+    assert!(said.contains("every job of every slice passed"), "{said}");
+    assert!(
+        earlier_has_its_turn.get(),
+        "the earlier slice has its turn once the repair's run ended"
+    );
+    assert_eq!(orchid.dispatched().len(), 1, "the repair asked for one run");
+}
+
 // A measurement on GitHub's own machines waits for no other: its run is asked for, run and read while the run of
 // another project's measurement goes on.
 #[tokio::test]

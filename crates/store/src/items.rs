@@ -143,6 +143,8 @@ pub struct Item {
     pub account: Option<Pin>,
     /// Whether its work stops before the check that precedes the merge, until the owner lets it merge.
     pub holds_before_merge: bool,
+    /// The occurrence of a failure of main this item repairs, if it was linked to one.
+    pub repairs_main: Option<String>,
     /// What it was as it was added.
     pub first: First,
     /// Each change made to it since it was added, in the order they were made, read by [`Item::changes()`]. Only
@@ -222,6 +224,8 @@ pub enum ItemChange {
     /// Its work comes to stop, or comes no more to stop, before the check that precedes the merge, until the owner lets
     /// it merge.
     HoldsBeforeMerge(bool),
+    /// Links the item to a failure of main, or clears its link.
+    RepairsMain(Option<String>),
 }
 
 impl Item {
@@ -238,6 +242,7 @@ impl Item {
             continues: first.continues.clone(),
             account: None,
             holds_before_merge: false,
+            repairs_main: None,
             first,
             changes: Vec::new(),
             by_time: Vec::new(),
@@ -300,6 +305,7 @@ impl Item {
             ItemChange::Continues(continues) => self.continues.clone_from(continues),
             ItemChange::Account(account) => self.account.clone_from(account),
             ItemChange::HoldsBeforeMerge(holds) => self.holds_before_merge = *holds,
+            ItemChange::RepairsMain(failure) => self.repairs_main.clone_from(failure),
         }
     }
 

@@ -27,7 +27,7 @@ use std::sync::Arc;
 use decide::HaltId;
 use flow::agents::{LockWords, ResultGiven, Tool, fill};
 use serde::Deserialize;
-use service::{CallReply, ToolCall, Tools as ToolsTrait};
+use service::{CallReply, RecoveryCall, RecoveryRead, ToolCall, Tools as ToolsTrait};
 use store::WorkNumber;
 use tokio::sync::Mutex;
 
@@ -167,6 +167,41 @@ impl<H: Host> Tools<H> {
 }
 
 impl<H: Host> ToolsTrait for Tools<H> {
+    fn measurement_recovery(&self, call: &RecoveryCall<'_>) -> Vec<store::Recovery> {
+        // default: an input that is no request names no measurement, and the call itself is answered with why it is
+        // none (`answer`), so the fault is said there.
+        let Ok(named) = asked(call.input) else {
+            return Vec::new();
+        };
+        self.inner.host.measurement_recovery(call, &named)
+    }
+
+    fn read_measurement_recovery<'a>(
+        &'a self,
+        recoveries: &'a [store::Recovery],
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<RecoveryRead, String>> + Send + 'a>> {
+        Box::pin(async {
+            self.inner
+                .host
+                .read_measurement_recovery(recoveries)
+                .await
+                .map_err(|failed| failed.why)
+        })
+    }
+
+    fn follow_measurement_recovery(
+        &self,
+        run: u64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move {
+            self.inner
+                .host
+                .follow_measurement_recovery(run)
+                .await
+                .map_err(|failed| failed.why)
+        })
+    }
+
     fn call(&self, call: ToolCall, reply: CallReply) {
         self.prune(&call);
         let key = (call.work, call.call, call.kept.records.holds(call.call));
@@ -176,6 +211,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
             return;
         };
         let mut stop = (stop.saying(saying).hosting(hosting))
+            .measurements(call.measurement.clone(), decide::walk::paused(&call.kept.records))
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
             .fast_usual(call.fast_usual.clone(), call.queue_lines.clone())
@@ -184,6 +220,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .built_on_machine(call.built_on.clone())
             .machine_faults(call.machine_faults.clone())
             .turns_without_end(call.turns_without_end.clone())
+            .ended_turns(call.ended_turns.clone())
             .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
@@ -1395,6 +1432,7 @@ pub(crate) mod tests {
             input: String::new(),
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             kept: Arc::new(work::Work::default()),
+            measurement: None,
             test_time: None,
             fast_medians: Arc::default(),
             fast_usual: Arc::default(),
@@ -1404,6 +1442,7 @@ pub(crate) mod tests {
             built_on: None,
             machine_faults: Vec::new(),
             turns_without_end: Vec::new(),
+            ended_turns: Vec::new(),
         }
     }
 
@@ -1476,6 +1515,8 @@ pub(crate) mod tests {
             asking: "call/2".to_string(),
             measure: "rebuild".to_string(),
             again: 0,
+            slice: Some(0),
+            visit: 0,
             machine: "14900k".to_string(),
             asked: work::Time(1_000),
             began: work::Time(1_500),

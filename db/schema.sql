@@ -1209,9 +1209,10 @@ CREATE TABLE reported_slow_steps (
 -- on as the project declares them (`cores`, NULL where it declares none) and how it ended (`how`): `finished`, `job_failed`
 -- (a job of its run did not pass), `cancelled` (its run was cancelled by someone else), `over_limit` (the engine cancelled
 -- it for taking longer than its declaration lets), `unended` (the engine cancelled it and GitHub had not ended it a
--- time the run may take after), `stopped` (the engine was told to stop while it waited or ran) or `failed` (the host or
--- its clock failed, or the request was dropped before it said how it ended). Times are milliseconds since 1970. `unseen` is 1 where the engine did not see all that was on the
--- machine in this wait: it found a run of a measurement its turns do not know, or its run was on the machine already when
+-- time the run may take after), `stopped` (the engine was told to stop while it waited or ran), `paused` (the work was
+-- paused before dispatch and the slice left the queue) or `failed` (the host or its clock failed, or the request was
+-- dropped before it said how it ended). Times are milliseconds since 1970. `unseen` is 1 where the engine did not see
+-- all that was on the machine in this wait: it found a run of a measurement its turns do not know, or its run was on the machine already when
 -- it was asked, so that what was on the machine while the engine was stopped, and where `turns_taken` kept no turn the
 -- time before `asked` too, is not known. A stretch in which the machine was held or waited for, with
 -- no moment in it in which none was, is the union of the rows' times from `asked` to `ended`, and is not counted
@@ -1223,6 +1224,8 @@ CREATE TABLE reported_slow_steps (
 -- way on a machine the installation names engine-only, a runner of the machine busy with a job that is none of the
 -- measurement's run: its readings may be disturbed. It is 0 for every other turn, for a machine not named engine-only
 -- included, where a job waiting at the gate is no disturbance and the engine looks for none.
+-- `slice` identifies the slice in the measurement, from zero, or -1 for a row kept before it was recorded.
+-- `visit` distinguishes separate waits of the same slice, even when they ask in the same millisecond.
 CREATE TABLE machine_holds (
     work INTEGER NOT NULL REFERENCES works (number),
     asking TEXT NOT NULL,
@@ -1234,23 +1237,24 @@ CREATE TABLE machine_holds (
     ended INTEGER NOT NULL,
     cores INTEGER,
     how TEXT NOT NULL CHECK (
-        how IN ('finished', 'job_failed', 'cancelled', 'over_limit', 'unended', 'stopped', 'failed')
+        how IN ('finished', 'job_failed', 'cancelled', 'over_limit', 'unended', 'stopped', 'paused', 'failed')
     ),
     unseen INTEGER NOT NULL CHECK (unseen IN (0, 1)),
     disturbed INTEGER NOT NULL DEFAULT 0 CHECK (disturbed IN (0, 1)),
-    PRIMARY KEY (work, asking, measure, again, asked)
+    slice INTEGER NOT NULL DEFAULT -1 CHECK (slice >= -1),
+    visit INTEGER NOT NULL DEFAULT 0 CHECK (visit >= 0),
+    PRIMARY KEY (work, asking, measure, again, slice, asked, visit)
 );
 
 -- Each turn on a machine that a slice of a measurement of a work took, kept as it is taken, so that a turn under way
 -- as the engine stops is not lost with the engine's memory: the work, what asked for it (`asking`), the measurement's
 -- name and `again` (as in `machine_holds`), the machine, when the slice asked for the turn (`asked`), when it took it
 -- (`began`, which is no earlier than `asked`) and the cores its workflow times on as the project declares them (`cores`,
--- NULL where it declares none). A turn that ended has a row of `machine_holds` with the same work, asking, measurement,
--- `again` and `asked`, which tells the whole of it; one with no such row is under way or was lost at a stop. The engine
--- started again, finding the run of a slice on the machine, takes the latest such turn of the same work, asking,
--- measurement and `again` as that slice's turn, so that its `machine_holds` row has the time it really asked and took
--- it. The engine says nothing of the machine while it is stopped, so that row is still `unseen`. A run on a machine of
--- the host's own, which takes no turn, has no row.
+-- NULL where it declares none). `slice` and `visit` have the meanings they have in `machine_holds`.
+-- A turn that ended has a row of `machine_holds` with its key; one with no such row is under way or was lost at a stop.
+-- The engine started again, finding the run of a slice on the machine, takes the latest unfinished turn of that slice,
+-- so that its `machine_holds` row has the time it really asked and took it. The engine says nothing of the machine
+-- while it is stopped, so that row is still `unseen`. A run on a machine of the host's own, which takes no turn, has no row.
 CREATE TABLE turns_taken (
     work INTEGER NOT NULL REFERENCES works (number),
     asking TEXT NOT NULL,
@@ -1260,7 +1264,9 @@ CREATE TABLE turns_taken (
     asked INTEGER NOT NULL,
     began INTEGER NOT NULL CHECK (began >= asked),
     cores INTEGER,
-    PRIMARY KEY (work, asking, measure, again, asked)
+    slice INTEGER NOT NULL DEFAULT -1 CHECK (slice >= -1),
+    visit INTEGER NOT NULL DEFAULT 0 CHECK (visit >= 0),
+    PRIMARY KEY (work, asking, measure, again, slice, asked, visit)
 );
 
 -- What the engine said in an observation of a machine's load that went past the line of its own history: the machine,
@@ -1729,3 +1735,17 @@ CREATE TABLE request_samples (
     max_ms INTEGER NOT NULL,
     PRIMARY KEY (time, route)
 );
+
+-- The startup checks that protect machines from measurements dispatched before the engine stopped, and their clearance.
+CREATE TABLE measurement_recoveries (
+    n INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    machine TEXT NOT NULL,
+    since INTEGER,
+    work INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
+    cleared INTEGER NOT NULL CHECK (cleared IN (0, 1))
+);
+CREATE INDEX measurement_recoveries_by_target ON measurement_recoveries (project, branch, workflow, machine, n);

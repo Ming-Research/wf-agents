@@ -379,7 +379,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `observations [tag] [oldest [after n]]` or `observations On` | The observations no item has taken in, newest first, or oldest first with `oldest` and then only those above `after`: number, title, tags, who reported it, the first three lines; given a number, that observation whole | 16 KB |
 | `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
 | `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The host is read once for the request that asks, off the loop, before its views are worked out: the open pull requests and the branches (one `git ls-remote --heads`) side by side | 16 KB |
-| `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs, or that it is turned off on GitHub or not yet due for its first run | 16 KB |
+| `main` | Main's head and verdict. The tests, checks and workflows currently failing, with an ID for each failure. The range of merges between the last passing head and the first failing one, and the works waiting for main. Each nightly workflow's latest run and result, including failed jobs, or whether it is turned off on GitHub or not yet due | 16 KB |
 | `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
 
 The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
@@ -403,6 +403,9 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   to follow the policy stands. A question that asks for a password, a key or another credential is the rules' to
   refuse, since it is read from what the question says; `close_pull` closes a pull request with a comment, which
   GitHub can undo.
+- To give a repair's measurements priority on a shared machine, use `change` with `repairs_main` set to the failure ID
+  from `look main` for that project. The engine gives priority while it can confirm that failure. A pass ends the failure,
+  so a later failure of the same check has a new ID. Set `repairs_main` to `""` to remove the link.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
 - The acts of a batch share one reason, `why`, which is kept as the reason of each act that keeps one; a pause also has

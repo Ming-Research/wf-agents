@@ -418,6 +418,8 @@ async fn a_measurement_says_the_turn_it_holds_when_it_takes_it_and_when_it_gives
             asking: turn.asking.clone(),
             measure: turn.measure.clone(),
             again: turn.again,
+            slice: turn.slice,
+            visit: turn.visit,
             machine: turn.machine.clone(),
             asked: turn.asked,
             began,

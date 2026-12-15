@@ -451,6 +451,8 @@ fn turn_of(work: WorkNumber, asked: u64, ended: u64, unseen: bool) -> MachineHol
         asking: format!("call/{asked}"),
         measure: "measure".to_string(),
         again: 0,
+        slice: None,
+        visit: 0,
         machine: MACHINE.to_string(),
         asked: Time(asked),
         began: Some(Time(asked)),
@@ -484,6 +486,8 @@ fn a_turn_said_as_taken_is_kept_and_given_back_until_the_turn_that_ended_is_kept
         asking: "call/7".to_string(),
         measure: "measure".to_string(),
         again: 0,
+        slice: None,
+        visit: 0,
         machine: MACHINE.to_string(),
         asked: Time(asked),
         began: Time(asked + 200),
@@ -495,38 +499,39 @@ fn a_turn_said_as_taken_is_kept_and_given_back_until_the_turn_that_ended_is_kept
         Ok(0),
         "the turn taken says nothing of the machine's load"
     );
-    assert_eq!(h.dm().turns_without_end(a, HaltId(7)), Ok(vec![taken.clone()]));
     assert_eq!(
-        h.dm().turns_without_end(b, HaltId(7)),
+        h.dm().measurement_turns(a, HaltId(7)).map(|turns| turns.unfinished),
+        Ok(vec![taken.clone()])
+    );
+    assert_eq!(
+        h.dm().measurement_turns(b, HaltId(7)).map(|turns| turns.unfinished),
         Ok(Vec::new()),
         "the turn is its work's"
     );
     assert_eq!(
-        h.dm().turns_without_end(a, HaltId(8)),
+        h.dm().measurement_turns(a, HaltId(8)).map(|turns| turns.unfinished),
         Ok(Vec::new()),
         "the turn is its call's"
     );
     h.restart();
     assert_eq!(
-        h.dm().turns_without_end(a, HaltId(7)),
+        h.dm().measurement_turns(a, HaltId(7)).map(|turns| turns.unfinished),
         Ok(vec![taken]),
         "the store still has it"
     );
+    let ended = MachineHold {
+        asking: "call/7".to_string(),
+        ..turn_of(a, asked, asked + MINUTE, true)
+    };
+    assert_eq!(says_the_turn_ended(&mut h, a, ended.clone()), 0);
     assert_eq!(
-        says_the_turn_ended(
-            &mut h,
-            a,
-            MachineHold {
-                asking: "call/7".to_string(),
-                ..turn_of(a, asked, asked + MINUTE, true)
-            }
-        ),
-        0
-    );
-    assert_eq!(
-        h.dm().turns_without_end(a, HaltId(7)),
+        h.dm().measurement_turns(a, HaltId(7)).map(|turns| turns.unfinished),
         Ok(Vec::new()),
         "a turn whose end is kept is not without one"
+    );
+    assert_eq!(
+        h.dm().measurement_turns(a, HaltId(7)).map(|turns| turns.ended),
+        Ok(vec![ended])
     );
 }
 

@@ -47,6 +47,38 @@ fn count(path: &std::path::Path, sql: &str) -> u64 {
     db.query_row(sql, [], |row| row.get(0)).expect("the rows are counted")
 }
 
+#[test]
+fn a_measurement_recovery_survives_reopening_until_its_own_check_clears() {
+    let db = Db::new();
+    let scope = |machine: &str| store::Recovery {
+        work: WorkNumber(1),
+        halt: HaltId(2),
+        target: store::RecoveryTarget {
+            project: "project".to_string(),
+            branch: "main".to_string(),
+            workflow: "measure.yml".to_string(),
+            machine: machine.to_string(),
+        },
+        since: Some(Time(9)),
+    };
+    let (first, second) = (scope("nuc"), scope("other"));
+    db.open()
+        .keep_measurement_recoveries(&[first.clone(), second.clone()], false)
+        .unwrap();
+    db.open()
+        .keep_measurement_recoveries(std::slice::from_ref(&first), true)
+        .unwrap();
+    assert_eq!(db.open().measurement_recoveries().unwrap(), [second]);
+    db.open()
+        .keep_measurement_recoveries(std::slice::from_ref(&first), false)
+        .unwrap();
+    assert_eq!(
+        db.open().measurement_recoveries().unwrap().len(),
+        2,
+        "a later check can hold the machine again"
+    );
+}
+
 // Reference: the schema's own words (db/schema.sql, `machines` and `timed_tests.machine`): a test is kept with the
 // machine it ran on, a machine once by name however many tests ran on it, and none for a test that named none. Fails
 // where a machine is lost or kept for every test, or a test with none is given one.
@@ -122,6 +154,8 @@ fn turn(ended: u64) -> store::MachineHold {
         asking: "call/1".to_string(),
         measure: "rust-build".to_string(),
         again: 0,
+        slice: None,
+        visit: 0,
         machine: "14900k".to_string(),
         asked: Time(1_000),
         began: Some(Time(1_200)),
@@ -553,6 +587,8 @@ fn a_file_before_the_turns_taken_were_kept_is_migrated_and_then_keeps_a_turn_tak
         asking: "call/1".to_string(),
         measure: "rust-build".to_string(),
         again: 0,
+        slice: None,
+        visit: 0,
         machine: "14900k".to_string(),
         asked: Time(1_000),
         began: Time(1_200),

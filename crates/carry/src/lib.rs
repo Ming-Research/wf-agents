@@ -488,10 +488,13 @@ fn carry_keeping(
             said: beside.installation.no_project.clone(),
             withdrawn: beside.halts.withdrawn.clone(),
         }),
-        tools: Arc::new(ByProject {
-            of: tools,
-            said: beside.installation.no_project.clone(),
-            withdrawn: beside.halts.withdrawn.clone(),
+        tools: Arc::new(projects::ProjectTools {
+            projects: ByProject {
+                of: tools,
+                said: beside.installation.no_project.clone(),
+                withdrawn: beside.halts.withdrawn.clone(),
+            },
+            machines,
         }),
         outside: Arc::new(outside),
         host: host_look,

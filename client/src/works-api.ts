@@ -773,7 +773,8 @@ export type ItemChanged =
   /// Its work's rounds came to run under this account, or, with none, under the account in use.
   | { kind: 'account'; account: Pin | null }
   /// Its work came to stop, or came no more to stop, before the check that precedes the merge.
-  | { kind: 'holdsBeforeMerge'; holds: boolean };
+  | { kind: 'holdsBeforeMerge'; holds: boolean }
+  | { kind: 'repairsMain'; failure: string | null };
 
 export interface Items {
   items: Item[];

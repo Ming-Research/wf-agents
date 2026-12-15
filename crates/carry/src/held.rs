@@ -18,7 +18,7 @@ use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::requests::FastUsual;
 use driver::timed::Suites;
-use service::{Along, Hosting, Saying};
+use service::{Along, Hosting, MeasurementWatch, Saying};
 use tokio::sync::watch;
 use work::Left;
 
@@ -95,6 +95,8 @@ pub(crate) struct Stop {
     /// The turns on a machine that measurements of the call took and no end was kept for, which a slice whose run is on
     /// the machine already after a stop takes its turn from.
     turns_without_end: Vec<store::TurnTaken>,
+    ended_turns: Vec<store::MachineHold>,
+    measurement: Option<MeasurementWatch>,
     /// How long what is carried out has run, and how long of it it waited for the other works of its lot.
     clock: Clock,
 }
@@ -157,6 +159,8 @@ struct Says {
     parts: Vec<Option<Along>>,
     /// What was said last; none where nothing was said yet, or it was said not to stand anywhere.
     said: Option<Along>,
+    /// The pause number of the reported measurement wait, where there is one.
+    measurement_pause: Option<u64>,
 }
 
 impl Stop {
@@ -189,6 +193,8 @@ impl Stop {
             built_on: None,
             machine_faults: Vec::new(),
             turns_without_end: Vec::new(),
+            ended_turns: Vec::new(),
+            measurement: None,
             clock: Clock::new(),
         }
     }
@@ -196,6 +202,31 @@ impl Stop {
     /// The clock of what is carried out, shared with it.
     pub(crate) fn clock(&self) -> Clock {
         self.clock.clone()
+    }
+
+    pub(crate) fn measurements(mut self, live: Option<MeasurementWatch>, paused: bool) -> Stop {
+        self.measurement = live.or_else(|| paused.then(|| MeasurementWatch::fixed(paused)));
+        self
+    }
+
+    pub(crate) fn measurement(&self) -> Option<MeasurementWatch> {
+        self.measurement.clone()
+    }
+
+    /// Waits for a fresh slice to become eligible, or for its call to be stopped.
+    pub(crate) async fn can_measure(&self) -> bool {
+        let Some(mut status) = self.measurement() else {
+            return true;
+        };
+        tokio::select! {
+            biased;
+            () = self.told() => false,
+            () = async {
+                if status.receiver.wait_for(|status| !status.paused).await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            } => true,
+        }
     }
 
     /// Waits for `wait`, what is carried out waiting meanwhile for the other works of its lot: its clock does not run.
@@ -322,6 +353,33 @@ impl Stop {
         self
     }
 
+    pub(crate) fn ended_turns(mut self, turns: Vec<store::MachineHold>) -> Stop {
+        self.ended_turns = turns;
+        self
+    }
+
+    pub(crate) fn slice_holds<'a>(
+        &'a self,
+        asking: &'a str,
+        measure: &'a str,
+        again: u32,
+    ) -> impl Iterator<Item = &'a store::MachineHold> + Clone {
+        self.ended_turns
+            .iter()
+            .filter(move |hold| hold.asking == asking && hold.measure == measure && hold.again == again)
+    }
+
+    pub(crate) fn slice_turns<'a>(
+        &'a self,
+        asking: &'a str,
+        measure: &'a str,
+        again: u32,
+    ) -> impl Iterator<Item = &'a store::TurnTaken> {
+        self.turns_without_end
+            .iter()
+            .filter(move |turn| turn.asking == asking && turn.measure == measure && turn.again == again)
+    }
+
     /// The turns the stop was given, as they were given, for the tests to read what reached the host.
     #[cfg(test)]
     pub(crate) fn turns_given(&self) -> &[store::TurnTaken] {
@@ -330,10 +388,24 @@ impl Stop {
 
     /// The latest turn taken for the slice, and no end kept for, of the measurement's entry under this asking: the one
     /// a run of the slice found on the machine again takes as its own. None where the engine kept none.
-    pub(crate) fn turn_lost(&self, asking: &str, measure: &str, again: u32) -> Option<&store::TurnTaken> {
-        (self.turns_without_end.iter())
-            .filter(|turn| turn.asking == asking && turn.measure == measure && turn.again == again)
-            .max_by_key(|turn| turn.asked)
+    pub(crate) fn turn_lost(
+        &self,
+        asking: &str,
+        measure: &str,
+        again: u32,
+        slice: u32,
+        machine: &str,
+    ) -> Option<&store::TurnTaken> {
+        self.turns_without_end
+            .iter()
+            .filter(|turn| {
+                turn.asking == asking
+                    && turn.measure == measure
+                    && turn.again == again
+                    && turn.slice == Some(slice)
+                    && turn.machine == machine
+            })
+            .max_by_key(|turn| (turn.asked, turn.visit))
     }
 
     /// The stop, which gives the host the tests that are red on the main of the work's project.
@@ -476,7 +548,13 @@ impl Stop {
     /// change.
     pub(crate) fn say(&self, along: Option<Along>) {
         let mut says = self.says();
-        self.say_once(&mut says, along);
+        self.say_once(&mut says, along, None);
+    }
+
+    /// This wait belongs to the current visit to the measurement queue.
+    pub(crate) fn say_measurement_wait(&self, along: Along, pause: u64) {
+        let mut says = self.says();
+        self.say_once(&mut says, Some(along), self.measurement.as_ref().map(|_| pause));
     }
 
     /// Says where the part of what is carried out, among the parts that go on together, stands now: what is said is
@@ -489,7 +567,7 @@ impl Stop {
         }
         says.parts[part] = Some(along);
         let first = says.parts.iter().flatten().next().cloned();
-        self.say_once(&mut says, first);
+        self.say_once(&mut says, first, None);
     }
 
     /// The part of what is carried out has ended, and stands nowhere: where another part says where it stands, that is
@@ -500,16 +578,20 @@ impl Stop {
             *slot = None;
         }
         if let Some(first) = says.parts.iter().flatten().next().cloned() {
-            self.say_once(&mut says, Some(first));
+            self.say_once(&mut says, Some(first), None);
         }
     }
 
-    fn say_once(&self, says: &mut Says, along: Option<Along>) {
+    fn say_once(&self, says: &mut Says, along: Option<Along>, measurement_pause: Option<u64>) {
         if let Some(saying) = &self.saying
-            && says.said != along
+            && (says.said != along || says.measurement_pause != measurement_pause)
         {
-            saying.say(along.clone());
-            says.said = along;
+            says.said.clone_from(&along);
+            says.measurement_pause = measurement_pause;
+            match (along, measurement_pause) {
+                (Some(along), Some(pause)) => saying.measurement_wait(along, pause),
+                (along, _) => saying.say(along),
+            }
         }
     }
 
@@ -643,6 +725,8 @@ mod tests {
             asking: asking.to_string(),
             measure: measure.to_string(),
             again,
+            slice: Some(0),
+            visit: 0,
             machine: "14900k".to_string(),
             asked: work::Time(asked),
             began: work::Time(asked + 100),
@@ -657,13 +741,13 @@ mod tests {
         for order in [[&earlier, &latest], [&latest, &earlier]] {
             let given = (order.into_iter().cloned()).chain(beside.iter().cloned()).collect();
             let stop = Stop::never().turns_without_end(given);
-            assert_eq!(stop.turn_lost("call/2", "rebuild", 0), Some(&latest));
-            assert_eq!(stop.turn_lost("call/2", "rebuild", 1), Some(&other_entry));
-            assert_eq!(stop.turn_lost("call/2", "rebuild", 2), None);
-            assert_eq!(stop.turn_lost("call/4", "rebuild", 0), None);
+            assert_eq!(stop.turn_lost("call/2", "rebuild", 0, 0, "14900k"), Some(&latest));
+            assert_eq!(stop.turn_lost("call/2", "rebuild", 1, 0, "14900k"), Some(&other_entry));
+            assert_eq!(stop.turn_lost("call/2", "rebuild", 2, 0, "14900k"), None);
+            assert_eq!(stop.turn_lost("call/4", "rebuild", 0, 0, "14900k"), None);
         }
         assert_eq!(
-            Stop::never().turn_lost("call/2", "rebuild", 0),
+            Stop::never().turn_lost("call/2", "rebuild", 0, 0, "14900k"),
             None,
             "a stop given none has none"
         );

@@ -153,6 +153,7 @@ fn call(item: Item) -> ToolCall {
         input: String::new(),
         item,
         kept: Arc::new(Work::default()),
+        measurement: None,
         test_time: None,
         fast_medians: Arc::default(),
         fast_usual: Arc::default(),
@@ -162,6 +163,7 @@ fn call(item: Item) -> ToolCall {
         built_on: None,
         machine_faults: Vec::new(),
         turns_without_end: Vec::new(),
+        ended_turns: Vec::new(),
     }
 }
 

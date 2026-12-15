@@ -20,6 +20,7 @@ pub(super) struct Looks {
     of: Mutex<HashMap<(String, String), Shared>>,
     one: Mutex<HashMap<u64, SharedOne>>,
     jobs: Mutex<HashMap<u64, SharedJobs>>,
+    recovered: Mutex<HashMap<(String, String), Vec<Run>>>,
 }
 
 /// What the last look at the runs of a workflow on a branch found, locked while a wait looks at them, so that one look
@@ -73,6 +74,34 @@ pub(super) struct Found {
 }
 
 impl Looks {
+    pub(super) fn remember_recovery(&self, workflow: &str, branch: &str, runs: Vec<Run>) {
+        self.recovered
+            .lock()
+            // default: a poisoned lock is taken over because each match it holds is whole once it is inserted.
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((workflow.to_string(), branch.to_string()), runs);
+    }
+
+    /// Reuses a positive startup match once. An absent or cancelled match still takes the ordinary lookup path.
+    pub(super) fn recovered(&self, workflow: &str, branch: &str, call: &str) -> Option<Vec<Run>> {
+        // default: a poisoned lock is taken over because each match it holds is whole once it is inserted.
+        let mut recovered = self.recovered.lock().unwrap_or_else(PoisonError::into_inner);
+        if recovered.is_empty() {
+            return None;
+        }
+        let key = (workflow.to_string(), branch.to_string());
+        let runs = recovered.get_mut(&key)?;
+        let (mine, rest) = std::mem::take(runs)
+            .into_iter()
+            .partition::<Vec<_>, _>(|run| run.title.contains(call));
+        if rest.is_empty() {
+            recovered.remove(&key);
+        } else {
+            *runs = rest;
+        }
+        mine.iter().any(|run| !run.cancelled).then_some(mine)
+    }
+
     /// The latest runs by hand of the workflow on the branch: as the last look found them, where it was sent less than
     /// `within` ago, so that a zero `within` asks for a look sent now; or else as a look sent now finds them. A wait
     /// that comes while another's look is under way is given that look's answer once it comes, where it is young

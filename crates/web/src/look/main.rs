@@ -127,19 +127,23 @@ fn red_lines(
     if !red.tests.is_empty() || !red.checks.is_empty() || !red.workflows.is_empty() {
         lines.push(said.text("failing", &[]));
         for test in &red.tests {
-            let failing = said.text("failing_test", &[("name", &test.name), ("unit", &test.unit)]);
-            lines.push(said.text("failing_line", &[("failing", &failing), ("head", short(&test.head))]));
+            let subject = Failing::Test {
+                unit: test.unit.clone(),
+                name: test.name.clone(),
+            };
+            lines.push(failing_line(said, red, &subject, &test.head));
         }
         for check in &red.checks {
-            let failing = said.text("failing_check", &[("name", &check.name)]);
-            lines.push(said.text("failing_line", &[("failing", &failing), ("head", short(&check.head))]));
+            let subject = Failing::Check {
+                name: check.name.clone(),
+            };
+            lines.push(failing_line(said, red, &subject, &check.head));
         }
         for workflow in &red.workflows {
-            let failing = said.text("failing_workflow", &[("name", &workflow.name)]);
-            lines.push(said.text(
-                "failing_line",
-                &[("failing", &failing), ("head", short(&workflow.head))],
-            ));
+            let subject = Failing::Workflow {
+                name: workflow.name.clone(),
+            };
+            lines.push(failing_line(said, red, &subject, &workflow.head));
         }
         came_lines(said, came, line, lines);
     }
@@ -148,6 +152,16 @@ fn red_lines(
         false => waiting.join(", "),
     };
     lines.push(said.text("waiting", &[("works", &works)]));
+}
+
+/// The failure on this head with the ID the architect can use to link a repair.
+fn failing_line(said: &Said<'_>, red: &Red, subject: &Failing, head: &str) -> String {
+    let failing = failing_named(said, subject);
+    let fields = [("failing", failing.as_str()), ("head", short(head))];
+    match red.occurrences.get(subject) {
+        Some(id) => said.text("failing_line_with_id", &[fields[0], fields[1], ("failure", id)]),
+        None => said.text("failing_line", &fields),
+    }
 }
 
 /// A test, a check or a workflow as the view names it.
@@ -350,6 +364,7 @@ fn failure_lines(said: &Said<'_>, failure: &Failure, lines: &mut Vec<String>) {
             ("workflow", &failure.workflow),
             ("run", &run_said(said, Some(&failure.run))),
             ("since", &said.moment(failure.since.0)),
+            ("failure", &failure.occurrence),
         ],
     ));
     let Some(found) = &failure.found else {
@@ -439,6 +454,13 @@ mod tests {
             }],
             checks: Vec::new(),
             workflows: Vec::new(),
+            occurrences: BTreeMap::from([(
+                Failing::Test {
+                    unit: "u".to_string(),
+                    name: "t".to_string(),
+                },
+                "failed-check-id".to_string(),
+            )]),
             waiting: Vec::new(),
             nightly: Vec::new(),
         };
@@ -457,6 +479,17 @@ mod tests {
             passed: passed.map(|letter| letter.to_string().repeat(40)),
             failed: failed.to_string().repeat(40),
         }
+    }
+
+    #[test]
+    fn a_red_says_the_current_failure_id_beside_the_failing_check() {
+        let lines = red_said(&[], None);
+        assert!(
+            lines
+                .iter()
+                .any(|line| { line.starts_with("- test t of u, failed on ") && line.contains("failed-check-id") }),
+            "{lines:?}"
+        );
     }
 
     // A red main says where its failure came in as a range: every commit main took after the head the test last passed

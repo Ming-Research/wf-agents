@@ -545,6 +545,7 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/act.toml: request.properties.acts.items.properties.question (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.remark (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.reopen (0 lines name it)",
+    "agents/tools/act.toml: request.properties.acts.items.properties.repairs_main (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.resume (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.tags (0 lines name it)",
     "agents/tools/act.toml: request.properties.acts.items.properties.tags.items (0 lines name it)",

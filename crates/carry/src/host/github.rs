@@ -34,6 +34,8 @@
 //! - `output`: what a test said, as a reader wants it.
 //! - `record`: the check run the engine's App makes on the last commit of a lot whose check passed, which names the full
 //!   workflows' runs it was judged by, where the project's declaration asks for it.
+//! - `recovery`: the check at the engine's start of the measurement runs that a machine may still hold from before it
+//!   stopped, which keeps the machine closed until each run found is followed to its end.
 //! - `log`: what a job's log says of the step that failed it, which is said of a job that failed with no failed test
 //!   of its own to say why.
 //! - `looks`: the looks at a workflow's runs, which every wait for a run of that workflow shares.
@@ -58,6 +60,7 @@ mod metrics;
 mod nightly;
 mod output;
 mod record;
+mod recovery;
 mod results;
 mod schedule;
 mod workflow;
@@ -858,6 +861,18 @@ impl<A: Api> Host for GitHub<A> {
 
     fn kept_main(&self) -> String {
         kept_main(&self.config.remote, &self.project.main)
+    }
+
+    fn measurement_recovery(&self, call: &service::RecoveryCall<'_>, named: &Named) -> Vec<store::Recovery> {
+        self.recovery_targets(call, named)
+    }
+
+    async fn read_measurement_recovery(&self, recoveries: &[store::Recovery]) -> Result<service::RecoveryRead, Failed> {
+        self.recover_workflow(recoveries).await
+    }
+
+    async fn follow_measurement_recovery(&self, run: u64) -> Result<(), Failed> {
+        self.recover_run(run).await
     }
 
     async fn run_tests(

@@ -804,10 +804,16 @@ fn the_view_of_main_gives_its_head_its_red_and_each_nightly_workflows_latest_run
          ago)"
     );
     assert_eq!(lines[6], "- docs.yml: not read yet");
+    // The line ends with the ID of the failure the engine confirms on main, the one an item names in `repairs_main`.
+    let ids: Vec<String> = driver.main_failure_ids("trial").into_iter().collect();
+    assert_eq!(ids.len(), 1, "{ids:#?}");
     assert_eq!(
         lines[7],
-        "- nightly.yml: failed, run https://github.com/o/r/actions/runs/7 on bbbbbbbbbbbb at 2026-11-10T00:00:10Z (50s \
-         ago); main red by it since 2026-11-10T00:00:10Z (50s ago)"
+        format!(
+            "- nightly.yml: failed, run https://github.com/o/r/actions/runs/7 on bbbbbbbbbbbb at 2026-11-10T00:00:10Z \
+             (50s ago); main red by it since 2026-11-10T00:00:10Z (50s ago). Failure ID `{}`.",
+            ids[0]
+        )
     );
     assert_eq!(
         lines[8..],
@@ -930,6 +936,42 @@ fn an_items_course_holds_its_record_and_the_engines_own_pauses_in_order() {
         course.contains("paused, by the engine: It spent more than it may."),
         "{course}"
     );
+}
+
+// An item's course says that the item was linked to a failure of main, naming the failure, and that the link was taken
+// off, in the order they were made. Reference: the words of the tool's file (`course_repairs_main` and
+// `course_repairs_main_not` in flow/agents/tools/look.toml), read as the engine reads them. Fails where a link or its
+// removal is left out of the course, the failure is not named, or the two come in the other order.
+#[test]
+fn an_items_course_names_the_failure_of_main_it_was_linked_to_and_says_the_link_was_taken_off() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let (item, _work) = add(
+        &mut driver,
+        ("Mend the test", "trial", "Make it pass again."),
+        &[trial],
+        &[],
+    );
+    for (at, failure) in [(START + S, Some("f3a9")), (START + 2 * S, None)] {
+        let change = store::ItemChange::RepairsMain(failure.map(str::to_string));
+        (driver.change(
+            work::Time(at),
+            Some("It repairs main."),
+            &work::Actor::Owner,
+            vec![(item, driver::Asked::Item(change))],
+        ))
+        .unwrap();
+    }
+    let input = format!(r#"[{{"item": {}, "part": "course", "from": 0}}]"#, item.0);
+    let result = look(&driver, &looking(|_| {}), START + 100 * S, "trial", &input);
+    let course = first_view(&result);
+    let linked = course
+        .find("linked to the main failure `f3a9` for measurement priority")
+        .unwrap_or_else(|| panic!("the link is not in the course: {course}"));
+    let taken_off = course
+        .find("no longer linked to a main failure")
+        .unwrap_or_else(|| panic!("the removal is not in the course: {course}"));
+    assert!(linked < taken_off, "{course}");
 }
 
 // The course gives a page of its lines, found back from the latest over the record and the engine's pauses together,

@@ -434,11 +434,18 @@ On such a machine the engine does what the gate does elsewhere, and no job waits
   limit, so a work whose latest run was there has no build machine, and its next run goes to the first machine declared
   that is known to have an idle runner. Each placement and why is kept
   with the run's reading (`timed.picked_machine`, `timed.picked_why`).
-- Each slice of a measurement closes the machine from the moment it asks for its turn, so that no new run is placed
-  there; it waits until the runs the engine placed there have ended and no runner of the machine is busy, and only then
-  dispatches. The machine opens again when the slice's run has been read, or has failed or been stopped, so that between
-  two slices of one measurement a run may be placed there. A run that would go to the machine meanwhile goes to the next
-  declared machine, or waits and says behind whom.
+- A slice waiting for its turn keeps new ordinary runs off the machine while its work can go on. The slice waits for
+  the runs already placed there to end and its runners to be idle before dispatch. A pause ends the slice's wait and
+  the work queues again when it goes on. A slice already authorized to dispatch keeps its turn through its run.
+  When no eligible slice or running measurement holds the machine, ordinary runs may use it again. In the meantime,
+  ordinary runs use another declared machine or wait.
+- At startup, the engine checks whether measurements dispatched before it stopped could still use each affected
+  machine. Ordinary CI and fresh measurements wait there until GitHub confirms the older runs have ended or the
+  search establishes that there were none. Other machines can accept work during the check. A failed or incomplete
+  check adds one observation for the machine in that launch. It names the machine, the workflow whose check failed
+  first, the reason, and every workflow the launch has not yet confirmed on that machine. Use that observation to
+  restore access to the run history of each workflow it names, then restart the engine to check the machine again.
+  It keeps the outstanding check even if the original `run_tests` call ends.
 - After seeing the first active job of a slice, the engine checks for interference by the next fast poll, even if
   GitHub still says the run is queued. It lists runners, then reads jobs by the slice's GitHub run number. Later
   checks are at least a slow poll apart. The engine reports a busy runner only when the same job was active before
@@ -466,8 +473,10 @@ runs it as its job-started hook, so that a job that starts while a measurement t
 of a measurement's workflow that times sources it and calls `wait_for_a_quiet_machine`, which takes the gate and waits
 for the jobs already running to end. The engine runs a measurement in slices, each a run of its workflow, until each
 piece is told apart or found within its resolution, and runs one slice at a time on the machine, of whatever project:
-each slice takes a turn of its own, so a measurement that waits takes the machine between two slices of another, and
-measurements do not wait for each other at the gate. A measurement's `too_long` is the time all its slices may take
+each slice takes a turn of its own, so a measurement that waits can take the machine between two slices of another,
+and measurements do not wait for each other at the gate. On a shared machine, measurements of works linked to a
+confirmed failure on their project's main queue ahead of other measurements. Within each group, the oldest wait goes
+first. A measurement's `too_long` is the time all its slices may take
 together: a slice may take what the slices before it left, and one that would not end within it is not asked for. A
 measurement's workflow fails, naming this guide, where the gate is not installed.
 

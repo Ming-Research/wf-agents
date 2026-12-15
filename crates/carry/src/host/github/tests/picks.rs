@@ -439,6 +439,8 @@ pub(super) fn measuring_on(machine: &'static str) -> HoldOf<'static> {
         asking: "call/9".to_string(),
         measure: "compare",
         again: 0,
+        slice: 0,
+        visit: 0,
         cores: None,
     }
 }

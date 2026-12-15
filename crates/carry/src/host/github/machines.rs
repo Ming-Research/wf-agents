@@ -3,8 +3,9 @@
 //! ran beside would be disturbed by it and say nothing of it. GitHub's own machines give each run a machine of its own,
 //! so a measurement there waits for none.
 //!
-//! A request waits for its turn on the machine in the order it came, saying so as it waits, and holds the turn until
-//! the run it asks for has ended and been read, or what asked for it stopped waiting. A measurement runs in slices,
+//! A request waits for its turn on the machine, saying so as it waits, and holds the turn until the run it asks for
+//! has ended and been read, or what asked for it stopped waiting. Repairs to main go first; requests of equal priority
+//! go in the order they queued. A pause withdraws a request from the queue until the work resumes. A measurement runs in slices,
 //! each a run, and each slice asks for its turn anew: a measurement that waits takes the machine between two slices of
 //! another, so that no measurement holds the machine for all its slices while others wait. The one whose turn it is
 //! waits further while GitHub lists a run of a measurement's workflow on the machine that has not completed, of any
@@ -14,8 +15,8 @@
 //!
 //! The turns keep the requests in order in the engine, where the owner's page shows each wait. On a machine the
 //! installation names engine-only (`[machines] engine_only`), where every job is dispatched by the engine, the engine
-//! keeps the account of the runs it placed there: a measurement closes the machine from the moment it asks, so that no
-//! run is placed on it, and its turn is given once the runs placed there have ended and GitHub lists no unfinished run or
+//! keeps the account of the runs it placed there: an eligible request or an active measurement closes the machine, so
+//! that no run is placed on it, and a turn is given once the runs placed there have ended and GitHub lists no unfinished run or
 //! busy runner there; no job waits at a gate. On any other machine the machine's own gate (`runner/measure-gate.sh`,
 //! docs/installing.md) keeps the machine's other jobs out while a measurement times, of whatever workflow: a run of
 //! another workflow on a machine a measurement holds may wait in that gate, so its time is not counted against its limit
@@ -30,13 +31,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use driver::load::Seen;
-use service::{Along, Clock};
-use store::{HoldEnd, MachineHold, TurnTaken, WorkNumber};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use service::{Along, Clock, MeasurementWatch};
+use store::{HoldEnd, MachineHold, RecoveryTarget, TurnTaken, WorkNumber};
+use tokio::sync::watch;
 use work::Time;
 
 use super::fast::HOSTED;
@@ -82,12 +83,70 @@ struct Accounts {
 /// What the engine placed on one machine.
 #[derive(Default)]
 struct Account {
-    /// How many requests of measurements hold the machine closed, from their asking to their end.
-    closed: usize,
+    /// Unsubmitted measurements, in the order they entered the queue.
+    queued: BTreeMap<u64, WaitingSlice>,
+    next: u64,
+    /// Slices authorized to dispatch or found running, until their results have been read.
+    active: BTreeMap<WorkNumber, usize>,
+    /// Startup checks for earlier dispatches whose clearance has not been established, each by the workflow it reads.
+    recovering: Vec<RecoveryTarget>,
+    /// The first failed startup check, which holds the machine closed until the next start.
+    recovery_fault: Option<String>,
     /// The runs placed on the machine that have not ended.
     placed: usize,
     /// Of those, the runs none of whose jobs has taken a runner yet.
     unstarted: usize,
+}
+
+impl Account {
+    /// Takes the startup check that was registered for this workflow off the machine.
+    fn unregister(&mut self, target: &RecoveryTarget) {
+        let at = (self.recovering.iter())
+            .position(|registered| registered == target)
+            .expect("a startup check that ends was registered");
+        self.recovering.remove(at);
+    }
+
+    fn first(&self) -> Option<u64> {
+        self.queued
+            .iter()
+            .filter_map(|(&id, slice)| slice.eligible().map(|repair| (!repair, id)))
+            .min()
+            .map(|(_, id)| id)
+    }
+
+    fn closed(&self) -> bool {
+        !self.recovering.is_empty()
+            || self.recovery_fault.is_some()
+            || !self.active.is_empty()
+            || self.queued.values().any(|slice| slice.eligible().is_some())
+    }
+}
+
+/// Waits for the next change of the accounts. Their sender lives as long as the `Machines` whose method waits, so a
+/// closed channel means the accounts were dropped under the wait, which is refused and not waited on.
+async fn changed_again(changes: &mut watch::Receiver<u64>) -> Result<(), Failed> {
+    (changes.changed().await)
+        .map_err(|_| Failed::refused("the accounts of the machines were dropped while a wait for them went on"))
+}
+
+struct WaitingSlice {
+    state: Option<MeasurementWatch>,
+    pause: u64,
+    ended: Option<Arc<OnceLock<Time>>>,
+}
+
+impl WaitingSlice {
+    fn eligible(&self) -> Option<bool> {
+        let Some(state) = &self.state else {
+            return Some(false);
+        };
+        if self.ended.as_ref().is_some_and(|ended| ended.get().is_some()) {
+            return None;
+        }
+        let status = state.receiver.borrow();
+        (!status.paused && status.pause == self.pause).then_some(status.repairs_main)
+    }
 }
 
 impl Accounts {
@@ -241,42 +300,46 @@ impl Drop for Placed {
     }
 }
 
-/// A machine held closed to new runs, until this is dropped.
-struct Closing {
+/// A slice's place in the queue, given up when it is removed or its turn begins.
+struct Queue {
     accounts: Arc<Accounts>,
     machine: String,
+    id: u64,
+    asked: Time,
+    slice: WaitingSlice,
 }
 
-impl Drop for Closing {
+impl Drop for Queue {
     fn drop(&mut self) {
         self.accounts.edit(&self.machine, |account| {
-            account.closed = account.closed.saturating_sub(1)
+            account.queued.remove(&self.id);
         });
     }
 }
 
-/// One machine: whose turn it is, and what lists the runs of each project's measurements on it.
+/// What lists the runs of each project's measurements on a machine.
 struct Machine {
-    /// One turn, given in the order it was asked for: a semaphore of tokio's gives its permits first come, first
-    /// served.
-    turn: Arc<Semaphore>,
-    /// The work whose measurement has the turn; none while nobody has it. Each request that waits for the turn is told
-    /// when it changes, and says behind whom it waits.
-    holder: watch::Sender<Option<WorkNumber>>,
     /// The projects whose measurements run on it. They are not kept alive by it: a host that is gone lists nothing.
     sharing: Mutex<Vec<Weak<dyn Busy>>>,
 }
 
-/// A request's turn on a machine, held until it is dropped.
+/// A slice authorized to dispatch, held through the end of its workflow and reading its result.
 pub(crate) struct Turn {
-    machine: Arc<Machine>,
-    _permit: OwnedSemaphorePermit,
+    accounts: Arc<Accounts>,
+    machine: String,
+    work: WorkNumber,
 }
 
 impl Drop for Turn {
-    /// The machine has no holder until the next request takes the turn, which the permit, let go after this, gives.
     fn drop(&mut self) {
-        self.machine.holder.send_replace(None);
+        self.accounts.edit(&self.machine, |account| {
+            if let Some(active) = account.active.get_mut(&self.work) {
+                *active -= 1;
+                if *active == 0 {
+                    account.active.remove(&self.work);
+                }
+            }
+        });
     }
 }
 
@@ -303,11 +366,11 @@ pub(crate) struct HoldRecord<'a> {
     said: bool,
     /// What the wait for the run says, where a runner of the machine was busy with a job that is none of the run's.
     beside: Option<Arc<AtomicBool>>,
-    /// The machine held closed to new runs, where it is engine-only, until the request is dropped.
-    _closing: Option<Closing>,
+    queue: Option<Queue>,
+    pub(crate) paused_wait_ms: u64,
 }
 
-/// What a wait for a turn saw of its own: when the permit was taken, and whether a run the engine's turns do not know was
+/// What a wait for a turn saw of its own: when the turn was taken, and whether a run the engine's turns do not know was
 /// on the machine then.
 #[derive(Default)]
 pub(crate) struct Taken {
@@ -323,16 +386,13 @@ pub(crate) struct HoldOf<'a> {
     pub asking: String,
     pub measure: &'a str,
     pub again: u32,
+    pub slice: u32,
+    pub visit: u32,
     /// The cores the measurement's workflow times on, as the project declares them.
     pub cores: Option<u32>,
 }
 
 impl HoldRecord<'_> {
-    /// The time it asked, which its wait for the turn says as the time that wait began.
-    pub(crate) fn asked(&self) -> Time {
-        self.hold.asked
-    }
-
     /// Takes what the wait for the run says of a job beside it: the turn is kept as disturbed where it says one was seen,
     /// whenever the turn ends.
     pub(crate) fn watch(&mut self, beside: Arc<AtomicBool>) {
@@ -350,6 +410,8 @@ impl HoldRecord<'_> {
     /// timed on. The engine did not see the machine while it was stopped, so the turn stays one not seen whole.
     pub(crate) fn restore(&mut self, turn: &TurnTaken) {
         self.hold.asked = turn.asked;
+        self.hold.slice = turn.slice;
+        self.hold.visit = turn.visit;
         self.hold.cores = turn.cores;
         self.taken.began = Some(turn.began);
         self.hold.unseen = true;
@@ -364,6 +426,8 @@ impl HoldRecord<'_> {
                 asking: self.hold.asking.clone(),
                 measure: self.hold.measure.clone(),
                 again: self.hold.again,
+                slice: self.hold.slice,
+                visit: self.hold.visit,
                 machine: self.hold.machine.clone(),
                 asked: self.hold.asked,
                 began,
@@ -379,11 +443,16 @@ impl HoldRecord<'_> {
         if self.said {
             return Ok(self.hold.clone());
         }
-        self.hold.how = how;
-        self.hold.ended = self
+        let ended = self
             .clock
             .now()
             .map_err(|why| format!("the time cannot be read: {why}"))?;
+        Ok(self.end_at(how, ended))
+    }
+
+    fn end_at(&mut self, how: HoldEnd, ended: Time) -> MachineHold {
+        self.hold.how = how;
+        self.hold.ended = ended;
         self.hold.began = self.taken.began;
         self.hold.unseen |= self.taken.foreign;
         if let Some(beside) = &self.beside {
@@ -391,7 +460,7 @@ impl HoldRecord<'_> {
         }
         self.said = true;
         self.stop.machine(&self.hold.machine, Seen::Held(self.hold.clone()));
-        Ok(self.hold.clone())
+        self.hold.clone()
     }
 }
 
@@ -405,11 +474,17 @@ impl Drop for HoldRecord<'_> {
 
 impl Machines {
     /// What the request of a measurement for the turn on a machine comes to, from now: the clock is read for when it asks.
+    #[cfg(test)]
     pub(crate) fn hold<'a>(&self, stop: &'a Stop, of: HoldOf<'_>) -> Result<HoldRecord<'a>, String> {
-        let asked = self
-            .clock
-            .now()
-            .map_err(|why| format!("the time cannot be read: {why}"))?;
+        self.hold_slice(stop, of, true)
+    }
+
+    pub(crate) fn hold_slice<'a>(&self, stop: &'a Stop, of: HoldOf<'_>, fresh: bool) -> Result<HoldRecord<'a>, String> {
+        let queue = fresh.then(|| self.enqueue(of.machine, stop)).transpose()?;
+        let asked = match &queue {
+            Some(queue) => queue.asked,
+            None => self.now()?,
+        };
         Ok(HoldRecord {
             stop,
             clock: self.clock.clone(),
@@ -418,6 +493,8 @@ impl Machines {
                 asking: of.asking,
                 measure: of.measure.to_string(),
                 again: of.again,
+                slice: Some(of.slice),
+                visit: of.visit,
                 machine: of.machine.to_string(),
                 asked,
                 began: None,
@@ -430,8 +507,89 @@ impl Machines {
             taken: Taken::default(),
             said: false,
             beside: None,
-            _closing: self.close(of.machine),
+            queue,
+            paused_wait_ms: 0,
         })
+    }
+
+    /// Reserves an engine-only machine before any startup effects can dispatch new work.
+    pub(crate) fn register_recovery(&self, target: &RecoveryTarget) {
+        self.accounts
+            .edit(&target.machine, |account| account.recovering.push(target.clone()));
+    }
+
+    /// Records clearance of one startup check.
+    pub(crate) fn clear_recovery(&self, target: &RecoveryTarget) {
+        self.accounts
+            .edit(&target.machine, |account| account.unregister(target));
+    }
+
+    /// Ends one startup check by a fault and keeps the machine closed until the next start. The first fault of a
+    /// machine in this launch is the one that is reported: `said` makes its words from the workflows still
+    /// unconfirmed on the machine, the failed one among them, and they are given back to report once.
+    pub(crate) fn fail_recovery(
+        &self,
+        target: &RecoveryTarget,
+        said: impl FnOnce(&BTreeSet<RecoveryTarget>) -> String,
+    ) -> Option<String> {
+        let mut report = None;
+        self.accounts.edit(&target.machine, |account| {
+            if account.recovery_fault.is_none() {
+                let words = said(&account.recovering.iter().cloned().collect());
+                account.recovery_fault = Some(words.clone());
+                report = Some(words);
+            }
+            account.unregister(target);
+        });
+        report
+    }
+
+    /// Whether every candidate has a recovery fault, and the first of the reported reasons.
+    pub(crate) fn recovery_fault(&self, declared: &[String]) -> Option<String> {
+        let accounts = self.accounts.lock();
+        let fault = |label: &String| accounts.get(label)?.recovery_fault.as_ref();
+        let first = fault(declared.first()?)?;
+        declared
+            .iter()
+            .all(|label| fault(label).is_some())
+            .then(|| first.clone())
+    }
+
+    /// Recovery reads stop when every machine they serve has already reported a fault in this launch.
+    pub(crate) async fn recovery_stopped(&self, labels: &[String]) {
+        let mut changed = self.changes();
+        while self.recovery_fault(labels).is_none() {
+            if changed.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// An earlier run can choose the machine for a group of workflows. Any fresh dispatch in that group still
+    /// waits for startup recovery on the chosen machine.
+    pub(crate) async fn wait_for_recovery(&self, label: &str, stop: &Stop) -> Result<bool, Failed> {
+        if !self.is_engine_only(label) {
+            return Ok(true);
+        }
+        let mut changed = self.changes();
+        loop {
+            {
+                let accounts = self.accounts.lock();
+                let Some(account) = accounts.get(label) else {
+                    return Ok(true);
+                };
+                if let Some(why) = &account.recovery_fault {
+                    return Err(Failed::refused(why));
+                }
+                if account.recovering.is_empty() {
+                    return Ok(true);
+                }
+            }
+            tokio::select! {
+                () = stop.told() => return Ok(false),
+                result = changed_again(&mut changed) => result?,
+            }
+        }
     }
 
     /// No machine yet, the time a wait begins read from the clock given, and no machine engine-only.
@@ -467,14 +625,42 @@ impl Machines {
         label != HOSTED && !self.is_engine_only(label)
     }
 
-    /// Holds the machine closed to new runs, where it is engine-only, until what is returned is dropped.
-    fn close(&self, label: &str) -> Option<Closing> {
-        self.is_engine_only(label).then(|| {
-            self.accounts.edit(label, |account| account.closed += 1);
-            Closing {
-                accounts: self.accounts.clone(),
-                machine: label.to_string(),
-            }
+    fn enqueue(&self, label: &str, stop: &Stop) -> Result<Queue, String> {
+        let state = stop.measurement();
+        let mut accounts = self.accounts.lock();
+        let publication = state.as_ref().map(MeasurementWatch::lock_publication);
+        let asked = self.now()?;
+        // default: a slice with no status of its work is never paused, so it has no pause to follow and no visit to end,
+        // as `WaitingSlice::eligible` reads it.
+        let (pause, ended) = state.as_ref().map_or((0, None), |state| {
+            let status = state.receiver.borrow();
+            let ended = if status.paused {
+                Arc::new(OnceLock::from(asked))
+            } else {
+                status.visit_end()
+            };
+            (status.pause, Some(ended))
+        });
+        let account = accounts.entry(label.to_string()).or_default();
+        let id = account.next;
+        account.next += 1;
+        account.queued.insert(
+            id,
+            WaitingSlice {
+                state: state.clone(),
+                pause,
+                ended: ended.clone(),
+            },
+        );
+        drop(publication);
+        drop(accounts);
+        self.accounts.changed.send_modify(|n| *n += 1);
+        Ok(Queue {
+            accounts: self.accounts.clone(),
+            machine: label.to_string(),
+            id,
+            asked,
+            slice: WaitingSlice { state, pause, ended },
         })
     }
 
@@ -489,11 +675,20 @@ impl Machines {
     /// holds closed, or else the first.
     pub(crate) fn measurement_machine<'a>(&self, declared: &'a [String]) -> &'a str {
         let account = self.accounts.lock();
-        let open = declared
-            .iter()
-            .find(|machine| account.get(machine.as_str()).is_none_or(|kept| kept.closed == 0));
-        // default: a declaration that names no machine is refused where it is read, so `declared` is never empty here.
-        open.or(declared.first()).map_or("", String::as_str)
+        let allowed = || {
+            declared.iter().filter(|machine| {
+                !account
+                    .get(machine.as_str())
+                    .is_some_and(|kept| kept.recovery_fault.is_some())
+            })
+        };
+        let open = allowed().find(|machine| {
+            !self.is_engine_only(machine) || !account.get(machine.as_str()).is_some_and(Account::closed)
+        });
+        open.or_else(|| allowed().next())
+            .or(declared.first())
+            // default: a declaration that names no machine is refused where it is read, so `declared` is never empty here.
+            .map_or("", String::as_str)
     }
 
     /// Tells, by a count that goes up, that the account of a machine changed.
@@ -522,7 +717,7 @@ impl Machines {
                 let kept = account.get(machine);
                 Candidate {
                     machine,
-                    closed: kept.is_some_and(|kept| kept.closed > 0),
+                    closed: self.is_engine_only(machine) && kept.is_some_and(Account::closed),
                     idle: match idle(machine.as_str()) {
                         Idle::Known(idle) => {
                             // default: a machine with no account has no run placed on it that has not started.
@@ -536,8 +731,9 @@ impl Machines {
         let Some((place, why)) = choose(&candidates, built_on) else {
             // default: a declaration that names no machine is refused where it is read, so `declared` is never empty here.
             let machine = declared.first().cloned().unwrap_or_default();
-            drop(account);
-            let behind = *self.machine(&machine).holder.borrow();
+            let behind = account
+                .get(&machine)
+                .and_then(|kept| kept.active.keys().next().copied());
             return Err(Wait { machine, behind });
         };
         let machine = declared[place].clone();
@@ -569,14 +765,23 @@ impl Machines {
         }
     }
 
+    /// Counts a measurement whose workflow is already on the machine.
+    pub(crate) fn measure_found(&self, machine: &str, work: WorkNumber) -> Turn {
+        self.accounts
+            .edit(machine, |account| *account.active.entry(work).or_default() += 1);
+        Turn {
+            accounts: self.accounts.clone(),
+            machine: machine.to_string(),
+            work,
+        }
+    }
+
     /// The machine of this label, made the first time it is named.
     fn machine(&self, label: &str) -> Arc<Machine> {
         // default: a poisoned lock is taken over because the map of machines it guards is only added to and is sound.
         let mut of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
         (of.entry(label.to_string()).or_insert_with(|| {
             Arc::new(Machine {
-                turn: Arc::new(Semaphore::new(1)),
-                holder: watch::Sender::new(None),
                 sharing: Mutex::new(Vec::new()),
             })
         }))
@@ -586,10 +791,20 @@ impl Machines {
     /// Whether a measurement holds the turn on the machine of this label: no machine is held that no measurement ever
     /// asked for.
     pub(crate) fn held(&self, label: &str) -> bool {
-        // default: a poisoned lock is taken over to read the map of machines, which is sound.
-        let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
-        of.get(label)
-            .is_some_and(|machine| machine.turn.available_permits() == 0)
+        self.accounts
+            .lock()
+            .get(label)
+            .is_some_and(|account| !account.active.is_empty())
+    }
+
+    /// How many slices wait unsubmitted on the machine of this label, whether or not their works may go on.
+    #[cfg(test)]
+    pub(crate) fn queued(&self, label: &str) -> usize {
+        // default: a machine with no account has had no slice asked for it, so none waits.
+        self.accounts
+            .lock()
+            .get(label)
+            .map_or(0, |account| account.queued.len())
     }
 
     /// How many projects measure on the machine of this label, as they said; none where no project named it.
@@ -616,12 +831,7 @@ impl Machines {
         }
     }
 
-    /// Waits for the turn on the machine of this label for the measurement of this work, saying that it waits for it,
-    /// since when and behind which work, again each time the work that has the turn changes; then, the turn its own,
-    /// for every run of a measurement there that has not completed to end, looking each `poll`, saying while one is
-    /// listed that it waits behind no work of the turns'. Gives the turn, or none where it was told to stop. An `Err`
-    /// is why GitHub could not say whether the machine is free, or why the time could not be read. A turn whose end the
-    /// engine does not keep, which the tests of the turns take.
+    /// Waits for the turn without keeping a measurement record.
     #[cfg(test)]
     pub(crate) async fn turn(
         &self,
@@ -630,116 +840,187 @@ impl Machines {
         poll: Duration,
         stop: &Stop,
     ) -> Result<Option<Turn>, Failed> {
-        let since = self
-            .clock
-            .now()
-            .map_err(|why| format!("the time cannot be read: {why}"))?;
-        self.turn_asked(label, work, since, poll, stop, &mut Taken::default())
-            .await
+        let queue = self.enqueue(label, stop)?;
+        self.turn_asked(&queue, work, poll, stop, &mut Taken::default()).await
     }
 
-    /// [`Machines::turn`] for a request whose turn is kept ([`HoldRecord`]): the wait begins at the time the request
-    /// asked, and what the wait saw is kept with it.
+    /// A pause ends the current visit to the queue. The same slice may queue again once the work resumes.
     pub(crate) async fn turn_held(&self, hold: &mut HoldRecord<'_>, poll: Duration) -> Result<Option<Turn>, Failed> {
-        let (label, work, since) = (hold.hold.machine.clone(), hold.hold.work, hold.asked());
-        let turn = self
-            .turn_asked(&label, work, since, poll, hold.stop, &mut hold.taken)
-            .await?;
-        if turn.is_some() {
-            hold.say_taken();
+        loop {
+            let Some(queue) = &hold.queue else {
+                return Ok(None);
+            };
+            let turn = self
+                .turn_asked(queue, hold.hold.work, poll, hold.stop, &mut hold.taken)
+                .await?;
+            if turn.is_some() {
+                hold.say_taken();
+                hold.queue = None;
+                return Ok(turn);
+            }
+            if queue.slice.eligible().is_some() {
+                return Ok(None);
+            }
+            let ended = queue.slice.ended.as_deref().and_then(OnceLock::get).copied();
+            hold.queue = None;
+            hold.stop.say(None);
+            // default: where no pause published the end of a visit that is no longer eligible, its end is not known and
+            // it counts as ending where it asked: no wait is made up for it, so its paused wait adds none.
+            let paused = hold.end_at(HoldEnd::Paused, ended.unwrap_or(hold.hold.asked).max(hold.hold.asked));
+            hold.paused_wait_ms += paused.ended.0 - paused.asked.0;
+            if !hold.stop.can_measure().await {
+                return Ok(None);
+            }
+            let queue = self.enqueue(&hold.hold.machine, hold.stop)?;
+            hold.hold.asked = queue.asked;
+            hold.hold.visit += 1;
+            hold.hold.how = HoldEnd::Failed;
+            hold.hold.unseen = false;
+            hold.taken = Taken::default();
+            hold.said = false;
+            hold.queue = Some(queue);
         }
-        Ok(turn)
     }
 
-    /// The wait of [`Machines::turn`], which begins at `since`: when the permit is taken and whether a run the turns do
-    /// not know was on the machine are left in `taken`.
     async fn turn_asked(
         &self,
-        label: &str,
+        queue: &Queue,
         work: WorkNumber,
-        since: Time,
         poll: Duration,
         stop: &Stop,
         taken: &mut Taken,
     ) -> Result<Option<Turn>, Failed> {
-        let waits = |behind: Option<WorkNumber>| Along::WaitsForMachine {
-            machine: label.to_string(),
-            since: since.0,
+        let label = &queue.machine;
+        let machine = self.machine(label);
+        let engine_only = self.is_engine_only(label);
+        let waits = |behind| Along::WaitsForMachine {
+            machine: label.clone(),
+            since: queue.asked.0,
             behind,
         };
-        let machine = self.machine(label);
-        let mut holder = machine.holder.subscribe();
-        stop.say(Some(waits(*holder.borrow_and_update())));
-        // The one wait for a permit keeps the request's place in the line while it says each new holder.
-        let asked = machine.turn.clone().acquire_owned();
-        tokio::pin!(asked);
-        let permit = loop {
-            tokio::select! {
-                permit = &mut asked => break permit.map_err(|_| "the turns on a machine were closed")?,
-                // Between two holders the turn passes at once to the next in line: no holder is said meanwhile.
-                Ok(()) = holder.changed() => {
-                    if let Some(holding) = *holder.borrow_and_update() {
-                        stop.say(Some(waits(Some(holding))));
-                    }
-                }
-                () = stop.told() => return Ok(None),
-            }
-        };
-        machine.holder.send_replace(Some(work));
-        taken.began = Some(
-            self.clock
-                .now()
-                .map_err(|why| format!("the time cannot be read: {why}"))?,
-        );
-        let turn = Turn {
-            machine: machine.clone(),
-            _permit: permit,
-        };
-        let engine_only = self.is_engine_only(label);
+        let mut changed = self.changes();
+        let mut status = queue.slice.state.as_ref().map(|state| state.receiver.clone());
+        let mut said = false;
         loop {
-            // Looked at before the lists are read, so that a change after it is not missed.
-            let mut changed = self.accounts.changed.subscribe();
-            // default: a poisoned lock is taken over, and a project that has been dropped (its weak link gone) has no
-            // runs to wait for, so leaving it out is correct.
-            let sharing: Vec<Arc<dyn Busy>> = (machine.sharing.lock().unwrap_or_else(PoisonError::into_inner))
-                .iter()
-                .filter_map(Weak::upgrade)
-                .collect();
-            let mut going = Vec::new();
-            for project in &sharing {
-                going.extend(project.going(label, engine_only).await?);
+            changed.borrow_and_update();
+            if queue.slice.eligible().is_none() {
+                return Ok(None);
             }
-            // What the engine placed here is its own; what GitHub lists with none placed is not known to it.
-            let placed = if engine_only { self.placed(label) } else { 0 };
-            // The runners are listed only once nothing is placed there and no run is listed on it: the last look at an
-            // engine-only machine, for a job the engine did not dispatch, which the two before it do not show.
-            let mut busy = BTreeSet::new();
-            if engine_only && placed == 0 && going.is_empty() {
-                for project in &sharing {
-                    busy.extend(project.busy_runners(label).await?);
+            let (first, active) = {
+                let accounts = self.accounts.lock();
+                let account = &accounts[label];
+                if let Some(why) = &account.recovery_fault {
+                    return Err(Failed::refused(why));
                 }
+                let first = account.recovering.is_empty() && account.first() == Some(queue.id);
+                (first, account.active.keys().next().copied())
+            };
+            if !said || active.is_some() {
+                stop.say_measurement_wait(waits(active), queue.slice.pause);
+                said = true;
             }
-            if going.is_empty() && busy.is_empty() && placed == 0 {
-                return Ok(Some(turn));
+            let changed_status = async {
+                if let Some(status) = &mut status
+                    && status.changed().await.is_ok()
+                {
+                    self.accounts.changed.send_modify(|n| *n += 1);
+                    return;
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::pin!(changed_status);
+            if !first || active.is_some() {
+                tokio::select! {
+                    biased;
+                    () = stop.told() => return Ok(None),
+                    () = &mut changed_status => {}
+                    result = changed_again(&mut changed) => result?,
+                }
+                continue;
             }
-            if placed == 0 {
+            let clear = tokio::select! {
+                biased;
+                () = stop.told() => return Ok(None),
+                () = &mut changed_status => continue,
+                clear = self.drain(label, &machine, engine_only) => clear?,
+            };
+            if clear {
+                let mut accounts = self.accounts.lock();
+                // The service publishes all eligibility changes together. Keep that view through authorization.
+                let publication = queue.slice.state.as_ref().map(MeasurementWatch::lock_publication);
+                if queue.slice.eligible().is_none() {
+                    return Ok(None);
+                }
+                let account = accounts.entry(label.clone()).or_default();
+                if !account.recovering.is_empty()
+                    || account.recovery_fault.is_some()
+                    || account.first() != Some(queue.id)
+                    || !account.active.is_empty()
+                    || engine_only && account.placed != 0
+                {
+                    continue;
+                }
+                let began = self.now()?;
+                account.queued.remove(&queue.id);
+                account.active.insert(work, 1);
+                taken.began = Some(began);
+                drop(publication);
+                drop(accounts);
+                self.accounts.changed.send_modify(|n| *n += 1);
+                stop.say(None);
+                return Ok(Some(Turn {
+                    accounts: self.accounts.clone(),
+                    machine: label.clone(),
+                    work,
+                }));
+            }
+            if self.placed(label) == 0 {
                 // The stretch this turn is in did not begin with the engine's own turns.
                 taken.foreign = true;
                 stop.machine(label, Seen::Foreign);
             }
-            stop.say(Some(waits(None)));
+            stop.say_measurement_wait(waits(None), queue.slice.pause);
             tokio::select! {
-                () = tokio::time::sleep(poll) => {}
-                Ok(()) = changed.changed() => {}
+                biased;
                 () = stop.told() => return Ok(None),
+                () = &mut changed_status => {}
+                result = changed_again(&mut changed) => result?,
+                () = tokio::time::sleep(poll) => {}
             }
         }
+    }
+
+    /// The engine's own placements can be ahead of GitHub's run list. On an engine-only machine also check the
+    /// runners once there are no listed or placed runs, for jobs that the engine did not dispatch.
+    async fn drain(&self, label: &str, machine: &Machine, engine_only: bool) -> Result<bool, Failed> {
+        // default: a poisoned lock is taken over because the list of projects it guards is whole once it is changed.
+        let sharing: Vec<Arc<dyn Busy>> = (machine.sharing.lock().unwrap_or_else(PoisonError::into_inner))
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        let mut going = false;
+        for project in &sharing {
+            going |= !project.going(label, engine_only).await?.is_empty();
+        }
+        if going || engine_only && self.placed(label) != 0 {
+            return Ok(false);
+        }
+        if engine_only {
+            for project in &sharing {
+                if !project.busy_runners(label).await?.is_empty() {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+    use service::MeasurementStatus;
 
     use super::*;
     use crate::held::Held;
@@ -750,6 +1031,14 @@ mod tests {
     impl Clock for Still {
         fn now(&self) -> Result<Time, String> {
             Ok(Time(self.0))
+        }
+    }
+
+    struct SetClock(AtomicU64);
+
+    impl Clock for SetClock {
+        fn now(&self) -> Result<Time, String> {
+            Ok(Time(self.0.load(Ordering::SeqCst)))
         }
     }
 
@@ -802,6 +1091,204 @@ mod tests {
         assert!(machines.takes_the_gate("14900k"));
         assert!(!machines.takes_the_gate("nuc"));
         assert!(!machines.takes_the_gate(HOSTED));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn startup_recovery_blocks_both_kinds_of_dispatch_only_on_the_affected_machine() {
+        let machines = Machines::new(Arc::new(Still(7))).engine_only(["nuc".to_string(), "other".to_string()]);
+        let idle = |_: &str| Idle::Known(1);
+        let nuc = ["nuc".to_string()];
+        let target = |workflow: &str| RecoveryTarget {
+            project: "project".to_string(),
+            branch: "main".to_string(),
+            workflow: workflow.to_string(),
+            machine: "nuc".to_string(),
+        };
+        machines.register_recovery(&target("one.yml"));
+        machines.register_recovery(&target("two.yml"));
+        assert!(
+            machines.place(&nuc, None, &idle).is_err(),
+            "ordinary CI waits for recovery"
+        );
+        let other = ["other".to_string()];
+        assert!(machines.place(&other, None, &idle).is_ok(), "another machine is open");
+
+        let stop = Stop::never();
+        let measurement = machines.turn("nuc", WorkNumber(12), POLL, &stop);
+        tokio::pin!(measurement);
+        tokio::select! {
+            _ = &mut measurement => panic!("a new measurement was authorized during recovery"),
+            () = tokio::task::yield_now() => {}
+        }
+        machines.clear_recovery(&target("one.yml"));
+        tokio::select! {
+            _ = &mut measurement => panic!("one clearance did not clear both startup checks"),
+            () = tokio::task::yield_now() => {}
+        }
+        machines.clear_recovery(&target("two.yml"));
+        let turn = measurement
+            .await
+            .unwrap()
+            .expect("the recovered machine gives its turn");
+        assert!(
+            machines.place(&nuc, None, &idle).is_err(),
+            "the authorized turn keeps CI out"
+        );
+        drop(turn);
+        assert!(machines.place(&nuc, None, &idle).is_ok());
+    }
+
+    // The words of a machine's one report of a fault are made from every workflow its launch left unconfirmed on it, the
+    // failed one among them and a cleared one not, and the next fault of the machine is not reported.
+    #[test]
+    fn the_first_fault_of_a_machine_names_every_workflow_still_unconfirmed_on_it_and_the_next_is_not_reported() {
+        let machines = Machines::new(Arc::new(Still(7))).engine_only(["nuc".to_string(), "other".to_string()]);
+        let target = |workflow: &str, machine: &str| RecoveryTarget {
+            project: "project".to_string(),
+            branch: "main".to_string(),
+            workflow: workflow.to_string(),
+            machine: machine.to_string(),
+        };
+        for (workflow, machine) in [
+            ("one.yml", "nuc"),
+            ("two.yml", "nuc"),
+            ("three.yml", "nuc"),
+            ("four.yml", "other"),
+        ] {
+            machines.register_recovery(&target(workflow, machine));
+        }
+        machines.clear_recovery(&target("three.yml", "nuc"));
+        let said = |left: &BTreeSet<RecoveryTarget>| {
+            left.iter()
+                .map(|target| target.workflow.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            machines.fail_recovery(&target("two.yml", "nuc"), said).as_deref(),
+            Some("one.yml two.yml"),
+            "the report names the failed workflow and the one still unconfirmed, not the cleared one or another machine's"
+        );
+        assert_eq!(
+            machines.fail_recovery(&target("one.yml", "nuc"), said),
+            None,
+            "a machine's later fault is not reported again"
+        );
+        let nuc = ["nuc".to_string()];
+        assert_eq!(machines.recovery_fault(&nuc).as_deref(), Some("one.yml two.yml"));
+        assert_eq!(machines.recovery_fault(&["other".to_string()]), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_confirmed_repair_moves_ahead_in_fifo_order_and_losing_confirmation_restores_ordinary_order() {
+        let machines = Machines::new(Arc::new(Still(7)));
+        let first = machines
+            .turn("nuc", WorkNumber(1), POLL, &Stop::never())
+            .await
+            .unwrap()
+            .unwrap();
+        let ordinary = Stop::never();
+        let (two, three) = (
+            watch::channel(MeasurementStatus::default()),
+            watch::channel(MeasurementStatus::default()),
+        );
+        let watched = |receiver| {
+            let mut live = MeasurementWatch::fixed(false);
+            live.receiver = receiver;
+            Stop::never().measurements(Some(live), false)
+        };
+        let repair = watched(two.1);
+        let later_repair = watched(three.1);
+        let older = machines.enqueue("nuc", &ordinary).unwrap();
+        let middle = machines.enqueue("nuc", &repair).unwrap();
+        let last = machines.enqueue("nuc", &later_repair).unwrap();
+        let next = || machines.accounts.lock()["nuc"].first();
+        assert_eq!(next(), Some(older.id));
+        three.0.send_modify(|state| state.repairs_main = true);
+        assert_eq!(next(), Some(last.id), "a newly confirmed repair moves ahead");
+        two.0.send_modify(|state| state.repairs_main = true);
+        assert_eq!(next(), Some(middle.id), "repairs keep their original FIFO order");
+        assert!(machines.held("nuc"), "priority does not take away the current turn");
+        two.0.send_modify(|state| state.repairs_main = false);
+        three.0.send_modify(|state| state.repairs_main = false);
+        assert_eq!(
+            next(),
+            Some(older.id),
+            "ordinary order resumes when confirmation is lost"
+        );
+        two.0.send_modify(|state| state.repairs_main = true);
+        drop(first);
+        let turn = machines
+            .turn_asked(&middle, WorkNumber(3), POLL, &repair, &mut Taken::default())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next(), Some(older.id));
+        drop(turn);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_during_drain_ends_the_visit_even_if_the_state_changes_again_before_it_is_read() {
+        let clock = Arc::new(SetClock(AtomicU64::new(1000)));
+        let at = |now| clock.0.store(now, Ordering::SeqCst);
+        let machines = Machines::new(clock.clone()).engine_only(["nuc".to_string()]);
+        let only = ["nuc".to_string()];
+        let ci = machines
+            .place(&only, None, &plenty)
+            .expect("ordinary CI is placed first");
+        let mut live = MeasurementWatch::fixed(false);
+        let (state, receiver) = watch::channel(MeasurementStatus::default());
+        live.receiver = receiver;
+        let stop = Stop::never().measurements(Some(live), false);
+        let mut hold = machines
+            .hold(
+                &stop,
+                HoldOf {
+                    machine: "nuc",
+                    ..of_3()
+                },
+            )
+            .expect("asked");
+        let mut waiting = Box::pin(machines.turn_held(&mut hold, POLL));
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("the slice must drain CI already placed on the machine"),
+            () = tokio::task::yield_now() => {}
+        }
+        at(2500);
+        state.send_modify(|status| status.pause_at(Time(2500)));
+        drop(machines.place(&only, None, &plenty).expect("pause opens the machine"));
+        state.send_modify(|status| status.paused = false);
+        state.send_modify(|status| status.pause_at(Time(4500)));
+        at(7000);
+        state.send_modify(|status| status.paused = false);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("the resumed slice must still drain CI"),
+            () = tokio::task::yield_now() => {}
+        }
+        assert!(
+            machines.place(&only, None, &plenty).is_err(),
+            "the resumed slice queues again"
+        );
+        at(9000);
+        drop(ci);
+        let turn = waiting.as_mut().await.expect("the drain worked").expect("one turn");
+        drop(waiting);
+        at(10000);
+        let ended = hold.end(HoldEnd::Finished).expect("the turn ended");
+        assert_eq!(hold.paused_wait_ms, 1500, "the first pause ends the old visit");
+        assert_eq!(ended.visit, 1, "only two visits were enqueued");
+        assert_eq!(
+            (ended.asked, ended.began, ended.ended),
+            (Time(7000), Some(Time(9000)), Time(10000))
+        );
+        assert!(
+            machines.place(&only, None, &plenty).is_err(),
+            "the authorized slice still holds its turn"
+        );
+        drop(turn);
+        assert!(machines.place(&only, None, &plenty).is_ok());
     }
 
     // Three requests for one machine take their turns one at a time in the order they came, each turn given only once
@@ -987,6 +1474,8 @@ mod tests {
             asking: "call/4".to_string(),
             measure: "rust-build",
             again: 0,
+            slice: 0,
+            visit: 0,
             cores: Some(1),
         }
     }

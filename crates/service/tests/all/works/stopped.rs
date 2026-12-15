@@ -278,6 +278,14 @@ impl Storage for Failing {
         self.store.machine_holds()
     }
 
+    fn machine_holds_for(
+        &self,
+        work: store::WorkNumber,
+        asking: &str,
+    ) -> Result<Vec<store::MachineHold>, store::Fault> {
+        self.store.machine_holds_for(work, asking)
+    }
+
     fn keep_machine_hold(&mut self, hold: &store::MachineHold) -> Result<(), store::Fault> {
         self.store.keep_machine_hold(hold)
     }
@@ -512,6 +520,8 @@ async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_turn_that_ende
         asking: "call/1".to_string(),
         measure: "rebuild".to_string(),
         again: 0,
+        slice: None,
+        visit: 0,
         machine: "14900k".to_string(),
         asked: Time(1_000),
         began: Some(Time(1_500)),

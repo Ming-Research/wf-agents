@@ -16,7 +16,7 @@
 //! repository that is not its own. A work whose item has no project at all, as one added before items had projects, made
 //! nothing in any repository the engine knows of now, and is let go of as it ends.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -24,13 +24,15 @@ use std::sync::Arc;
 
 use flow::Compiled;
 use flow::agents::{Declaration, NoProject, fill};
+use futures_util::future::{join_all, try_join_all};
 use service::{
-    CallReply, Changes, Diff, OfWork, OpenPull, PullMergedSaid, PullUnasked, Release, ReleaseReply, Round, RoundReply,
-    Rounds, Seen, ToolCall, Tools,
+    CallReply, Changes, Diff, OfWork, OpenPull, PullMergedSaid, PullUnasked, RecoveryCall, RecoveryReply, Release,
+    ReleaseReply, Round, RoundReply, Rounds, Seen, ToolCall, Tools,
 };
-use store::Item;
+use store::{Item, Recovery, RecoveryTarget};
 use work::Spent;
 
+use crate::host::github::Machines;
 use crate::programs::Git;
 use crate::settings::{Project, Settings};
 use crate::tools;
@@ -504,6 +506,130 @@ impl Tools for ByProject<dyn Tools> {
             Err(_) => reply.done(self.withdrawn.clone()),
         }
     }
+}
+
+/// The tools of each project, with the installation's shared measurement admission at startup.
+pub(crate) struct ProjectTools {
+    pub(crate) projects: ByProject<dyn Tools>,
+    pub(crate) machines: Arc<Machines>,
+}
+
+impl Tools for ProjectTools {
+    fn call(&self, call: ToolCall, reply: CallReply) {
+        self.projects.call(call, reply);
+    }
+
+    fn withdraw(&self, call: ToolCall, reply: CallReply) {
+        self.projects.withdraw(call, reply);
+    }
+
+    fn measurement_recovery(&self, call: &RecoveryCall<'_>) -> Vec<Recovery> {
+        match self.projects.of.get(call.project) {
+            Some(Ok(tools)) => tools.measurement_recovery(call),
+            // default: a project that is lost or whose tools did not open names no machine its call could have
+            // measured on, and each call of its works is answered with that fault, which the owner reads there.
+            _ => Vec::new(),
+        }
+    }
+
+    fn recover_measurements(&self, recoveries: Vec<Recovery>, reply: RecoveryReply) {
+        let mut workflows = BTreeMap::<_, Vec<_>>::new();
+        for recovery in recoveries {
+            let target = &recovery.target;
+            self.machines.register_recovery(target);
+            workflows
+                .entry((target.project.clone(), target.branch.clone(), target.workflow.clone()))
+                .or_default()
+                .push(recovery);
+        }
+        for ((project, _, _), recoveries) in workflows {
+            let tools = self.projects.of.get(&project).cloned();
+            let machines = self.machines.clone();
+            let reply = reply.clone();
+            tokio::spawn(async move {
+                recover_workflow(&machines, tools.as_ref(), recoveries, &reply).await;
+            });
+        }
+    }
+}
+
+async fn recover_workflow(
+    machines: &Machines,
+    tools: Option<&Result<Arc<dyn Tools>, String>>,
+    recoveries: Vec<Recovery>,
+    reply: &RecoveryReply,
+) {
+    let labels: Vec<_> = recoveries.iter().map(|scope| scope.target.machine.clone()).collect();
+    let reading = async {
+        match tools {
+            Some(Ok(tools)) => tools.read_measurement_recovery(&recoveries).await,
+            Some(Err(why)) => Err(why.clone()),
+            None => Err("The project is missing from the engine's settings".to_string()),
+        }
+    };
+    let read = tokio::select! {
+        biased;
+        () = machines.recovery_stopped(&labels) => return,
+        read = reading => read,
+    };
+    let (mut runs, incomplete) = match read {
+        Ok(read) => (read.runs, read.incomplete),
+        Err(why) => (BTreeMap::new(), Some(why)),
+    };
+    join_all(recoveries.into_iter().map(|scope| {
+        // default: a read that found no run on this machine has none to follow, and a read that could not tell is
+        // refused below by `incomplete`.
+        let ids = runs.remove(&scope.target.machine).unwrap_or_default();
+        let incomplete = &incomplete;
+        async move {
+            let target = &scope.target;
+            let labels = std::slice::from_ref(&target.machine);
+            let following = async {
+                // default: where the project is lost or its tools did not open, the read above failed with that fault,
+                // so `incomplete` below refuses the check and there is no run to follow.
+                if let Some(Ok(tools)) = tools {
+                    try_join_all(ids.into_iter().map(|run| tools.follow_measurement_recovery(run))).await?;
+                }
+                match incomplete {
+                    Some(why) => Err(why.clone()),
+                    None => Ok(()),
+                }
+            };
+            let result = tokio::select! {
+                biased;
+                () = machines.recovery_stopped(labels) => return,
+                result = following => result,
+            };
+            match result {
+                Ok(()) => {
+                    machines.clear_recovery(target);
+                    reply.checked(vec![scope]);
+                }
+                Err(why) => {
+                    let said = |unconfirmed: &BTreeSet<RecoveryTarget>| {
+                        let workflows: Vec<_> = unconfirmed
+                            .iter()
+                            .map(|left| format!("{}/{} on {}", left.project, left.workflow, left.branch))
+                            .collect();
+                        format!(
+                            "Measurement recovery on {} could not check {}/{} on {}. {why}. Not confirmed yet on this \
+                             machine: {}. Restore access or verify that the dispatch history of each can be read, then \
+                             restart the engine to check this machine again.",
+                            target.machine,
+                            target.project,
+                            target.workflow,
+                            target.branch,
+                            workflows.join(", "),
+                        )
+                    };
+                    if let Some(report) = machines.fail_recovery(target, said) {
+                        reply.failed(scope, report);
+                    }
+                }
+            }
+        }
+    }))
+    .await;
 }
 
 #[cfg(test)]

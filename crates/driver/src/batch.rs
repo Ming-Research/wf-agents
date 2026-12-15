@@ -129,6 +129,7 @@ pub enum Changing {
     /// The item's dependency on this one is made that one's main one: that one is drawn under the item.
     Main(Named),
     Continues(Option<Continues>),
+    RepairsMain(Option<String>),
     Cancel,
     Reopen,
     MergedOutside(u64),
@@ -298,6 +299,8 @@ pub enum OutOfReach {
     Cancelled(ItemNumber),
     /// The block is not one people write, so the architect writes none of it.
     NotYours(BlockId),
+    /// The named failure is not currently confirmed on the architect’s project.
+    MainFailureNotCurrent,
 }
 
 /// What an act of a batch names that an earlier act of the batch names already.
@@ -1171,6 +1174,14 @@ impl OnCopies<'_> {
                         Asked::Item(ItemChange::Main(on))
                     }
                     Changing::Continues(continues) => Asked::Item(ItemChange::Continues(continues)),
+                    Changing::RepairsMain(failure) => {
+                        if let Some(id) = &failure
+                            && !self.driver.main_failure_ids(&self.project).contains(id)
+                        {
+                            return Err(BatchRefused::OutOfReach(OutOfReach::MainFailureNotCurrent));
+                        }
+                        Asked::Item(ItemChange::RepairsMain(failure))
+                    }
                     Changing::Cancel => Asked::Cancel,
                     Changing::Reopen => Asked::Reopen,
                     Changing::MergedOutside(pull) => Asked::MergedOutside(pull),

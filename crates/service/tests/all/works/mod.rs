@@ -295,7 +295,10 @@ struct Forks {
     acting: Option<Arc<service::Acting>>,
     /// The calls of tools the loop gave the tools' carrier, in the order given, as they were given.
     called: Arc<Mutex<Vec<Called>>>,
+    recoveries: Option<RecoveryStarts>,
 }
+
+type RecoveryStarts = Arc<Mutex<Vec<(usize, Vec<store::Recovery>)>>>;
 
 /// A call of a tool the loop gave the tools' carrier, with what it was given besides the tool's name and its input.
 #[derive(Clone, Debug)]
@@ -305,6 +308,7 @@ pub struct Called {
     pub tool: String,
     /// The turns on a machine that measurements of the call took and no end was kept for.
     pub turns_without_end: Vec<store::TurnTaken>,
+    pub measurement: Option<service::MeasurementWatch>,
 }
 
 /// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
@@ -870,6 +874,7 @@ fn open(
         reader: Mutex::new(Store::open(path).expect("the store opens beside the loop's")),
         not_kept: forks.not_kept.clone(),
         called: forks.called.clone(),
+        recoveries: forks.recoveries.clone(),
     });
     let agents: Arc<dyn Rounds> = match pings {
         Some(pings) => Arc::new(Warm {
@@ -1063,6 +1068,7 @@ struct Recording {
     not_kept: BTreeSet<String>,
     /// The calls of tools it was given, as the trial's forks keep them.
     called: Arc<Mutex<Vec<Called>>>,
+    recoveries: Option<RecoveryStarts>,
 }
 
 impl Recording {
@@ -1126,6 +1132,29 @@ impl Rounds for Recording {
 }
 
 impl Tools for Recording {
+    fn measurement_recovery(&self, call: &service::RecoveryCall<'_>) -> Vec<store::Recovery> {
+        self.recoveries
+            .iter()
+            .map(|_| store::Recovery {
+                target: store::RecoveryTarget {
+                    project: call.project.to_string(),
+                    branch: "main".to_string(),
+                    workflow: "measure.yml".to_string(),
+                    machine: "nuc".to_string(),
+                },
+                work: call.work,
+                halt: call.halt,
+                since: call.since,
+            })
+            .collect()
+    }
+
+    fn recover_measurements(&self, scopes: Vec<store::Recovery>, _: service::RecoveryReply) {
+        if let Some(starts) = &self.recoveries {
+            starts.lock().unwrap().push((self.called.lock().unwrap().len(), scopes));
+        }
+    }
+
     fn call(&self, call: ToolCall, reply: CallReply) {
         let effect = Effect::Halt {
             halt: call.call,
@@ -1141,6 +1170,7 @@ impl Tools for Recording {
             call: call.call,
             tool: call.name.clone(),
             turns_without_end: call.turns_without_end.clone(),
+            measurement: call.measurement.clone(),
         });
         self.scripted.call(call, reply);
     }

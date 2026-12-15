@@ -12,11 +12,12 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use service::Clock;
-use store::WorkNumber;
+use service::{Clock, MeasurementStatus, MeasurementWatch};
+use store::{HoldEnd, MachineHold, RecoveryTarget, WorkNumber};
+use tokio::sync::{oneshot, watch};
 use work::Time;
 
 use super::super::machines::{Busy, Candidate, HoldOf, Idle, Machines, Why, choose};
@@ -112,6 +113,8 @@ fn of(work: u64) -> HoldOf<'static> {
         asking: format!("call/{work}"),
         measure: "rust-build",
         again: 0,
+        slice: 0,
+        visit: 0,
         cores: Some(1),
     }
 }
@@ -389,4 +392,247 @@ fn the_pick_gives_the_place_and_reason_the_rule_gives_for_every_combination_of_u
         }
     }
     assert!(checked > 1000, "every combination was tried: {checked}");
+}
+
+/// A slice of a work that waits for its turn on `nuc` in a task of its own. It notes the work in `took` when it is given
+/// the turn, holds the turn until it is let go, and then ends its request and says what was kept of it.
+struct Waiting {
+    status: watch::Sender<MeasurementStatus>,
+    release: oneshot::Sender<()>,
+    ended: tokio::task::JoinHandle<MachineHold>,
+}
+
+/// Asks for the turn of a slice of the work, and returns once the request stands in the queue.
+async fn waiting_slice(machines: &Arc<Machines>, took: &Arc<Mutex<Vec<u64>>>, work: u64, repairs: bool) -> Waiting {
+    let (status, receiver) = watch::channel(MeasurementStatus::default());
+    status.send_modify(|status| status.repairs_main = repairs);
+    let (asked, queued) = oneshot::channel();
+    let (release, released) = oneshot::channel::<()>();
+    let (machines, took) = (machines.clone(), took.clone());
+    let ended = tokio::spawn(async move {
+        let mut live = MeasurementWatch::fixed(false);
+        live.receiver = receiver;
+        let stop = Stop::never().measurements(Some(live), false);
+        let mut hold = machines.hold(&stop, of(work)).expect("asked");
+        asked.send(()).expect("the test waits for the request");
+        let turn = machines
+            .turn_held(&mut hold, POLL)
+            .await
+            .expect("the wait went on")
+            .expect("a turn is given");
+        took.lock().expect("the order is kept").push(work);
+        released.await.expect("the test lets the turn go");
+        drop(turn);
+        hold.end(HoldEnd::Finished).expect("the turn ended")
+    });
+    queued.await.expect("the request was made");
+    Waiting { status, release, ended }
+}
+
+/// Lets the tasks that can go on go on, as far as they can, on the stopped clock.
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+fn took_in_order(took: &Arc<Mutex<Vec<u64>>>) -> Vec<u64> {
+    took.lock().expect("the order is kept").clone()
+}
+
+// Three slices wait behind the turn one holds, and the work of the first of them is paused: the next in line is given the
+// turn when it is let go, not the paused one, and the paused slice, its work let on again, is asked for anew at the end of
+// the line, behind the one that waited, taking its turn last on a second visit. Reference: the plan's rule that a pause
+// removes an unsubmitted slice from the queue and a resume adds it again at the tail; the module's own words, `A pause
+// withdraws a request from the queue until the work resumes`. Fails where a paused slice keeps its place in the line, is
+// given the turn while paused, or comes back ahead of those that waited.
+#[tokio::test(start_paused = true)]
+async fn a_slice_passed_over_while_its_work_is_paused_asks_again_behind_the_slices_that_waited() {
+    let (machines, _quiet) = engine_only_nuc();
+    let held = (machines.turn("nuc", WorkNumber(1), POLL, &Stop::never()).await)
+        .expect("the wait went on")
+        .expect("the first turn");
+    let took = Arc::new(Mutex::new(Vec::new()));
+    let a = waiting_slice(&machines, &took, 2, false).await;
+    let b = waiting_slice(&machines, &took, 3, false).await;
+    let c = waiting_slice(&machines, &took, 4, false).await;
+    a.status.send_modify(|status| status.pause_at(Time(8)));
+    settle().await;
+    assert!(took_in_order(&took).is_empty(), "the turn is held");
+    assert!(
+        machines.place(&nuc_only(), None, &|_| Idle::Unlimited).is_err(),
+        "the two slices not paused still close the machine"
+    );
+    drop(held);
+    settle().await;
+    assert_eq!(took_in_order(&took), [3], "the slice of the paused work is passed over");
+    a.status.send_modify(|status| status.paused = false);
+    settle().await;
+    assert_eq!(
+        took_in_order(&took),
+        [3],
+        "the turn in hand is not taken from its holder"
+    );
+    b.release.send(()).expect("the slice waits");
+    settle().await;
+    assert_eq!(
+        took_in_order(&took),
+        [3, 4],
+        "the slice that asked again stands behind the one that waited"
+    );
+    c.release.send(()).expect("the slice waits");
+    settle().await;
+    assert_eq!(took_in_order(&took), [3, 4, 2]);
+    a.release.send(()).expect("the slice waits");
+    let visits = [
+        a.ended.await.unwrap().visit,
+        b.ended.await.unwrap().visit,
+        c.ended.await.unwrap().visit,
+    ];
+    assert_eq!(visits, [1, 0, 0], "only the slice that was paused made a second visit");
+}
+
+// A repair is first in the line, ahead of an ordinary slice that asked before it. Its work is paused and let on again
+// while the turn is held: asked for anew, it is still a repair, so it is given the turn before the ordinary slice, and
+// the ordinary one follows. Fails where the priority is lost with the place in the line, or where a repair that
+// comes back stands behind those of its own kind only by the time it asked, after the ordinary slice.
+#[tokio::test(start_paused = true)]
+async fn a_repair_whose_work_was_paused_and_let_on_again_is_still_ahead_of_an_ordinary_slice() {
+    let (machines, _quiet) = engine_only_nuc();
+    let held = (machines.turn("nuc", WorkNumber(1), POLL, &Stop::never()).await)
+        .expect("the wait went on")
+        .expect("the first turn");
+    let took = Arc::new(Mutex::new(Vec::new()));
+    let ordinary = waiting_slice(&machines, &took, 2, false).await;
+    let repair = waiting_slice(&machines, &took, 3, true).await;
+    repair.status.send_modify(|status| status.pause_at(Time(8)));
+    settle().await;
+    repair.status.send_modify(|status| status.paused = false);
+    settle().await;
+    drop(held);
+    settle().await;
+    assert_eq!(took_in_order(&took), [3], "the repair is given the turn first");
+    repair.release.send(()).expect("the slice waits");
+    settle().await;
+    assert_eq!(took_in_order(&took), [3, 2]);
+    ordinary.release.send(()).expect("the slice waits");
+    assert_eq!(repair.ended.await.unwrap().visit, 1);
+    assert_eq!(ordinary.ended.await.unwrap().visit, 0);
+}
+
+/// A project whose look at what is going on the machine pauses the work of a slice, once, as it looks.
+struct Pausing {
+    status: watch::Sender<MeasurementStatus>,
+    done: AtomicBool,
+}
+
+impl Busy for Pausing {
+    fn going<'a>(
+        &'a self,
+        _machine: &'a str,
+        _engine_only: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            self.status.send_modify(|status| status.pause_at(Time(8)));
+        }
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn busy_runners<'a>(
+        &'a self,
+        _machine: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+// The work of the slice at the head of the line is paused while the engine looks at what is on the machine, after which
+// nothing is left in the way: the turn is not given, the machine is open to the runs of ordinary CI, and the slice, its work
+// let on again, is asked for anew and takes the turn on its second visit. Reference: the plan's rule that eligibility is
+// kept through the authorization and a pause removes the slice. Fails where the turn is authorized by the look that began
+// before the pause, or where the machine stays closed to the paused slice.
+#[tokio::test(start_paused = true)]
+async fn a_pause_while_the_machine_is_looked_at_gives_no_turn_and_leaves_the_machine_open() {
+    let machines = Arc::new(Machines::new(Arc::new(Still)).engine_only(["nuc".to_string()]));
+    let (status, receiver) = watch::channel(MeasurementStatus::default());
+    let pausing = Arc::new(Pausing {
+        status: status.clone(),
+        done: AtomicBool::new(false),
+    });
+    machines.share("nuc", Arc::downgrade(&pausing) as Weak<dyn Busy>);
+    let mut live = MeasurementWatch::fixed(false);
+    live.receiver = receiver;
+    let stop = Stop::never().measurements(Some(live), false);
+    let mut hold = machines.hold(&stop, of(5)).expect("asked");
+    let mut waiting = Box::pin(machines.turn_held(&mut hold, POLL));
+    tokio::select! {
+        biased;
+        _ = &mut waiting => panic!("a turn was given to a slice whose work was paused as the machine was looked at"),
+        () = settle() => {}
+    }
+    assert!(
+        machines.place(&nuc_only(), None, &|_| Idle::Unlimited).is_ok(),
+        "the machine is open while the only slice is paused"
+    );
+    assert_eq!(machines.placed("nuc"), 0, "the placed run ended with the check");
+    status.send_modify(|status| status.paused = false);
+    let turn = waiting
+        .await
+        .expect("the wait went on")
+        .expect("the resumed slice takes the turn");
+    assert!(
+        machines.place(&nuc_only(), None, &|_| Idle::Unlimited).is_err(),
+        "the turn closes the machine"
+    );
+    drop(turn);
+    assert_eq!(hold.end(HoldEnd::Finished).expect("ended").visit, 1);
+}
+
+// A machine whose startup check failed is passed over for another the measurement may use, even where the other is closed
+// by a turn; a request asked of the faulted machine alone is refused with the words of the fault; where every machine it
+// names has failed, it is the first's words that are given. Reference: the plan's rule that the machine stays unavailable,
+// other eligible machines are tried, and the specific fault is returned to requests limited to it. Fails where the pick
+// takes the faulted machine because the other is closed, or the faulted machine gives a turn.
+#[tokio::test(start_paused = true)]
+async fn a_machine_whose_startup_check_failed_is_passed_over_for_another_and_refuses_a_request_limited_to_it() {
+    let machines = Machines::new(Arc::new(Still)).engine_only(["a".to_string(), "b".to_string()]);
+    let target = |machine: &str| RecoveryTarget {
+        project: "project".to_string(),
+        branch: "main".to_string(),
+        workflow: "measure.yml".to_string(),
+        machine: machine.to_string(),
+    };
+    machines.register_recovery(&target("a"));
+    assert_eq!(
+        machines
+            .fail_recovery(&target("a"), |_| "a cannot be read".to_string())
+            .as_deref(),
+        Some("a cannot be read")
+    );
+    let declared = ["a".to_string(), "b".to_string()];
+    assert_eq!(machines.measurement_machine(&declared), "b");
+    let held = (machines.turn("b", WorkNumber(1), POLL, &Stop::never()).await)
+        .expect("the wait went on")
+        .expect("the turn of b");
+    assert_eq!(
+        machines.measurement_machine(&declared),
+        "b",
+        "a machine closed by a turn is preferred to one kept from by a fault"
+    );
+    assert_eq!(machines.recovery_fault(&declared), None, "b has no fault");
+    assert_eq!(
+        machines.recovery_fault(&["a".to_string()]).as_deref(),
+        Some("a cannot be read")
+    );
+    let refused = (machines.turn("a", WorkNumber(2), POLL, &Stop::never()).await)
+        .err()
+        .expect("the faulted machine gives no turn");
+    assert!(refused.to_string().contains("a cannot be read"), "{refused}");
+    drop(held);
+    machines.register_recovery(&target("b"));
+    assert!(
+        machines
+            .fail_recovery(&target("b"), |_| "b cannot be read".to_string())
+            .is_some()
+    );
+    assert_eq!(machines.measurement_machine(&declared), "a");
+    assert_eq!(machines.recovery_fault(&declared).as_deref(), Some("a cannot be read"));
 }

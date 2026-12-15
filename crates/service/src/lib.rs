@@ -82,9 +82,10 @@ pub use carriers::{
     Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
     FileChanged, Fork, ForkAttempt, ForkBegins, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft,
     ForkPreparation, ForkProblem, ForkProgress, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login,
-    Mark, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged,
-    PullMergedSaid, PullUnasked, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen,
-    Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    Mark, MeasurementStatus, MeasurementWatch, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed,
+    PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply,
+    Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told,
+    ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -154,6 +155,14 @@ pub struct Service {
     /// The batches of the tool `act`, by work and call, whose pull requests this process is closing: each is closed
     /// once in a process. One begun before a stop is in none, and is begun again.
     closing: BTreeSet<(WorkNumber, HaltId)>,
+    /// Works with a call that can still ask for a measurement turn.
+    measurements: BTreeMap<WorkNumber, MeasurementProgress>,
+    measurement_publication: Arc<Mutex<()>>,
+}
+
+struct MeasurementProgress {
+    state: watch::Sender<MeasurementStatus>,
+    waiting: BTreeSet<Under>,
 }
 
 /// Where a call of the tool `fork` stands.
@@ -208,7 +217,10 @@ pub enum AccountChange {
 /// What the loop takes, one at a time, in the order it came.
 pub enum Message {
     /// Something happened to a work: what came of a round or a call, said by what carried it out.
-    Happened { work: WorkNumber, event: Event },
+    Happened {
+        work: WorkNumber,
+        event: Event,
+    },
     /// Something happened to a work that what carries it out waits to see kept before it goes on: answered `true`
     /// once the event is kept with the work, and `false` where the work did not keep it, as where the work refused it
     /// or the store did not take it: such an event is not kept to be given again, for what waits for it does not go on
@@ -237,13 +249,21 @@ pub enum Message {
     },
     /// What the engine measured of its own load over a stretch: the loop keeps it with the time its clock gives and how
     /// long it was busy.
-    Sampled { stretch: sampling::Stretch },
+    Sampled {
+        stretch: sampling::Stretch,
+    },
     /// What the engine read of a nightly workflow of a project on main.
-    Nightly { read: store::NightlyRead },
+    Nightly {
+        read: store::NightlyRead,
+    },
     /// The steps a run of a nightly workflow measured at commits of main.
-    MainReadings { run: store::MainReadings },
+    MainReadings {
+        run: store::MainReadings,
+    },
     /// The tests a whole run of a nightly workflow that lists the project's tests ran.
-    NightlyList { list: store::NightlyList },
+    NightlyList {
+        list: store::NightlyList,
+    },
     /// What the watch of a project's main read of its first-parent commits, with the pull requests the host says they came
     /// in by, and of its commits not by the installation's identity; none where the host has no pull requests; or why it
     /// could not.
@@ -253,9 +273,14 @@ pub enum Message {
     },
     /// The nightly workflows a project's declaration names, as the engine starts and as a declaration it reads again
     /// changes them.
-    NightlyDeclared { project: String, workflows: Vec<String> },
+    NightlyDeclared {
+        project: String,
+        workflows: Vec<String>,
+    },
     /// The engine read a project's declaration, as it started or after main moved.
-    DeclarationRead { read: store::DeclarationReading },
+    DeclarationRead {
+        read: store::DeclarationReading,
+    },
     /// The owner pauses every work going on in one batch (`pause`), or lets on every work paused in a batch.
     Together {
         pause: bool,
@@ -264,7 +289,10 @@ pub enum Message {
     },
     /// The launch the loop runs for ends, and with it the loop, at once: the signal the program was sent, the fault that
     /// stopped it or the server that ended; `why` says which, in words.
-    Ending { how: EndHow, why: String },
+    Ending {
+        how: EndHow,
+        why: String,
+    },
     /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once; with what the owner
     /// chose for the works going on when it starts again.
     Stop {
@@ -335,11 +363,17 @@ pub enum Message {
     },
     /// The watch of the main branch of the project of this name could not read its head, for this reason: the driver
     /// keeps it, with since when, until a head is said ([`Message::Outside`]), for the owner's page to say.
-    MainUnreadable { project: String, why: String },
+    MainUnreadable {
+        project: String,
+        why: String,
+    },
     /// The works are read, as the driver holds them now.
     Read(Reader),
     /// The time of the engine's wait, this halt of this work, has come.
-    Due { work: WorkNumber, halt: HaltId },
+    Due {
+        work: WorkNumber,
+        halt: HaltId,
+    },
     /// The host of the project of the work that made this call of the tool [`LOOK`] was read for its views, which the
     /// loop works out now, as `input` asks: their result brought in what the engine's records do not hold, and is kept.
     HostRead {
@@ -366,28 +400,45 @@ pub enum Message {
     },
     /// The agents' service said this of the usage of the account of this name, under which a call it answered was
     /// handed out.
-    Usage { account: String, said: Said },
+    Usage {
+        account: String,
+        said: Said,
+    },
     /// The owner opens the accounts: a look is taken under each whose usage was last heard of long enough ago, and the
     /// reply names them.
     Look {
         reply: oneshot::Sender<Result<Vec<String>, Refusal>>,
     },
     /// A look under the account of this name, which began at `began`, heard this.
-    Looked { account: String, began: Time, heard: Heard },
+    Looked {
+        account: String,
+        began: Time,
+        heard: Heard,
+    },
     /// The service the round under way of this run reaches answered it: the agents' service an agent's round, with a
     /// message that is no error, or the host an act, at a request of it that the host answered without an error.
-    Answered { work: WorkNumber, run: RunId },
+    Answered {
+        work: WorkNumber,
+        run: RunId,
+    },
     /// What carries out a round or a call of this work says where it stands now, or that it no longer says so.
     Along {
         work: WorkNumber,
         under: Under,
         along: Option<Along>,
+        /// The work's pause number when this visit to the measurement queue began.
+        measurement_pause: Option<u64>,
     },
     /// What a wait of this work says of the machine whose runner label this is, which the projects' CI runs on.
     Machine {
         work: WorkNumber,
         machine: String,
         seen: driver::load::Seen,
+    },
+    MeasurementsRecovered(Vec<store::Recovery>),
+    MeasurementRecoveryFailed {
+        recovery: store::Recovery,
+        why: String,
     },
 }
 
@@ -741,8 +792,10 @@ impl Service {
             main_looked: false,
             forking: Arc::default(),
             closing: BTreeSet::new(),
+            measurements: BTreeMap::new(),
+            measurement_publication: Arc::default(),
         };
-        if let Err(fault) = service.hand(now, todos) {
+        if let Err(fault) = service.recover_measurements().and_then(|()| service.hand(now, todos)) {
             end_launch_as_fault(&mut service.driver, now, fault.to_string());
             return Err(fault);
         }
@@ -753,6 +806,74 @@ impl Service {
         }
         service.set_wake();
         Ok((service, Inbox(inbox)))
+    }
+
+    fn recover_measurements(&mut self) -> Result<(), Fault> {
+        let saved: BTreeMap<_, _> = self
+            .driver
+            .measurement_recoveries()
+            .map_err(Fault::Driver)?
+            .into_iter()
+            .map(|recovery| (recovery.target.clone(), recovery))
+            .collect();
+        let mut outstanding = saved.clone();
+        let calls: Vec<_> = self
+            .driver
+            .works()
+            .flat_map(|kept| {
+                kept.work.records.open_halts().into_iter().filter_map(move |halted| {
+                    let project = kept.item.project.as_deref()?;
+                    let Halt::Asked(Ask::Tool { name, input }) = kept.work.halts.get(&halted.halt)? else {
+                        return None;
+                    };
+                    (name == driver::timed::RUN_TESTS).then(|| {
+                        (
+                            kept.head.number,
+                            halted.halt,
+                            project.to_string(),
+                            input.clone(),
+                            kept.work.time_of(halted.at),
+                        )
+                    })
+                })
+            })
+            .collect();
+        for (work, halt, project, input, since) in calls {
+            let turns = self.driver.measurement_turns(work, halt).map_err(Fault::Driver)?;
+            let call = RecoveryCall {
+                work,
+                halt,
+                project: &project,
+                input: &input,
+                since,
+                turns: &turns.unfinished,
+            };
+            for recovery in self.carriers.tools.measurement_recovery(&call) {
+                outstanding
+                    .entry(recovery.target.clone())
+                    .and_modify(|saved| {
+                        if recovery.since < saved.since {
+                            *saved = recovery.clone();
+                        }
+                    })
+                    .or_insert(recovery);
+            }
+        }
+        let added: Vec<_> = outstanding
+            .iter()
+            .filter(|(target, recovery)| saved.get(*target) != Some(*recovery))
+            .map(|(_, recovery)| recovery.clone())
+            .collect();
+        self.driver
+            .keep_measurement_recoveries(&added, false)
+            .map_err(Fault::Driver)?;
+        if !outstanding.is_empty() {
+            let recoveries = outstanding.into_values().collect();
+            self.carriers
+                .tools
+                .recover_measurements(recoveries, RecoveryReply::new(self.to.clone()));
+        }
+        Ok(())
     }
 
     /// The way to the loop.
@@ -1004,6 +1125,7 @@ impl Service {
             Message::Nightly { read } => {
                 // A reading that says no more than the one kept is kept nowhere twice, and tells nobody.
                 if self.driver.keep_nightly(read).map_err(Fault::Driver)? {
+                    self.publish_measurements(self.now()?)?;
                     self.tell_nightly();
                 }
             }
@@ -1028,6 +1150,7 @@ impl Service {
             }
             Message::NightlyDeclared { project, workflows } => {
                 self.driver.declare_nightly(&project, &workflows);
+                self.publish_measurements(self.now()?)?;
                 self.tell_nightly();
             }
             Message::MainUnreadable { project, why } => {
@@ -1190,7 +1313,25 @@ impl Service {
                 accounts = changed;
                 self.hand(now, todos)?;
             }
-            Message::Along { work, under, along } => {
+            Message::Along {
+                work,
+                under,
+                along,
+                measurement_pause,
+            } => {
+                let measurement = self.measurements.get_mut(&work);
+                if let Some(pause) = measurement_pause {
+                    let Some(measurement) = measurement else {
+                        return Ok(());
+                    };
+                    let state = measurement.state.borrow();
+                    if state.paused || state.pause != pause {
+                        return Ok(());
+                    }
+                    measurement.waiting.insert(under);
+                } else if let Some(measurement) = measurement {
+                    measurement.waiting.remove(&under);
+                }
                 // What an agent's round has come to is told alone: it changes with every call of the round, and
                 // nothing of the work's records did, so that what reads a work's records is not told to read them.
                 let going = matches!(along, Some(Along::Going(_)));
@@ -1239,6 +1380,18 @@ impl Service {
                 // The observations changed, which whoever listens is told as with any the engine adds.
                 self.observed |= said > 0;
             }
+            Message::MeasurementsRecovered(recoveries) => {
+                self.driver
+                    .keep_measurement_recoveries(&recoveries, true)
+                    .map_err(Fault::Driver)?;
+            }
+            Message::MeasurementRecoveryFailed { recovery, why } => {
+                let now = self.now()?;
+                self.driver
+                    .note_measurement_recovery_fault(now, &self.carriers.engine_project, &recovery, why)
+                    .map_err(Fault::Driver)?;
+                self.observed = true;
+            }
             Message::Act { work, act, by, reply } => {
                 let now = self.now()?;
                 let resumes = matches!(act, Act::Resume { .. });
@@ -1253,6 +1406,7 @@ impl Service {
                             // default: a work whose events the store took all of has none to give again.
                             held = self.held_events.remove(&work).unwrap_or_default();
                         }
+                        self.publish_measurements(now)?;
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(acted));
                         self.hand(now, todos)?;
@@ -1284,6 +1438,7 @@ impl Service {
                 };
                 match done {
                     Ok(todos) => {
+                        self.publish_measurements(now)?;
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
@@ -1843,15 +1998,102 @@ impl Service {
         Ok((todos, acted))
     }
 
+    /// Publishes saved changes that affect eligibility before handing out effects or acknowledging the changes.
+    fn publish_measurements(&mut self, now: Time) -> Result<(), Fault> {
+        let mut cleared = false;
+        let driver = &mut self.driver;
+        let mut failures = BTreeMap::new();
+        let mut updates = Vec::new();
+        self.measurements.retain(|work, measurement| {
+            let watched = measurement.state.receiver_count() != 0;
+            let kept = driver.work(*work);
+            let paused = kept
+                .as_ref()
+                .is_none_or(|kept| decide::walk::paused(&kept.work.records));
+            let repairs_main = watched
+                && kept.is_some_and(|kept| {
+                    let (Some(project), Some(id)) = (&kept.item.project, &kept.item.repairs_main) else {
+                        return false;
+                    };
+                    failures
+                        .entry(project.clone())
+                        .or_insert_with(|| driver.main_failure_ids(project))
+                        .contains(id)
+                });
+            let before = measurement.state.borrow();
+            if watched && (before.paused != paused || before.repairs_main != repairs_main) {
+                updates.push((measurement.state.clone(), paused, repairs_main));
+            }
+            if !watched || paused {
+                for under in std::mem::take(&mut measurement.waiting) {
+                    cleared |= driver.along(*work, under, None);
+                }
+            }
+            watched
+        });
+        if !updates.is_empty() {
+            let _publication = self
+                .measurement_publication
+                .lock()
+                // default: a poisoned lock does not change the saved states published here.
+                .unwrap_or_else(PoisonError::into_inner);
+            for (state, paused, repairs_main) in updates {
+                state.send_modify(|status| {
+                    if paused && !status.paused {
+                        status.pause_at(now);
+                    }
+                    status.paused = paused;
+                    status.repairs_main = repairs_main;
+                });
+            }
+        }
+        if cleared {
+            let said = driver
+                .note_machines(now, &self.carriers.engine_project)
+                .map_err(Fault::Driver)?;
+            self.observed |= said > 0;
+        }
+        Ok(())
+    }
+
+    fn watch_measurements(&mut self, work: WorkNumber) -> Option<MeasurementWatch> {
+        let kept = self.driver.work(work)?;
+        let repairs_main = kept.item.project.as_ref().is_some_and(|project| {
+            kept.item
+                .repairs_main
+                .as_ref()
+                .is_some_and(|id| self.driver.main_failure_ids(project).contains(id))
+        });
+        let status = MeasurementStatus {
+            paused: decide::walk::paused(&kept.work.records),
+            repairs_main,
+            ..MeasurementStatus::default()
+        };
+        Some(MeasurementWatch {
+            receiver: self
+                .measurements
+                .entry(work)
+                .or_insert_with(|| MeasurementProgress {
+                    state: watch::Sender::new(status),
+                    waiting: BTreeSet::new(),
+                })
+                .state
+                .subscribe(),
+            publication: self.measurement_publication.clone(),
+        })
+    }
+
     /// Hands out what is to be done, and gives the driver what the loop answers itself, until nothing is left. A batch
     /// of the tool `act` is made before every other call handed out with it, so that the reads a return asks beside
     /// its batch, `look`, `query` and `version`, see what the batch made.
     fn hand(&mut self, now: Time, todos: Vec<Todo>) -> Result<(), Fault> {
+        self.publish_measurements(now)?;
         let (batches, others): (Vec<Todo>, Vec<Todo>) = todos.into_iter().partition(is_batch);
         let mut queue = VecDeque::from(batches);
         queue.extend(others);
         while let Some(todo) = queue.pop_front() {
             if let Some(todos) = self.act_call(now, &todo)? {
+                self.publish_measurements(now)?;
                 queue.extend(todos);
                 continue;
             }
@@ -1885,13 +2127,18 @@ impl Service {
             };
             // The turns measurements of this call took and no end was kept for, which the call, given again after a stop,
             // takes the turn of a slice whose run it finds on a machine already from: only this call's are read.
-            let turns_without_end = match &todo.effect {
+            let measurement_turns = match &todo.effect {
                 Effect::Halt { halt, .. } if asks_for_tests(&todo.effect) => {
-                    self.driver.turns_without_end(todo.work, *halt).map_err(Fault::Driver)?
+                    self.driver.measurement_turns(todo.work, *halt).map_err(Fault::Driver)?
                 }
-                _ => Vec::new(),
+                _ => store::MeasurementTurns::default(),
             };
-            let given = match self.give(now, &todo, machine_faults, turns_without_end) {
+            let measurement = if asks_for_tests(&todo.effect) {
+                self.watch_measurements(todo.work)
+            } else {
+                None
+            };
+            let given = match self.give(now, &todo, machine_faults, measurement_turns, measurement) {
                 Ok(given) => given,
                 // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
                 Err(Missing::Work) => {
@@ -2053,7 +2300,8 @@ impl Service {
         now: Time,
         todo: &Todo,
         machine_faults: Vec<driver::machine_fault::NotPlaced>,
-        turns_without_end: Vec<store::TurnTaken>,
+        measurement_turns: store::MeasurementTurns,
+        measurement: Option<MeasurementWatch>,
     ) -> Result<Option<Event>, Missing> {
         let work = todo.work;
         let kept = self.driver.work(work).ok_or(Missing::Work)?;
@@ -2150,6 +2398,7 @@ impl Service {
                     input: input.clone(),
                     item: kept.item.clone(),
                     kept: Arc::new(kept.work.clone()),
+                    measurement,
                     test_time: (name == driver::timed::RUN_TESTS)
                         .then(|| self.driver.test_time(work))
                         .flatten(),
@@ -2177,7 +2426,8 @@ impl Service {
                     },
                     built_on: self.driver.built_on_for_call(work, name),
                     machine_faults,
-                    turns_without_end,
+                    turns_without_end: measurement_turns.unfinished,
+                    ended_turns: measurement_turns.ended,
                 };
                 self.carriers
                     .tools
@@ -2252,6 +2502,7 @@ impl Service {
                         input: input.clone(),
                         item: kept.item.clone(),
                         kept: Arc::new(kept.work.clone()),
+                        measurement: None,
                         test_time: None,
                         fast_medians: Arc::default(),
                         fast_usual: Arc::default(),
@@ -2261,6 +2512,7 @@ impl Service {
                         built_on: None,
                         machine_faults: Vec::new(),
                         turns_without_end: Vec::new(),
+                        ended_turns: Vec::new(),
                     };
                     self.carriers
                         .tools

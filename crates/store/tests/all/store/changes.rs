@@ -80,6 +80,47 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
     assert!(items[2].changes().is_empty());
 }
 
+// An item's link to a failure of main is a change like any other: each link and each removal of it is kept in order with
+// its reason, and the item read from a file opened again stands as the last of them left it, with every change of its
+// course. Reference: the schema's `item_changes` (each change of an item is a row of its own, read in the order made) and
+// the plan's rule that the link is an attributed item change. Fails where the link is lost on reading the item again,
+// a removal is read as a link, or a change of it is left out of the course.
+#[test]
+fn a_link_to_a_failure_of_main_is_kept_with_the_changes_and_read_as_the_last_of_them_leaves_it() {
+    let db = Db::new();
+    let mut store = db.open();
+    store
+        .add(
+            &first("repair", "2", &[]),
+            "judged",
+            Time(10),
+            &Work::default(),
+            Dependents::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        store.items().unwrap()[0].repairs_main,
+        None,
+        "an item is added linked to none"
+    );
+    let made = [(20, Some("f3a9")), (30, None), (40, Some("9c1d"))];
+    for (at, failure) in made {
+        let change = ItemChange::RepairsMain(failure.map(str::to_string));
+        (store.change(Time(at), Some("why"), &[(ItemNumber(1), change)], &[], None)).expect("the change is kept");
+    }
+    let items = db.open().items().expect("the items are read from the file");
+    assert_eq!(items[0].repairs_main.as_deref(), Some("9c1d"));
+    let course: Vec<_> = items[0].changes().iter().map(|change| change.what.clone()).collect();
+    assert_eq!(
+        course,
+        [
+            ItemChange::RepairsMain(Some("f3a9".to_string())),
+            ItemChange::RepairsMain(None),
+            ItemChange::RepairsMain(Some("9c1d".to_string())),
+        ]
+    );
+}
+
 #[test]
 fn an_item_is_added_with_its_tags_and_read_back_with_them_in_order() {
     let mut store = Store::in_memory().expect("the store opens");

@@ -33,6 +33,8 @@ pub struct Failure {
     pub found: Option<NightlyFound>,
     /// Since when it has been red: the end of the first failed run of the streak of failed readings.
     pub since: Time,
+    /// The first failed run in this occurrence, identified by the reading that established it.
+    pub occurrence: String,
 }
 
 /// What the engine cannot say of a nightly workflow.
@@ -80,6 +82,8 @@ pub struct Nightly {
     /// out of them knows them by ([`Nightly::changes`]).
     changes: u64,
 }
+
+type DeclaredReads<'a> = (&'a str, &'a str, Vec<(usize, &'a NightlyRead)>);
 
 impl Nightly {
     /// What the store kept: the readings, in the order they were kept. No project declares anything until it is told
@@ -135,12 +139,15 @@ impl Nightly {
 
     /// The readings of the workflows of the projects as they are declared now, each workflow's in the order they were
     /// kept, the workflows in the order of their projects' names and their own.
-    fn declared_reads(&self) -> Vec<(&str, &str, Vec<&NightlyRead>)> {
+    fn declared_reads(&self) -> Vec<DeclaredReads<'_>> {
         let mut found = Vec::new();
         for (project, workflows) in &self.declared {
             for workflow in workflows {
-                let reads: Vec<&NightlyRead> = (self.reads.iter())
-                    .filter(|read| &read.project == project && &read.workflow == workflow)
+                let reads = self
+                    .reads
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, read)| &read.project == project && &read.workflow == workflow)
                     .collect();
                 found.push((project.as_str(), workflow.as_str(), reads));
             }
@@ -155,10 +162,10 @@ impl Nightly {
         for (project, workflow, reads) in self.declared_reads() {
             // What the workflow came to is its latest reading that judged anything; the others say what could not be
             // told, and neither mend nor break the red.
-            let Some(last) = reads
+            let Some(&(mut first, last)) = reads
                 .iter()
                 .rev()
-                .find(|read| matches!(read.state, NightlyState::Passed | NightlyState::Failed))
+                .find(|(_, read)| matches!(read.state, NightlyState::Passed | NightlyState::Failed))
             else {
                 continue;
             };
@@ -167,11 +174,14 @@ impl Nightly {
             };
             // The streak of failed readings that no passed reading broke, back from the latest.
             let mut began = run.at;
-            for read in reads.iter().rev() {
+            let mut first_run = run.id;
+            for &(position, read) in reads.iter().rev() {
                 match (read.state, read.run.as_ref()) {
                     (NightlyState::Passed, _) => break,
                     (NightlyState::Failed, Some(run)) => {
                         began = began.min(run.at);
+                        first = position;
+                        first_run = run.id;
                     }
                     _ => {}
                 }
@@ -183,6 +193,7 @@ impl Nightly {
                     run: run.clone(),
                     found: last.found.clone(),
                     since: began,
+                    occurrence: work::digest(&format!("{project:?} nightly {workflow:?} {first_run} {first}")),
                 },
             ));
         }
@@ -194,7 +205,7 @@ impl Nightly {
     pub fn unknown(&self) -> Vec<Unknown> {
         let mut unknown = Vec::new();
         for (project, workflow, reads) in self.declared_reads() {
-            let Some(read) = reads.last() else {
+            let Some((_, read)) = reads.last() else {
                 continue;
             };
             let reason = match read.state {

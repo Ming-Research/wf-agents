@@ -58,6 +58,10 @@ A retry reads earlier runs by work, check run, workflow, commit, retry kind, fas
 A fault of GitHub's on any look at a run ends that workflow's wait and so the round, which the engine tries again after a wait.
 - rejected: an agent proposed retrying the look a few times inside the wait before the round ends; the owner rejected it, because the retries would happen where the chart cannot show them, and it is one more mechanism to keep.
 
+### decision a-failed-measurement-recovery-is-checked-at-the-next-start
+When GitHub cannot establish whether an old measurement can still run on an engine-only machine, the engine reports the fault and keeps the machine closed until a startup check clears it.
+- rejected: an agent proposed an operation on the system page to check one machine after the fault was handled; the architect rejected it for the owner, because a restart already gives a way to check it again.
+
 ### decision a-red-the-change-did-not-make-is-not-sent-back
 Tests and checks that alone failed by name and new tests over the limit run again, then on main, as does a workflow red twice by nothing of its own; red on main holds the lot, else the commit fails.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.

@@ -109,6 +109,8 @@ pub struct Red {
     pub checks: Vec<RedCheck>,
     /// The full workflows that are red now, in the order of their names.
     pub workflows: Vec<RedWorkflow>,
+    /// The identity of the current failure of each subject, from the first red reading in its streak.
+    pub occurrences: BTreeMap<Failing, String>,
     /// The works of the project that have not ended and wait for main to pass, in the order of their numbers.
     pub waiting: Vec<WorkNumber>,
     /// The nightly workflows of the project whose latest run that judged anything failed on main, in the order of their
@@ -503,27 +505,37 @@ fn began(mut spans: Vec<(Time, Option<Time>)>) -> Time {
 /// What the readings of one test or one check say: the spans of time it failed in, each pushed to `spans` as it came to
 /// be, from a failure to the pass that ended it, and the head it fails on where the latest reading on the head main has
 /// failed. None where no reading is on that head, which says nothing of whether it is red, or where it passed there.
-fn judged(mut list: Vec<Seen>, spans: &mut Vec<(Time, Option<Time>)>) -> Option<String> {
+fn judged(mut list: Vec<Seen>, spans: &mut Vec<(Time, Option<Time>)>) -> Option<(String, Kept)> {
     list.sort_by_key(|s| (s.time, s.work, s.place));
     // Of the readings on the head main has, the latest decides: one that passed there is not red. Where none is on it,
     // it last failed on a head main has left, which is not known to be red, or last passed.
     let at = list.iter().rposition(|s| s.current)?;
     // The spans it failed in up to that reading: each ended by the pass after it, the last open where the reading
     // failed, which is the one that makes it red.
-    let mut failing: Option<Time> = None;
+    let mut failing: Option<Kept> = None;
     for reading in &list[..=at] {
         match (reading.passed, failing) {
-            (false, None) => failing = Some(reading.time),
-            (true, Some(from)) => {
+            (false, None) => failing = Some((reading.time, reading.work, reading.place)),
+            (true, Some((from, _, _))) => {
                 spans.push((from, Some(reading.time)));
                 failing = None;
             }
             _ => {}
         }
     }
-    let from = failing?;
-    spans.push((from, None));
-    Some(list[at].head.clone())
+    let first = failing?;
+    spans.push((first.0, None));
+    Some((list[at].head.clone(), first))
+}
+
+/// The project, typed subject and first failed reading identify the occurrence across changes of main's head.
+fn identity(project: &str, failing: &Failing, (_, work, place): Kept) -> String {
+    let subject = match failing {
+        Failing::Test { unit, name } => format!("test {unit:?} {name:?}"),
+        Failing::Check { name } => format!("check {name:?}"),
+        Failing::Workflow { name } => format!("workflow {name:?}"),
+    };
+    work::digest(&format!("{project:?} {subject} {} {}", work.0, place.0))
 }
 
 /// The heads of main the works that have not ended were last told, in the words of their blocks of main.
@@ -603,8 +615,14 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
     let mut checks = Vec::new();
     let mut workflows = Vec::new();
     let mut spans: Vec<(Time, Option<Time>)> = Vec::new();
+    let mut occurrences = BTreeMap::new();
     for ((unit, name), list) in seen.tests {
-        if let Some(head) = judged(list, &mut spans) {
+        if let Some((head, first)) = judged(list, &mut spans) {
+            let subject = Failing::Test {
+                unit: unit.to_string(),
+                name: name.to_string(),
+            };
+            occurrences.insert(subject.clone(), identity(project, &subject, first));
             tests.push(RedTest {
                 unit: unit.to_string(),
                 name: name.to_string(),
@@ -613,7 +631,9 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
         }
     }
     for (name, list) in seen.checks {
-        if let Some(head) = judged(list, &mut spans) {
+        if let Some((head, first)) = judged(list, &mut spans) {
+            let subject = Failing::Check { name: name.to_string() };
+            occurrences.insert(subject.clone(), identity(project, &subject, first));
             checks.push(RedCheck {
                 name: name.to_string(),
                 head,
@@ -621,7 +641,9 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
         }
     }
     for (name, list) in seen.workflows {
-        if let Some(head) = judged(list, &mut spans) {
+        if let Some((head, first)) = judged(list, &mut spans) {
+            let subject = Failing::Workflow { name: name.to_string() };
+            occurrences.insert(subject.clone(), identity(project, &subject, first));
             workflows.push(RedWorkflow {
                 name: name.to_string(),
                 head,
@@ -642,6 +664,7 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
         tests,
         checks,
         workflows,
+        occurrences,
         waiting,
         nightly: Vec::new(),
     })
@@ -773,6 +796,18 @@ impl Driver {
         self.red_in(None)
     }
 
+    /// The identities that can be used to link a repair to a currently confirmed failure in this project.
+    pub fn main_failure_ids(&self, project: &str) -> BTreeSet<String> {
+        self.red_in(Some(project))
+            .into_iter()
+            .flat_map(|red| {
+                red.occurrences
+                    .into_values()
+                    .chain(red.nightly.into_iter().map(|failed| failed.occurrence))
+            })
+            .collect()
+    }
+
     /// The tests that are red on the main of the project the work's item belongs to; none where it belongs to none, or
     /// where its main is not known to be red.
     pub fn red_tests(&self, work: WorkNumber) -> Vec<RedTest> {
@@ -896,6 +931,7 @@ impl Driver {
                     tests: Vec::new(),
                     checks: Vec::new(),
                     workflows: Vec::new(),
+                    occurrences: BTreeMap::new(),
                     waiting: Vec::new(),
                     nightly: vec![failure],
                 }),
@@ -1102,6 +1138,35 @@ mod tests {
         says(&mut work, 20, "main at E");
         check(&mut work, 25, "3", "F", "E", &[("t", false)], &[("t", true)]);
         assert_eq!(red_of(&[member(1, &work, &block, false)]), None);
+    }
+
+    // A failure keeps its identity while readings confirm the same streak, including on a new head. A pass between
+    // two failures creates two identities even on one head, and a failure belongs only to the project that read it.
+    #[test]
+    fn a_main_failure_keeps_its_identity_until_a_pass_ends_its_streak() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(40);
+        let failing = Failing::Test {
+            unit: "unit".into(),
+            name: "t".into(),
+        };
+        let occurrence = |project: &str, work: &Work| {
+            of_project(project, &[member(1, work, &block, false)], |_| false)
+                .and_then(|mut red| red.occurrences.remove(&failing))
+        };
+        says(&mut work, 1, "main at A");
+        check(&mut work, 5, "1", "C", "A", &[("t", false)], &[("t", false)]);
+        let first = occurrence("one", &work).expect("red main names the current failure");
+        assert_ne!(occurrence("two", &work).as_ref(), Some(&first));
+        says(&mut work, 10, "main at B");
+        assert_eq!(occurrence("one", &work), None, "the new head has no reading yet");
+        check(&mut work, 15, "2", "D", "B", &[("t", false)], &[("t", false)]);
+        assert_eq!(occurrence("one", &work).as_ref(), Some(&first));
+        check(&mut work, 20, "3", "D", "B", &[("t", false)], &[("t", true)]);
+        assert_eq!(occurrence("one", &work), None);
+        check(&mut work, 25, "4", "D", "B", &[("t", false)], &[("t", false)]);
+        let second = occurrence("one", &work).expect("the same head failed again");
+        assert_ne!(first, second);
     }
 
     // Once main moved and no run on it came after, it is not known red: it is not said to be.

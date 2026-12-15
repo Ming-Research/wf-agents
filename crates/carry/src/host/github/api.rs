@@ -351,6 +351,9 @@ pub trait Api: Send + Sync + 'static {
         since: u64,
     ) -> impl Future<Output = Result<Window, Failed>> + Send;
 
+    /// Bounded lists of runs in the nonterminal states. A run can change states between lists.
+    fn nonterminal_runs(&self, workflow: &str, branch: &str) -> impl Future<Output = Result<Window, Failed>> + Send;
+
     /// The run of this number. Given the entity tag of an earlier answer, it is [`One::Unchanged`] where it is as that
     /// answer gave it; given none, it is never that. A run GitHub does not have is a refusal.
     fn one_run(&self, id: u64, tag: Option<&str>) -> impl Future<Output = Result<One, Failed>> + Send;

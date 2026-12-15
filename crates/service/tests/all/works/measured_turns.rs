@@ -2,11 +2,13 @@
 //! call: the loop reads them from the store for that call alone and gives them to no other call, so that the host, given
 //! the call again after the engine stopped, takes the turn of a slice whose run it finds on a machine already from them.
 
+use driver::{Asked, NewItem};
 use service::{Act, Message, Script, Scripted};
-use store::{TurnTaken, WorkNumber};
+use store::{ItemChange, ItemNumber, NightlyRead, NightlyRun, NightlyState, Storage, Store, TurnTaken, WorkNumber};
+use tokio::sync::oneshot;
 use work::Time;
 
-use crate::works::{Called, Trial, trial_script_text};
+use crate::works::{Called, Trial, add_home, new_item, trial_script_text};
 
 /// The trial's script, the build asking `run_tests` and then `version` where it asks the CI.
 fn script_asking_two_tools() -> Script {
@@ -24,6 +26,8 @@ fn turn(work: WorkNumber, call: u64) -> TurnTaken {
         asking: format!("call/{call}"),
         measure: "rebuild".to_string(),
         again: 0,
+        slice: Some(0),
+        visit: 0,
         machine: "14900k".to_string(),
         asked: Time(1_000 + call),
         began: Time(1_500 + call),
@@ -100,4 +104,247 @@ async fn a_call_of_run_tests_is_given_the_turns_of_its_own_measurements_and_no_o
             "a call of another tool is given no turn: {version:?}"
         );
     }
+}
+
+// A saved pause clears a live queue visit at once. A later message of that visit cannot revive it, even when the work
+// goes on again in the same clock tick. A newly queued slice and a slice already submitted to CI still report progress.
+#[tokio::test(start_paused = true)]
+async fn a_paused_measurement_clears_its_live_wait_and_cannot_report_a_previous_visit() {
+    use service::{Along, Under};
+
+    let mut trial = Trial::with_script_and_halts(script_asking_two_tools(), Scripted::halts());
+    let (_, work) = trial.add("Measure the change", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.until_asked(&[work]).await;
+    let calls = calls_of(&trial, work, "run_tests");
+    let call = &calls[0];
+    let status = &call
+        .measurement
+        .as_ref()
+        .expect("live status for measurements")
+        .receiver;
+    let under = Under::Call(call.call);
+    let wait = |since| Along::WaitsForMachine {
+        machine: "14900k".to_string(),
+        since,
+        behind: None,
+    };
+    let send = |trial: &mut Trial, along, measurement_pause| {
+        trial.take(Message::Along {
+            work,
+            under,
+            along: Some(along),
+            measurement_pause,
+        })
+    };
+    let stands = |trial: &Trial| {
+        trial
+            .service
+            .driver()
+            .along_of(work)
+            .into_iter()
+            .find(|(of, _)| *of == under)
+            .map(|(_, at)| at.clone())
+    };
+    let pause = || Act::Pause {
+        why: None,
+        waits_for: Vec::new(),
+    };
+    let started = status.borrow().pause;
+    send(&mut trial, wait(10), Some(started));
+    assert_eq!(stands(&trial), Some(wait(10)));
+    trial.act(work, pause()).unwrap();
+    assert_eq!(
+        stands(&trial),
+        None,
+        "the pause clears the wait before another carrier message"
+    );
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    send(&mut trial, wait(10), Some(started));
+    assert_eq!(stands(&trial), None, "a delayed message of the old visit is ignored");
+    send(&mut trial, wait(20), Some(status.borrow().pause));
+    assert_eq!(stands(&trial), Some(wait(20)));
+    let running = Along::Runs {
+        at: "https://github.example/actions/runs/42".to_string(),
+        queued_for: None,
+    };
+    send(&mut trial, running.clone(), None);
+    trial.act(work, pause()).unwrap();
+    assert_eq!(
+        stands(&trial),
+        Some(running),
+        "the submitted run still reports progress"
+    );
+}
+
+/// What the engine read of the nightly workflow of the project `trial`: the run `id` of that state.
+fn nightly_reading(id: u64, state: NightlyState) -> Message {
+    Message::Nightly {
+        read: NightlyRead {
+            project: "trial".to_string(),
+            workflow: "nightly.yml".to_string(),
+            read_at: Time(10_000 + id),
+            state,
+            run: Some(NightlyRun {
+                id,
+                url: format!("https://example.test/actions/runs/{id}"),
+                commit: "head".to_string(),
+                at: Time(10_000 + id),
+            }),
+            why: None,
+            held: false,
+            found: None,
+        },
+    }
+}
+
+/// Links the item to the failure of main of that ID, or takes the link off, as the owner does.
+fn link(trial: &mut Trial, item: ItemNumber, failure: Option<&str>) {
+    let (reply, mut answer) = oneshot::channel();
+    trial.take(Message::Change {
+        why: "Which failure the item repairs.".to_string(),
+        changes: vec![(item, Asked::Item(ItemChange::RepairsMain(failure.map(str::to_string))))],
+        by: service::Actor::Owner,
+        reply,
+    });
+    assert!(answer.try_recv().expect("the loop answers at once").is_ok());
+}
+
+// A measurement's status says its work repairs main only while the engine confirms the failure the work is linked to,
+// as its project's main stands now, each time the saved changes are published: where the failure ends by a pass, and a
+// fresh failure of the same workflow has an ID of its own, the link of the old one gives no priority; where the link is
+// made anew to the fresh failure it does; where the workflow is no longer declared the failure is not confirmed, and
+// where it is declared again the same failure is, and the priority comes back by itself; and where the link is taken
+// off it ends. A work of another project that is linked to the first project's failure never has it. Fails where a
+// change of the failures, or of the declared workflows, or of a link is not published, or where the link is matched
+// with any failure, or with one of another project.
+#[tokio::test(start_paused = true)]
+async fn a_measurements_priority_follows_the_failure_its_work_is_linked_to_as_the_engine_confirms_it() {
+    let mut trial = Trial::with_script_and_halts(script_asking_two_tools(), Scripted::halts());
+    let (repair_item, repair) = trial.add("Repair the nightly", &[]);
+    let two = add_home(&mut trial.service, "two");
+    let (other_item, other) = trial.add_placed(NewItem {
+        project: "two".to_string(),
+        under: vec![two],
+        ..new_item("Measure beside it", &[])
+    });
+    trial.take(Message::NightlyDeclared {
+        project: "trial".to_string(),
+        workflows: vec!["nightly.yml".to_string()],
+    });
+    trial.take(nightly_reading(1, NightlyState::Failed));
+    let current = |trial: &Trial| {
+        let ids: Vec<String> = trial.service.driver().main_failure_ids("trial").into_iter().collect();
+        let [id] = &ids[..] else {
+            panic!("one failure of main: {ids:?}");
+        };
+        id.clone()
+    };
+    let failure = current(&trial);
+    link(&mut trial, repair_item, Some(&failure));
+    link(&mut trial, other_item, Some(&failure));
+    for work in [repair, other] {
+        trial.act(work, Act::Resume { why: None }).unwrap();
+    }
+    trial.until_asked(&[repair, other]).await;
+    let status_of = |trial: &Trial, work| {
+        let calls = calls_of(trial, work, "run_tests");
+        calls[0]
+            .measurement
+            .as_ref()
+            .expect("live status for measurements")
+            .receiver
+            .clone()
+    };
+    let (repairing, beside) = (status_of(&trial, repair), status_of(&trial, other));
+    let priority = |status: &tokio::sync::watch::Receiver<service::MeasurementStatus>| status.borrow().repairs_main;
+    assert!(
+        priority(&repairing),
+        "a call asked while the failure stands begins with its priority"
+    );
+    assert!(
+        !priority(&beside),
+        "a failure of another project's main gives no priority"
+    );
+
+    trial.take(nightly_reading(2, NightlyState::Passed));
+    assert!(!priority(&repairing), "the failure ended by a pass");
+    trial.take(nightly_reading(3, NightlyState::Failed));
+    let fresh = current(&trial);
+    assert_ne!(fresh, failure, "the fresh failure has an ID of its own");
+    assert!(
+        !priority(&repairing),
+        "the link of the old failure gives the fresh one no priority"
+    );
+
+    link(&mut trial, repair_item, Some(&fresh));
+    assert!(
+        priority(&repairing),
+        "the link made anew to the failure now confirmed gives it"
+    );
+    trial.take(Message::NightlyDeclared {
+        project: "trial".to_string(),
+        workflows: Vec::new(),
+    });
+    assert!(
+        !priority(&repairing),
+        "a failure the engine no longer confirms gives no priority"
+    );
+    trial.take(Message::NightlyDeclared {
+        project: "trial".to_string(),
+        workflows: vec!["nightly.yml".to_string()],
+    });
+    assert_eq!(current(&trial), fresh, "the same failure is confirmed again");
+    assert!(
+        priority(&repairing),
+        "the priority of the link to that same failure comes back"
+    );
+
+    link(&mut trial, repair_item, None);
+    assert!(!priority(&repairing), "taking the link off ends it");
+    assert!(!priority(&beside), "the work of the other project had none throughout");
+}
+
+#[tokio::test(start_paused = true)]
+async fn startup_registers_recovery_before_replaying_a_call_and_keeps_it_after_the_call_ends() {
+    let mut trial = Trial::with_script_and_halts(script_asking_two_tools(), Scripted::halts());
+    let (_, work) = trial.add("Measure after a restart", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.until_asked(&[work]).await;
+    let call = calls_of(&trial, work, "run_tests")[0].call;
+    let already_given = trial.forks.called.lock().unwrap().len();
+    let starts = crate::works::RecoveryStarts::default();
+    trial.forks.recoveries = Some(starts.clone());
+    trial.restart();
+
+    let scope = {
+        let attempts = starts.lock().unwrap();
+        let [(when, scopes)] = attempts.as_slice() else {
+            panic!("one recovery is registered")
+        };
+        assert_eq!(*when, already_given, "the registration comes before calls are replayed");
+        assert_eq!(scopes.len(), 1);
+        assert_eq!((scopes[0].work, scopes[0].halt), (work, call));
+        scopes[0].clone()
+    };
+    trial.take(Message::MeasurementRecoveryFailed {
+        recovery: scope.clone(),
+        why: "Restore GitHub access and restart the engine".to_string(),
+    });
+    let saved = Store::open(&trial.path).unwrap();
+    assert_eq!(saved.engine_observations().unwrap()[0].engine_work, Some(work));
+    assert_eq!(saved.measurement_recoveries().unwrap(), std::slice::from_ref(&scope));
+    trial.happened(
+        work,
+        engine::Event::Done {
+            halt: call,
+            result: "History unavailable".into(),
+        },
+    );
+    trial.restart();
+    assert_eq!(starts.lock().unwrap()[1].1, std::slice::from_ref(&scope));
+    trial.take(Message::MeasurementsRecovered(vec![scope]));
+    trial.restart();
+    assert_eq!(starts.lock().unwrap().len(), 2, "the saved clearance ends recovery");
+    assert!(saved.measurement_recoveries().unwrap().is_empty());
 }

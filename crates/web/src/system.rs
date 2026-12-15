@@ -1665,6 +1665,7 @@ mod tests {
                 head: "9f8e7d6c".to_string(),
             }],
             workflows: Vec::new(),
+            occurrences: Default::default(),
             waiting: vec![store::WorkNumber(184)],
             nightly: Vec::new(),
         };
@@ -1713,6 +1714,7 @@ mod tests {
                 },
             }),
             since: work::Time(1_700_000_000_000),
+            occurrence: "failure".to_string(),
         };
         let red = NightlyRed::of(&failure);
         let expected = serde_json::json!({
