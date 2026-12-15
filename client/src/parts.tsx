@@ -44,8 +44,8 @@ export function Bar({ name, views, current, end }: {
 }) {
   return (
     <header className="bar">
-      <span className="bar-name">{name}</span>
       <nav className="bar-tabs" aria-label={PARTS_WORDS.views}>
+        <span className="bar-name">{name}</span>
         {views.map((v) => (
           <a key={v.href} className="bar-tab" href={v.href} aria-current={v.href === current ? 'page' : undefined}>
             {v.name}

@@ -84,6 +84,8 @@ describe("the bar's engine part with works stopped together and one let on", () 
     for (const width of [1470, 1280, 768, 390]) {
       (host as HTMLElement).style.width = `${width}px`;
       expect(letters.getClientRects()).toHaveLength(1);
+      const first = bar.querySelector('.bar-tab') as HTMLElement;
+      expect(first.offsetTop).toBe(name.offsetTop);
       expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
       const bounds = bar.getBoundingClientRect();
       for (const control of bar.querySelectorAll('button, a, .bar-name, .engine-words')) {
