@@ -404,6 +404,8 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `go_on`
   names an item and keeps a reason too: it lets the work go on past the limit of a cell or of its run that it waits at,
   and the engine refuses it where the work waits at no limit or the owner's switch of the architects' answers is off.
+  If earlier request acts that pass validation remove the work's initial limit, the refusal names the original cell
+  and those acts by their request numbers.
   `remark` names the question and its version; `talk` names the item and the latest message read; `tell` names a
   project, or `overseer` to ask the overseer, and takes at most 4 KB of words, since another project's architect is
   given twenty such entries in a round; `answer` answers a version of a question, keeping the batch's reason as the

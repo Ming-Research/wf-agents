@@ -68,7 +68,9 @@ words = '''
 # names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
 # levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
-# `main_of_other`, `held_by_engine`, `not_at_limit`, `go_on_off`, `not_merged` (`{pull}` the pull request),
+# `main_of_other`, `held_by_engine`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
+# at its limit before the batch, `{acts}` the earlier request acts counted from one), `go_on_off`, `not_merged`
+# (`{pull}` the pull request),
 # `answering_off` and `owners_only` (`{question}`),
 # `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write), `long_tell`
 # (`{bytes}` the bytes of its words, `{most}` the most one takes),
@@ -123,6 +125,8 @@ main_of_other = "{item} is of another project, and is drawn under none of your i
 main_failure_not_current = "that failure is no longer confirmed on your project's main. Read `look main` for a current failure ID"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
 not_at_limit = "{item} waits at no limit that you let it go on past"
+limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
+limit_removed_many = "{item} would no longer wait at its limit at {cell} after acts {acts} in this batch"
 controls_off = "{item} takes this change only while the owner has switched on that you answer"
 merge_check_started = "{item} has started its merge check, which has already read the hold"
 hold_set_by_someone_else = "{item} has a merge hold that your project's architect did not set"

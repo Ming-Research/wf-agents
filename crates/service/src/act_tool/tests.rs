@@ -582,3 +582,88 @@ fn a_reason_of_a_question_answered_earlier_is_told_the_same_with_no_answer_among
     assert!(!said.contains("answer"), "{said}");
     assert!(!said.contains("not made"), "{said}");
 }
+
+// The refusal names each contributing request act once, even when one was read into several driver acts.
+#[test]
+fn a_go_on_refusal_names_the_contributing_request_acts_once_in_order() {
+    let acting = acting();
+    let input = request(concat!(
+        r##"{"follow": "#5"}, "##,
+        r##"{"change": "#5", "depends_on": ["#6", "#7"]}, "##,
+        r##"{"change": "#5", "depends_on": ["#8"]}, "##,
+        r##"{"go_on": "#5"}"##,
+    ));
+    let read = read(&acting, &input, ENGINE).expect("the request is read");
+    let batched = Batched {
+        refused: vec![driver::batch::Refusal {
+            at: Some(4),
+            why: BatchRefused::OutOfReach(OutOfReach::LimitRemovedInBatch {
+                item: ItemNumber(5),
+                cell: "write".into(),
+                acts: vec![3, 1, 2],
+            }),
+        }],
+        ..Batched::default()
+    };
+    assert_eq!(
+        result(&acting, &read, &batched),
+        "Nothing was done, as the batch was refused:\n\
+         - act 4, `go_on`: #5 would no longer wait at its limit at write after acts 2, 3 in this batch.\n\
+         Each reason is judged on the items as this batch's acts would leave them, not as they stand now.\n\
+         - not made, though not refused: 1 `follow`, 2 `change`, 3 `change`."
+    );
+}
+
+// When one change from a request act was refused, none of that request act's changes is named in a go_on refusal.
+#[test]
+fn a_go_on_refusal_omits_a_request_act_with_a_refused_change() {
+    let acting = acting();
+    let input = request(concat!(
+        r##"{"change": "#5", "no_longer_depends_on": ["#6", "#7"]}, "##,
+        r##"{"change": "#5", "no_longer_depends_on": ["#8"]}, "##,
+        r##"{"go_on": "#5"}"##,
+    ));
+    let read = read(&acting, &input, ENGINE).expect("the request is read");
+    let results = [vec![0, 2], vec![0]].map(|acts| {
+        let batched = Batched {
+            refused: vec![
+                driver::batch::Refusal {
+                    at: Some(1),
+                    why: BatchRefused::Failed(Failed::NotChanged {
+                        asked: 1,
+                        refused: vec![driver::NotMade {
+                            at: 0,
+                            item: ItemNumber(5),
+                            why: driver::changes::Refused::Unchangeable(driver::Unchangeable::NotDependent(
+                                ItemNumber(7),
+                            )),
+                        }],
+                    }),
+                },
+                driver::batch::Refusal {
+                    at: Some(3),
+                    why: BatchRefused::OutOfReach(OutOfReach::LimitRemovedInBatch {
+                        item: ItemNumber(5),
+                        cell: "write".into(),
+                        acts,
+                    }),
+                },
+            ],
+            ..Batched::default()
+        };
+        let text = result(&acting, &read, &batched);
+        assert!(
+            text.lines()
+                .nth(1)
+                .is_some_and(|line| line.starts_with("- act 1, `change`:"))
+        );
+        text.lines().nth(2).expect("the go_on refusal").to_string()
+    });
+    assert_eq!(
+        results,
+        [
+            "- act 3, `go_on`: #5 would no longer wait at its limit at write after act 2 in this batch.",
+            "- act 3, `go_on`: #5 waits at no limit that you let it go on past.",
+        ]
+    );
+}

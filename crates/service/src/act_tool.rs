@@ -103,6 +103,14 @@ pub struct Read {
     adds: Vec<(Option<String>, usize)>,
 }
 
+impl Read {
+    /// The zero-based request position of an act the driver judged.
+    fn request_position(&self, at: usize) -> usize {
+        // default: each act of the batch was read from an act of the request, so its place is found.
+        self.origin.get(at).copied().unwrap_or(at)
+    }
+}
+
 /// A text of the tool's file, its places filled.
 fn said(tool: &Tool, name: &str, places: &[(&str, &str)]) -> String {
     // default: the texts a tool's file must hold are required by `TOOL_TEXTS`, so a missing one is a file the engine
@@ -725,7 +733,17 @@ impl Reader<'_> {
 /// and the items it left with more open children than the warning; or that nothing was done, and each refusal.
 pub fn result(acting: &Acting, read: &Read, batched: &Batched) -> String {
     let tool = &acting.tool;
-    let words = Words { tool, read, batched };
+    // The acts of the request a refusal names; the acts the driver judged are every act of the request, as the request
+    // was read whole.
+    let named: BTreeSet<usize> = (batched.refused.iter())
+        .filter_map(|refusal| refusal.at.map(|at| read.request_position(at)))
+        .collect();
+    let words = Words {
+        tool,
+        read,
+        batched,
+        named: &named,
+    };
     if batched.made() {
         let mut out = said(tool, "made", &[]);
         for ((label, _), item) in read.adds.iter().zip(&batched.added) {
@@ -740,17 +758,12 @@ pub fn result(acting: &Acting, read: &Read, batched: &Batched) -> String {
         }
         return out;
     }
-    // The acts of the request a refusal names; the acts the driver judged are every act of the request, as the request
-    // was read whole.
-    let mut named: BTreeSet<usize> = BTreeSet::new();
     let each: Vec<String> = (batched.refused.iter())
         .map(|refusal| {
             let why = words.refused(&refusal.why);
             match refusal.at {
                 Some(at) => {
-                    // default: each act of the batch was read from an act of the request, so its place is found.
-                    let of = read.origin.get(at).copied().unwrap_or(at);
-                    named.insert(of);
+                    let of = read.request_position(at);
                     // default: each act of the request has its name, so the name is found.
                     let act = read.names.get(of).copied().unwrap_or("?");
                     let n = (of + 1).to_string();
@@ -803,6 +816,8 @@ struct Words<'a> {
     tool: &'a Tool,
     read: &'a Read,
     batched: &'a Batched,
+    /// The request positions of the acts a refusal names.
+    named: &'a BTreeSet<usize>,
 }
 
 impl Words<'_> {
@@ -853,6 +868,29 @@ impl Words<'_> {
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
             OutOfReach::NotAtLimit(item) => at_item("not_at_limit", item),
+            OutOfReach::LimitRemovedInBatch { item, cell, acts } => {
+                let mut positions: Vec<usize> = acts
+                    .iter()
+                    .map(|at| self.read.request_position(*at))
+                    .filter(|at| !self.named.contains(at))
+                    .collect();
+                positions.sort_unstable();
+                positions.dedup();
+                let text = match positions.len() {
+                    0 => return at_item("not_at_limit", item),
+                    1 => "limit_removed",
+                    _ => "limit_removed_many",
+                };
+                let acts: Vec<String> = positions.iter().map(|at| (at + 1).to_string()).collect();
+                self.said(
+                    text,
+                    &[
+                        ("item", &self.item(*item)),
+                        ("cell", cell.as_str()),
+                        ("acts", &acts.join(", ")),
+                    ],
+                )
+            }
             OutOfReach::ControlsOff(item) => at_item("controls_off", item),
             OutOfReach::MergeCheckStarted(item) => at_item("merge_check_started", item),
             OutOfReach::HoldSetBySomeoneElse(item) => at_item("hold_set_by_someone_else", item),
