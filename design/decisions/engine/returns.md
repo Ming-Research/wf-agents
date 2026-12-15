@@ -30,5 +30,5 @@ The engine makes the form of return and the words about returning from the flow'
 - replaced: A form written by hand, with `hands_in` and `asks`, was on main; the owner changed it, because a form made from the definitions cannot drift from them.
 
 ### decision a-return-that-leaves-the-work-unable-to-go-on-is-sent-back-naming-what-it-lacks
-The first cell after the implementation requires its code, title and evidence to hold content, and the check that sends back a return that would stall the work names blocks missing together.
+The first cell after the implementation requires its code, title and evidence to hold content, and a return that would stall the work is sent back naming together the blocks that would hold nothing.
 - rejected: an agent proposed a rule, in a cell's file, that some blocks must have a version when the cell ends, checked as the return is taken; the owner rejected it, because it is a new mechanism saying a block was not handed in, beside the precondition and the check, to be kept alike.

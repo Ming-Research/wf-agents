@@ -63,7 +63,7 @@ fn stuck_after_pausing(w: &mut World, writes: &[(&str, Says)], pausing: bool) ->
         .map(|(block, says)| Write {
             block: (*block).into(),
             meaning_unchanged: false,
-            empty: false,
+            empty: *says == Says::Nothing,
             value: match says {
                 Says::Value(v) => Some((*v).to_string()),
                 _ => None,
@@ -132,7 +132,11 @@ fn one_copy_for_each_block(
     let stalled = |extra: &[(&BlockId, Option<&str>)]| {
         let mut with = records.clone();
         let at = with.next_place();
-        let mut writes = writes.to_vec();
+        // A block tried is written in place of the return's own write of it.
+        let mut writes: Vec<Write> = (writes.iter())
+            .filter(|w| !extra.iter().any(|(block, _)| **block == w.block))
+            .cloned()
+            .collect();
         writes.extend(extra.iter().map(|(block, value)| Write {
             block: (*block).clone(),
             meaning_unchanged: false,
@@ -151,17 +155,29 @@ fn one_copy_for_each_block(
     if !stalled(&[]) {
         return Vec::new();
     }
-    let ever_held_something = |block: &BlockId| {
-        (records.written.iter().any(|w| &w.block == block && !w.empty))
-            || (records.finished.iter()).any(|f| f.writes.iter().any(|w| &w.block == block && !w.empty))
+    // Whether the block holds nothing as the return would leave it: the return writes it holding nothing, or does not
+    // write it and the latest version written holds nothing, or none was written.
+    let holds_nothing = |block: &BlockId| match writes.iter().find(|w| &w.block == block) {
+        Some(write) => write.empty,
+        None => {
+            let versions = (records.written.iter())
+                .filter(|w| &w.block == block)
+                .map(|w| (w.at, w.empty))
+                .chain((records.finished.iter()).flat_map(|f| {
+                    (f.writes.iter())
+                        .filter(|w| &w.block == block)
+                        .map(|w| (f.at, w.empty))
+                        .collect::<Vec<_>>()
+                }));
+            versions.max_by_key(|(at, _)| *at).is_none_or(|(_, empty)| empty)
+        }
     };
     let dialogues: Vec<&BlockId> = (cell.dialogues.keys())
         .chain(cell.verdicts.values().map(|v| &v.dialogue))
         .collect();
     let candidates: Vec<&BlockId> = (cell.outputs.iter())
         .filter(|block| !dialogues.contains(block) && !cell.runs_on.contains(*block))
-        .filter(|block| !writes.iter().any(|w| &w.block == *block))
-        .filter(|block| !ever_held_something(block))
+        .filter(|block| holds_nothing(block))
         .collect();
     let lets_go = |block: &BlockId| -> bool {
         match choices.get(block) {
@@ -427,4 +443,67 @@ fn a_block_that_runs_the_last_cell_and_the_owner_writes_too_is_named_where_the_c
     w.written_outside_by_owner("words", "words");
     w.person_writes("background");
     assert_eq!(stuck_after(&mut w, &[]), ["words".into()]);
+}
+
+/// The work after the research handed in the plan and the extra, the implementation ran on both, and the check said
+/// no: both blocks hold something, and the check, with nothing new, does not run again.
+fn after_a_check_that_said_no() -> World {
+    let mut w = research_whose_implementation_needs_both_the_plan_and_the_extra();
+    w.run(
+        "research",
+        &[("deep", Value("no")), ("plan", Matters), ("extra", Matters)],
+    );
+    w.run("implement", &[("code", Matters)]);
+    w.run("check", &[("checked", Value("no"))]);
+    w.person_writes("background");
+    w
+}
+
+// A return that writes a block holding nothing over a version that held something leaves that block without content:
+// the implementation, which needs it, would not run, and a version that holds something would let the work go on.
+#[test]
+fn a_block_the_return_writes_holding_nothing_over_one_that_held_something_is_a_block_it_lacks() {
+    let mut w = after_a_check_that_said_no();
+    assert_eq!(
+        stuck_after(&mut w, &[("deep", Value("no")), ("extra", Nothing)]),
+        ["extra".into()]
+    );
+}
+
+// The same where an earlier run left the block holding nothing and the return does not write it.
+#[test]
+fn a_block_whose_latest_version_holds_nothing_is_a_block_the_return_lacks_though_an_earlier_one_held_something() {
+    let mut w = after_a_check_that_said_no();
+    w.run("research", &[("deep", Value("no")), ("extra", Nothing)]);
+    w.person_writes("background");
+    assert_eq!(stuck_after(&mut w, &[("deep", Value("no"))]), ["extra".into()]);
+}
+
+// A block whose latest version holds something, which the return does not write, is no block it lacks.
+#[test]
+fn a_block_whose_latest_version_holds_something_and_that_the_return_leaves_alone_is_named_for_nothing() {
+    let mut w = after_a_check_that_said_no();
+    assert!(stuck_after(&mut w, &[("deep", Value("no"))]).is_empty());
+}
+
+// A block written holding nothing that no cell needs is not named: a version of it that held something would not let
+// the work go on, as the plan would.
+#[test]
+fn a_block_written_holding_nothing_that_would_not_let_the_work_go_on_is_not_named() {
+    let mut w = research_to_merge(cell("research", &["background"], &["deep", "plan", "notes"]));
+    assert_eq!(
+        stuck_after(&mut w, &[("deep", Value("no")), ("notes", Nothing)]),
+        ["plan".into()]
+    );
+}
+
+// Where the work needs two blocks and the return writes both holding nothing, both are named together, each written in
+// place of the return's own write of it.
+#[test]
+fn two_blocks_the_return_writes_holding_nothing_that_the_work_needs_together_are_named_together() {
+    let mut w = after_a_check_that_said_no();
+    assert_eq!(
+        stuck_after(&mut w, &[("deep", Value("no")), ("plan", Nothing), ("extra", Nothing)]),
+        ["plan".into(), "extra".into()]
+    );
 }

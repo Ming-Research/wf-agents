@@ -599,8 +599,9 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
 /// The blocks of the run's cell that would let the work go on, where it could not go on with the run finished as it is
 /// given: it deals with these blocks and writes these. The walk is taken on the records with that finish added, and where
 /// it leaves the work waiting for what cells write (`leaves_to_cells`), each block the cell may write that is none of the
-/// cell's dialogues, none that runs the cell itself, not written by this finish and with no version that holds something
-/// is tried: written in turn alone, and, of a choice, with each of its values in turn. Those after which the work is no
+/// cell's dialogues, none that runs the cell itself and that holds nothing as this finish leaves it (written by it holding
+/// nothing, or not written by it and with a current version that holds nothing) is tried: written in turn alone, in
+/// place of the finish's own write of it, and, of a choice, with each of its values in turn. Those after which the work is no
 /// longer so held are the answer, any one of which will do. Where none does alone, because the work needs several of
 /// them, the blocks that are no choice are written all at once, and, where the work then goes on, each is taken away in
 /// the order the cell lists them and kept away where the work still goes on: what is left is the answer, all of which
@@ -651,7 +652,14 @@ pub fn stuck_blocks(
         // Whether the work is still held for what cells write, the finish being given these blocks too, each with the value
         // that stands in for it.
         let mut stalled = |extra: &[(&BlockId, Option<&str>)]| {
-            finish.writes.truncate(writes.len());
+            // A block tried is written in place of the return's own write of it, which holds nothing.
+            finish.writes.clear();
+            finish.writes.extend(
+                writes
+                    .iter()
+                    .filter(|w| !extra.iter().any(|(block, _)| **block == w.block))
+                    .cloned(),
+            );
             finish.writes.extend(extra.iter().map(|(block, value)| Write {
                 block: (*block).clone(),
                 meaning_unchanged: false,
@@ -679,14 +687,19 @@ pub fn stuck_blocks(
         let dialogues: Vec<&BlockId> = (cell.dialogues.keys())
             .chain(cell.verdicts.values().map(|v| &v.dialogue))
             .collect();
-        // Whether some version of the block holds something: one that holds nothing is a block the work has not been
-        // given.
-        let ever_held_something =
-            |block: &BlockId| (ix.block(block)).is_some_and(|b| (0..b.count()).any(|k| !ix.raw(b, k).empty));
+        // Whether the block holds nothing as the return would leave it: the return writes it holding nothing, or does
+        // not write it and its current version holds nothing, or it has none. A block that holds something now is not
+        // one the work lacks, whatever it held before.
+        let holds_nothing = |block: &BlockId| match writes.iter().find(|w| &w.block == block) {
+            Some(write) => write.empty,
+            None => (ix.block(block))
+                .and_then(|b| b.count().checked_sub(1).map(|k| ix.raw(b, k).empty))
+                // default: a block with no version holds nothing, and a block the work was never given is one it lacks.
+                .unwrap_or(true),
+        };
         let candidates: Vec<&BlockId> = (cell.outputs.iter())
             .filter(|block| !dialogues.contains(block) && !cell.runs_on.contains(*block))
-            .filter(|block| !writes.iter().any(|w| &w.block == *block))
-            .filter(|block| !ever_held_something(block))
+            .filter(|block| holds_nothing(block))
             .collect();
         // A block lets the work go on alone where some value of it does, a block that is no choice having none to give.
         let mut lets_go = |block: &BlockId| -> bool {

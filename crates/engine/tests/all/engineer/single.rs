@@ -322,11 +322,21 @@ impl W {
     /// back to hand in because the work could not go on without them (`WouldStall`), by name and in order; none where
     /// it was taken, or sent back for another reason.
     fn hands_in_stalling(&mut self, cell: &str, blocks: &[(&str, Option<&str>)]) -> Vec<String> {
+        self.hands_in_blank_stalling(cell, blocks, &[])
+    }
+
+    /// As [`W::hands_in_stalling`], where the blocks named in `blank` are handed in holding nothing.
+    fn hands_in_blank_stalling(&mut self, cell: &str, blocks: &[(&str, Option<&str>)], blank: &[&str]) -> Vec<String> {
         let (run, under_way) = self.round();
         assert_eq!(under_way, cell, "the round under way is another cell's");
         let names = self.told(run, cell);
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut came = self.read(cell, &names, blocks);
+        for handed in &mut came.writes {
+            if blank.contains(&handed.block.as_str()) {
+                handed.content = String::new();
+            }
+        }
         came.read = vec![Handed {
             block: "head".into(),
             content: "the head".to_string(),
@@ -383,6 +393,43 @@ fn an_implementation_that_hands_in_all_but_the_title_is_sent_back_for_the_title_
         ["title"]
     );
     assert_eq!(w.round().1, "I1", "the return is sent back to the implementation");
+}
+
+/// The work after the implementation handed in its code, title and evidence and the code review sent a point back, so
+/// that the implementation runs again for the point.
+fn implementing_again_for_a_review_point() -> W {
+    let mut w = W::planned();
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
+    w.hands_in("T1", &[("review_ok", Some("no")), ("review", None)], Vec::new());
+    assert_eq!(w.round().1, "I1", "the implementation answers the point");
+    w
+}
+
+// A title handed in holding nothing over the one handed in before leaves the cell after the implementation, which waits
+// for the code, the title and the evidence to hold something, with nothing to run it: the return is sent back naming
+// the title, though the title has had content, and the one with content is taken.
+#[test]
+fn an_implementation_that_hands_in_an_empty_title_over_one_with_content_is_sent_back_for_the_title_alone() {
+    let mut w = implementing_again_for_a_review_point();
+    let handed = [("code", None), ("evidence", None), ("title", None), ("review", None)];
+    assert_eq!(w.hands_in_blank_stalling("I1", &handed, &["title"]), ["title"]);
+    assert_eq!(w.round().1, "I1", "the return is sent back to the implementation");
+    assert!(w.hands_in_stalling("I1", &handed).is_empty());
+    assert_ne!(w.round().1, "I1", "the work goes on");
+}
+
+// A block no cell after the implementation reads, handed in holding nothing, changes nothing for the work: the return
+// is taken.
+#[test]
+fn an_implementation_that_hands_in_an_empty_testing_beside_its_change_is_taken() {
+    let mut w = implementing_again_for_a_review_point();
+    let handed = [("code", None), ("evidence", None), ("testing", None), ("review", None)];
+    assert!(w.hands_in_blank_stalling("I1", &handed, &["testing"]).is_empty());
+    assert_ne!(w.round().1, "I1", "the work goes on");
 }
 
 // A doubt of the plan runs the research, which is the work going on: it is no reason to send the return back for the

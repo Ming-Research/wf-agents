@@ -372,9 +372,10 @@ pub struct Requires<'a> {
     /// Of each dialogue the cell holds as the maker, the blocks the other side watches that it writes
     /// ([`crate::Cell::dialogues`]).
     pub dialogues: &'a BTreeMap<BlockId, Vec<BlockId>>,
-    /// Which blocks the cell may write, none of which a return of it holds yet, would let the work go on, where the work
-    /// could not go on with the return taken ([`crate::walk::stuck_blocks`]); none where the cell is not an agent's. It
-    /// is given the blocks the run would finish having dealt with and the blocks it would write.
+    /// Which blocks the cell may write that would hold nothing with a return of it taken, and a version of which that
+    /// holds something would let the work go on, where the work could not go on with the return taken
+    /// ([`crate::walk::stuck_blocks`]); none where the cell is not an agent's. It is given the blocks the run would
+    /// finish having dealt with and the blocks it would write.
     pub stuck: Option<Stuck<'a>>,
     /// Of a question a return writes, by its name, how the round's cell stands to it, where the round was not told of
     /// it as one that stands unanswered ([`Told::questions`]): read through the index kept of the records, one question
@@ -629,8 +630,9 @@ pub enum Unmet {
     },
     /// The return meets everything else the flow requires, and with it taken the work could not go on: nothing would
     /// run to give what a cell after the work's place needs, as the walk reads the records with the return taken
-    /// ([`crate::walk::stuck_blocks`]). These blocks, which the cell may write, have no version that holds something: a
-    /// version of any one of them would let the work go on, or, where none alone would, all of them are needed together.
+    /// ([`crate::walk::stuck_blocks`]). These blocks, which the cell may write, would hold nothing with the return taken:
+    /// a version of any one of them that holds something would let the work go on, or, where none alone would, all of
+    /// them are needed together.
     WouldStall { blocks: Vec<BlockId> },
 }
 
