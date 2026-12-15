@@ -588,7 +588,18 @@ fn course(
                     Step::LetGo { cell, actor, why, .. } => {
                         (said.text("course_let_go", &[("cell", cell)]), actor, why.as_deref())
                     }
-                    // The record holds what a person did, never a run or a session.
+                    Step::Session {
+                        line,
+                        why: crate::works::SessionWhy::Architect,
+                        actor,
+                        reason,
+                        ..
+                    } if said.tool.texts.contains_key("course_new_session") => (
+                        said.text("course_new_session", &[("line", line)]),
+                        actor,
+                        reason.as_deref(),
+                    ),
+                    // The record holds requests made by people.
                     Step::Run(_) | Step::Session { .. } => continue,
                 };
                 (step.time(), what, person(actor), why)

@@ -132,8 +132,9 @@ pub enum Why {
     /// The owner asked for one. No session is begun at the owner's asking any longer, the act having been taken off
     /// the work's page: the records kept before hold sessions begun so, which are read and shown as they were.
     Owner,
-    /// The service's safety check flagged the line's last round, which is tried again in a session that does not give
-    /// the check the same context.
+    /// The project's architect requested a new session for the line's next round.
+    Architect,
+    /// A historical session replacement after a provider refusal.
     Flagged,
     /// The run guard stopped the line's last round, its context having grown past what its cell's history explains:
     /// it is tried again in a session that does not give it the same context.

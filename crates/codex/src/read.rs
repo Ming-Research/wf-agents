@@ -159,6 +159,10 @@ impl program::Reader for Read {
         // default: a stream that said no failure and no error has no words, which quote no status.
         let said = self.failed.as_deref().or(self.error.as_deref()).unwrap_or_default();
         Fields {
+            // An explicit safety refusal can come with a generic HTTP status.
+            error: said
+                .contains(decide::run::CODEX_SAFETY_REFUSAL)
+                .then_some(decide::run::Failure::Flagged),
             status: failure::status(said),
             printed: self.has_result(),
             began: self.begun.is_some(),

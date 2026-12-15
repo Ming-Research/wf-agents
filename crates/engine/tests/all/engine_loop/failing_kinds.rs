@@ -1,6 +1,6 @@
 //! A round that fails is handled as the kind of its cause says. In passing it waits, as a call the engine makes whose
 //! time the clock gives, before it is tried again, and so many in a row pause the work; what could not be read is sent
-//! back; a flagged round is tried again at once, and flagged again pauses the work; a cause every work shares pauses
+//! back; a provider refusal pauses the work on the first failure; a cause every work shares pauses
 //! nothing, and holds the agents' rounds only through the gate whatever drives the engine gives it.
 
 use decide::run::{FIRST_WAIT, Failure, PASSING};
@@ -144,23 +144,11 @@ fn a_return_that_could_not_be_read_is_sent_back_in_its_session_without_a_pause()
 }
 
 #[test]
-fn a_flagged_round_is_given_again_at_once_and_flagged_again_pauses_the_work() {
+fn a_provider_safety_refusal_pauses_the_work_without_giving_another_round() {
     let (mut w, write, _) = W::requested();
-    assert_eq!(
-        w.on(failed_as(write, Failure::Flagged)),
-        vec![round_effect(write, "write", 2, Given::Task)]
-    );
-    assert!(!decide::paused(&w.work.records));
     assert_eq!(w.on(failed_as(write, Failure::Flagged)), vec![]);
-    let pause = decide::pause(&w.work.records).expect("the work is paused");
-    assert!(
-        pause
-            .why
-            .as_deref()
-            .unwrap_or_default()
-            .contains("flagged the round again"),
-        "{pause:?}"
-    );
+    assert!(decide::paused(&w.work.records));
+    assert_eq!(w.on(Event::Look), vec![]);
 }
 
 #[test]
@@ -223,8 +211,7 @@ fn each_reason_a_failed_round_pauses_the_work_with_is_a_sentence_and_its_cause_a
 
     let (mut w, write, _) = W::requested();
     w.on(failed_as(write, Failure::Flagged));
-    w.on(failed_as(write, Failure::Flagged));
-    got.push(("flagged again", paused(&w)));
+    got.push(("provider refusal", paused(&w)));
 
     let (mut w, write, _) = W::requested();
     for _ in 0..=PASSING {
@@ -246,10 +233,8 @@ fn each_reason_a_failed_round_pauses_the_work_with_is_a_sentence_and_its_cause_a
             ),
         ),
         (
-            "flagged again",
-            "The service's safety check flagged the round again, in the new session its line was given. The cause: it \
-             failed: Flagged."
-                .to_string(),
+            "provider refusal",
+            "The round failed. The cause: it failed: Flagged.".to_string(),
         ),
         (
             "outside every work",

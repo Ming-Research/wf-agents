@@ -26,7 +26,7 @@ const NOTICE: &str = "notice";
 
 /// A check of what main says and of the lot, the engine's act, which takes the turn and writes a verdict; and the merge,
 /// the engine's act too, which takes the turn, runs once the verdict is yes and is the last cell.
-fn lots_flow() -> Compiled {
+pub(super) fn lots_flow() -> Compiled {
     lots_flow_watching(false)
 }
 
@@ -152,7 +152,7 @@ fn mending_flow() -> Compiled {
 }
 
 /// The project's declaration, read usable, lets as many as `most` works be in one lot.
-fn declare(h: &mut H, most: usize) {
+pub(super) fn declare(h: &mut H, most: usize) {
     let text = format!(
         "{}\n[pull_request]\nmerge_method = \"merge\"\ndelete_branch = true\nlot_most = {most}\n",
         include_str!("../../../../flow/tests/declaration/wf-agents.toml")

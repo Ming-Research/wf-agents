@@ -26,6 +26,10 @@ use super::*;
 /// The flow of a project's root: one agent's cell, which keeps the items and asks for calls, on a flow whose items
 /// stand at a root and that has no cell that ends its work.
 fn keeper() -> Compiled {
+    keeper_with_slot(true)
+}
+
+fn keeper_with_slot(slot: bool) -> Compiled {
     let flow = r#"
         name = "keeper"
         root = true
@@ -50,7 +54,8 @@ fn keeper() -> Compiled {
         start = "last_and_latest"
         notes = "latest"
     "#;
-    compiled(flow, &parts, &[("keep", keep)])
+    let keep = keep.replace("[kinds]", &format!("takes_slot = {slot}\n[kinds]"));
+    compiled(flow, &parts, &[("keep", &keep)])
 }
 
 /// The questions block of a cell's own, written by the engine's source of answers.
@@ -160,6 +165,252 @@ fn under(h: &mut H, title: &str, under: ItemNumber) -> (ItemNumber, WorkNumber) 
         under: vec![under],
         ..new_item(title, &[], "plain")
     })
+}
+
+#[test]
+fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
+    let flow = compiled(
+        "name = 'slotless'\norder = ['write']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3",
+        &[("lines/main.toml", ""), START_BLOCK],
+        &[(
+            "write",
+            r#"
+            title = "Write"
+            kind = "agent"
+            line = "main"
+            effort = "high"
+            task = "Write."
+            takes_slot = false
+            watches = ["start"]
+            kinds = { start = "latest" }
+        "#,
+        )],
+    );
+    let mut h = H::with(vec![plain(), deliver(), keeper(), flow]);
+    h.add_account("limited");
+    h.add_account("ready");
+    h.take_account("ready");
+    let (root, keeper) = root(&mut h);
+    let (source, source_work) = under(&mut h, "Meet the limit", root);
+    h.change(
+        source,
+        ItemChange::Account(Some(store::Pin {
+            account: "limited".into(),
+            program: String::new(),
+        })),
+    );
+    h.let_on(source_work);
+    h.ran_under(source_work, "limited");
+    let resets = Time(h.clock + 3_600_000);
+    super::outage::fails(&mut h, source_work, decide::run::Failure::UsageLimit, Some(resets));
+    assert!(h.d().pinned_waits()["limited"].holds());
+
+    let add_comparison = |h: &mut H, title| {
+        h.add(NewItem {
+            under: vec![root],
+            ..new_item(title, &[], "slotless")
+        })
+        .0
+    };
+    let limited = add_comparison(&mut h, "Limited comparison");
+    let ready = add_comparison(&mut h, "Ready comparison");
+    h.set_architect_answers(true);
+    let calls = asks_many(&mut h, keeper, 2);
+    let mut acts = Vec::new();
+    for (number, account) in [(limited, "limited"), (ready, "ready")] {
+        let item = Named::Item(number);
+        acts.extend([
+            BatchAct::Resume { item },
+            BatchAct::Change {
+                item,
+                change: Changing::Account(Some(account.into())),
+            },
+            BatchAct::Change {
+                item,
+                change: Changing::HoldsBeforeMerge(true),
+            },
+        ]);
+    }
+    let batched = h.act_batch(keeper, calls[0], "Compare under the registered accounts.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let admitted = |h: &H, item| h.d().work(work_of(h, item)).unwrap().work.records.rounds.len();
+    assert_eq!(admitted(&h, limited), 0, "the pinned account is at its limit");
+    assert_eq!(admitted(&h, ready), 1, "the slotless cell starts on the ready account");
+    assert!(item(&h, ready).holds_before_merge);
+
+    let batched = h.act_batch(
+        keeper,
+        calls[1],
+        "Use the account in use.",
+        vec![BatchAct::Change {
+            item: Named::Item(limited),
+            change: Changing::Account(None),
+        }],
+    );
+    assert!(batched.made(), "{batched:?}");
+    assert!(item(&h, limited).account.is_none());
+    assert_eq!(admitted(&h, limited), 1, "unpinning selects the ready account");
+}
+
+#[test]
+fn a_pin_needs_a_registered_account_an_item_in_scope_and_the_live_switch() {
+    let mut h = harness();
+    h.add_account("ready");
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Keep its title", root);
+    let (other, _) = of_another_project(&mut h, "Other project's work");
+    let calls = asks_many(&mut h, keeper, 4);
+    let pin = |item, account: &str| BatchAct::Change {
+        item: Named::Item(item),
+        change: Changing::Account(Some(account.into())),
+    };
+    let batched = h.act_batch(keeper, calls[0], "Compare accounts.", vec![pin(own, "ready")]);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::ControlsOff(own))]);
+    h.set_architect_answers(true);
+    let batched = h.act_batch(keeper, calls[1], "Compare accounts.", vec![pin(root, "ready")]);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::OnRoot(root))]);
+    let batched = h.act_batch(keeper, calls[2], "Compare accounts.", vec![pin(other, "ready")]);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::OtherProject(other))]);
+
+    let batched = h.act_batch(
+        keeper,
+        calls[3],
+        "Compare accounts.",
+        vec![
+            BatchAct::Change {
+                item: Named::Item(own),
+                change: Changing::Title("Staged title".into()),
+            },
+            pin(own, "unknown"),
+        ],
+    );
+    assert_eq!(
+        refusals(&batched),
+        [(Some(1), BatchRefused::Failed(Failed::NoSuchAccount("unknown".into())))]
+    );
+    assert_eq!(item(&h, own).title, "Keep its title");
+    for number in [root, own, other] {
+        assert!(item(&h, number).account.is_none());
+    }
+}
+
+#[test]
+fn a_direct_safety_cancellation_cannot_leave_a_child_without_an_open_parent() {
+    let mut h = harness();
+    let (root, _) = root(&mut h);
+    let (parent, stopped) = under(&mut h, "Parent to review", root);
+    let (child, _) = under(&mut h, "Keep the child open", parent);
+    h.let_on(stopped);
+    super::outage::fails(&mut h, stopped, decide::run::Failure::Flagged, None);
+
+    let actor = work::Acted::by(Actor::Session(work::OVERSEER.into()));
+    let cancel = || Event::Cancelled {
+        why: Some("Reviewed the service refusal.".into()),
+    };
+    let failure = h.refused(|driver, now| driver.happened_by(now, stopped, Some(&actor), cancel()).map(drop));
+    assert!(matches!(failure, Failed::Orphaned(_)), "{failure:?}");
+
+    assert!(h.change(root, ItemChange::DependsOn(child)).0);
+    h.on_by(stopped, cancel(), &actor.by);
+    assert!(h.d().work(stopped).unwrap().work.records.cancelled().is_some());
+}
+
+#[test]
+fn a_stopped_architect_keeps_its_root_and_children_open_for_manual_changes() {
+    let mut h = H::with(vec![plain(), deliver(), keeper_with_slot(false)]);
+    let (root, architect) = root(&mut h);
+    let (child, _) = under(&mut h, "Keep the child", root);
+    super::outage::fails(&mut h, architect, decide::run::Failure::Flagged, None);
+    let rounds = h.d().work(architect).unwrap().work.records.rounds.len();
+    h.restart();
+    let why = "Reviewed the service refusal.";
+    for by in [Actor::Owner, Actor::Session(work::OVERSEER.into())] {
+        let failure = h.refused(|driver, now| {
+            driver
+                .change(now, Some(why), &by, vec![(root, driver::Asked::Cancel)])
+                .map(drop)
+        });
+        assert!(
+            matches!(&failure, Failed::Refused { said, .. } if said.contains("stopped project root")),
+            "{failure:?}"
+        );
+    }
+    assert_eq!(h.d().root_of(PROJECT), Some(root));
+    assert!(item(&h, root).depends_on.contains(&child));
+    assert!(h.change(child, ItemChange::Title("Manage the child by hand".into())).0);
+    let kept = h.d().work(architect).unwrap();
+    assert!(kept.work.records.cancelled().is_none());
+    assert!(decide::paused(&kept.work.records));
+    assert_eq!(kept.work.records.rounds.len(), rounds);
+}
+
+#[test]
+fn an_architect_can_clear_its_merge_hold_until_the_first_check_round_starts() {
+    let mut h = H::with(vec![keeper(), super::lots::lots_flow()]);
+    super::lots::declare(&mut h, 1);
+    let (root, architect) = root(&mut h);
+    let add = |h: &mut H, title| {
+        h.add(NewItem {
+            under: vec![root],
+            ..new_item(title, &[], "lots")
+        })
+    };
+    let (queued, queued_work) = add(&mut h, "Clear the queued hold");
+    let (checking, checking_work) = add(&mut h, "Keep the check's hold");
+    let (owner, _) = add(&mut h, "Keep the owner's hold");
+    h.change(owner, ItemChange::HoldsBeforeMerge(true));
+    h.set_architect_answers(true);
+    let calls = asks_many(&mut h, architect, 4);
+    let hold = |item, holds| BatchAct::Change {
+        item: Named::Item(item),
+        change: Changing::HoldsBeforeMerge(holds),
+    };
+    assert!(
+        h.act_batch(
+            architect,
+            calls[0],
+            "Read both proposals.",
+            vec![hold(queued, true), hold(checking, true)]
+        )
+        .made()
+    );
+    assert!(
+        h.act_batch(
+            architect,
+            calls[1],
+            "The queued proposal was read.",
+            vec![hold(queued, false)]
+        )
+        .made()
+    );
+    assert!(!item(&h, queued).holds_before_merge);
+    assert!(h.d().work(queued_work).unwrap().work.records.rounds.is_empty());
+    h.let_on(checking_work);
+    h.outside("main", "Main is at 1.");
+    assert_eq!(h.round(checking_work).1, "check");
+    let batched = h.act_batch(
+        architect,
+        calls[2],
+        "The check already started.",
+        vec![
+            BatchAct::Change {
+                item: Named::Item(checking),
+                change: Changing::Title("Changed".into()),
+            },
+            hold(checking, false),
+        ],
+    );
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::MergeCheckStarted(checking))]);
+    assert_eq!(item(&h, checking).title, "Keep the check's hold");
+    assert!(item(&h, checking).holds_before_merge);
+    let batched = h.act_batch(
+        architect,
+        calls[3],
+        "Only the owner can clear it.",
+        vec![hold(owner, false)],
+    );
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::HoldSetBySomeoneElse(owner))]);
+    assert!(item(&h, owner).holds_before_merge);
 }
 
 /// An item of another project, under a home of that project.

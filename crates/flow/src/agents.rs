@@ -60,8 +60,8 @@ pub const ALLOWED_FILE: &str = "allowed.toml";
 /// and what the line may do in it.
 pub const YOUR_LINE_FILE: &str = "your_line.toml";
 
-/// The texts the engine fills of a tool, by the tool: its file holds each of these and no other, since the engine says
-/// each of them in some answer and a misspelt name would leave an answer empty. A tool not named here has none.
+/// The texts the engine fills of a tool, by the tool. A tool must give the texts for the controls it declares.
+/// A tool not named here has none.
 pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
     (
         "act",
@@ -98,6 +98,9 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "held_by_engine",
             "not_at_limit",
             "go_on_off",
+            "controls_off",
+            "merge_check_started",
+            "hold_set_by_someone_else",
             "drawn_under",
             "not_merged",
             "answering_off",
@@ -328,6 +331,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "course_merged_outside",
             "course_reopened",
             "course_let_go",
+            "course_new_session",
             "course_title",
             "course_level",
             "course_depends_on",
@@ -593,6 +597,14 @@ pub struct RefusedWhy {
     pub no_such_line: String,
     pub not_to_release: String,
     pub not_paused: String,
+    #[serde(default)]
+    pub safety_stop: String,
+    #[serde(default)]
+    pub safety_reviewer: String,
+    #[serde(default)]
+    pub safety_reason: String,
+    #[serde(default)]
+    pub safety_root: String,
     pub has_ended_cancelled: String,
     pub has_ended_merged: String,
     pub no_such_question: String,
@@ -839,8 +851,6 @@ pub struct PausedWords {
     pub passing: String,
     /// The round failed `{failed}` times in a row for a cause outside every work.
     pub outside: String,
-    /// The service's safety check flagged the round again, in the new session of its line.
-    pub flagged_again: String,
     /// Letting go of what an ended work held failed.
     pub let_go: String,
     /// The round failed, for a cause no other of these says: `{why}` it.
@@ -887,6 +897,10 @@ pub struct OwnerWords {
     pub new_version: String,
     pub paused: String,
     pub no_reason: String,
+    #[serde(default)]
+    pub safety_review: String,
+    #[serde(default)]
+    pub safety_root: String,
     /// The works the engine paused together as it started again, `{works}` how many still are.
     pub held: String,
     pub agents: String,
@@ -2900,6 +2914,17 @@ pub struct Tool {
 }
 
 impl Tool {
+    /// Whether the request schema of `act` declares a property of an act.
+    pub fn act_property(&self, name: &str) -> bool {
+        self.request
+            .get("properties")
+            .and_then(|fields| fields.get("acts"))
+            .and_then(|acts| acts.get("items"))
+            .and_then(|act| act.get("properties"))
+            .and_then(|fields| fields.get(name))
+            .is_some()
+    }
+
     /// A result of the tool as a round is given it before it is cut at the bound of its `given`: where the tool's file
     /// says what a test said, with what each test said cut as [`ResultWords::given`] says; any other result as it is.
     /// The result of a call is given this way wherever it is given, a round and a datum alike.
@@ -4332,10 +4357,21 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
         }
     }
     let tools: BTreeMap<String, Tool> = from.each(&at.join("tools"), unknown)?;
+    let act_has = |property| tools.get("act").is_some_and(|act| act.act_property(property));
     for (name, known) in TOOL_TEXTS {
         let Some(tool) = tools.get(*name) else { continue };
         let file = at.join("tools").join(format!("{name}.toml"));
-        let lacks: Vec<&str> = known.iter().copied().filter(|k| !tool.texts.contains_key(*k)).collect();
+        let required = |key| match (*name, key) {
+            ("act", "controls_off") => ["account", "hold_before_merge", "new_session"].into_iter().any(act_has),
+            ("act", "merge_check_started" | "hold_set_by_someone_else") => act_has("hold_before_merge"),
+            ("look", "course_new_session") => act_has("new_session"),
+            _ => true,
+        };
+        let lacks: Vec<&str> = known
+            .iter()
+            .copied()
+            .filter(|&key| required(key) && !tool.texts.contains_key(key))
+            .collect();
         // A set, so that each text the file gives is looked up in the time of one name, not of all the names.
         let known: BTreeSet<&str> = known.iter().copied().collect();
         let more: Vec<&str> = (tool.texts.keys().map(String::as_str))

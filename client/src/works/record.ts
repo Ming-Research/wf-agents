@@ -23,6 +23,8 @@ function byAPerson(step: Step, steps: readonly Step[]): boolean {
       return step.by === 'owner' && !steps.some((s) => s.kind === 'reopened' && s.at + 1 === step.at);
     case 'wrote':
       return writtenByAPerson(step.by);
+    case 'session':
+      return step.why.kind === 'architect';
     case 'resumed':
     case 'cancelled':
     case 'mergedOutside':

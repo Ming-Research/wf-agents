@@ -307,10 +307,25 @@ function Act({ act, made, titles }: { act: DidAct; made: boolean | null; titles:
 }
 
 /// What an act set beside its item: in the page's words for its key, the items it names as links, and how many more; or
-/// the title it gave.
+/// the value it set.
 function ActSet({ set, titles }: { set: DidSet; titles: ReadonlyMap<number, string> }) {
+  if (set.key === 'account' && set.text === null) {
+    return <span className="muted">{DID_WORDS.unpinned}</span>;
+  }
+  if (set.key === 'hold_before_merge') {
+    const words = set.text?.text === 'true' ? DID_WORDS.mergeHoldSet : DID_WORDS.mergeHoldCleared;
+    return <span className="muted">{words}</span>;
+  }
   // default: a key the page has no words for is said by its name.
   const words = DID_WORDS.sets.get(set.key) ?? set.key;
+  if ((set.key === 'account' || set.key === 'line') && set.text !== null) {
+    return (
+      <>
+        <span className="muted">{words}</span> <span className="mono">{set.text.text}</span>
+        <CutMark cut={set.text} />
+      </>
+    );
+  }
   return (
     <>
       <span className="muted">{words}</span>{' '}

@@ -186,6 +186,123 @@ async fn a_batch_is_made_before_the_reads_its_return_asks_and_they_see_what_it_m
     assert!(root.contains(&added), "the root depends on the item added under it");
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_architect_can_pin_a_new_comparison_item_in_its_add_batch() {
+    let batch = concat!(
+        r##"{"why": "Compare the models on the same work.", "acts": ["##,
+        r##"{"add": "Compare the greeting", "as": "comparison", "flow": "trial", "under": ["#1"]}, "##,
+        r##"{"change": "comparison", "account": "comparison-account", "hold_before_merge": true}]}"##,
+    );
+    let mut trial = trial(script_asking(&act(batch)), None);
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    trial.take(Message::Account {
+        name: "comparison-account".to_string(),
+        change: service::AccountChange::Add {
+            kind: store::AccountKind::Token,
+            program: "claude".to_string(),
+        },
+        reply,
+    });
+    answer
+        .try_recv()
+        .expect("the loop answers")
+        .expect("the account is added");
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    trial.take(Message::SetArchitectAnswers { answering: true, reply });
+    answer.try_recv().expect("the loop answers").expect("the switch is on");
+    let work = root(&mut trial);
+
+    let result = until_acted(&mut trial, work, 1).await.remove(0);
+    assert_eq!(made_of(&trial, work), [Some(true)], "{result}");
+    let driver = trial.service.driver();
+    let item = &driver.work(WorkNumber(2)).expect("the comparison work is added").item;
+    let pin = item.account.as_ref().expect("the comparison is pinned");
+    assert_eq!(
+        (pin.account.as_str(), pin.program.as_str()),
+        ("comparison-account", "claude")
+    );
+    assert!(item.holds_before_merge);
+    let changes = item.changes();
+    assert_eq!(changes.len(), 2, "both changes were recorded");
+    for change in changes {
+        assert_eq!(change.why.as_deref(), Some("Compare the models on the same work."));
+        assert!(matches!(&change.by, Some(work::Actor::Architect { work: 1, .. })));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_architect_can_set_a_merge_hold_in_the_batch_that_adds_the_item() {
+    let batch = concat!(
+        r##"{"why": "Read the comparison before it merges.", "acts": ["##,
+        r##"{"add": "Compare the greeting", "as": "comparison", "flow": "trial", "under": ["#1"]}, "##,
+        r##"{"change": "comparison", "hold_before_merge": true}]}"##,
+    );
+    let mut trial = trial(script_asking(&act(batch)), None);
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    trial.take(Message::SetArchitectAnswers { answering: true, reply });
+    answer.try_recv().expect("the loop answers").expect("the switch is on");
+    let work = root(&mut trial);
+
+    let result = until_acted(&mut trial, work, 1).await.remove(0);
+    assert_eq!(made_of(&trial, work), [Some(true)], "{result}");
+    let driver = trial.service.driver();
+    let item = &driver.work(WorkNumber(2)).expect("the comparison work is added").item;
+    assert!(item.holds_before_merge, "the comparison holds before its merge");
+    let change = item.changes().last().expect("the hold was recorded");
+    assert_eq!(change.why.as_deref(), Some("Read the comparison before it merges."));
+    assert!(matches!(&change.by, Some(work::Actor::Architect { work: 1, .. })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_architects_session_request_keeps_its_line_and_attribution_across_restart() {
+    let why = "The next round should read the updated project rules.";
+    let batch = format!(
+        concat!(
+            r##"{{"why": "{}", "acts": ["##,
+            r##"{{"add": "Compare the greeting", "as": "comparison", "flow": "trial", "under": ["#1"]}}, "##,
+            r##"{{"new_session": "comparison", "line": "engineer"}}]}}"##
+        ),
+        why
+    );
+    let mut trial = trial(script_asking(&act(&batch)), None);
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    trial.take(Message::SetArchitectAnswers { answering: true, reply });
+    answer.try_recv().expect("the loop answers").expect("the switch is on");
+    let architect = root(&mut trial);
+
+    let result = until_acted(&mut trial, architect, 1).await.remove(0);
+    assert_eq!(made_of(&trial, architect), [Some(true)], "{result}");
+    let call = trial
+        .work(architect)
+        .records
+        .halted
+        .last()
+        .expect("the architect's call")
+        .clone();
+    trial.restart();
+
+    let work = trial.work(WorkNumber(2));
+    let sessions: Vec<_> = work.sessions.iter().collect();
+    let [session] = sessions.as_slice() else {
+        panic!("one session request was recorded: {sessions:?}");
+    };
+    assert_eq!(session.line, "engineer");
+    assert!(decide::paused(&work.records), "the session request preserves the pause");
+    assert!(work.records.rounds.is_empty(), "the request begins no round");
+    assert_eq!(
+        work.acted_for(session.at),
+        Some(&work::Acted {
+            by: work::Actor::Architect {
+                project: "trial".to_string(),
+                work: architect.0,
+                run: call.run,
+                call: call.halt,
+            },
+            why: Some(why.to_string()),
+        })
+    );
+}
+
 // A return holds one batch: a second in the same return is refused, says so, and makes nothing, while the first is
 // made.
 #[tokio::test(start_paused = true)]

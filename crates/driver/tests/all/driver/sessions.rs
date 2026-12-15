@@ -972,23 +972,23 @@ fn a_session_begun_at_the_limit_with_two_turns_of_work_after_its_load_is_no_loop
     assert!(looped.is_empty(), "{looped:?}");
 }
 
-// A session begun anew for another reason than the limit, here a round the safety check flagged, is no loop when it
+// A session begun anew for another reason than the limit, here a round the run guard stopped, is no loop when it
 // reaches the limit after one turn of work: only a line whose sessions begun at the limit reach it again goes round.
-// Fails where a session begun for a flagged round is said.
+// Fails where a session begun for a guarded round is said.
 #[test]
-fn a_session_begun_for_a_flagged_round_that_reaches_the_limit_is_no_loop() {
+fn a_session_begun_for_a_guarded_round_that_reaches_the_limit_is_no_loop() {
     let mut s = S::on_flow(at_limit(), policy("opus"), None);
     to_a_session_begun_at_the_limit(&mut s);
     s.hands_in(100, true);
     assert_eq!(s.round().1, "build");
-    s.fails(decide::run::Failure::Flagged, 200);
+    s.fails(decide::run::Failure::Guarded, 200);
     assert_eq!(s.round().1, "load");
     s.hands_in(100, true);
     assert_eq!(s.round().1, "build", "the build's round is given again");
     s.hands_in(COMPACT_AT, true);
     let whys: Vec<Why> = s.sessions().into_iter().map(|(_, why)| why).collect();
     assert!(
-        matches!(whys.as_slice(), [Why::Limit { .. }, Why::Flagged, Why::Limit { .. }]),
+        matches!(whys.as_slice(), [Why::Limit { .. }, Why::Guarded, Why::Limit { .. }]),
         "{whys:?}"
     );
     let looped = s.driver.looped(s.work);
@@ -1075,16 +1075,75 @@ fn a_new_session_of_a_line_for_another_model_is_told_once_and_its_loading_cell_r
     assert_eq!(session_said(&s), [words]);
 }
 
-// A round the service's safety check flagged is tried again in a new session, which the datum tells of, so that the
+#[test]
+fn a_first_provider_safety_refusal_holds_the_work_without_replacing_its_session() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.fails(decide::run::Failure::Flagged, 100);
+    assert!(decide::paused(&s.kept().records), "the first refusal holds the work");
+    assert!(s.sessions().is_empty(), "the refusal begins no new session");
+    let work = s.work;
+    let is_round = |todo: &Todo| todo.work == work && matches!(todo.effect, Effect::Round { .. });
+    assert!(!s.driver.pending().iter().any(is_round));
+    assert!(!reopened(&mut s, policy("opus")).iter().any(is_round));
+    assert!(
+        s.driver.happened(Time(s.clock), work, Event::Resumed).is_err(),
+        "ordinary resume cannot release the work"
+    );
+    assert!(
+        s.driver
+            .happened(
+                Time(s.clock),
+                work,
+                Event::Anew {
+                    line: "engineer".into(),
+                    why: Why::Owner,
+                }
+            )
+            .is_err(),
+        "a session request cannot release the work"
+    );
+    let item = s.driver.work(work).unwrap().head.item;
+    assert!(
+        s.driver
+            .change(
+                Time(s.clock),
+                Some("Use the account in use."),
+                &work::Actor::Owner,
+                vec![(item, driver::Asked::Item(store::ItemChange::Account(None)))]
+            )
+            .is_err(),
+        "an account change cannot release the work"
+    );
+    assert!(
+        s.driver
+            .happened(
+                Time(s.clock),
+                work,
+                Event::Cancelled {
+                    why: Some("Reviewed the refusal.".into()),
+                }
+            )
+            .is_err(),
+        "an unattributed event cannot close the review"
+    );
+    assert!(s.kept().records.cancelled().is_none());
+    assert!(s.sessions().is_empty());
+    assert!(!s.driver.pending().iter().any(is_round));
+}
+
+// A round the run guard stopped is tried again in a new session, which the datum tells of, so that the
 // load runs in it before the build's round is given again. Fails where a failed round's new session writes nothing.
 #[test]
-fn a_new_session_of_a_line_after_a_flagged_round_is_told_and_its_loading_cell_runs_in_it_first() {
+fn a_new_session_of_a_line_after_a_guarded_round_is_told_and_its_loading_cell_runs_in_it_first() {
     let mut s = S::on_flow(at_limit(), policy("opus"), None);
     s.hands_in(100, true);
     let (build, _) = s.round();
-    s.fails(decide::run::Failure::Flagged, 100);
-    assert_eq!(s.sessions(), [("engineer".to_string(), Why::Flagged)]);
-    let words = new_session("the service's safety check flagged the last round, which is tried again in this session");
+    s.fails(decide::run::Failure::Guarded, 100);
+    assert_eq!(s.sessions(), [("engineer".to_string(), Why::Guarded)]);
+    let words = new_session(
+        "the last round was stopped as its context grew past what earlier rounds explain, and is tried again in this session",
+    );
     assert_eq!(session_said(&s), [words]);
     assert_eq!(s.round().1, "load");
     s.hands_in(100, true);
@@ -1192,7 +1251,7 @@ fn a_run_waiting_on_a_tools_result_as_its_session_comes_to_differ_begins_the_new
 }
 
 #[test]
-fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_begin_a_new_session_as_it_opens() {
+fn a_guarded_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_begin_a_new_session_as_it_opens() {
     let mut s = S::new();
     s.hands_in(100, true);
     s.hands_in(100, true);
@@ -1209,13 +1268,13 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     };
     s.on(Event::Failed {
         run: review,
-        why: "the safeguards flagged this message".to_string(),
-        failure: decide::run::Failure::Flagged,
+        why: "the run guard stopped the round".to_string(),
+        failure: decide::run::Failure::Guarded,
         resets: None,
         hindrance: None,
         spent,
     });
-    assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
+    assert_eq!(s.sessions(), [("review".to_string(), Why::Guarded)]);
     // The review is tried again in the new session, and waits there on a tool's result.
     assert_eq!(s.round().0, review);
     s.asks(100);
@@ -1226,21 +1285,21 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     assert_eq!(
         s.sessions().len(),
         1,
-        "a flagged round a recorded session follows begins no other"
+        "a guarded round a recorded session follows begins no other"
     );
-    // As a store kept before sessions were recorded holds it: the session the review went on in after its flagged
+    // As a store kept before sessions were recorded holds it: the session the review went on in after its guarded
     // round was counted from the failures alone, and neither it nor what the rounds ran on is recorded.
     let db = rusqlite::Connection::open(&s.db.path).unwrap();
     db.execute_batch("DELETE FROM sessions; DELETE FROM ran;").unwrap();
     drop(db);
     reopen(&mut s);
-    assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
+    assert_eq!(s.sessions(), [("review".to_string(), Why::Guarded)]);
     let call = s.kept().records.halted.last().expect("the review's call").halt;
     s.on(Event::Done {
         halt: call,
         result: "the code".to_string(),
     });
-    // The review, entered again for the result, does not go on in the session its round was flagged in: it begins
+    // The review, entered again for the result, does not go on in the session its round was guarded in: it begins
     // the new one.
     let again = s.round().0;
     assert_ne!(again, review);
@@ -1265,13 +1324,13 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
     };
     s.on(Event::Failed {
         run: review,
-        why: "the safeguards flagged this message".to_string(),
-        failure: decide::run::Failure::Flagged,
+        why: "the run guard stopped the round".to_string(),
+        failure: decide::run::Failure::Guarded,
         resets: None,
         hindrance: None,
         spent,
     });
-    // The review is tried again in the session that followed its flag, asks for a tool there, and its next round has
+    // The review is tried again in the session that followed its guard stop, asks for a tool there, and its next round has
     // begun and not ended as the engine stops.
     s.asks(100);
     let call = s.kept().records.halted.last().expect("the review's call").halt;
@@ -1292,7 +1351,7 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
         .iter()
         .any(|todo| matches!(&todo.effect, Effect::Round { run, number: 1, .. } if *run == again));
     assert!(given, "the round under way is given again: {todos:?}");
-    assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
+    assert_eq!(s.sessions(), [("review".to_string(), Why::Guarded)]);
     // Given again, it goes on in the session it began in, as every round does: the session its line began as the engine
     // opened is the next round's.
     let line = |r: RunId, _: usize| r == review || r == again;
@@ -1497,12 +1556,70 @@ fn a_session_begun_while_a_round_takes_main_in_is_the_next_rounds() {
     assert_eq!(s.sessions().len(), 1, "the new session begins no other");
 }
 
-// A round flagged after its line began a new session while the round took main in ran in the session it began in, which
-// that new session ended already, so the flag begins no other: the round is tried again in the one session recorded, which
-// holds nothing of it. Runs in memory in milliseconds; the one test of a round that fails after a session was recorded
-// between its beginning and its first try, where the flag's session would otherwise be counted from the first try.
 #[test]
-fn a_flagged_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_again_in_that_session() {
+fn an_architects_session_request_takes_effect_after_the_round_under_way() {
+    let policy = kept_against(|_, _| false);
+    let mut s = S::with(policy, None);
+    s.hands_in(1234, true);
+    let (build, cell) = s.round();
+    assert_eq!(cell, "build");
+    s.on(Event::Anew {
+        line: "engineer".into(),
+        why: Why::Architect,
+    });
+    s.asks(100);
+    assert_eq!(s.engineer(build, 1), (0, false));
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
+    s.on(Event::Done {
+        halt: call,
+        result: "the request".into(),
+    });
+    let (again, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(s.engineer(again, 1), (1, true));
+    assert_eq!(s.sessions(), [("engineer".into(), Why::Architect)]);
+}
+
+#[test]
+fn an_interrupting_session_notice_is_written_once_after_the_current_round_returns() {
+    let datum = format!(
+        "interrupts = true\n{}",
+        include_str!("../../../../../flow/data/session.toml")
+    );
+    let flow = at_limit_with(
+        r#"["request", "context", "session"]"#,
+        &[("../data/session.toml", &datum)],
+    );
+    let mut s = S::on_flow(flow, policy("opus"), None);
+    s.hands_in(100, true);
+    let (build, cell) = s.round();
+    assert_eq!(cell, "build");
+    s.on(Event::Anew {
+        line: "engineer".into(),
+        why: Why::Architect,
+    });
+    assert_eq!(s.sessions(), [("engineer".into(), Why::Architect)]);
+    assert!(session_said(&s).is_empty());
+    assert_eq!(s.round().0, build);
+    assert_eq!(s.engineer(build, 1), (0, false));
+    assert!(s.kept().records.hurried.is_empty());
+
+    s.hands_in(125, true);
+    let words = new_session("the project architect requested a new session");
+    assert_eq!(session_said(&s).as_slice(), std::slice::from_ref(&words));
+    let (load, cell) = s.round();
+    assert_eq!(cell, "load");
+    assert_eq!(s.engineer(load, 1), (1, true));
+    s.hands_in(100, true);
+    assert_eq!(session_said(&s), [words]);
+}
+
+// A round guarded after its line began a new session while the round took main in ran in the session it began in, which
+// that new session ended already, so the guard stop begins no other: the round is tried again in the one session recorded, which
+// holds nothing of it. Runs in memory in milliseconds; the one test of a round that fails after a session was recorded
+// between its beginning and its first try, where the guard stop's session would otherwise be counted from the first try.
+#[test]
+fn a_guarded_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_again_in_that_session() {
     let changed = Arc::new(AtomicBool::new(false));
     let since = changed.clone();
     let policy = kept_against(move |line, session| line == "engineer" && session == 0 && since.load(SeqCst));
@@ -1527,15 +1644,15 @@ fn a_flagged_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_ag
     };
     s.on(Event::Failed {
         run: build,
-        why: "the safeguards flagged this message".to_string(),
-        failure: decide::run::Failure::Flagged,
+        why: "the run guard stopped the round".to_string(),
+        failure: decide::run::Failure::Guarded,
         resets: None,
         hindrance: None,
         spent,
     });
     assert!(
         matches!(s.sessions().as_slice(), [(line, Why::Changed { .. })] if line == "engineer"),
-        "the flag begins no session beside the one recorded as main was taken in: {:?}",
+        "the guard stop begins no session beside the one recorded as main was taken in: {:?}",
         s.sessions()
     );
     // The round is given again, as its run's next, and begins that session.

@@ -19,7 +19,8 @@ pub const NO_SESSION: &str = "no rollout found";
 /// body of an answer of an unexpected status, which the program prints. A sign-in that cannot be renewed (its refresh
 /// token expired, used already, revoked, unknown, or of an account the file no longer holds) is a command line that
 /// cannot run, which the owner mends by signing in again, as a key the service refuses is.
-const KINDS: [(&str, Failure); 20] = [
+const KINDS: [(&str, Failure); 21] = [
+    (decide::run::CODEX_SAFETY_REFUSAL, Failure::Flagged),
     ("hit your usage limit", Failure::UsageLimit),
     ("usage_limit_reached", Failure::UsageLimit),
     (
@@ -75,6 +76,14 @@ pub fn status(said: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_provider_safety_refusal_is_classified() {
+        assert_eq!(
+            words("The command line's result is an error: This content was flagged for possible cybersecurity risk."),
+            Some(Failure::Flagged)
+        );
+    }
 
     /// What a failed run of #530's t6 said, the last of its stream's errors or, where it printed none, its standard
     /// error.

@@ -502,6 +502,14 @@ pub enum Refused {
     NotToRelease,
     /// No pause holds the work, so letting it on changes nothing.
     NotPaused,
+    /// A provider refused the round and it remains stopped.
+    SafetyStop,
+    /// An unauthorized request to cancel a safety-stopped work.
+    SafetyReviewer,
+    /// A cancellation of a safety-stopped work must record the reason.
+    SafetyReason,
+    /// A safety-stopped root stays in place for manual management.
+    SafetyRoot,
     /// The work has ended, so a pause of it holds nothing back, a letting on of it lets nothing on, and (where it
     /// merged) a block a person writes to it is read by no cell, ever: what is asked changes nothing.
     HasEnded(decide::End),

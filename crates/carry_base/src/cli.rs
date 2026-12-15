@@ -1260,6 +1260,35 @@ mod tests {
     }
 
     #[test]
+    fn a_reported_codex_safety_refusal_is_kept_even_with_a_forbidden_status() {
+        let codex: Arc<dyn Program> = Arc::new(codex::Codex);
+        for (message, expected) in [
+            (
+                "unexpected status 403 Forbidden: This content was flagged for possible cybersecurity risk.",
+                Failure::Flagged,
+            ),
+            (
+                "unexpected status 403 Forbidden: account has no access",
+                Failure::CannotRun,
+            ),
+        ] {
+            let events = [
+                json!({ "thread_id": "t", "type": "thread.started" }),
+                json!({ "type": "turn.started" }),
+                json!({ "type": "error", "message": message }),
+                json!({ "type": "turn.failed", "error": { "message": message } }),
+            ];
+            let lines: Vec<_> = events.iter().map(Value::to_string).collect();
+            let no = super::read(&codex, lines.join("\n").as_bytes(), &program()).expect_err("no return");
+            assert_eq!(no.said.status, Some(403));
+            assert_eq!(
+                crate::failure::of(&no.report, &no.said, no.spent.as_ref(), codex.as_ref()),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn an_unfinished_codex_message_reports_its_last_error_for_fork_diagnosis() {
         let codex: Arc<dyn Program> = Arc::new(codex::Codex);
         let stream = whole(

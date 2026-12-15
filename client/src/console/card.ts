@@ -190,13 +190,13 @@ export function changesDone(record: RecordPart): ChangeDone[] {
     out.push([{ key: `change ${number}`, time: change.time, by, what, why: change.why }, 1, number]);
   }
   for (const step of record.steps) {
-    if (step.kind === 'run' || step.kind === 'session') continue;
+    if (step.kind === 'run') continue;
     const what = steppedPieces(step);
     if (what === null) continue;
     // default: who did a step before who did it was kept is not known.
     const by = step.actor ?? null;
     // default: a step that keeps no reason of its own says none.
-    const why = 'why' in step ? (step.why ?? null) : null;
+    const why = step.kind === 'session' ? (step.reason ?? null) : 'why' in step ? (step.why ?? null) : null;
     out.push([{ key: `step ${step.at}`, time: step.time, by, what, why: why === '' ? null : why }, 2, step.at]);
   }
   return out.sort((a, b) => b[0].time - a[0].time || b[1] - a[1] || b[2] - a[2]).map(([change]) => change);

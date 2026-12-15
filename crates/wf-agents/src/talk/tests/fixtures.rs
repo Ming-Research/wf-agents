@@ -41,6 +41,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             flow: "trial".to_string(),
             delivers: false,
             root: false,
+            safety_root: None,
             added: 0,
             paused: None,
             paused_by: None,
@@ -133,6 +134,8 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         time: n,
         line: "engineer".to_string(),
         why: SessionWhy::Owner,
+        actor: None,
+        reason: None,
     }));
     let questions = (1..=questions)
         .map(|n| QuestionPage {

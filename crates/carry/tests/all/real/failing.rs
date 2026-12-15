@@ -69,7 +69,7 @@ async fn a_failed_round_pauses_the_work_with_the_reason_and_the_next_round_runs_
 }
 
 #[tokio::test]
-async fn a_round_the_safety_check_flagged_is_given_again_at_once_in_a_new_session_of_its_line() {
+async fn a_round_the_safety_check_flagged_pauses_the_work_at_once_and_is_given_no_new_session() {
     let fake = Fake {
         flag_first: true,
         ..Fake::default()
@@ -77,8 +77,7 @@ async fn a_round_the_safety_check_flagged_is_given_again_at_once_in_a_new_sessio
     let mut real = Real::trial(fake);
     let work = real.add().await;
     real.act(work, Act::Resume { why: None });
-    real.until(|real| ended(&real.decision(work))).await;
-    assert_eq!(real.failures, 1);
+    real.until(|real| real.failures == 1).await;
     let kept = real.work(work);
     let plan_run = kept.records.started[0].run;
     assert!(matches!(
@@ -88,22 +87,18 @@ async fn a_round_the_safety_check_flagged_is_given_again_at_once_in_a_new_sessio
             ..
         })
     ));
+    let pause = decide::pause(&kept.records).expect("the work is paused");
+    assert_eq!(pause.by, Pauser::Engine);
     assert!(
-        decide::pause(&kept.records).is_none(),
-        "a first flagged round pauses nothing"
+        kept.safety_refusal().is_some(),
+        "the refusal stands for the owner's review"
     );
-    let calls = real.calls();
-    // The round flagged spent tokens in its session, and is given again all the same in a session begun anew, which
-    // is told the task again.
-    assert_eq!(calls[0].session().0, "--session-id");
-    assert_eq!(calls[1].session().0, "--session-id");
-    assert_ne!(calls[0].session().1, calls[1].session().1);
-    assert!(calls[1].stdin.contains("## Your task"), "{}", calls[1].stdin);
-    // The rounds of the line after it go on in the new session, charged only what they cost more.
-    let later = (calls.iter().skip(2)).find(|c| c.of("Plan"));
-    if let Some(later) = later {
-        assert_eq!(later.session(), ("--resume", calls[1].session().1));
-    }
+    assert_eq!(real.calls().len(), 1, "the flagged round is not given again");
+    assert!(
+        kept.sessions.iter().all(|s| s.why != Why::Flagged),
+        "no session is begun for it: {:?}",
+        kept.sessions
+    );
 }
 
 #[tokio::test]

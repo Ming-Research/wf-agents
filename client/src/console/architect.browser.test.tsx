@@ -13,9 +13,11 @@ import './console.css';
 import { flushSync } from 'react-dom';
 import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
+import { page as browserPage } from 'vitest/browser';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import {
+  type Act,
   type DidBlock,
   type DidPart,
   type HaltPage,
@@ -23,14 +25,18 @@ import {
   TALK_PAGE,
   type TalkPage,
   type VersionPage,
+  type Wait,
   type WorkPage,
 } from '../works-api';
-import { INTERFACE, type Source, SourceContext } from '../works/source';
+import { runPageOf } from '../works/pages';
+import { INTERFACE, type Source, SourceContext, readerOf } from '../works/source';
+import { StepTab } from '../works/StepPanel';
 import { DID_WORDS, PART_WORDS, WINDOW_SECTIONS } from '../works/words';
 import {
   BATCH_ANSWER,
   CONTENTS,
   architectDid,
+  architectOf,
   architectPage,
   didPartOf,
   letOnItem,
@@ -85,7 +91,13 @@ const RECORDS = new Map<number, { recorded: Recorded; steps: Step[] }>();
 const TALK = (item: number): Promise<TalkPage> => Promise.resolve(talkOf(item, '', null, []));
 
 /// Draws the window of this item, as wide as the console's window stands, in the look of the console.
-function draw(item: Item, page: WorkPage, contents: Record<string, string> = CONTENTS, loadTalk = TALK): HTMLElement {
+function draw(
+  item: Item,
+  page: WorkPage,
+  contents: Record<string, string> = CONTENTS,
+  loadTalk = TALK,
+  act: (work: number, what: Act) => Promise<unknown> = () => Promise.resolve(null),
+): HTMLElement {
   host = document.createElement('div');
   host.className = 'console';
   host.style.width = '640px';
@@ -106,7 +118,7 @@ function draw(item: Item, page: WorkPage, contents: Record<string, string> = CON
           <ItemPanel
             item={item}
             page={{ page }}
-            act={() => Promise.resolve(null)}
+            act={act}
             loadVersion={(_work, block, number) =>
               Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' })
             }
@@ -151,6 +163,53 @@ describe('the authors of an item talk in the browser', () => {
 });
 
 const box = (el: Element) => el.getBoundingClientRect();
+
+const reason = () => browserPage.getByRole('textbox', { name: 'Why it is cancelled' }).element() as HTMLTextAreaElement;
+const confirm = () => browserPage.getByRole('button', { name: 'Cancel the work', exact: true }).element() as HTMLButtonElement;
+
+/// Types into a box as the page's own fields are filled: through the value setter and an input event.
+function type(field: HTMLTextAreaElement, value: string) {
+  flushSync(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+describe('a work stopped by its model service', () => {
+  it('shows the cancellation decision at the refusal and keeps the reason after a refused cancellation', async () => {
+    const { item: base, page } = architectPage(Date.now());
+    const why = 'The service refused the request.';
+    const wait = { key: 'safety', why, ends: { kind: 'cancel' } } as Wait;
+    const item: Item = { ...base, work: { ...base.work, waits: [wait] } };
+    const attempts: Act[] = [];
+    const refusal = 'An open child needs an open parent.';
+    const el = draw(item, page, CONTENTS, TALK, (_work, act) => {
+      attempts.push(act);
+      return attempts.length === 1 ? Promise.reject(new Error(refusal)) : Promise.resolve(null);
+    });
+    const cancel = () => el.querySelector<HTMLButtonElement>('[data-wait="safety"] button');
+    await expect.poll(() => cancel()?.textContent).toBe('Cancel');
+    // The card of every stop says, after its reason, who the stop waits for.
+    expect(el.querySelector('[data-wait="safety"] p')?.textContent).toBe(`${why} Waiting for the owner.`);
+    flushSync(() => cancel()?.click());
+    type(reason(), 'Review completed.');
+    flushSync(() => confirm().click());
+    await expect.element(browserPage.getByText(refusal)).toBeVisible();
+    // The confirmation stays open after a refusal, with the reason as it was typed.
+    expect(reason().value).toBe('Review completed.');
+    flushSync(() => confirm().click());
+    expect(attempts).toEqual(Array.from({ length: 2 }, () => ({ kind: 'cancel', why: 'Review completed.' })));
+  });
+
+  it('shows the root is under manual management', async () => {
+    const { item: base, page } = architectPage(Date.now());
+    const safetyRoot = 'The service refused the request. Manage the project by hand.';
+    const work = { ...base.work, waits: [], safetyRoot };
+    const el = draw({ ...base, work }, page);
+    await expect.element(browserPage.getByText(safetyRoot)).toBeVisible();
+    expect(el.querySelector('.cw-acts')).toBeNull();
+  });
+});
 
 describe("the root's window, as the browser lays it out", () => {
   it('stands each act of a batch on a line of its own, under the run that asked for it', async () => {
@@ -209,6 +268,51 @@ describe("the root's window, as the browser lays it out", () => {
     const what = box(first.querySelector('p.cw-round-line') as HTMLElement);
     expect(Math.abs(who.top - when.top)).toBeLessThan(who.height);
     expect(what.top).toBeGreaterThanOrEqual(who.bottom - 1);
+  });
+
+  it("shows an architect's session request on the paused item's record", async () => {
+    const now = Date.now();
+    const { item: rootItem, page: rootPage } = architectPage(now);
+    const { item: base, recorded, steps } = letOnItem(rootItem, now);
+    const why = 'Read the updated rules in the next round.';
+    steps.push({
+      kind: 'session',
+      at: 82,
+      time: now - 500,
+      line: 'engineer',
+      why: { kind: 'architect' },
+      actor: architectOf(7),
+      reason: why,
+    } as Step);
+    const item: Item = { ...base, work: { ...base.work, paused: 'owner' } };
+    const page = { ...rootPage, outline: { ...rootPage.outline, card: ['notes'] }, steps };
+    RECORDS.set(item.work.number, { recorded, steps });
+    const el = draw(item, page);
+    const record = browserPage.getByRole('button', { name: new RegExp(WINDOW_SECTIONS.changes) });
+    await record.click();
+    const row = () => [...el.querySelectorAll('.cw-change')].find((line) => line.textContent?.includes(why));
+    await expect.poll(() => row()?.textContent).toContain('Requested a new session for engineer');
+    expect(row()?.textContent).toMatch(/architect/i);
+  });
+
+  it("retains the historical owner wording in the Step tab", async () => {
+    const now = Date.now();
+    const { page } = architectPage(now);
+    const step = page.steps.find((entry) => entry.kind === 'run');
+    if (step?.kind !== 'run') throw new Error('The fixture needs a run');
+    const reader = readerOf({
+      ...SOURCE,
+      loadRun: async (_work, run) => ({
+        ...runPageOf(page, run),
+        sessions: [{ kind: 'session', at: step.at - 1, time: now, line: 'engineer', why: { kind: 'owner' } }],
+      }),
+    }, page.summary.number);
+    host = document.createElement('div');
+    document.body.append(host);
+    const view = createRoot(host);
+    root = view;
+    flushSync(() => view.render(<StepTab page={page} row={undefined} reader={reader} run={step.run} shown />));
+    await expect.element(browserPage.getByText(/a new one, as the owner asked/)).toBeVisible();
   });
 });
 
@@ -328,6 +432,40 @@ function newGround(): string {
 }
 
 describe('what the work did, as the browser lays it out', () => {
+  it('shows account pins, merge holds and the requested session line', async () => {
+    const { page } = architectPage(Date.now());
+    const runs = architectDid(page);
+    const batch = runs.find((run) => run.run === 7)?.batches[0];
+    if (batch === undefined) throw new Error('the run needs a batch');
+    const cut = (text: string) => ({ text, cut: false });
+    const setting = (key: string, value: string | null) => ({
+      key,
+      text: value === null ? null : cut(value),
+      items: [],
+      more: 0,
+    });
+    batch.acts = [
+      {
+        act: cut('change'), names: cut('#45'), item: 45, own: null,
+        sets: [setting('account', 'comparison'), setting('hold_before_merge', 'true')],
+      },
+      {
+        act: cut('change'), names: cut('#46'), item: 46, own: null,
+        sets: [setting('account', null), setting('hold_before_merge', 'false')],
+      },
+      {
+        act: cut('new_session'), names: cut('#45'), item: 45, own: null,
+        sets: [setting('line', 'engineer')],
+      },
+    ];
+    const { el } = drawDid({ now: runs }, 1290);
+    await expect.poll(() => [...el.querySelectorAll('[data-did-run="7"] .cw-did li')].map((li) => li.textContent)).toEqual([
+      'Changed #45, pinned to account comparison, set a merge hold',
+      'Changed #46, cleared the account pin, cleared the merge hold',
+      'Requested a new session for #45, on line engineer',
+    ]);
+  });
+
   // The owner scrolled into what the work did and reads a run half way down the panel; a run comes in above, read as
   // the engine says what the work did changed: the run under the owner's eye stands where it stood (principle
   // owner-keeps-their-place). Fails where the runs read come in above and push what the owner reads down.

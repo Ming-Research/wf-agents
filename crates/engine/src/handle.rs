@@ -716,6 +716,16 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         Event::Said { to, words } => spoken::said(flow, work, to, words, effects)?,
         Event::SaidToRound { run, versions } => spoken::heard(flow, work, run, versions)?,
         Event::Anew { line, why } => {
+            // A request for a new session is taken only of a work that goes on. Any other reason records a session a
+            // round began or compacted, which is kept even where that round is the one a stop or a refusal came of.
+            if matches!(why, work::Why::Architect | work::Why::Owner) {
+                if work.safety_refusal().is_some() {
+                    return Err(Refused::SafetyStop);
+                }
+                if let Some(end) = end_of(flow, work).or_else(|| decide::stopping(&work.records)) {
+                    return Err(Refused::HasEnded(end));
+                }
+            }
             if !flow
                 .cells
                 .iter()
@@ -882,6 +892,9 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
         }
         Event::Resumed => {
+            if work.safety_refusal().is_some() && end(work).is_none() {
+                return Err(Refused::SafetyStop);
+            }
             if !decide::paused(&work.records) {
                 return Err(Refused::NotPaused);
             }
@@ -1226,6 +1239,15 @@ impl At<'_> {
 /// for each cell besides. Going round more often, the deciding code decides without end on these records, which is
 /// refused with what it decided last, rather than the engine holding the process for ever.
 fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effect>) -> Result<(), Refused> {
+    let safety_hold = Hold::from(crate::Gate::Every);
+    let at = if work.safety_refusal().is_some() {
+        At {
+            hold: &safety_hold,
+            ..at
+        }
+    } else {
+        at
+    };
     let bound = 2 * work.records.started.len() + flow.cells.len() + 2;
     let mut passes = 0;
     loop {
@@ -2191,7 +2213,6 @@ fn pausing_words(words: &flow::agents::PausedWords, pausing: &Pausing, why: &str
         Pausing::Failed(_) => fill(&words.failed, None),
         Pausing::Passing { failed } => fill(&words.passing, Some(*failed)),
         Pausing::Outside { failed } => fill(&words.outside, Some(*failed)),
-        Pausing::FlaggedAgain => fill(&words.flagged_again, None),
         // The carrier's reason says that it stopped the round again, in the words beside the flows.
         Pausing::GuardedAgain => why.to_string(),
     }

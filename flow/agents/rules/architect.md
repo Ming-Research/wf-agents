@@ -41,12 +41,13 @@ question or in the item's talk.
   talk.
 - **Every item a pause waited for ended**: read the pause's reason and the item, which may have changed with what
   merged, and let it on, unless the reason or section 9 says it is to wait.
-- **A work failed, the engine paused it or judged it stuck or broken, or it waits at a limit**: find where it is stuck.
-  Where the item is at fault (too large, the wrong scope, a wrong dependency), change the item. Where `answering` says
-  you answer: if the work made progress since it was held, `resume` or `go_on` where more spend is worth it, however
-  often it was let on before. Use `go_on` for an active cell or run limit even while a dependency is open. Say what you saw
-  and why. For a fault of the engine or the flow, `observe` it, `tell` the overseer, and in one batch `resume` the
-  item and then `pause` it until the overseer's answer. Cancel a work that made no progress and cannot be done.
+- **A provider refused a request for safety.** Leave it stopped for the owner or overseer to review.
+- **Any other failure, engine pause, stuck or broken work, or limit.** Find the cause and fix any item at fault.
+  With `answering` on, `resume` or `go_on` where progress since the hold justifies more spend, however often the work
+  was let on before. Use `go_on` for an active cell or run limit even while a dependency is open. Say what you saw and
+  why. For an engine or flow fault, `observe` it, `tell` the overseer, and in one batch `resume` the item then `pause`
+  it until the reply. Cancel a work that made no progress and cannot be done.
+- Pin accounts by project policy and budget, read from `accounts`, `ran` and `spent`.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is too
   large or of the wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each

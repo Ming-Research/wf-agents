@@ -66,6 +66,8 @@ pub enum Ends {
     /// Lets the work go on, lifting the engine's pause; of the installation's wait, lets every work paused in a batch
     /// go on.
     Resume,
+    /// Cancels a work after reviewing a provider safety refusal.
+    Cancel,
     /// Does what this says, which no control of the page does; the engine sees it done by itself.
     Outside { what: String },
 }
@@ -87,7 +89,7 @@ pub fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, ends: &Ends) -> Opt
                     .get(block)
                     .is_some_and(|block| block.writers.people && block.values.is_none())
         }
-        Ends::Outside { .. } => false,
+        Ends::Cancel | Ends::Outside { .. } => false,
     };
     can_end.then_some(project)
 }
@@ -157,6 +159,15 @@ pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId>
     }
 }
 
+/// Why a safety-stopped architect is out of service, on the existing project root.
+pub fn safety_root(kept: &Kept<'_>) -> Option<String> {
+    if !kept.on.stands_at_root() || kept.work.records.cancelled().is_some() {
+        return None;
+    }
+    let reason = sentence(kept.work.safety_refusal()?);
+    Some(fill(&kept.flow.waits.owner.safety_root, &[("reason", &reason)]))
+}
+
 /// Everything the work, on these records and so decided, waits on the owner for, in the order it waits for them: the
 /// engine's pause, then what it waits for at its cell, then the agents' command line. `held` is what holds back the
 /// round it would begin next, where anything does, and is read here only to tell whether the wait every work shares
@@ -172,6 +183,20 @@ pub fn waits(
 ) -> Vec<Waiting> {
     let words = &kept.flow.waits.owner;
     let mut waits = Vec::new();
+    if before.is_none()
+        && !matches!(decision, Decision::Ended(_))
+        && let Some(reason) = kept.work.safety_refusal()
+    {
+        if !kept.on.stands_at_root() {
+            push(
+                &mut waits,
+                PAUSE.to_string(),
+                fill(&words.safety_review, &[("reason", &sentence(reason))]),
+                Ends::Cancel,
+            );
+        }
+        return waits;
+    }
     // A round under way goes on under a pause, and a run that answers the owner's words begins under it: the pause
     // holds the work once they are done.
     if let Decision::Fault(_) | Decision::Busy { .. } | Decision::Hurry { .. } | Decision::Abandon { .. } = decision {

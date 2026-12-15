@@ -973,7 +973,22 @@ fn history_entries(record: &RecordPart, fit: Fit, held: Option<&Held>) -> Vec<Ve
                     let why = because(why.as_deref(), fit);
                     format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref()))
                 }
-                // The record holds what a person did, never a run or a session.
+                Step::Session {
+                    time,
+                    line,
+                    why: SessionWhy::Architect,
+                    actor,
+                    reason,
+                    ..
+                } => {
+                    let why = because(reason.as_deref(), fit);
+                    format!(
+                        "  {}: requested a new session for {line}, by {}{why}",
+                        utc(*time),
+                        who(actor.as_ref())
+                    )
+                }
+                // The session requests above are the session entries shown in the item record.
                 Step::Run(_) | Step::Session { .. } => continue,
             },
         };
@@ -1125,6 +1140,7 @@ fn session_why(why: &SessionWhy) -> String {
         }
         SessionWhy::Account => "a new one, its rounds running under another account".to_string(),
         SessionWhy::Owner => "a new one, as the owner asked".to_string(),
+        SessionWhy::Architect => "a new one, as the project architect asked".to_string(),
         SessionWhy::Flagged => "a new one, the service's safety check having flagged its last round".to_string(),
         SessionWhy::Guarded => "a new one, the run guard having stopped its last round".to_string(),
         SessionWhy::TooLong => "a new one, its last round's prompt having been too long for the model".to_string(),
@@ -2354,6 +2370,32 @@ mod tests {
             history_said(&page(Some(architect))),
             lines("the architect of wf-agents")
         );
+    }
+
+    #[test]
+    fn the_record_shows_an_architects_session_request_and_keeps_the_owners_session_wording() {
+        let actor = serde_json::from_str(r#"{"Architect":{"project":"wf-agents","work":1,"run":4,"call":9}}"#)
+            .expect("the architect is read");
+        let step = |at, why, actor, reason| Step::Session {
+            at,
+            time: at,
+            line: "engineer".to_string(),
+            why,
+            actor,
+            reason,
+        };
+        let request = step(
+            10,
+            SessionWhy::Architect,
+            Some(actor),
+            Some("Begin the next review fresh.".into()),
+        );
+        let historical = step(20, SessionWhy::Owner, None, None);
+        let history = history_said(&record(0, &[request, historical], LISTED));
+        assert!(history.contains(
+            "requested a new session for engineer, by the architect of wf-agents, because \"Begin the next review fresh.\""
+        ), "{history}");
+        assert_eq!(session_why(&SessionWhy::Owner), "a new one, as the owner asked");
     }
 
     // The item's own text is what a person wrote in a block people write, as the flow declares them, the architect and a

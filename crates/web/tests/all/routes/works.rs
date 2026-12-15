@@ -350,8 +350,8 @@ async fn a_part_of_a_works_history_is_read_by_its_own_route() {
 }
 
 // One run is read whole by its own route, whatever its age: the run as the work's page gives it, with the sessions it
-// began and the versions it wrote. The greeted plan's first round is flagged by the service's safety check, and the
-// round is tried again in a new session of its line, which the run began; its next three rounds hand in nothing, and
+// began and the versions it wrote. The greeted plan's first round is stopped by the run guard, and the round is tried
+// again in a new session of its line, which the run began; its next three rounds hand in nothing, and
 // at its limit of returns it has written nothing. Let go on, it hands in the plan and finishes, and its version of the
 // plan is among what it wrote. A run the work has not, or a work there is none of, is refused. Fails where the route
 // gives the run otherwise than the page does, or leaves out a session it began or what it wrote.
@@ -362,9 +362,9 @@ async fn a_run_is_read_whole_by_its_own_route() {
     let mut script = trial_script();
     let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
     let first = rounds.iter_mut().find(|r| r.cell == "plan" && r.round == 1).unwrap();
-    first.fails = Some("The service's safety check flagged the round.".to_string());
-    first.failure = Some(decide::run::Failure::Flagged);
-    // The round after the flagged one hands in nothing, as the three before the limit do.
+    first.fails = Some("The run guard stopped the round.".to_string());
+    first.failure = Some(decide::run::Failure::Guarded);
+    // The round after the stopped one hands in nothing, as the three before the limit do.
     let mut fourth = rounds
         .iter()
         .find(|r| r.cell == "plan" && r.round == 3)
@@ -375,7 +375,7 @@ async fn a_run_is_read_whole_by_its_own_route() {
     let running = running_scripted(Box::new(store), dir, script);
     let router = &running.router;
     greeted(router).await;
-    // The flagged round, and the three that hand in nothing, a second and a half each.
+    // The stopped round, and the three that hand in nothing, a second and a half each.
     pass(3000).await;
     let run_of = |page: &Value| {
         let mut run = (page["steps"].as_array().unwrap().iter())
@@ -392,7 +392,7 @@ async fn a_run_is_read_whole_by_its_own_route() {
         .collect();
     assert_eq!(sessions.len(), 1, "{page}");
     assert_eq!(sessions[0]["line"], json!("engineer"));
-    assert_eq!(sessions[0]["why"], json!({ "kind": "flagged" }));
+    assert_eq!(sessions[0]["why"], json!({ "kind": "guarded" }));
     let read = get_json(router, "/api/v1/works/2/runs/1").await;
     assert_eq!(
         read,

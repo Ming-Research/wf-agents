@@ -2227,7 +2227,7 @@ function ItemView({
           <Progress w={work} />
         </ItemLine>
         <WorkLine w={work} page={read} />
-        {!ended(work) && (
+        {!ended(work) && work.safetyRoot == null && !waitsOf(work).some((wait) => wait.ends.kind === 'cancel') && (
           // default: a work with no batch is in none.
           <Acts key={work.number} work={work.number} paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />
         )}
@@ -2499,10 +2499,10 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
   );
 }
 
-/// Start or pause the work with one switch. An engine pause is let on from its card. Cancelling requires a reason and
-/// confirmation. The reason stays with the work until the cancel is sent (principle typed-words-are-kept).
-function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what: Act) => Promise<unknown> }) {
-  const { waiting, refused, send } = useSending(act);
+/// The state of cancelling a work: whether its confirmation shows, the reason the owner has typed, and where focus
+/// goes as it opens and closes. The reason stays with the work until the cancel is sent (principle
+/// typed-words-are-kept). `waiting` is whether another act of the work is being sent.
+function useCancelling(work: number, act: (what: Act) => Promise<unknown>, waiting: boolean) {
   const draft = useDraft(cancelKey(work));
   const [asking, setAsking] = useState(false);
   const [wasWaiting, setWasWaiting] = useState(draft.waiting);
@@ -2535,23 +2535,15 @@ function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what
     else if (row !== null && (!before.showing || row.contains(row.ownerDocument.activeElement))) reason.current?.focus();
     else if (!showing && before.showing && (!before.waiting || restore)) trigger.current?.focus();
   }, [draft.waiting, showing]);
-  const pauseTitle = draft.waiting ? CANCEL_WORK.pending : CANCEL_WORK.question;
+  const title = draft.waiting ? CANCEL_WORK.pending : CANCEL_WORK.question;
+  return { act, draft, waiting, asking, setAsking, showing, busy, blank, trigger, reason, pending, confirmRow, title };
+}
+
+/// The cancel button of a work, which becomes its reason and confirmation, as [`useCancelling`] says.
+function CancelForm({ cancel }: { cancel: ReturnType<typeof useCancelling> }) {
+  const { act, draft, waiting, setAsking, showing, busy, blank, trigger, reason, pending, confirmRow } = cancel;
   return (
-    <div className="acts cw-acts">
-      {/* Going on and paused exclude each other, so they are one switch that shows which the work is in: pressing the
-          other choice starts or pauses it. */}
-      <Switch<'on' | 'paused'>
-        label={WORK_PAUSE.label}
-        choices={[
-          { value: 'on', name: WORK_PAUSE.on.name, disabled: showing, title: showing ? pauseTitle : WORK_PAUSE.on.title },
-          { value: 'paused', name: WORK_PAUSE.paused.name, disabled: showing, title: showing ? pauseTitle : WORK_PAUSE.paused.title },
-        ]}
-        value={paused ? 'paused' : 'on'}
-        onChange={(to) => {
-          if (busy || (to === 'paused') === paused) return;
-          void send({ kind: to === 'paused' ? 'pause' : 'resume' });
-        }}
-      />
+    <>
       {showing ? (
         <div
           className="cw-cancel"
@@ -2601,8 +2593,46 @@ function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what
           {CANCEL_WORK.trigger}
         </Button>
       )}
-      {refused !== null && <span className="failed small">{refused}</span>}
       {draft.refused !== null && <span className="failed small" role="status">{draft.refused}</span>}
+    </>
+  );
+}
+
+/// Start or pause the work with one switch. An engine pause is let on from its card. Cancelling requires a reason and
+/// confirmation.
+function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what: Act) => Promise<unknown> }) {
+  const { waiting, refused, send } = useSending(act);
+  const cancel = useCancelling(work, act, waiting);
+  const { showing, busy, title } = cancel;
+  return (
+    <div className="acts cw-acts">
+      {/* Going on and paused exclude each other, so they are one switch that shows which the work is in: pressing the
+          other choice starts or pauses it. */}
+      <Switch<'on' | 'paused'>
+        label={WORK_PAUSE.label}
+        choices={[
+          { value: 'on', name: WORK_PAUSE.on.name, disabled: showing, title: showing ? title : WORK_PAUSE.on.title },
+          { value: 'paused', name: WORK_PAUSE.paused.name, disabled: showing, title: showing ? title : WORK_PAUSE.paused.title },
+        ]}
+        value={paused ? 'paused' : 'on'}
+        onChange={(to) => {
+          if (busy || (to === 'paused') === paused) return;
+          void send({ kind: to === 'paused' ? 'pause' : 'resume' });
+        }}
+      />
+      <CancelForm cancel={cancel} />
+      {refused !== null && <span className="failed small">{refused}</span>}
+    </div>
+  );
+}
+
+/// The cancel of a work that the model service's safety check stopped, in the card of the stop, where the owner reads
+/// why.
+function StopCancel({ work, act }: { work: number; act: (what: Act) => Promise<unknown> }) {
+  const cancel = useCancelling(work, act, false);
+  return (
+    <div className="cw-stop-acts">
+      <CancelForm cancel={cancel} />
     </div>
   );
 }
@@ -2633,13 +2663,16 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
       setRefused(refusal(e));
     });
   };
-  if (waits.length === 0 && stuck === null) return null;
+  if (waits.length === 0 && stuck === null && work.safetyRoot == null) return null;
   return (
     <div className="cw-waits">
       {stuck !== null && <StopCard why={stuck} />}
+      {work.safetyRoot != null && <StopCard why={work.safetyRoot} />}
       {waits.map((w) => (
         <StopCard key={w.key} wait={w.key} why={w.why} who={waitMakersLine(w.architect)}>
-          <WaitButton wait={w} waiting={stands} send={(what) => send(w.key, what)} />
+          {w.ends.kind === 'cancel' ? (
+            <StopCancel work={work.number} act={act} />
+          ) : <WaitButton wait={w} waiting={stands} send={(what) => send(w.key, what)} />}
         </StopCard>
       ))}
       {refused !== null && <p className="failed small">{refused}</p>}
@@ -2673,6 +2706,7 @@ function StopCard({ wait, why, who, children }: { wait?: string; why: string; wh
 function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; send: (what: Act) => void }) {
   const ends = wait.ends;
   if (ends.kind === 'outside') return <p className="cw-stop-do">{ends.what}</p>;
+  if (ends.kind === 'cancel') return null;
   const todo = actOf(ends);
   const words = ENDS_WORDS[ends.kind];
   if (todo === null || !('label' in words)) return null;

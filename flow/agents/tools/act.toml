@@ -22,6 +22,10 @@ words = '''
     `repairs_main` to one current failure ID from `look main`, including a nightly failure. Its measurements get
     priority across projects on a shared machine while the engine confirms that failure. Slices already sent to CI
     keep running. The priority ends when the failure clears. Use `""` to remove the link.
+  - With `answering` on, `change` takes `account` (a registered name, or null to unpin) and `hold_before_merge` (true or false).
+    Set or clear the item's hold before its work's first merge check starts. Clear only holds your project's architect set.
+    The owner answers the merge hold question.
+  - With `answering` on, `{"new_session": "#n", "line": "..."}` starts the line's next round in a new session.
   - `{"pause": "#n", "until": "...", "waits_for": [...]}`, `{"resume": "#n"}` (also lifts the engine's pause, while the
     owner has switched on that you answer), `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
   - `{"go_on": "#n"}`: lets the work go on past the limit it waits at, a cell's or its run's, while the owner has
@@ -119,6 +123,9 @@ main_of_other = "{item} is of another project, and is drawn under none of your i
 main_failure_not_current = "that failure is no longer confirmed on your project's main. Read `look main` for a current failure ID"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
 not_at_limit = "{item} waits at no limit that you let it go on past"
+controls_off = "{item} takes this change only while the owner has switched on that you answer"
+merge_check_started = "{item} has started its merge check, which has already read the hold"
+hold_set_by_someone_else = "{item} has a merge hold that your project's architect did not set"
 go_on_off = "{item} waits at a limit: you let it go on past it only while the owner has switched on that you answer"
 drawn_under = "{item} is of another project, and no item of its own project that is not cancelled depends on it, so it would stand under {under}: ask its project's architect to put it under an item of its own first"
 not_merged = "the engine has not seen PR{pull} merged into your project's main: end an item as merged outside only by the pull request that merged it, once the engine has read main after the merge"
@@ -173,6 +180,10 @@ additionalProperties = false
 [request.properties.acts.items.properties]
 add = { type = "string" }
 change = { type = "string" }
+account = { type = ["string", "null"] }
+hold_before_merge = { type = "boolean" }
+new_session = { type = "string" }
+line = { type = "string" }
 pause = { type = "string" }
 resume = { type = "string" }
 go_on = { type = "string" }

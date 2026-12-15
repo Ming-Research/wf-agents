@@ -197,8 +197,10 @@ account comes back.
 ### Running an item under an account, and holding it before its merge
 
 To compare models, two items that are the same but for their numbers each run under an account of its own, and stop
-before they merge; one is then cancelled and the other let merge. The commands are the overseer's to run, as the
-architect's own acts set neither:
+before they merge; one is then cancelled and the other let merge. The commands are the overseer's to run. The project's
+architect sets the same two with `change` (`account` and `hold_before_merge`) while the owner has switched on that
+architects answer, and clears only a hold the architect of its own project set, before the work's first merge check
+starts:
 
 - `wf-agents change N:account=NAME` pins item `N` to an account added under that name, whichever program it belongs to;
   `N:no-account` takes the pin away. Every round, keep-warm ping and fork of the item's work then runs under that

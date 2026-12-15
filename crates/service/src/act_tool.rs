@@ -24,7 +24,7 @@ use store::{Continues, ItemNumber, PullClosing};
 use crate::{Levels, PullClosed, PullClosedSaid};
 
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
-pub const ACTS: [(&str, &[&str]); 15] = [
+pub const ACTS: [(&str, &[&str]); 16] = [
     (
         "add",
         &[
@@ -53,8 +53,11 @@ pub const ACTS: [(&str, &[&str]); 15] = [
             "continues",
             "repairs_main",
             "merged_outside",
+            "account",
+            "hold_before_merge",
         ],
     ),
+    ("new_session", &["line"]),
     ("pause", &["until", "waits_for"]),
     ("resume", &[]),
     ("go_on", &[]),
@@ -222,6 +225,7 @@ impl Reader<'_> {
     fn act(&self) -> (&'static str, Result<Vec<BatchAct>, Vec<String>>) {
         let named: Vec<&'static str> = (ACTS.iter())
             .filter(|(name, _)| self.act.contains_key(*name))
+            .filter(|(name, _)| *name != "new_session" || self.acting.tool.act_property(name))
             .map(|(name, _)| *name)
             .collect();
         let name = match named.as_slice() {
@@ -236,7 +240,12 @@ impl Reader<'_> {
         // default: every name in `named` is one of `ACTS`, so its keys are found.
         let takes: &[&str] = takes.unwrap_or_default();
         let extra: Vec<String> = (self.act.keys())
-            .filter(|key| key.as_str() != name && !takes.contains(&key.as_str()))
+            .filter(|key| {
+                let key = key.as_str();
+                key != name
+                    && (!takes.contains(&key)
+                        || matches!(key, "account" | "hold_before_merge") && !self.acting.tool.act_property(key))
+            })
             .map(|key| format!("`{key}`"))
             .collect();
         if !extra.is_empty() {
@@ -351,6 +360,14 @@ impl Reader<'_> {
                 if let Some(continues) = self.continues(faults) {
                     change(Changing::Continues(continues));
                 }
+                if self.act.get("account") == Some(&Value::Null) {
+                    change(Changing::Account(None));
+                } else if let Some(account) = self.optional_text("account", faults) {
+                    change(Changing::Account(Some(account)));
+                }
+                if let Some(holds) = self.flag("hold_before_merge", faults) {
+                    change(Changing::HoldsBeforeMerge(holds));
+                }
                 if let Some(failure) = self.optional_text("repairs_main", faults) {
                     change(Changing::RepairsMain((!failure.is_empty()).then_some(failure)));
                 }
@@ -367,6 +384,11 @@ impl Reader<'_> {
                         item,
                         change: Changing::MergedOutside(pull),
                     });
+                }
+            }
+            "new_session" => {
+                if let (Some(item), Some(line)) = (self.item(name, faults), self.required_text(name, "line", faults)) {
+                    acts.push(BatchAct::NewSession { item, line });
                 }
             }
             "pause" => {
@@ -831,6 +853,9 @@ impl Words<'_> {
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
             OutOfReach::NotAtLimit(item) => at_item("not_at_limit", item),
+            OutOfReach::ControlsOff(item) => at_item("controls_off", item),
+            OutOfReach::MergeCheckStarted(item) => at_item("merge_check_started", item),
+            OutOfReach::HoldSetBySomeoneElse(item) => at_item("hold_set_by_someone_else", item),
             OutOfReach::GoOnOff(item) => at_item("go_on_off", item),
             OutOfReach::DrawnUnder { item, under } => {
                 let (item, under) = (self.item(*item), self.item(*under));

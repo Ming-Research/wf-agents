@@ -1670,6 +1670,82 @@ mod tests {
         flow::compile(&source, &has(&dir, &source)).expect("the flow compiles")
     }
 
+    #[test]
+    fn a_session_notice_needs_architect_words_only_when_the_installation_declares_the_control() {
+        let temp = tempfile::tempdir().expect("a place for the flows");
+        let dirs = carried::take(temp.path(), carried::FLOWS).expect("the carried flows");
+        let dir = dirs
+            .iter()
+            .find(|dir| dir.ends_with("architect"))
+            .expect("the architect flow");
+        let beside = dir.parent().expect("the shared flow files");
+        let without = |path: &str, key: &str| {
+            let file = beside.join(path);
+            let text = std::fs::read_to_string(&file).expect("the file is read");
+            let prefix = format!("{key} = ");
+            let line = text
+                .lines()
+                .find(|line| line.starts_with(&prefix))
+                .expect("the key is present");
+            std::fs::write(file, text.replace(line, "")).expect("the file is changed");
+        };
+        without("data/session.toml", "architect");
+        let compile = || {
+            let source = flow::read(dir).expect("the flow is read");
+            flow::compile(&source, &has(dir, &source))
+        };
+        let needs_notice = |faults: &[flow::Fault]| {
+            faults.iter().any(|fault| {
+                matches!(
+                    &fault.what,
+                    flow::FaultKind::MissingText { source, keys, .. }
+                        if source == "session" && keys.iter().any(|key| key == "architect")
+                )
+            })
+        };
+        let faults = compile().expect_err("the declared control needs its notice");
+        assert!(needs_notice(&faults), "{faults:?}");
+
+        #[cfg(unix)]
+        {
+            // The link's parent has no tools. The linked flow has the control and lacks its notice.
+            let link = temp.path().join("linked-architect");
+            std::os::unix::fs::symlink(dir, &link).expect("the architect flow is linked");
+            let dirs = std::slice::from_ref(&link);
+            let script = temp.path().join("script.toml");
+            std::fs::write(&script, "[took]\nms = 0\n").expect("the script is written");
+            let startup = read(dirs, &With::Script(script), temp.path());
+            let listed = crate::offered(dirs).expect("the page offers the definition");
+            let page = &listed.0[0];
+            let source = (page.shown)().expect("the page reads the definition");
+            let page_faults = flow::compile(&source, &(page.has)(&source)).err();
+            let checked = crate::check(&link);
+            let notice_fault = crate::line(
+                faults
+                    .iter()
+                    .find(|fault| needs_notice(std::slice::from_ref(fault)))
+                    .unwrap(),
+            );
+            assert_eq!(
+                (
+                    startup.faults,
+                    checked,
+                    page.name.as_str(),
+                    page_faults.as_deref().is_some_and(needs_notice),
+                ),
+                (
+                    vec![format!("{}/{notice_fault}", link.display())],
+                    ExitCode::FAILURE,
+                    "linked-architect",
+                    true,
+                )
+            );
+        }
+
+        without("agents/tools/act.toml", "new_session");
+        compile().expect("an earlier definition need not give that notice");
+    }
+
     /// Runs git in the directory, which must pass.
     fn git(dir: &Path, args: &[&str]) {
         let out = std::process::Command::new("git")

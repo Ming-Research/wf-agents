@@ -1930,7 +1930,7 @@ pub(crate) fn current_state(held: &Held, room: decide::Room) -> Option<(bool, Ve
                     }
                     Ends::GoOn { halt } => WaitKey::RunLimit(*halt),
                     Ends::LetGo { cell } => WaitKey::CellLimit(cell.to_string(), records.let_go.len()),
-                    Ends::Resume => WaitKey::Paused(decide::engine_hold(records)?.at),
+                    Ends::Resume | Ends::Cancel => WaitKey::Paused(decide::engine_hold(records)?.at),
                     Ends::Write { block, .. } => {
                         let at = decide::latest_version(records, block, None);
                         WaitKey::Write(block.clone(), at)

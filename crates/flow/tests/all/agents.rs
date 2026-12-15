@@ -1984,6 +1984,44 @@ fn a_given_that_has_the_words_of_a_cut_test_only_where_the_tool_says_what_each_t
 }
 
 #[test]
+fn architect_control_texts_are_required_by_the_tools_that_declare_the_controls() {
+    let dir = copy("architect_control_texts");
+    let act = dir.join("agents/tools/act.toml");
+    let look = dir.join("agents/tools/look.toml");
+    let act_text = fs::read_to_string(&act).unwrap();
+    let look_text = fs::read_to_string(&look).unwrap();
+    let without = |text: &str, keys: &[&str]| {
+        text.lines()
+            .filter(|line| !keys.iter().any(|key| line.starts_with(&format!("{key} = "))))
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+    };
+    let act_without_texts = without(
+        &act_text,
+        &["controls_off", "merge_check_started", "hold_set_by_someone_else"],
+    );
+    let look_without_text = without(&look_text, &["course_new_session"]);
+    fs::write(&look, &look_without_text).unwrap();
+    let missing_look = agents::read(&dir);
+    fs::write(&act, &act_without_texts).unwrap();
+    let missing_act = agents::read(&dir);
+    fs::write(
+        &act,
+        without(
+            &act_without_texts,
+            &["account", "hold_before_merge", "new_session", "line"],
+        ),
+    )
+    .unwrap();
+    let earlier = agents::read(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+
+    assert!(missing_act.unwrap_err().contains("controls_off"));
+    assert!(missing_look.unwrap_err().contains("course_new_session"));
+    assert!(earlier.is_ok(), "{:?}", earlier.unwrap_err());
+}
+
+#[test]
 fn the_files_of_the_real_flow_hold_every_text_the_engine_says_of_each_tool() {
     let read = read_beside();
     for (tool, known) in agents::TOOL_TEXTS {

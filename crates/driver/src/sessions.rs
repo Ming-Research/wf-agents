@@ -22,16 +22,15 @@
 //! the work as kept as the round began, and the line's next round begins the new one, told what its run was doing where
 //! the run ran in the session before.
 //!
-//! Whatever the policy, a line a round of whose session the service's safety check flagged, the run guard stopped, or
-//! whose prompt was too long for the model, begins a new session, in which that round is tried again, so that none is
-//! given the same context again.
+//! The run guard and an overlong prompt can lead to a retry in a new session. A provider safety refusal stops the work.
 //!
 //! As the driver begins a new session of a line one of whose cells is given a block of [`SESSION`], for any of the
 //! reasons above, it writes the block with why, in the same step: the cell that watches it runs in the new session
 //! before the line goes on, as the walk goes from the first cell. A line's first session, which begins with its first
 //! round, writes none: the cell runs then for what begins the work. Nor does a session the agents' program began again
 //! under its id, or compacted, within a round: the round that found its session lost is given everything from the top,
-//! and a compacted session holds a summary of what it read.
+//! and a compacted session holds a summary of what it read. An architect's request is recorded at once. Its notice
+//! waits until the current round returns so that the write cannot interrupt that round.
 //!
 //! Nothing follows for a work that has ended, and without a policy only the new sessions after failed rounds do. A new
 //! session runs no cell of itself, only through the block of [`SESSION`] where the flow has one: the next round in it
@@ -138,12 +137,13 @@ pub struct Warm {
 /// why: the cell that watches it runs in the new session before the line goes on.
 pub const SESSION: &str = "session";
 
+/// The additional text a flow with the architect's session control needs in its session datum.
+pub const ARCHITECT_SESSION_WORD: &str = "architect";
+
 /// The words the datum [`SESSION`]'s definition gives in its `writes`, each a text the driver fills: `text`, with
 /// `{why}` the words of why the session began, which are the rest, one for each reason the driver begins a new session
 /// for ([`said`]).
-pub const SESSION_WORDS: [&str; 8] = [
-    "text", "limit", "program", "model", "changed", "flagged", "guarded", "too_long",
-];
+pub const SESSION_WORDS: [&str; 7] = ["text", "limit", "program", "model", "changed", "guarded", "too_long"];
 
 /// What follows, from outside the work of this number, from the work as it now is: each new session a line begins,
 /// after a round that failed so that it is tried again in another session ([`Tally::tried_anew`]), or as the policy
@@ -159,7 +159,7 @@ pub fn follow(
     policy: Option<&Policy>,
 ) -> Vec<Event> {
     // Nothing more is written to a work that has ended, whose sessions will run no round.
-    if matches!(decide(&flow.flow, &work.records), Decision::Ended(_)) {
+    if work.safety_refusal().is_some() || matches!(decide(&flow.flow, &work.records), Decision::Ended(_)) {
         return Vec::new();
     }
     let mut events: Vec<Event> = lines(flow)
@@ -171,7 +171,7 @@ pub fn follow(
             None => policy.and_then(|policy| due(flow, number, work, tally, item, line, policy)),
         })
         .collect();
-    let writes = told(flow, &events);
+    let writes = told(flow, work, tally, &events);
     events.extend(writes);
     events
 }
@@ -181,14 +181,39 @@ pub fn follow(
 /// several such lines begin at once, the block says the last. It is taken in the same step as the sessions and kept
 /// with them, and the sessions, once recorded, are due no more, so that the block is written once for each, however the
 /// engine stops (principle `effects-known-as-done`).
-fn told(flow: &Compiled, coming: &[Event]) -> Vec<Event> {
+fn told(flow: &Compiled, work: &Work, tally: &Tally, coming: &[Event]) -> Vec<Event> {
     let mut writes = Vec::new();
     for (block, declared) in (flow.blocks.iter()).filter(|(_, b)| b.writers.outside.as_deref() == Some(SESSION)) {
         let given_on =
             |line: &str| (declared.readers.cells.iter()).any(|cell| line_of_cell(flow, cell.as_str()) == Some(line));
-        let content = (coming.iter().rev()).find_map(|event| match event {
+        let automatic = (coming.iter().rev()).find_map(|event| match event {
             Event::Anew { line, why } if given_on(line.as_str()) => said(why, &declared.writes),
             _ => None,
+        });
+        let content = automatic.or_else(|| {
+            // The request is already recorded, but its write must not interrupt a round. The position of the latest
+            // version also tells a reopened driver whether it has already told the line.
+            if work.records.rounds.len() > work.records.returned.len()
+                || declared.writes.get(ARCHITECT_SESSION_WORD).is_none()
+            {
+                return None;
+            }
+            let request = declared
+                .readers
+                .cells
+                .iter()
+                .filter_map(|cell| {
+                    let line = line_of_cell(flow, cell.as_str())?;
+                    let at = *tally.own_of(line).last()?;
+                    let first = work.sessions.partition_point_held(|session| session.at < at);
+                    let session = work.sessions.get(first)?;
+                    (session.at == at && session.line == line && session.why == Why::Architect).then_some(at)
+                })
+                .max()?;
+            if decide::latest_version(&work.records, block, None).is_some_and(|written| written >= request) {
+                return None;
+            }
+            said(&Why::Architect, &declared.writes)
         });
         if let Some(content) = content {
             writes.push(Event::Wrote {
@@ -218,13 +243,13 @@ fn said(why: &Why, writes: &Texts) -> Option<String> {
         // The context the session left is the owner's to read, in the record: the agents of the new session are not
         // told it.
         Why::Changed { .. } => ("changed", Vec::new()),
-        Why::Flagged => ("flagged", Vec::new()),
+        Why::Architect => (ARCHITECT_SESSION_WORD, Vec::new()),
         Why::Guarded => ("guarded", Vec::new()),
         Why::TooLong => ("too_long", Vec::new()),
-        Why::Lost | Why::Compacted | Why::Account { .. } | Why::Owner => return None,
+        Why::Lost | Why::Compacted | Why::Flagged | Why::Account { .. } | Why::Owner => return None,
     };
     let places: Vec<(&str, &str)> = (places.iter()).map(|(name, value)| (*name, value.as_str())).collect();
-    let why = fill(writes.must(words), &places);
+    let why = fill(writes.get(words)?, &places);
     Some(fill(writes.must("text"), &[("why", &why)]))
 }
 
@@ -469,22 +494,12 @@ fn begun_since(work: &Work, line: &str, run: RunId, number: usize) -> bool {
     of_line(work, line).any(|s| s.why.own_id() && s.at > took)
 }
 
-/// Why the line begins a new session at once, where a round of it failed, in the session the line is in, as one the
-/// service's safety check flagged, the run guard stopped, or whose prompt was too long for the model, read from the
-/// whole of the work's records, the line of each run's cell as `line_of` tells it: what the tests hold
-/// [`Tally::tried_anew`] to. Each such round is tried again in a session that does not give it the same context. A new
-/// session follows each such round as soon as it is taken, so that round is the line's last; any of them is looked at,
-/// since a store kept before new sessions were recorded holds flagged rounds that no recorded session follows, the line
-/// having gone on in a session of its own that only the failures counted: its line begins a new session as the store
-/// is opened, which holds nothing of that one and is told what a session that begins is told.
+/// The reference for `Tally::tried_anew`, reading the work's whole history for a run guard stop or a prompt
+/// too long for the model that has no recorded session boundary after it.
 #[cfg(test)]
 pub(crate) fn tried_anew_read(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, line: &str) -> Option<Why> {
     (work.back.iter()).find_map(|(&(run, number), back)| {
         let why = match &**back {
-            Back::Failed {
-                failure: Failure::Flagged,
-                ..
-            } => Why::Flagged,
             Back::Failed {
                 failure: Failure::Guarded,
                 ..
@@ -534,14 +549,19 @@ mod tests {
         );
         for (why, words) in [
             (Why::Changed { context: Some(3) }, "changed"),
-            (Why::Flagged, "flagged"),
             (Why::Guarded, "guarded"),
             (Why::TooLong, "too_long"),
         ] {
             let expected = format!("new: {words} {{context}} {{limit}} {{was}}");
             assert_eq!(told(why).as_deref(), Some(expected.as_str()));
         }
-        for why in [Why::Lost, Why::Compacted, Why::Account { was: None }, Why::Owner] {
+        for why in [
+            Why::Lost,
+            Why::Compacted,
+            Why::Flagged,
+            Why::Account { was: None },
+            Why::Owner,
+        ] {
             assert_eq!(told(why.clone()), None, "{why:?}");
         }
     }

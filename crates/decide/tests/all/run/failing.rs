@@ -180,26 +180,12 @@ fn what_could_not_be_read_is_sent_back_and_counts_as_a_return_sent_back() {
 }
 
 #[test]
-fn a_flagged_round_is_tried_again_once_and_flagged_again_pauses_the_work() {
-    let s = spec();
-    let flagged = || failed_as(Failure::Flagged);
-    assert_eq!(pausing(&let_on(vec![flagged()], 0)), None);
-    assert_eq!(step(vec![flagged()], &s), Step::Retry);
+fn a_provider_safety_refusal_pauses_the_work_on_the_first_failure() {
+    let flagged = failed_as(Failure::Flagged);
     assert_eq!(
-        pausing(&let_on(vec![flagged(), flagged()], 0)),
-        Some(Pausing::FlaggedAgain)
+        pausing(&let_on(vec![flagged], 0)),
+        Some(Pausing::Failed(Failure::Flagged))
     );
-    // Whatever failed between, in passing or for a cause every work shares.
-    let between = [
-        vec![flagged()],
-        passing(2),
-        vec![failed_as(Failure::Offline), flagged()],
-    ]
-    .concat();
-    assert_eq!(pausing(&let_on(between, 0)), Some(Pausing::FlaggedAgain));
-    // A round that came back between, or the work let on between, starts anew.
-    assert_eq!(pausing(&let_on(vec![flagged(), wanting(), flagged()], 0)), None);
-    assert_eq!(pausing(&let_on(vec![flagged(), flagged()], 1)), None);
 }
 
 #[test]
@@ -212,8 +198,8 @@ fn a_round_the_run_guard_stopped_is_tried_again_once_and_stopped_again_pauses_th
         pausing(&let_on(vec![guarded(), guarded()], 0)),
         Some(Pausing::GuardedAgain)
     );
-    // A flag between is another cause, which does not count as the guard stopping it again.
-    assert_eq!(pausing(&let_on(vec![guarded(), failed_as(Failure::Flagged)], 0)), None);
+    // A passing failure is another cause, which does not count as the guard stopping it again.
+    assert_eq!(pausing(&let_on(vec![guarded(), failed_as(Failure::Passing)], 0)), None);
     assert_eq!(pausing(&let_on(vec![guarded(), guarded()], 1)), None, "let on between");
 }
 

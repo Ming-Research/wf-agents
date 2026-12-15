@@ -392,6 +392,8 @@ export function sessionWords(why: SessionWhy): string {
       return 'a new one, its rounds running under another account';
     case 'owner':
       return 'a new one, as the owner asked';
+    case 'architect':
+      return 'a new one, as the project architect asked';
     case 'flagged':
       return "a new one, the service's safety check having flagged its last round";
     case 'guarded':
@@ -694,6 +696,7 @@ export const waitingFor = (who: string): string => `Waiting for ${who}`;
 /// the kinds that have a button.
 export const ENDS_WORDS = {
   answer: { action: 'pick an answer' },
+  cancel: { action: 'review the provider refusal' },
   goOn: {
     action: 'let it go on past its limit',
     label: 'Let it go on',
@@ -843,6 +846,9 @@ export const DID_WORDS = {
   /// changed since the act, or the title an add gave its item.
   titleToday: "The item's title today, which may have changed since",
   titleGiven: 'The title the add gave the item',
+  unpinned: 'cleared the account pin',
+  mergeHoldSet: 'set a merge hold',
+  mergeHoldCleared: 'cleared the merge hold',
   /// What an act set beside its item, by the key it set it by; a key the page does not know is said by its name.
   sets: new Map([
     ['under', 'under'],
@@ -850,6 +856,8 @@ export const DID_WORDS = {
     ['no_longer_depends_on', 'no longer depending on'],
     ['waits_for', 'waiting for'],
     ['title', 'titled'],
+    ['account', 'pinned to account'],
+    ['line', 'on line'],
   ]) as ReadonlyMap<string, string>,
   showSection: (title: string): string => `Show it in ${title}`,
   nothing: 'Nothing done yet',
@@ -863,6 +871,7 @@ export const DID_WORDS = {
 export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['add', 'Added'],
   ['change', 'Changed'],
+  ['new_session', 'Requested a new session for'],
   ['pause', 'Paused'],
   ['resume', 'Let on'],
   ['go_on', 'Let go on past the limit of'],
@@ -1027,6 +1036,8 @@ export function steppedPieces(step: Step): ChangePiece[] | null {
       return ['Reopened it'];
     case 'wrote':
       return byAPerson(step.by) ? ['Wrote ', { name: step.block }] : null;
+    case 'session':
+      return step.why.kind === 'architect' ? ['Requested a new session for ', { name: step.line }] : null;
     case 'letGo':
       return ['Let ', { name: step.cell }, ' go on past its limit'];
     default:

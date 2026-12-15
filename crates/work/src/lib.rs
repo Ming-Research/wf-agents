@@ -474,6 +474,32 @@ impl Work {
             && self.acted.held_from().is_none()
     }
 
+    /// The latest unresolved provider refusal, including the error older Codex carriers kept as a generic failure.
+    pub fn safety_refusal(&self) -> Option<&str> {
+        let (_, last) = self.back.last_came()?;
+        match last.as_ref() {
+            Back::Failed {
+                why,
+                failure: Failure::Flagged,
+                ..
+            } => Some(why),
+            Back::Failed {
+                why,
+                failure: Failure::Other,
+                ..
+            } if why
+                .strip_prefix("codex exited with code ")
+                .and_then(|rest| rest.split_once(": The command line's result is an error: "))
+                .is_some_and(|(code, message)| {
+                    code.parse::<i32>().is_ok() && message.starts_with(decide::run::CODEX_SAFETY_REFUSAL)
+                }) =>
+            {
+                Some(why)
+            }
+            _ => None,
+        }
+    }
+
     /// Who did the thing the entry at this place belongs to, and why where a reason was kept with it: none for a thing
     /// the engine did, and for one a person did before who did it was kept.
     pub fn acted_for(&self, place: Seq) -> Option<&Acted> {

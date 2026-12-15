@@ -717,13 +717,24 @@ fn read_beside(dir: &Path, source: &Source) -> Result<flow::agents::Agents, Stri
 /// What the engine has, by name, for a definition whose files beside the flows were read as `beside`. Of the parts of a
 /// line's system prompt, the names of those that are not the line's own sets of rules, which no line names and no set of
 /// rules takes, are those `agents/session.toml` beside the flows gives them (`flow::system::reserved`); where the files
-/// beside the flows could not be read, none, and what would read them says why.
+/// beside the flows could not be read, none, and what would read them says why. Where the `act` tool names the control
+/// that begins a new session of a line, `session` must also say that the project architect requested it.
 fn has(beside: Option<&flow::agents::Agents>) -> Has {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let system = beside.map(flow::system::reserved);
+    let mut texts = driver::texts();
+    if beside
+        .and_then(|beside| beside.tools.get("act"))
+        .is_some_and(|act| act.act_property("new_session"))
+    {
+        texts
+            .entry(driver::SESSION.to_string())
+            .or_default()
+            .push(driver::sessions::ARCHITECT_SESSION_WORD.to_string());
+    }
     Has {
         sources: names(&SOURCES),
-        texts: driver::texts(),
+        texts,
         cell_texts: driver::cell_texts(),
         values: driver::values(),
         acts: names(&ACTS),

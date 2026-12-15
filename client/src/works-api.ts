@@ -352,6 +352,7 @@ export type MessageOf = { kind: 'reply'; block: string; at: number } | { kind: '
 
 /// A work in brief.
 export interface Summary {
+  safetyRoot?: string | null;
   number: number;
   item: number;
   flow: string;
@@ -554,6 +555,7 @@ export interface Wait {
 
 /// What the owner does that ends a wait on them.
 export type Ends =
+  | { kind: 'cancel' }
   /// Answers this version of the work's question by one of its options, on its card in the item's window: the version
   /// by its number among the versions of its cell's questions, none where it has none.
   | { kind: 'answer'; question: string; version: number | null }
@@ -937,8 +939,8 @@ export interface DidOwn {
   text: Cut;
 }
 
-/// What an act set beside its item, by its key (`under`, `depends_on`, `no_longer_depends_on`, `waits_for`, `title`):
-/// the first items it names, by their numbers, with how many more it names or names by no number; or the title it gives.
+/// The first items an act names, with how many more it names, or the value it sets. An account setting with null text
+/// clears the pin.
 export interface DidSet {
   key: string;
   items: number[];
@@ -1224,7 +1226,7 @@ export type Step =
   /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
   | { kind: 'reopened'; at: number; time: number; why: string; actor?: Actor | null }
   /// A new session of the line began, or begins with the line's next round.
-  | { kind: 'session'; at: number; time: number; line: string; why: SessionWhy };
+  | { kind: 'session'; at: number; time: number; line: string; why: SessionWhy; actor?: Actor | null; reason?: string | null };
 
 /// Why a line began a new session: its context reached the installation's number, its line not being compacted; its
 /// rounds run with another agents' program, on another model or under another account than its session's ran on; the
@@ -1239,6 +1241,7 @@ export type SessionWhy =
   | { kind: 'changed'; context: number | null }
   | { kind: 'account' }
   | { kind: 'owner' }
+  | { kind: 'architect' }
   | { kind: 'flagged' }
   | { kind: 'guarded' }
   | { kind: 'tooLong' }

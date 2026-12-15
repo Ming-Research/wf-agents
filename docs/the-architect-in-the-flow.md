@@ -87,7 +87,7 @@ architect's read-only directory and writes `place` (decision a-work-that-follows
 
 **L1 Learn the project** (agent). Run by `start` in the line's first session, and by `session`, which the engine writes
 each time it begins a new session of the architect's line after that, saying why: the context reached its limit, the
-guide changed, a round was stopped, the model changed. A new policy does not run it; it is given the latest. It is given
+guide changed, a round was stopped, the model changed, the architect asked for one. A new policy does not run it; it is given the latest. It is given
 the policy, the notes, `place`, `main` and `tree`, and, as every agent cell of the flow is, P1's questions and words.
 Its task asks it to use `look`, and it reads the code and the design tree with its own tools. It writes `notes` and
 `policy_change`. Its task:
@@ -449,6 +449,11 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   switch of the architects' answers is off, or any question the switch does not reach (the question whether to follow
   the policy, the hold before a merge, a question the rules keep from it), unfollow an item or clear what is new.
   While the switch is on, an answer to a question about protected files lets the change merge, as the owner's does.
+  While it is on, the architect can pin an item to a registered account, clear the pin, set a merge hold, or clear its
+  project's own hold before the first merge check starts. The owner answers any merge release question. The architect
+  can ask for a new session on one line from its next round. The item's Record shows who asked and why as soon as the
+  batch is saved. The line's session notice waits for any round under way to return. The engine admits rounds after
+  the whole batch is saved, with its final pin, hold and session records.
   While it is on, `resume` also lifts the engine's pause of a work (after a restart, a spent budget, a failed round)
   and reopens one the engine held, whatever pause was made over the engine's since, and `go_on` lets a work go on past
   the limit of a cell or of its run; with it off, `resume` of such a work and `go_on` are refused and the hold stays
@@ -458,6 +463,9 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   the switch is off. The engine
   puts no count on let-ons: the architect may let the same work on each time the engine stops it, and the reasons it
   gives are what the owner reads afterwards to judge whether the spend was worth it.
+  A provider safety refusal stops the work on the first refusal. The owner or overseer can cancel it after review,
+  with a recorded reason, where the item graph permits. Reopening preserves the stop. A stopped project architect's
+  root stays open and shows that the project's items need manual management.
 
 ### The switch of the architects' answers
 

@@ -64,8 +64,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::records::WaitDisposition;
 use decide::{BlockId, End, HaltId, Outsider, Pauser, Room};
-use engine::{Effect, Event, Hold, Refused};
-use flow::Compiled;
+use engine::{Effect, Event, Gate, Refused};
 use flow::agents::fill;
 use store::{
     BatchOutcome, Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, NewObservation,
@@ -129,6 +128,8 @@ pub enum Changing {
     /// The item's dependency on this one is made that one's main one: that one is drawn under the item.
     Main(Named),
     Continues(Option<Continues>),
+    Account(Option<String>),
+    HoldsBeforeMerge(bool),
     RepairsMain(Option<String>),
     Cancel,
     Reopen,
@@ -142,6 +143,11 @@ pub enum BatchAct {
     Change {
         item: Named,
         change: Changing,
+    },
+    /// Starts the named line's next round in a new session.
+    NewSession {
+        item: Named,
+        line: String,
     },
     /// Writes this text in a block people write.
     Write {
@@ -266,10 +272,16 @@ pub enum OutOfReach {
     /// The item's work is at a limit, and the owner has not switched on that the architects answer: the owner alone
     /// lets it go on.
     GoOnOff(ItemNumber),
+    ControlsOff(ItemNumber),
+    MergeCheckStarted(ItemNumber),
+    HoldSetBySomeoneElse(ItemNumber),
     /// The item, of another project or of none, would be drawn under this item of the architect's project: what the
     /// whole batch leaves would make the dependency of this item on it its main one, which was no item's of the
     /// project before.
-    DrawnUnder { item: ItemNumber, under: ItemNumber },
+    DrawnUnder {
+        item: ItemNumber,
+        under: ItemNumber,
+    },
     /// The watch of the project's main has not seen the pull request of this number merged into it: an item ends as
     /// merged outside the engine only by one it has.
     Unmerged(u64),
@@ -290,11 +302,17 @@ pub enum OutOfReach {
     NoArchitect(String),
     /// The pull request of this number is the item's work's own, or the one the item continues, and the item has not
     /// ended: the engine closes it as the work ends.
-    PullOfWork { pull: u64, item: ItemNumber },
+    PullOfWork {
+        pull: u64,
+        item: ItemNumber,
+    },
     /// There is no observation of this number of the architect's project: it is of another project, deleted, or none.
     OtherObservation(u64),
     /// The observation of this number was taken in by the item, whose work is not cancelled.
-    TakenIn { observation: u64, item: ItemNumber },
+    TakenIn {
+        observation: u64,
+        item: ItemNumber,
+    },
     /// The item's work is cancelled, and an observation it took in would be lost with it.
     Cancelled(ItemNumber),
     /// The block is not one people write, so the architect writes none of it.
@@ -628,14 +646,14 @@ impl Driver {
             }
             false => Some(Event::tool_result(call, said, progress, false)),
         };
-        let (room, gate) = (self.room(Some(asking), true, now), self.gate_of(asking));
+        let room = self.room(Some(asking), false, now);
         let policy = self.policy.as_ref();
         let held = (copies.works)
             .entry(asking)
             .or_insert_with(|| self.works[&asking].clone());
         let mut effects = Vec::new();
         for event in block_now(self, copies.planned.as_ref(), held).into_iter().chain(done) {
-            let did = on_copy(held, policy, now, event, (room, gate.clone()), None)
+            let did = on_copy(held, policy, now, event, room, None)
                 .map_err(|refused| Failed::refused(&held.flow, refused))?;
             effects.extend(did);
         }
@@ -836,6 +854,7 @@ impl Driver {
             Err(fault) => return Err(self.stop(fault, false)),
         }
         // Kept: what is held is made what was kept.
+        let mut affected: BTreeSet<_> = works.keys().copied().collect();
         for (number, held) in works {
             self.works.insert(number, held);
         }
@@ -856,6 +875,7 @@ impl Driver {
                     },
                 );
             }
+            affected.insert(work);
             self.works.insert(work, new.held);
             self.of_item.insert(item, work);
         }
@@ -865,6 +885,9 @@ impl Driver {
             };
             if matches!(change, ItemChange::DependsOn(_) | ItemChange::NoLongerDependsOn(_)) {
                 dependencies.insert(work);
+            }
+            if matches!(change, ItemChange::Account(_) | ItemChange::HoldsBeforeMerge(_)) {
+                affected.insert(work);
             }
             let change = Change {
                 at: now,
@@ -893,7 +916,7 @@ impl Driver {
         {
             return Err(self.stop(fault, true));
         }
-        let todos = self.followed_dependencies(now, (&dependencies, &touched), effects)?;
+        let todos = self.after_item_changes(now, (&dependencies, &touched), &affected, effects)?;
         Ok(Keeping::Kept(todos))
     }
 }
@@ -1031,16 +1054,14 @@ fn block_now(driver: &Driver, planned: Option<&BTreeMap<ItemNumber, Planned>>, h
     crate::block_waiting(&held.flow, &waited, &held.work)
 }
 
-/// Takes one thing that happened to a copy of a work, in the room given it and with the gate of the waits every work
-/// shares, with what follows from it for the sessions of its lines, keeping who did it; gives what is to be done for
-/// it. As [`crate::step`] takes it, the copy being kept by none until the whole batch is. Where it is refused, the copy
-/// may be left part changed, so a caller takes it on a copy of its own.
+/// Records an act and who did it on a copy of a work. Round admission and automatic session changes read the item
+/// after the batch is kept. A refusal can leave the copy part changed, so its caller discards it on refusal.
 fn on_copy(
     held: &mut Held,
     policy: Option<&Policy>,
     now: Time,
     event: Event,
-    (room, gate): (Room, Hold),
+    room: Room,
     acted: Option<&Acted>,
 ) -> Result<Vec<Effect>, Refused> {
     let before = held.work.tick();
@@ -1053,14 +1074,15 @@ fn on_copy(
             let let_go = &held.flow.waits.paused.let_go;
             engine::handle_ended(end, let_go, &mut held.work, taken, event)?
         }
-        None => {
-            let (number, item, on, tally) = (held.head.number, &held.item, &held.on, &mut held.tally);
-            let passed = &held.passed;
-            let mut then = |flow: &Compiled, work: &Work| {
-                crate::follows(flow, work, (&mut *tally, on, passed), number, item, policy, None)
-            };
-            engine::handle_then(&held.flow, &mut held.work, taken, event, room, gate, &mut then)?
-        }
+        None => engine::handle_then(
+            &held.flow,
+            &mut held.work,
+            taken,
+            event,
+            room,
+            Gate::Every,
+            &mut |flow, work| crate::start(flow, work).into_iter().collect(),
+        )?,
     };
     if held.work.tick() != before {
         crate::stamp(&mut held.work, before, acted);
@@ -1174,6 +1196,22 @@ impl OnCopies<'_> {
                         Asked::Item(ItemChange::Main(on))
                     }
                     Changing::Continues(continues) => Asked::Item(ItemChange::Continues(continues)),
+                    Changing::Account(name) => {
+                        let held = self.controls(copies, item)?;
+                        if held.work.safety_refusal().is_some() {
+                            return Err(BatchRefused::Failed(Failed::refused(&held.flow, Refused::SafetyStop)));
+                        }
+                        let pin = name
+                            .as_deref()
+                            .map(|name| self.driver.account_pin(name))
+                            .transpose()
+                            .map_err(BatchRefused::Failed)?;
+                        Asked::Item(ItemChange::Account(pin))
+                    }
+                    Changing::HoldsBeforeMerge(holds) => {
+                        self.check_merge_hold(copies, item, holds)?;
+                        Asked::Item(ItemChange::HoldsBeforeMerge(holds))
+                    }
                     Changing::RepairsMain(failure) => {
                         if let Some(id) = &failure
                             && !self.driver.main_failure_ids(&self.project).contains(id)
@@ -1196,9 +1234,28 @@ impl OnCopies<'_> {
                 match &asked {
                     Asked::Reopen => self.not_held(copies, item)?,
                     Asked::MergedOutside(pull) => self.seen_merged(*pull)?,
-                    Asked::Item(_) | Asked::Cancel => {}
+                    Asked::Cancel => {
+                        if let Some(held) = self.held_of(copies, item) {
+                            Driver::check_safety_cancel(held, Some(&acted.by), Some(self.why))
+                                .map_err(BatchRefused::Failed)?;
+                        }
+                    }
+                    Asked::Item(_) => {}
                 }
                 self.change(item, asked, &acted, copies)
+            }
+            BatchAct::NewSession { item, line } => {
+                let item = self.reached(copies, adds, item)?;
+                self.controls(copies, item)?;
+                self.happened(
+                    item,
+                    Event::Anew {
+                        line,
+                        why: work::Why::Architect,
+                    },
+                    &with_why,
+                    copies,
+                )
             }
             BatchAct::Write { item, block, content } => {
                 let item = self.reached(copies, adds, item)?;
@@ -1269,7 +1326,11 @@ impl OnCopies<'_> {
                             halt,
                             result: engine::GO_ON.to_string(),
                         },
-                        Ends::Answer { .. } | Ends::Write { .. } | Ends::Resume | Ends::Outside { .. } => continue,
+                        Ends::Answer { .. }
+                        | Ends::Write { .. }
+                        | Ends::Resume
+                        | Ends::Cancel
+                        | Ends::Outside { .. } => continue,
                     };
                     self.happened(item, event, &with_why, copies)?;
                 }
@@ -1601,6 +1662,53 @@ impl OnCopies<'_> {
         Ok(item)
     }
 
+    fn controls<'c>(&'c self, copies: &'c Copies, item: ItemNumber) -> Result<&'c Held, BatchRefused> {
+        if !self.driver.architect_answers() {
+            return Err(BatchRefused::OutOfReach(OutOfReach::ControlsOff(item)));
+        }
+        self.held_of(copies, item)
+            .ok_or(BatchRefused::Failed(Failed::NoSuchItem(item)))
+    }
+
+    fn check_merge_hold(&self, copies: &Copies, item: ItemNumber, holds: bool) -> Result<(), BatchRefused> {
+        let held = self.controls(copies, item)?;
+        let records = &held.work.records;
+        if held
+            .flow
+            .cells
+            .iter()
+            .filter(|cell| cell.act.as_deref() == Some("check"))
+            .any(|cell| {
+                records
+                    .started
+                    .iter()
+                    .any(|run| run.cell == cell.id && records.rounds_of(run.run).0 > 0)
+            })
+        {
+            return Err(BatchRefused::OutOfReach(OutOfReach::MergeCheckStarted(item)));
+        }
+        let staged = copies.changes.iter().rev().find_map(|(changed, change)| match change {
+            ItemChange::HoldsBeforeMerge(holds) if *changed == item => Some(*holds),
+            _ => None,
+        });
+        if !holds && staged.is_none() && held.item.holds_before_merge {
+            let maker = held
+                .item
+                .changes()
+                .iter()
+                .rev()
+                .find_map(|change| match change.what {
+                    ItemChange::HoldsBeforeMerge(true) => Some(change.by.as_ref()),
+                    _ => None,
+                })
+                .flatten();
+            if !matches!(maker, Some(Actor::Architect { project, .. }) if project == &self.project) {
+                return Err(BatchRefused::OutOfReach(OutOfReach::HoldSetBySomeoneElse(item)));
+            }
+        }
+        Ok(())
+    }
+
     /// The item's work as the acts so far leave it.
     fn held_of<'c>(&'c self, copies: &'c Copies, item: ItemNumber) -> Option<&'c Held> {
         if let Some(new) = copies.new_of(item) {
@@ -1612,18 +1720,36 @@ impl OnCopies<'_> {
 
     /// The items as changes of them are judged, as the acts so far leave them: what the acts changed of an item and its
     /// work's end is as they left it, and whether its work merges as a run finishes is read from the work's copy, where
-    /// an earlier act of the batch that let the work on may have begun a run of a cell that ends it.
+    /// an earlier act of the batch that let the work on begins, once the batch is kept, a run of a cell that ends it.
     fn planned(&self, copies: &Copies) -> BTreeMap<ItemNumber, Planned> {
         // default: before any act changed an item, the items are judged as the driver holds them.
         let mut planned = copies.planned.clone().unwrap_or_else(|| self.driver.planned());
-        for held in copies.works.values().chain(copies.added.iter().map(|new| &new.held)) {
+        let works =
+            (copies.works.values()).map(|held| (held, self.driver.room(Some(held.head.number), false, self.now)));
+        let added = (copies.added.iter()).map(|new| {
+            let room = Room {
+                slot: false,
+                turn: None,
+                check: None,
+            };
+            (&new.held, room)
+        });
+        for (held, room) in works.chain(added) {
             if let Some(item) = planned.get_mut(&held.item.number) {
-                item.merging = changes::merging(&held.flow, &held.work);
+                item.merging = changes::merging(&held.flow, &held.work) || Self::begins_merge(held, room);
                 item.merge_under_way = changes::merge_under_way(&held.flow, &held.work);
                 item.merge_may_have_landed = changes::merge_may_have_landed(&held.flow, &held.work);
             }
         }
         planned
+    }
+
+    /// Whether the work, as the acts so far leave it, would begin a run of a cell that ends it as the batch is kept:
+    /// the cell its records say runs next ends it. No round begins within the batch, so an item added under it is
+    /// refused as it is when that run is open outside a batch ([`changes::merging`]).
+    fn begins_merge(held: &Held, room: Room) -> bool {
+        let decision = decide::decide_in(&held.flow.flow, &held.work.records, room);
+        owner::would_begin(&decision, None).is_some_and(|cell| held.flow.flow.ending().contains(cell))
     }
 
     /// Takes one thing that happened to the item's work, on a copy of it, as the acts so far leave it: in a room that
@@ -1665,7 +1791,6 @@ impl OnCopies<'_> {
                 )
             }
         };
-        let gate = driver.gate_of(held.head.number);
         let mut trial = held.clone();
         // A work reopened is put on the version installed as it is reopened, from the one it ended on.
         if matches!(event, Event::Reopened { .. })
@@ -1693,15 +1818,8 @@ impl OnCopies<'_> {
             .into_iter()
             .chain([(event, Some(acted))])
         {
-            let did = on_copy(
-                &mut trial,
-                driver.policy.as_ref(),
-                self.now,
-                event,
-                (room, gate.clone()),
-                acted,
-            )
-            .map_err(|refused| BatchRefused::Failed(Failed::refused(&trial.flow, refused)))?;
+            let did = on_copy(&mut trial, driver.policy.as_ref(), self.now, event, room, acted)
+                .map_err(|refused| BatchRefused::Failed(Failed::refused(&trial.flow, refused)))?;
             effects.extend(did);
         }
         *held = trial;

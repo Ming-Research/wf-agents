@@ -9,7 +9,7 @@ use service::{Act, ForkFailed, Forked, Message, Refusal};
 use store::{AccountAct, WorkNumber};
 use work::{Left, Time, Took};
 
-use crate::works::failing::failing_as;
+use crate::works::failing::{failing_as, safety_stopped};
 use crate::works::{ACCOUNT, Pings, START, Trial};
 
 /// How long after the start the usage limit the plan's round meets resets, in milliseconds.
@@ -290,6 +290,21 @@ async fn a_fork_of_a_round_that_has_not_ended_is_refused_and_asks_no_carrier() {
         matches!(asked, Ok(Some(Err(_)))),
         "a round under way is refused: {asked:?}"
     );
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+}
+
+// A work the model service's safety check stopped is not forked: its session holds what the service refused, so a fork
+// would meet the refusal again and cost a round. The request is refused, saying so, and asks no carrier. Fails where
+// the fork is given to a carrier.
+#[tokio::test(start_paused = true)]
+async fn a_fork_of_a_work_the_services_safety_check_stopped_is_refused_and_asks_no_carrier() {
+    let (mut trial, work) = safety_stopped().await;
+    let run = trial.work(work).records.started[0].run;
+    trial.will_answer(Ok(answered(took())));
+    match trial.fork(work, run, "Which words can be read two ways?").await {
+        Ok(Some(Err(why))) => assert!(why.contains("refused the request"), "{why}"),
+        other => panic!("the fork is refused: {other:?}"),
+    }
     assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
 }
 

@@ -19,7 +19,8 @@
 //! first, its reason at [`WHY_CHARS`] and the engine's answer at [`ANSWER_CHARS`], those of an earlier batch at
 //! [`TEXT_CHARS`]; and of their acts the first [`ACTS_SHOWN`] across the run, those of the batches that may have been
 //! made first, the latest first, each act's name at [`KEY_CHARS`], what it names, its own words and the title it sets
-//! at [`TEXT_CHARS`], and the first [`SET_ITEMS`] of each list of items it sets. What was left out is counted beside
+//! at [`TEXT_CHARS`], account and line names at [`KEY_CHARS`], and the first [`SET_ITEMS`] of each list of items it
+//! sets. What was left out is counted beside
 //! it; the whole is on the run's page. A block at every bound takes about 80 KB, so a first page of [`MOST`] new runs
 //! and [`READ_FIRST`] read ones at every bound about 8 MB, which only a hundred runs new to the owner, each at every
 //! bound, come near; a page is a few KB as a rule.
@@ -66,12 +67,11 @@ pub const ANSWER_CHARS: usize = 2_000;
 const OWN_KEYS: [&str; 3] = ["until", "comment", "text"];
 
 /// The keys of an act that set what the owner's page says beside the item it reaches, in the order they are said: the
-/// items an add stands under, those a change makes it depend on or no longer, those a pause or an add waits for, and the
-/// title a change gives it (`flow/agents/tools/act.toml`).
-const SET_KEYS: [&str; 5] = ["under", "depends_on", "no_longer_depends_on", "waits_for", "title"];
+/// items an add stands under, those a change makes it depend on or no longer, and those a pause or an add waits for.
+const ITEM_SET_KEYS: [&str; 4] = ["under", "depends_on", "no_longer_depends_on", "waits_for"];
 
-/// The key of [`SET_KEYS`] whose value is words, not items.
-const TITLE_KEY: &str = "title";
+/// The other settings shown beside an act, in order (`flow/agents/tools/act.toml`).
+const VALUE_SET_KEYS: [&str; 4] = ["title", "account", "hold_before_merge", "line"];
 
 /// How many items of one key of an act are given; the rest are counted.
 pub const SET_ITEMS: usize = 5;
@@ -173,7 +173,7 @@ pub struct DidBatch {
 
 /// An act of a batch, as it was asked for: its name; what it names, as written; the item it reaches, where it names one
 /// by its number, names an add of the batch by its `as`, or is an add whose number the store kept with the batch; its
-/// own words; and what it set beside its item, each by its key ([`SET_KEYS`]). An add's words for the item it makes
+/// own words; and what it set beside its item, each by its key. An add's words for the item it makes
 /// are left out. An add of a batch made that reaches no item made one the store kept no number of, as before it kept
 /// them; of a batch refused, it made none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,7 +197,7 @@ pub struct DidOwn {
 
 /// What an act set beside its item, by its key: the items it names, the first [`SET_ITEMS`], each by its number, where
 /// it names one by its number or names an add of the batch whose number the store kept, with how many more it names or
-/// how many it names by no number; or, of a title, the title, cut.
+/// how many it names by no number; or a scalar setting, cut if needed. An account setting with no text clears the pin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DidSet {
@@ -614,9 +614,14 @@ fn read_batch(
                     key: key.to_string(),
                     text: Cut::of(own, TEXT_CHARS),
                 });
-            let sets = (SET_KEYS.iter())
-                .filter_map(|key| Some((*key, fields.get(*key)?)))
-                .map(|(key, value)| set_of(key, value, &reaches))
+            let sets = ITEM_SET_KEYS
+                .into_iter()
+                .filter_map(|key| Some(item_set_of(key, fields.get(key)?, &reaches)))
+                .chain(
+                    VALUE_SET_KEYS
+                        .into_iter()
+                        .filter_map(|key| value_set_of(key, fields.get(key)?)),
+                )
                 .collect();
             Some(DidAct {
                 act: Cut::of(&named, KEY_CHARS),
@@ -642,18 +647,11 @@ fn read_batch(
     }
 }
 
-/// What an act set by the key `key`, as its value `value` says: the title it gives, cut; or the items it names, a name
-/// or a list of them, each reached as `reaches` reaches it, the first [`SET_ITEMS`] given and the rest counted with those
-/// that reach none. A value of no such form names nothing.
-fn set_of(key: &str, value: &Value, reaches: &dyn Fn(&str) -> Option<u64>) -> DidSet {
-    let text = match (key, value) {
-        (TITLE_KEY, Value::String(title)) => Some(Cut::of(title, TEXT_CHARS)),
-        _ => None,
-    };
-    let named: Vec<&str> = match (key, value) {
-        (TITLE_KEY, _) => Vec::new(),
-        (_, Value::String(one)) => vec![one.as_str()],
-        (_, Value::Array(list)) => list.iter().filter_map(Value::as_str).collect(),
+/// The items an act named, the first [`SET_ITEMS`] given and the rest counted with any that reach none.
+fn item_set_of(key: &str, value: &Value, reaches: &dyn Fn(&str) -> Option<u64>) -> DidSet {
+    let named: Vec<&str> = match value {
+        Value::String(one) => vec![one.as_str()],
+        Value::Array(list) => list.iter().filter_map(Value::as_str).collect(),
         _ => Vec::new(),
     };
     let reached: Vec<u64> = named.iter().filter_map(|name| reaches(name)).collect();
@@ -661,8 +659,25 @@ fn set_of(key: &str, value: &Value, reaches: &dyn Fn(&str) -> Option<u64>) -> Di
         key: key.to_string(),
         items: reached.iter().take(SET_ITEMS).copied().collect(),
         more: (named.len() - reached.len().min(SET_ITEMS)) as u64,
-        text,
+        text: None,
     }
+}
+
+/// A setting of a single value. Malformed values are described by the batch's refusal.
+fn value_set_of(key: &str, value: &Value) -> Option<DidSet> {
+    let text = match (key, value) {
+        ("title", Value::String(title)) => Some(Cut::of(title, TEXT_CHARS)),
+        ("account" | "line", Value::String(name)) => Some(Cut::of(name, KEY_CHARS)),
+        ("account", Value::Null) => None,
+        ("hold_before_merge", Value::Bool(holds)) => Some(Cut::of(if *holds { "true" } else { "false" }, KEY_CHARS)),
+        _ => return None,
+    };
+    Some(DidSet {
+        key: key.to_string(),
+        items: Vec::new(),
+        more: 0,
+        text,
+    })
 }
 
 /// The words the owner's page says of a write of the block, where its file gives them (`[page.written]`), in the version
@@ -767,6 +782,38 @@ mod tests {
         {"pause": "#44", "until": "Waits for #43.", "waits_for": ["#43"]},
         {"talk": "#1", "after": 3, "text": "Done."}
     ]}"##;
+
+    #[test]
+    fn a_batch_record_shows_account_pins_merge_holds_and_the_line_of_a_session_request() {
+        let input = r##"{"why": "Compare the two accounts.", "acts": [
+            {"change": "#45", "account": "comparison", "hold_before_merge": true},
+            {"change": "#46", "account": null, "hold_before_merge": false},
+            {"new_session": "#45", "line": "engineer"},
+            {"change": "#47", "account": "null"}
+        ]}"##;
+        let batch = read_batch(HaltId(9), input, None, Some(&made(&[])), (ACTS_SHOWN, true));
+        let settings: Vec<_> = batch
+            .acts
+            .iter()
+            .map(|act| {
+                assert!(act.sets.iter().all(|set| set.items.is_empty() && set.more == 0));
+                act.sets
+                    .iter()
+                    .map(|set| (set.key.as_str(), set.text.as_ref().map(|cut| cut.text.as_str())))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(
+            settings,
+            [
+                vec![("account", Some("comparison")), ("hold_before_merge", Some("true"))],
+                vec![("account", None), ("hold_before_merge", Some("false"))],
+                vec![("line", Some("engineer"))],
+                vec![("account", Some("null"))],
+            ]
+        );
+        assert_eq!(batch.acts[2].act.text, "new_session");
+    }
 
     // A batch is read from what its call was given: its reason and each act, by the key that names it, with the item it
     // reaches: by its number, an add by the number the store kept with the batch, and an act that names an add by its
@@ -1526,10 +1573,13 @@ mod tests {
             let items: Vec<Value> = (0..3 * SET_ITEMS)
                 .map(|_| Value::from(format!("#{}", u64::MAX)))
                 .collect();
-            for key in SET_KEYS.iter().filter(|key| **key != TITLE_KEY) {
+            for key in ITEM_SET_KEYS {
                 act.insert(key.to_string(), Value::from(items.clone()));
             }
-            act.insert(TITLE_KEY.to_string(), Value::from(long('t', 3 * TEXT_CHARS)));
+            act.insert("title".to_string(), Value::from(long('t', 3 * TEXT_CHARS)));
+            act.insert("account".to_string(), Value::from(long('a', 3 * KEY_CHARS)));
+            act.insert("hold_before_merge".to_string(), Value::from(false));
+            act.insert("line".to_string(), Value::from(long('l', 3 * KEY_CHARS)));
             Value::Object(act)
         };
         let input = serde_json::json!({
@@ -1552,8 +1602,9 @@ mod tests {
         // The room of the fields' names, the numbers and the marks of each part, at most: the latest batch's texts at
         // their bounds, each earlier one's at a text's; each act's sets, each item a number of twenty digits.
         let marks = 150;
-        let lists = (SET_KEYS.len() - 1) * (SET_ITEMS * 21 + marks);
-        let act = KEY_CHARS + 2 * TEXT_CHARS + marks + lists + TEXT_CHARS + marks;
+        let lists = ITEM_SET_KEYS.len() * (SET_ITEMS * 21 + 100);
+        let values = TEXT_CHARS + 2 * KEY_CHARS + 5 + VALUE_SET_KEYS.len() * 100;
+        let act = KEY_CHARS + 2 * TEXT_CHARS + marks + lists + values;
         let latest = WHY_CHARS + ANSWER_CHARS + marks;
         let earlier = (BATCHES_SHOWN - 1) * (2 * TEXT_CHARS + marks);
         let bound = WOKE * (TEXT_CHARS + marks) + latest + earlier + ACTS_SHOWN * act + 3 * marks;

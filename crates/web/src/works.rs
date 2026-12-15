@@ -198,7 +198,7 @@ pub enum Failure {
     Held,
     /// What came back could not be read: sent back.
     Unreadable,
-    /// The service's safety check flagged it: tried again in a new session of its line.
+    /// The service's safety check flagged it: the work is paused for review and the round is not tried again.
     Flagged,
     /// The run guard stopped it, its context growing past what its cell's history explains: tried again in a new
     /// session of its line.
@@ -433,6 +433,9 @@ pub struct Summary {
     /// version it is on has it: its item needs no item of its project over it.
     #[serde(default)]
     pub root: bool,
+    /// The provider refusal that stopped the project's architect, with the manual-management status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safety_root: Option<String>,
     pub added: u64,
     /// Whether a person or the engine paused the work (a person is the owner, a session or the architect of a project,
     /// `paused_by` says which), where it is paused: no round of it begins but those of a run that answers a note, a
@@ -772,18 +775,31 @@ pub struct Wait {
 pub enum Ends {
     /// Answers this version of the work's question of this name, by one of its options: the version by its number
     /// among the versions of its cell's questions, none where it has none.
-    Answer { question: String, version: Option<u64> },
+    Answer {
+        question: String,
+        version: Option<u64>,
+    },
     /// Lets the run that reached its limit go on, as the result of this halt.
-    GoOn { halt: u64 },
+    GoOn {
+        halt: u64,
+    },
     /// Lets the cell go on past its limit.
-    LetGo { cell: String },
+    LetGo {
+        cell: String,
+    },
     /// Writes the block with this value, which makes the precondition hold; none where the block's values do not make
     /// that plain.
-    Write { block: String, value: Option<String> },
+    Write {
+        block: String,
+        value: Option<String>,
+    },
     /// Lets the work go on, lifting the engine's pause.
     Resume {},
+    Cancel {},
     /// Does what this says, which no control of the page does.
-    Outside { what: String },
+    Outside {
+        what: String,
+    },
 }
 
 impl Wait {
@@ -802,6 +818,7 @@ impl Wait {
                     value,
                 },
                 EndsOf::Resume => Ends::Resume {},
+                EndsOf::Cancel => Ends::Cancel {},
                 EndsOf::Outside { what } => Ends::Outside { what },
             },
         }
@@ -2015,6 +2032,10 @@ pub enum Step {
         time: u64,
         line: String,
         why: SessionWhy,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<work::Actor>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
 }
 
@@ -2025,18 +2046,28 @@ pub enum SessionWhy {
     /// The context of the line's session, as its last round ended, reached the installation's number, in tokens, its
     /// line's file saying that its session is not compacted; the records kept before hold sessions begun for a size
     /// past a limit the engine held every line to.
-    Limit { context: u64, limit: u64 },
+    Limit {
+        context: u64,
+        limit: u64,
+    },
     /// The line's rounds run with another agents' program than this one, which the session was begun with.
-    Program { was: String },
+    Program {
+        was: String,
+    },
     /// The line's rounds run on another model than this one, which the session was begun on.
-    Model { was: String },
+    Model {
+        was: String,
+    },
     /// What a new session of the line would begin with, its system prompt or its form of return, is not what its
     /// session began with, or cannot be made; with the tokens of context of the session it left, where one was told.
-    Changed { context: Option<u64> },
+    Changed {
+        context: Option<u64>,
+    },
     /// The line's rounds run under another account than the session was begun under.
     Account,
     /// The owner asked for one.
     Owner,
+    Architect,
     /// The service's safety check flagged the line's last round.
     Flagged,
     /// The run guard stopped the line's last round, its context having grown past what its cell's history explains.
@@ -2061,6 +2092,7 @@ impl SessionWhy {
             Why::Changed { context } => SessionWhy::Changed { context: *context },
             Why::Account { .. } => SessionWhy::Account,
             Why::Owner => SessionWhy::Owner,
+            Why::Architect => SessionWhy::Architect,
             Why::Flagged => SessionWhy::Flagged,
             Why::Guarded => SessionWhy::Guarded,
             Why::TooLong => SessionWhy::TooLong,
@@ -3546,6 +3578,7 @@ impl Summary {
             flow: kept.head.flow.clone(),
             delivers: delivers(kept),
             root: root(kept),
+            safety_root: driver::owner::safety_root(&kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
@@ -3602,6 +3635,7 @@ impl Summary {
             flow: kept.head.flow.clone(),
             delivers: delivers(kept),
             root: root(kept),
+            safety_root: driver::owner::safety_root(&kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
@@ -5214,6 +5248,8 @@ fn begun_on(work: &Work, tally: &Tally, started: &decide::Started, line: &str) -
                 time: time(work, at)?,
                 line: session.line.clone(),
                 why: SessionWhy::of(&session.why),
+                actor: None,
+                reason: None,
             });
         }
     }
@@ -5878,6 +5914,12 @@ fn step_of(
                 time: time(work, session.at)?,
                 line: session.line.clone(),
                 why: SessionWhy::of(&session.why),
+                actor: (session.why == Why::Architect)
+                    .then(|| actor_of(work, session.at))
+                    .flatten(),
+                reason: (session.why == Why::Architect)
+                    .then(|| work.acted_for(session.at).and_then(|acted| acted.why.clone()))
+                    .flatten(),
             }
         }
     })
@@ -5926,6 +5968,7 @@ pub(crate) fn step_by_a_person(kept: Kept<'_>, blocks: &Versions, by: ByAPerson)
         ByAPerson::Cancel(i) => Entry::Cancel(i),
         ByAPerson::MergedOutside(i) => Entry::MergedOutside(i),
         ByAPerson::Reopen(i) => Entry::Reopen(i),
+        ByAPerson::Session(i) => Entry::Session(i),
     };
     step_of(kept, &written_among(kept, blocks), entry, &mut BTreeMap::new())
 }

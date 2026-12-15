@@ -158,3 +158,35 @@ fn a_steps_moment_is_recorded_at_its_end_where_only_what_follows_adds_an_entry()
         "what follows added is of the step's moment"
     );
 }
+
+// A session a round began or compacted is recorded even where that round is the one a safety refusal stopped, while a
+// request for a new session is refused there: the requests alone are held back. Fails where a recorded session is
+// refused (the compaction of a stopped round is lost), or where a request is taken by a work that is stopped.
+#[test]
+fn a_work_a_safety_refusal_stopped_records_the_sessions_its_rounds_began_and_refuses_the_requests_for_one() {
+    let (mut w, write, _) = W::requested();
+    w.on(Event::Failed {
+        run: write,
+        why: "the service refused".to_string(),
+        failure: decide::run::Failure::Flagged,
+        resets: None,
+        hindrance: None,
+        spent: spent(1),
+    });
+    assert!(w.work.safety_refusal().is_some(), "the work is stopped by the refusal");
+    for why in [Why::Architect, Why::Owner] {
+        let refused = w.refused(Event::Anew {
+            line: "other".to_string(),
+            why,
+        });
+        assert_eq!(refused, Refused::SafetyStop);
+    }
+    for why in [Why::Compacted, Why::Lost, Why::Guarded, Why::TooLong] {
+        w.on(Event::Anew {
+            line: "other".to_string(),
+            why: why.clone(),
+        });
+        assert_eq!(w.work.sessions.last().map(|s| s.why.clone()), Some(why));
+    }
+    assert_eq!(w.work.sessions.len(), 4);
+}

@@ -3900,6 +3900,12 @@ fn fork_of(
         );
     }
     let kept = driver.work(work)?;
+    if kept.work.safety_refusal().is_some() {
+        return refuse(
+            driver::refused_clause(&kept.flow.waits, &engine::Refused::SafetyStop),
+            ForkPreparation::SessionUnavailable,
+        );
+    }
     let ended = matches!(kept.decision(), decide::Decision::Ended(_));
     let ran = (kept.work.ran.iter()).filter(|r| r.run == run).map(|r| r.round).max();
     // Of a work that has not ended, a round has ended once its run has come back from as many rounds. One under way is
