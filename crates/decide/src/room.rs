@@ -144,11 +144,8 @@ fn within_turn(flow: &Flow, cell: &CellId) -> bool {
 /// A pause set and lifted while the round was under way does not end it. A hold begins only with a round of a cell that
 /// takes the turn, which the caller sees: an act of the engine's own continues one and never begins one.
 ///
-/// A pause written in a batch (Pause all, or the engine's pause of the works going on as it starts) is no pause of the
-/// work's own here: it holds no other work up, and a stop of every work, or a restart, must not give the turn to another
-/// work between a check that passed and its merge, which would be a passed check done again (principle
-/// keep-what-was-paid-for). A work paused in a batch that holds the turn keeps it while it stands paused, and a work
-/// let on alone waits for it until that work is let on and has merged.
+/// A batch can be lifted one work at a time. Once paused, even a former holder of the turn must let
+/// the works that can still go on use it. A pause never cuts off a round already under way.
 ///
 /// A work holds the turn only while this has held at every moment since its round of such a cell began: once it let go,
 /// its walk coming back to such a cell takes the turn back no more, and the hold begins again only with the work's next
@@ -232,12 +229,10 @@ fn stays_on(flow: &Flow, walk: &Walk<'_>, stay: Stay) -> bool {
                 let Some(end) = ix.return_place(latest.run, run.began - 1) else {
                     return false;
                 };
-                // Its own pause: one that held it as the round ended, or was set after. A pause written in a batch is
-                // not read: it was written for every work going on, and holds no work up. Read back from the latest
-                // pause to the latest before the end.
+                // A pause counts if it held the work as the round ended or began afterwards.
                 let mut after = false;
                 let mut before = false;
-                for pause in ix.pauses_back().filter(|pause| pause.batch.is_none()) {
+                for pause in ix.pauses_back() {
                     if pause.at < end {
                         before = pause.paused;
                         break;
@@ -286,14 +281,12 @@ fn stays_whole(flow: &Flow, records: &Records, stay: Stay) -> bool {
                 let Some(end) = returned.get(began - 1).copied() else {
                     return false;
                 };
-                // Its own pause: one that held it as the round ended, or was set after. A pause written in a batch is
-                // not read: it was written for every work going on, and holds no work up.
-                let own = || records.pauses.iter().filter(|pause| pause.batch.is_none());
-                let before = own()
+                let pauses = || records.pauses.iter();
+                let before = pauses()
                     .filter(|pause| pause.at < end)
                     .max_by_key(|pause| pause.at)
                     .is_some_and(|pause| pause.paused);
-                let after = own().any(|pause| pause.paused && pause.at > end);
+                let after = pauses().any(|pause| pause.paused && pause.at > end);
                 if before || after {
                     return false;
                 }
@@ -321,7 +314,6 @@ fn turn_held_by(flow: &Flow, decision: &Decision, stay: Stay, waits_for_a_list: 
         {
             false
         }
-        // Held back by a pause only of a batch, for any other has been read above.
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } | Decision::Paused { cell } => within_turn(flow, cell),
         Decision::Wait { at, on } => {
             within_turn(flow, at)

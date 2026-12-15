@@ -160,6 +160,7 @@ pub mod time;
 /// What the times of the project's tests and jobs say, by the history of their own kind.
 pub mod timed;
 
+mod drain;
 mod turn;
 
 pub mod usage;
@@ -635,6 +636,10 @@ pub struct Driver {
     spans: Vec<Span>,
     /// Every stop of the engine asked for, and every start after one, in order, as the store keeps them.
     stops: Vec<StopRecord>,
+    /// The works allowed to finish checking and merging during a normal stop.
+    stop_queue: BTreeSet<WorkNumber>,
+    /// Pause all holds agents at once. The works already in line pause as they leave the queue.
+    queued_pauses: BTreeMap<WorkNumber, (u64, Acted)>,
     /// Every stretch a stop of the engine stood, in order, the one that stands among them: kept as each stop and each
     /// start after one is kept ([`take_stop`]).
     stop_spans: Vec<StopSpan>,
@@ -1146,10 +1151,6 @@ struct Held {
     /// How it stands as to its lot's check, where a list was written into it ([`lot::checking`]). Worked out again each
     /// time the work grows.
     checking: Option<lot::Checking>,
-    /// Whether it holds the turn and a pause holds back its next round, as Pause all does, which leaves the turn the
-    /// work's: what keeps another work of its lot from beginning a round of a cell that takes the turn
-    /// ([`Driver::held_back_in_lot`]). Worked out again each time the work grows.
-    held_back: bool,
     /// The stretches the work held or wanted the turn, as it kept them as it ended, in order, with the place of the time
     /// it kept: where it kept its time since it was last reopened ([`Held::turn_spans`]).
     turn_kept: Option<(Seq, Vec<TurnSpan>)>,
@@ -1726,6 +1727,8 @@ impl Driver {
             architect_answers,
             accounts,
             spans,
+            stop_queue: BTreeSet::new(),
+            queued_pauses: BTreeMap::new(),
             stop_spans: stop_spans(&stops),
             stops,
             every: RefCell::default(),
@@ -3167,11 +3170,8 @@ impl Driver {
         self.filled_after(now, todos)
     }
 
-    /// Pauses every work that is going on, at the time the caller's clock gives, each by its own pause, written in one
-    /// new batch by the owner, and gives what is to be done. A work that is paused already, by whoever, or has ended,
-    /// is left as it is, and where no work is going on nothing is written, no batch among it. A round under way goes on,
-    /// and a work answers a note to its cell as it does under its own pause, which is all this is. Pressed again, it
-    /// pauses the works let on since, in a batch of its own.
+    /// Pauses the works going on in one batch. A work already checking, merging or waiting its turn
+    /// may finish that work first, as far as the engine can take it without an agent or a person.
     pub fn pause_all(&mut self, now: Time, by: &Actor) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         let mut todos = Vec::new();
@@ -3201,9 +3201,10 @@ impl Driver {
             .filter(|(_, held)| decide::pause(&held.work.records).is_some_and(|pause| pause.batch.is_some()))
             .map(|(number, _)| *number)
             .collect();
-        if numbers.is_empty() {
+        if numbers.is_empty() && self.queued_pauses.is_empty() {
             return Ok(Vec::new());
         }
+        self.queued_pauses.clear();
         let mut todos = Vec::new();
         let acted = Acted::by(by.clone());
         for (done, number) in numbers.into_iter().enumerate() {
@@ -3246,6 +3247,7 @@ impl Driver {
             .filter(|(_, held)| held.standing == Standing::Going && !decide::paused(&held.work.records))
             // A work whose round is being stopped has nothing to hold back, as one that has ended has none.
             .filter(|(_, held)| decide::stopping(&held.work.records).is_none())
+            .filter(|(number, _)| !self.queued_pauses.contains_key(*number))
             .map(|(number, _)| *number)
             .collect();
         if numbers.is_empty() {
@@ -3253,21 +3255,14 @@ impl Driver {
         }
         let batch = self.store.keep_pause_batch(at).map_err(Fault::Store)?;
         self.batches.insert(batch, at);
-        let named = batch.to_string();
+        // Only the owner's live request drains. On restart every selected work pauses at once.
+        let drain = acted.filter(|_| !self.gate().holds_acts());
         for number in numbers {
-            let words = &self.works[&number].flow.waits.paused;
-            let words = match by {
-                Pauser::Person => &words.batch_owner,
-                Pauser::Engine => &words.batch_engine,
-            };
-            let why = fill(words, &[("batch", named.as_str())]);
-            let paused = Event::Paused {
-                by,
-                why: Some(why),
-                waits_for: Vec::new(),
-                batch: Some(batch),
-            };
-            self.step_one_by(now, number, (Source::Together, paused), false, acted, todos)?;
+            if let Some(actor) = drain.filter(|_| self.works[&number].can_drain()) {
+                self.queued_pauses.insert(number, (batch, actor.clone()));
+            } else {
+                self.pause_in_batch(now, number, by, batch, acted, todos)?;
+            }
         }
         Ok(())
     }
@@ -3308,8 +3303,8 @@ impl Driver {
     }
 
     /// The engine is asked to stop, at the time the caller's clock gives: once what is under way has ended, or, where
-    /// `at_once`, at once, cutting it off. From then no round of any work begins, not even one of a run that answers a
-    /// note; calls are still given their results and keep-warm pings still sent, and what is under way goes on, its end
+    /// `at_once`, at once, cutting it off. A normal stop also lets the engine drain the existing merge queue.
+    /// No new agent round begins. Calls still get results, keep-warm pings go on, and a round under way ends, its end
     /// kept as any is. It is kept in the store, and stands until the driver is opened again. `works` is what the owner
     /// chose for the works going on when the engine starts again: the latest request's choice is the one that holds.
     /// Asked again while a stop stands changes nothing, but a stop at once while one waits for what is under way stands
@@ -3328,6 +3323,15 @@ impl Driver {
         };
         if let Err(fault) = self.store.keep_stop(&record) {
             return Err(self.stop(Fault::Store(fault), false));
+        }
+        if at_once {
+            self.stop_queue.clear();
+        } else if standing.is_none() && !self.gate().holds_acts() {
+            self.stop_queue = self
+                .works
+                .iter()
+                .filter_map(|(number, held)| held.can_drain().then_some(*number))
+                .collect();
         }
         let changed = take_stop(&mut self.stop_spans, &record);
         self.every.get_mut().changed.every_at(changed);
@@ -4754,7 +4758,16 @@ impl Driver {
     /// what `holding` says.
     fn hold_with(&self, work: WorkNumber, holding: &Holding) -> Hold {
         Hold {
-            gate: holding.of(self.works.get(&work).and_then(Held::pin)),
+            gate: if self.stop_queue.contains(&work) {
+                self.gate().and(Gate::Agents)
+            } else {
+                let gate = holding.of(self.works.get(&work).and_then(Held::pin));
+                if self.queued_pauses.contains_key(&work) {
+                    gate.and(Gate::Agents)
+                } else {
+                    gate
+                }
+            },
             lines: (self.pinging.iter())
                 .filter(|(w, _)| *w == work)
                 .map(|(_, line)| line.clone())
@@ -6448,9 +6461,7 @@ impl Driver {
     /// block of the lot takes the turn only in the lot, holding its list (`listing`, where one is being written), so
     /// that its check begins on the list it is checked in: else it waits for the turn too, the lot's first work that
     /// has not ended named, or itself where it is the first or no lot has the turn, until the driver writes it the
-    /// list. A work that holds its list waits for the turn still while another work of the lot holds it and a pause
-    /// holds back that work's next round ([`Driver::held_back_in_lot`]), the first of them named. `coming` is as for
-    /// [`turn::standing_of`].
+    /// list. `coming` is as for [`turn::standing_of`].
     fn kept_from_turn(
         &self,
         held: &Held,
@@ -6469,11 +6480,7 @@ impl Driver {
         }
         let listed = listing.or(held.lot.as_deref());
         let holds_its_list = lot.is_some_and(|lot| lot.contains(&number) && listed == Some(lot));
-        let held_back = match lot {
-            Some(lot) if holds_its_list => self.held_back_in_lot(held, lot),
-            _ => Vec::new(),
-        };
-        if lot::block_of(&held.flow).is_none() || (holds_its_list && held_back.is_empty()) {
+        if lot::block_of(&held.flow).is_none() || holds_its_list {
             return None;
         }
         let since = match stood {
@@ -6483,7 +6490,7 @@ impl Driver {
         };
         let first = (going.as_deref()).and_then(<[WorkNumber]>::first).copied();
         // default: a work that no lot of others is before waits for the list it is first in.
-        let holder = held_back.first().copied().or(first).unwrap_or(number);
+        let holder = first.unwrap_or(number);
         Some(TurnWait {
             holder: holder.0,
             since: since.0,
@@ -6517,23 +6524,6 @@ impl Driver {
         })
     }
 
-    /// The other works of the lot of this list, which hold it as their latest list and have not ended, that hold the
-    /// turn while a pause holds back their next round, in the list's order: Pause all leaves the turn theirs, and the
-    /// work waits for them at every cell that takes the turn (decision a-lot-is-a-datum-the-engine-writes). A check or a
-    /// merge of a lot shares what its rounds come to and waits for every round of it, so a round the work began alone
-    /// could only wait for theirs, which the owner lets on. The wait ends as they are let on, when the rounds of both
-    /// begin, or as they leave the lot, by a pause of their own or a cancel.
-    fn held_back_in_lot(&self, held: &Held, list: &[WorkNumber]) -> Vec<WorkNumber> {
-        (list.iter().copied())
-            .filter(|number| *number != held.head.number)
-            .filter(|number| {
-                (self.works.get(number)).is_some_and(|other| {
-                    other.standing == Standing::Going && other.lot.as_deref() == Some(list) && other.held_back
-                })
-            })
-            .collect()
-    }
-
     /// The other works of the lot of this list, which hold it as their latest list and have not ended, in the list's
     /// order.
     fn others_in_lot<'a>(&'a self, held: &'a Held, list: &'a [WorkNumber]) -> impl Iterator<Item = &'a Held> + 'a {
@@ -6550,8 +6540,7 @@ impl Driver {
     /// ended; one past its check until the driver writes the list anew ([`Driver::give_turns`]), which checks every work
     /// of the lot again ([`lot::Checking::keeps`]). Where none does so and the work's run would begin on a version of
     /// the list that a run of its check ended on ([`lot::Checking::again`]), every other work keeps it, until the list is
-    /// written anew: whatever they stand at, that version's check is over for the work. A work a pause holds back keeps
-    /// it from the turn instead ([`Driver::held_back_in_lot`]).
+    /// written anew: whatever they stand at, that version's check is over for the work.
     fn keeping_check(&self, held: &Held, list: &[WorkNumber]) -> Vec<WorkNumber> {
         let keeping: Vec<WorkNumber> = (self.others_in_lot(held, list))
             .filter(|other| other.checking.is_some_and(|checking| checking.keeps()))
@@ -6615,6 +6604,13 @@ impl Driver {
         let works: Vec<lot::Stands> = (self.works.values())
             .filter(|held| held.item.project.as_deref() == project)
             .map(Held::stands)
+            // A round outside the queue may finish after a stop. Never add its work to a lot
+            // that would then be waiting for a check the stop will not let it begin.
+            .filter(|work| {
+                self.stopping().is_none()
+                    || self.stop_queue.contains(&work.number)
+                    || !matches!(work.stood, Some(turn::Stood::Wants { .. }))
+            })
             .collect();
         lot::choose(&works, most)
     }
@@ -6641,12 +6637,6 @@ impl Driver {
         };
         // A work of the lot that other works of it keep from beginning a round waits for those. One whose round of the
         // check is under way waits for none: what keeps it keeps only the run that would begin as that round hands in.
-        if held.lot.as_deref() == Some(lot.as_slice()) {
-            let held_back = self.held_back_in_lot(held, &lot);
-            if !held_back.is_empty() {
-                return held_back;
-            }
-        }
         let under_way = (held.checking)
             .is_some_and(|checking| matches!(checking.check, lot::Check::UnderWay | lot::Check::Stopping));
         if !under_way && self.kept_from_check(held, Some(&lot), None, None).is_some() {
@@ -6709,7 +6699,14 @@ impl Driver {
     /// not hold it yet, and then the free slots ([`Driver::fill`]), and gives what is to be done. The turn is given first,
     /// for a work that is given it may begin a round that takes a slot.
     fn give_away(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
-        let mut todos = self.give_turns(now)?;
+        let mut todos = Vec::new();
+        self.finish_drains(now, &mut todos)?;
+        loop {
+            todos.extend(self.give_turns(now)?);
+            if !self.finish_drains(now, &mut todos)? {
+                break;
+            }
+        }
         todos.extend(self.fill(now)?);
         Ok(todos)
     }
@@ -7021,7 +7018,6 @@ impl Held {
             lot_at: None,
             anew: false,
             checking: None,
-            held_back: false,
             turn_kept: None,
             turn_changed: Cell::new(None),
             rounds: outage::Rounds::default(),
@@ -7250,17 +7246,6 @@ impl Held {
         // Only a work that wants the turn can wait for a list of its own, so the walk is asked only of one.
         self.anew = matches!(self.turned.now(), Some(turn::Stood::Wants { .. }))
             && decide::waits_anew(&self.flow.flow, &self.work.records);
-        // A work holds the turn while a pause of every work holds it, and its walk then says the round to begin or go on;
-        // a round a person's note begins runs whatever the pause.
-        self.held_back = matches!(self.turned.now(), Some(turn::Stood::Holds { .. }))
-            && decide::paused(&self.work.records)
-            && decision.as_ref().is_some_and(|decision| match decision {
-                Decision::Paused { .. } => true,
-                Decision::GoOn { run, .. } => {
-                    decide::hold(&self.flow.flow, &self.work.records, *run) != decide::run::Hold::Nothing
-                }
-                _ => false,
-            });
         self.turn_up();
         self.warm_again(policy);
         self.actors_up();

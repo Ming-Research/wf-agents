@@ -22,7 +22,7 @@ pub(super) enum Command {
     /// Installs the build of main's head in the place of this program, and starts the engine on it, in one command: it
     /// finds the build of main's head on GitHub and takes it only where it succeeded; checks the installation's
     /// settings, the flows the new program carries and the declarations with the new program, and goes on only where
-    /// nothing is wrong; has the engine stop once the rounds under way have ended and waits until its process has
+    /// nothing is wrong; lets the engine finish its rounds and drain its merge queue, then waits until its process has
     /// ended, which is when the data directory's lock is let go; puts the new program in place and keeps this one
     /// beside it as `<program>.before-<its commit>`; and waits for the engine, which the system's own restart starts
     /// again, to answer as the new program.
@@ -555,9 +555,9 @@ pub(super) enum Command {
     /// Pauses a work: no round of it begins but those of a run that answers a note, a person's words to its cell, and
     /// the one under way ends. The pause may say why it is kept, and the items it waits for to merge or be cancelled:
     /// `wf-agents list`, `show` and `candidates` say them, `wf-agents wait` says once that each has ended, and only
-    /// `wf-agents resume` lets the work on. With --all, pauses every work that is going on instead, each by its own pause,
-    /// together in one batch, until `wf-agents resume --all` or until each is let on with `wf-agents resume`; a work
-    /// that is paused or has ended is left as it is.
+    /// `wf-agents resume` lets the work on. The work gives up its turn to merge once its round ends.
+    /// With --all, pauses the works going on in one batch. Works already in line can still check and merge into main
+    /// until they need an agent or a person. Use `wf-agents resume --all` to resume the batch.
     Pause {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
@@ -572,8 +572,8 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Stops the engine, as for installing a new build: no round of any work begins from then, and the engine ends,
-    /// with status 0, once the rounds under way have ended and their returns are kept. Says each round it waits for,
+    /// Stops the engine after rounds under way finish and works already in line check and merge into main.
+    /// No new agent round begins and no approval is skipped. Says each round it waits for,
     /// how long it has taken and how much longer it is expected to take. With --now, says the rounds a stop at once
     /// would cut off and stops nothing; with --now --yes, stops the engine at once, cutting them off.
     Stop {

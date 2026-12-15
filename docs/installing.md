@@ -89,9 +89,9 @@ the change with every fault at once; a project it would only hold is written, an
 Only the slots of a project the engine runs are taken by it at once; every other key, the slots of a project the engine
 does not run among them, is read as the engine starts, and the listing says which a key is and shows each key whose
 written value is not the one the engine runs. The engine's restart route,
-`POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does: no round begins, the engine ends once
-the rounds under way have, and the system's restart (`KeepAlive`, above) starts it again; where nothing starts the
-engine again, it only stops. The route is refused, and the engine not stopped, where the file as it stands would not
+`POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does. It starts no new agent round.
+It finishes rounds under way and drains the existing merge queue. The system (`KeepAlive`, above) starts it again.
+Where nothing starts the engine again, it only stops. The route is refused, and the engine not stopped, where the file as it stands would not
 start. The Settings view's bar at the foot of the page asks for it with Save and restart, which saves first and calls the
 route only where the save was taken. The owner chooses what the works going on do when
 the engine starts again: `Held`, as every start does, pauses them in a batch of the engine's for the owner to let on with
@@ -287,8 +287,14 @@ or the full workflows that failed, and the whole check only where that cannot te
 the work of the first commit that fails is sent back, and the others are checked again in a new list. A work whose
 branch merges into main but not onto the works before it leaves the lot and waits for a list of its own. The works of a
 lot are checked together: where one work's check is to run again while another work of the lot is past its own, the
-engine writes the same list into each work again, which checks every work of the lot again; and a work let on while
-Pause all holds another of its lot waits for that one. On GitHub the check pushes each commit it judges to a branch of
+engine writes the same list into each work again, which checks every work of the lot again.
+
+A normal stop and Pause all let works already in line finish their checks and merge into main. A work that needs
+an agent or a person gives way. No check or approval is skipped. A work paused on its own or at restart releases its
+place once its current round ends. A work resumed alone can then proceed without its paused peers. If the group
+changes, the engine checks the new list before merging.
+
+On GitHub the check pushes each commit it judges to a branch of
 the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, or what a step of the search
 runs, and deletes the branch once it has the verdict; a workflow of the project that runs on every push runs on that
 branch too, as on the `wf-try/…` branches of `run_tests`. The merge pushes that very commit

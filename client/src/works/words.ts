@@ -1660,7 +1660,7 @@ export const NOW_WORDS = {
   longerThanAny: 'longer than any before',
   aboutWords: (ms: number): string => `about ${duration(ms)}`,
   stopping: (since: number, atOnce: boolean, ends: string): string =>
-    `Stopping since ${clock(since)}${atOnce ? ', at once' : ''}: no round begins, and the engine ends once the rounds under way have ended${ends}`,
+    `Stopping since ${clock(since)}${atOnce ? ', at once' : ''}: finishing rounds and draining the merge queue${ends}`,
   endsExpected: (ms: number): string => `, expected in about ${duration(ms)}`,
   endsLonger: ', one of them having taken longer than any round of its cell before',
   engineSaid: (going: number, paused: number, byEngine: number, since: number | null): string => {
