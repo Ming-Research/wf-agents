@@ -292,6 +292,7 @@ async fn the_host_is_asked_by_the_checks_round_and_given_the_name_of_the_works_m
         by: None,
         notes: Vec::new(),
         observations: Vec::new(),
+        budgets: Default::default(),
         part: None,
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(passes))));
@@ -420,6 +421,7 @@ async fn the_checks_round_is_told_of_the_head_of_main_it_is_made_against() {
         by: None,
         notes: Vec::new(),
         observations: Vec::new(),
+        budgets: Default::default(),
         part: None,
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(passes))));
@@ -514,6 +516,52 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
     assert_eq!(came.said.observations, ["The test `a` may be flaky."]);
     // What it wrote waits for main to move, so that the work waits for main and not for the owner.
     assert_eq!(came.waits_for, Some(BlockId::from("main")));
+}
+
+// What the host found of the budgets of the steps (`Verdict::budgets`) is handed in as the check's observations, in the
+// words of the check: the steps over their budget, then the budgets that match no step; a work checked alone says nothing
+// of a lot. Fails where either is left out, said in other words, or where a lot is named for a work alone. Well under a
+// second alone: a repository on disk and the fake host; no other test holds what the check hands in of the budgets.
+#[tokio::test]
+async fn a_check_hands_in_what_the_host_found_of_the_budgets_as_its_observations() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let found = Verdict {
+        budgets: crate::host::Budgets {
+            over: vec!["- the step `cargo` is over".to_string()],
+            unmatched: vec!["- the step `gone` matches none".to_string()],
+        },
+        ..Verdict::default()
+    };
+    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(found))));
+    let code = format!("Greets the user, in commit {head}.");
+    let round = checking(item("Greet the user"), written(&[("code", code.as_str())]));
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(4), to));
+    let came = loop {
+        if let service::Message::Happened {
+            event: engine::Event::Returned { came, .. },
+            ..
+        } = told.recv().await.expect("the round ends")
+        {
+            break came;
+        }
+    };
+    let said = &came.said.observations;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].starts_with(
+            "These steps took longer than the budget the project gives them, in the full workflows of the check on the commit "
+        ) && said[0].ends_with(":\n- the step `cargo` is over")
+            && !said[0].contains("lot of the works"),
+        "{said:?}"
+    );
+    assert_eq!(
+        said[1],
+        "Every job of the full workflows passed, yet these budgets match no step they ran, so no step was judged by them. A name or a unit in the file may be wrong:\n- the step `gone` matches none"
+    );
 }
 
 // What the records knew of the heads of main when the check's round began (`Round.lines.on_main`) reaches the host's

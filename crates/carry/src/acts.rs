@@ -1434,8 +1434,38 @@ pub(crate) async fn check(
     // What the host found beyond the work is the run's, which is the lot's last work's: it is observed once.
     if last {
         checked.observations = verdict.observations;
+        let lot_works = checked.lot.as_ref().map(|lotted| lotted.works.as_str());
+        let budgets = budget_observations(words, &checked.commit, &verdict.budgets, lot_works);
+        checked.observations.extend(budgets);
     }
     Ok(Some(checked))
+}
+
+/// What the check hands in of the budgets the project gives the steps its commands took, each as an observation: the
+/// steps that took longer than their budget, with the lot's works, `lot_works`, where the run judged more than one work,
+/// since it ran on the lot's last commit and cannot say which of them made it; and the budgets that match no step of a
+/// run that came whole.
+fn budget_observations(
+    words: &CheckWords,
+    commit: &str,
+    budgets: &crate::host::Budgets,
+    lot_works: Option<&str>,
+) -> Vec<String> {
+    let mut said = Vec::new();
+    if !budgets.over.is_empty() {
+        let steps = budgets.over.join("\n");
+        let mut text = fill(&words.over_budget, &[("commit", commit), ("steps", &steps)]);
+        if let Some(works) = lot_works {
+            let lot = fill(&words.over_budget_lot, &[("works", works)]);
+            text = format!("{text}\n{lot}");
+        }
+        said.push(text);
+    }
+    if !budgets.unmatched.is_empty() {
+        let rows = budgets.unmatched.join("\n");
+        said.push(fill(&words.budget_unmatched, &[("rows", &rows)]));
+    }
+    said
 }
 
 /// The tree the work's head at `head` makes merged onto `before`, the commit of the works before it in its lot; or,
@@ -2542,6 +2572,7 @@ pub(crate) mod tests {
             by: None,
             notes: Vec::new(),
             observations: Vec::new(),
+            budgets: Default::default(),
             part: None,
         }
     }
@@ -3172,6 +3203,7 @@ pub(crate) mod tests {
             by: Some("the CI of the pull request 7".to_string()),
             notes: Vec::new(),
             observations: Vec::new(),
+            budgets: Default::default(),
             part: None,
         };
         let host = Fake::new(&main).judges(Ok(Some(verdict)));

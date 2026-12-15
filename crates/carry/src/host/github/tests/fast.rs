@@ -2953,7 +2953,9 @@ fn timed_of(events: &[engine::Event]) -> Vec<&work::Reading> {
 }
 
 // What each step of the commands took is kept with the run, from the files of the jobs that ran them, whichever artifact
-// holds the file, each with the machine of its job, and the commit of main the run's commit stood on is kept with it.
+// holds the file, each with the machine of its job, and the commit of main the run's commit stood on is kept with it. The
+// result says each step that has a budget, in a file ending `.budgets.csv`, with whether it was over, and no step with
+// none or a budget that matches no step.
 #[tokio::test]
 async fn the_seconds_each_step_took_are_kept_with_its_machine_and_the_commit_of_main_the_run_stood_on() {
     let hub = Hub::new();
@@ -2966,7 +2968,11 @@ async fn the_seconds_each_step_took_are_kept_with_its_machine_and_the_commit_of_
     };
     let mut files = junit_green();
     files.extend(seconds_files());
-    let (_, events) = run_with(
+    files.push((
+        "test/rust.budgets.csv".to_string(),
+        b"command,step,unit,budget\nrust,cargo,,0.4\nrust,compiling,\"a, b\",2\nrust,gone,,1\n".to_vec(),
+    ));
+    let (said, events) = run_with(
         &hub,
         &head,
         vec![on("test"), on("lint")],
@@ -2974,6 +2980,13 @@ async fn the_seconds_each_step_took_are_kept_with_its_machine_and_the_commit_of_
         &named(&["tools::tests::a"], &["lint"]),
     )
     .await;
+    assert!(
+        said.contains(
+            "The steps with a budget:\n- cargo (`rust`): 0.5 s, over its budget of 0.4 s\n- compiling (`rust` for the unit a, b): 1 s, within its budget of 2 s"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("gone") && !said.contains("clippy"), "{said}");
     let [read] = timed_of(&events)[..] else {
         panic!("one run was read: {events:?}");
     };

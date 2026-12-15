@@ -311,10 +311,18 @@ const SECONDS_HEADER: [&str; 4] = ["command", "step", "unit", "seconds"];
 /// The header of a file of seconds a nightly run reports, whose every row says the commit of main it was measured at.
 const COMMIT_SECONDS_HEADER: [&str; 5] = ["commit", "command", "step", "unit", "seconds"];
 
+/// The end of the name of a file of the artifact that holds the budget of each step a project's command gives one: the
+/// seconds a step may take, which the engine compares with the seconds the step took.
+pub const BUDGET_FILES: &str = ".budgets.csv";
+
+/// The header of a file of budgets: what each row says.
+const BUDGET_HEADER: [&str; 4] = ["command", "step", "unit", "budget"];
+
 /// What a command reports of one step it took: the job that reported it, as the path of its file gives it
-/// ([`job_of`]), the command, the step, the unit it worked on (empty for a step that has none) and the single-thread
-/// seconds, in milliseconds; and for a nightly run, the commit of main the row was measured at, which a fast run's
-/// rows do not have.
+/// ([`job_of`]), the command, the step, the unit it worked on (empty for a step that has none) and the seconds, in
+/// milliseconds; for a nightly run, the commit of main the row was measured at, which a fast run's rows do not have;
+/// and, where a file of budgets gives the same command, step and unit one ([`BUDGET_FILES`]), its budget in
+/// milliseconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seconds {
     pub job: String,
@@ -323,14 +331,50 @@ pub struct Seconds {
     pub step: String,
     pub unit: String,
     pub millis: u64,
+    pub budget: Option<u64>,
+}
+
+/// One row of a file of budgets: the file it is in, the command, the step, the unit, and the budget in milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Budget {
+    pub file: String,
+    pub command: String,
+    pub step: String,
+    pub unit: String,
+    pub millis: u64,
+}
+
+/// What the files of an artifact say of the steps a run's commands took: each step, with its budget where a file of
+/// budgets gives one, and each row of the files of budgets that no step of the run matches.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Steps {
+    pub steps: Vec<Seconds>,
+    pub unmatched: Vec<Budget>,
 }
 
 /// The steps the files of an artifact that hold seconds ([`SECONDS_FILES`]) report, as a fast run's commands do: each
-/// file is CSV with the header `command,step,unit,seconds`, a row for each step. Fails, saying the file and the line,
-/// at the first file that is not so, and gives nothing of the others: a file that cannot be read is no steps read as
-/// none.
-pub fn seconds(files: &[(String, Vec<u8>)]) -> Result<Vec<Seconds>, String> {
-    read_seconds(files, false)
+/// file is CSV with the header `command,step,unit,seconds`, a row for each step. Each file that holds budgets
+/// ([`BUDGET_FILES`]) is CSV with the header `command,step,unit,budget`, the budget in seconds, a row for each step it
+/// budgets; a step takes the budget of the row with its command, step and unit, wherever in the artifact the file is,
+/// and a row no step matches is given beside the steps. Fails, saying the file and the line, at the first file that is
+/// not so, and gives nothing of the others: a file that cannot be read is no steps read as none.
+pub fn seconds(files: &[(String, Vec<u8>)]) -> Result<Steps, String> {
+    let mut steps = read_seconds(files, false)?;
+    let mut unmatched = Vec::new();
+    for budget in read_budgets(files)? {
+        let mut matched = false;
+        for step in steps
+            .iter_mut()
+            .filter(|step| step.command == budget.command && step.step == budget.step && step.unit == budget.unit)
+        {
+            step.budget = Some(budget.millis);
+            matched = true;
+        }
+        if !matched {
+            unmatched.push(budget);
+        }
+    }
+    Ok(Steps { steps, unmatched })
 }
 
 /// The steps the files of a nightly run's artifact that hold seconds report, each file as CSV with the header
@@ -391,7 +435,64 @@ fn read_seconds(files: &[(String, Vec<u8>)], of_commits: bool) -> Result<Vec<Sec
                 step,
                 unit,
                 millis,
+                budget: None,
             });
+        }
+    }
+    Ok(out)
+}
+
+/// The rows of the files of an artifact that hold budgets ([`BUDGET_FILES`]), in the order of the files. Fails, saying
+/// the file and the line, at a file with another header, a row of another width, a budget that is empty or no number
+/// of seconds, or a step that is given a budget twice.
+fn read_budgets(files: &[(String, Vec<u8>)]) -> Result<Vec<Budget>, String> {
+    let mut out: Vec<Budget> = Vec::new();
+    // The line of each row of `out` in its file.
+    let mut lines_of: Vec<usize> = Vec::new();
+    for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(BUDGET_FILES)) {
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
+        let mut lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
+        let header = match lines.next() {
+            Some((_, line)) => super::metrics::values(line).map_err(|why| format!("{path}, line 1: {why}"))?,
+            None => return Err(format!("{path} is empty: it has no header line")),
+        };
+        if header != BUDGET_HEADER {
+            return Err(format!(
+                "{path}: its header is {:?}, not {:?}",
+                header.join(","),
+                BUDGET_HEADER.join(",")
+            ));
+        }
+        for (at, line) in lines {
+            let number = at + 1;
+            let row = super::metrics::values(line).map_err(|why| format!("{path}, line {number}: {why}"))?;
+            let [command, step, unit, budget] = <[String; 4]>::try_from(row).map_err(|row| {
+                format!(
+                    "{path}, line {number}: {} values, and the header names {} columns",
+                    row.len(),
+                    BUDGET_HEADER.len()
+                )
+            })?;
+            let millis = work::timed::millis_of(&budget)
+                .map_err(|why| format!("{path}, line {number}: the budget: {why}"))?
+                .ok_or_else(|| format!("{path}, line {number}: the budget is empty"))?;
+            let given = out
+                .iter()
+                .position(|row| row.command == command && row.step == step && row.unit == unit);
+            if let Some(given) = given {
+                return Err(format!(
+                    "{path}, line {number}: the step {step:?} of {command:?} for the unit {unit:?} has a budget already, in {}, line {}",
+                    out[given].file, lines_of[given]
+                ));
+            }
+            out.push(Budget {
+                file: path.clone(),
+                command,
+                step,
+                unit,
+                millis,
+            });
+            lines_of.push(number);
         }
     }
     Ok(out)
@@ -1151,7 +1252,8 @@ AssertionError: expected 1 to be 2 // Object.is equality
             file("test/rust.xml", "<testsuites/>"),
             csv("test/notes.csv", "not,steps"),
         ])
-        .unwrap();
+        .unwrap()
+        .steps;
         let said: Vec<(&str, &str, &str, &str, u64)> = (steps.iter())
             .map(|s| {
                 (
@@ -1171,7 +1273,97 @@ AssertionError: expected 1 to be 2 // Object.is equality
                 ("lint", "lint", "clippy", "", 12_500),
             ]
         );
-        assert_eq!(seconds(&[file("test/rust.xml", "<testsuites/>")]), Ok(Vec::new()));
+        assert_eq!(seconds(&[file("test/rust.xml", "<testsuites/>")]), Ok(Steps::default()));
+    }
+
+    // A file of budgets gives each step of the same command, step and unit its budget, in seconds to the millisecond,
+    // wherever in the artifact the file is; a step it does not name has none; and a row that no step matches is given
+    // beside the steps, with its file. Fails where a budget is not joined to its step, or a row that matches none is lost.
+    #[test]
+    fn a_file_of_budgets_gives_each_step_of_the_same_command_step_and_unit_its_budget() {
+        let read = seconds(&[
+            csv(
+                "test/rust.seconds.csv",
+                "command,step,unit,seconds\nrust,cargo,,40.5\nrust,compiling,a,3\nrust,linking,,2\n",
+            ),
+            csv("lint/lint.seconds.csv", "command,step,unit,seconds\nrust,cargo,,10\n"),
+            csv(
+                "budgets/rust.budgets.csv",
+                "command,step,unit,budget\nrust,cargo,,35\nrust,compiling,a,3.5\nrust,gone,,1.25\n",
+            ),
+        ])
+        .unwrap();
+        let got: Vec<(&str, &str, &str, Option<u64>)> = (read.steps.iter())
+            .map(|s| (s.job.as_str(), s.step.as_str(), s.unit.as_str(), s.budget))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("test", "cargo", "", Some(35_000)),
+                ("test", "compiling", "a", Some(3500)),
+                ("test", "linking", "", None),
+                ("lint", "cargo", "", Some(35_000)),
+            ]
+        );
+        assert_eq!(
+            read.unmatched,
+            [Budget {
+                file: "budgets/rust.budgets.csv".to_string(),
+                command: "rust".to_string(),
+                step: "gone".to_string(),
+                unit: String::new(),
+                millis: 1250,
+            }]
+        );
+    }
+
+    // A file of budgets that is not so is refused, with the file and the line: a number that is none, a negative one, an
+    // empty one, a row of another length, a step given a budget twice, a header that is not the one, and an empty file.
+    // The files of seconds beside it are still read as they were.
+    #[test]
+    fn a_file_of_budgets_that_is_not_so_is_refused_with_its_file_and_its_line() {
+        let refused = |text: &str| {
+            seconds(&[
+                csv("test/rust.seconds.csv", "command,step,unit,seconds\nrust,cargo,,1\n"),
+                csv("budgets/rust.budgets.csv", text),
+            ])
+            .unwrap_err()
+        };
+        let head = "command,step,unit,budget\n";
+        let soon = refused(&format!("{head}rust,cargo,,35\nrust,linking,,soon\n"));
+        assert!(
+            soon.starts_with("budgets/rust.budgets.csv, line 3: the budget: "),
+            "{soon}"
+        );
+        let negative = refused(&format!("{head}rust,cargo,,-1\n"));
+        assert!(
+            negative.starts_with("budgets/rust.budgets.csv, line 2: the budget: "),
+            "{negative}"
+        );
+        assert_eq!(
+            refused(&format!("{head}rust,cargo,,\n")),
+            "budgets/rust.budgets.csv, line 2: the budget is empty"
+        );
+        assert_eq!(
+            refused(&format!("{head}rust,cargo,35\n")),
+            "budgets/rust.budgets.csv, line 2: 3 values, and the header names 4 columns"
+        );
+        assert_eq!(
+            refused(&format!("{head}rust,cargo,,35\nrust,cargo,,36\n")),
+            "budgets/rust.budgets.csv, line 3: the step \"cargo\" of \"rust\" for the unit \"\" has a budget already, in budgets/rust.budgets.csv, line 2"
+        );
+        assert_eq!(
+            refused("step,budget\ncargo,1\n"),
+            "budgets/rust.budgets.csv: its header is \"step,budget\", not \"command,step,unit,budget\""
+        );
+        assert_eq!(refused(""), "budgets/rust.budgets.csv is empty: it has no header line");
+        // A file of seconds read without one of budgets has no budget on any step and no row to match.
+        let alone = seconds(&[csv(
+            "test/rust.seconds.csv",
+            "command,step,unit,seconds\nrust,cargo,,1\n",
+        )])
+        .unwrap();
+        assert_eq!((alone.steps[0].budget, alone.unmatched.len()), (None, 0));
     }
 
     // A file of seconds that is not so is refused, with the file and the line, and none of the others is read in part: a

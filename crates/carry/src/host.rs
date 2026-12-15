@@ -277,9 +277,22 @@ pub struct Verdict {
     /// What the host found beyond the work, each a text worth an item of its own: a test that failed on the commit and
     /// passed when it was run on it again.
     pub observations: Vec<String>,
+    /// What the host found of the budgets the project gives the steps of its commands: none where it found nothing.
+    pub budgets: Budgets,
     /// The part of the check that failed the commit by its own change, which a search of a lot judges alone on the
     /// commits before it ([`lot_verdict`]); none where the commit passed or is held.
     pub part: Option<Part>,
+}
+
+/// What a host found of the budgets the project gives the steps its commands took, each as a line in the words of the
+/// check. Neither fails or holds a commit: the check hands them in, with the lot's works where the run judged more than
+/// one, as observations of the last work.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Budgets {
+    /// Each step that took longer than its budget.
+    pub over: Vec<String>,
+    /// Each budget that no step of a run that came whole matches.
+    pub unmatched: Vec<String>,
 }
 
 /// What of the check a verdict judges ([`Host::judge`]).

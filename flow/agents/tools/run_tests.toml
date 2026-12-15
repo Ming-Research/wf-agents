@@ -131,6 +131,15 @@ slow_names_title = "Earlier fast requests that asked for the tests you named:"
 slow_name = "- {name}: {requests} request(s) that asked for it ran a median of {with}"
 slow_more = "{left} more tests you named are not listed. Read all of them from the rows of `timed_tests` and `timed_jobs` of the project's fast runs, with `query`."
 slow_untimed = "The results give no test a time, so a test's own seconds are not known: these are the seconds of whole requests."
+# The steps of the run's commands that have a budget (a file ending `.budgets.csv` beside their files of seconds), said
+# for the fast workflow: `steps_title`, then a line `step` for each: `{step}`, `{command}`, `{unit}` as `step_unit` says
+# it where the step has a unit, `{seconds}` it took, `{budget}` it may take, and `{how}` as `step_within` or
+# `step_over`. A step with no budget is not said.
+steps_title = "The steps with a budget:"
+step = "- {step} (`{command}`{unit}): {seconds} s, {how} {budget} s"
+step_unit = " for the unit {unit}"
+step_within = "within its budget of"
+step_over = "over its budget of"
 
 # What a result says of a measurement, which the engine runs in slices: its slices and rounds, what it held of its machine
 # and why it stopped, the resolution each deciding metric is judged by, a line for each comparison and its twin's, how

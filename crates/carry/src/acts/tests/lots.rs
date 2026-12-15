@@ -881,3 +881,44 @@ async fn the_host_of_a_round_is_asked_for_the_verdict_by_the_whole_check_through
     assert_eq!(fake.whole_verdicts(), 1);
     assert!(said.try_recv().is_ok(), "the round was told the host answered");
 }
+
+// The steps the full workflows ran over their budget are one observation, handed in by the lot's last work, whose run it
+// was, and it names the works of the lot, since the run was on the last commit and cannot say which of them made the
+// step slow; the work before it hands in none. Fails where the work before the last hands it in too, or where the lot's
+// works are left out of it.
+#[tokio::test]
+async fn a_lots_last_work_hands_in_the_steps_over_their_budget_once_and_names_the_works_of_the_lot() {
+    let repo = Repo::new("true");
+    let works = [(1, "one.txt", "One.\n"), (2, "two.txt", "Two.\n")];
+    let (list, places, main) = started(&repo, &works).await;
+    let over = Verdict {
+        budgets: crate::host::Budgets {
+            over: vec!["- the step `cargo` is over".to_string()],
+            unmatched: Vec::new(),
+        },
+        ..Verdict::default()
+    };
+    let host = Fake::new(&main).judges(Ok(Some(over)));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let each = two_checked(&repo, &host, &places, (&lots, &list), &repository).await;
+    assert!(each[0].observations.is_empty(), "{:?}", each[0].observations);
+    let said = &each[1].observations;
+    assert_eq!(said.len(), 1, "{said:?}");
+    let works = each[1]
+        .lot
+        .as_ref()
+        .expect("the last work was checked in a lot")
+        .works
+        .clone();
+    assert!(
+        said[0].contains(&format!("on the commit {}", each[1].commit))
+            && said[0].contains("\n- the step `cargo` is over\n"),
+        "{said:?}"
+    );
+    assert!(
+        said[0].ends_with(&format!(
+            "The full workflows ran on the last commit of a lot of the works {works}, so any of them may have made it."
+        )),
+        "{said:?}"
+    );
+}

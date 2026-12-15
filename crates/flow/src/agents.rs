@@ -3134,6 +3134,15 @@ pub struct ResultWords {
     pub slow_more: String,
     /// Said where no test the run's results name has a time.
     pub slow_untimed: String,
+    /// The steps of the run's commands that have a budget (a file ending `.budgets.csv` beside their files of seconds),
+    /// of the fast workflow: the title, and a line for each, `step`: `{step}`, `{command}`, `{unit}` as `step_unit` says
+    /// it where the step has a unit, `{seconds}` it took, `{budget}` it may take and `{how}` one of `step_within` and
+    /// `step_over`. A step with no budget is not said.
+    pub steps_title: String,
+    pub step: String,
+    pub step_unit: String,
+    pub step_within: String,
+    pub step_over: String,
 }
 
 impl ResultWords {
@@ -3967,6 +3976,21 @@ pub struct Check {
     pub flaky_job: String,
     /// The step of a job that failed, as `{step}` of `flaky_job` has it: `{step}` its name.
     pub step_named: String,
+    /// What the check says of the budgets the project gives the steps its commands took, in files ending `.budgets.csv`
+    /// beside their files of seconds, as an observation of the last work of the lot the full workflows judged. Steps that
+    /// took longer than their budget: `over_budget`, `{commit}` the commit checked and `{steps}` each as
+    /// `over_budget_step` says it, joined by line breaks: `{step}`, `{command}`, `{unit}` as `budget_unit` says it where
+    /// the step has one, `{job}`, `{seconds}` it took and `{budget}` it may take, and `{url}` the run's. Where the run
+    /// judged a lot of more than one work, `over_budget_lot` follows: `{works}` the works in order.
+    pub over_budget: String,
+    pub over_budget_step: String,
+    pub over_budget_lot: String,
+    pub budget_unit: String,
+    /// Budgets that no step of a run in which every job passed matches: `budget_unmatched`, `{rows}` each as
+    /// `budget_unmatched_row` says it, joined by line breaks: `{step}`, `{command}`, `{unit}` as `budget_unit` says it,
+    /// `{budget}` in seconds and `{file}`.
+    pub budget_unmatched: String,
+    pub budget_unmatched_row: String,
     /// A full workflow that was run again on the commit, once, and has a job that did not pass again with no failed test of
     /// its own to explain it: `{workflow}`, `{commit}`, `{jobs}` the jobs of the first run that did not pass so, each as
     /// `check_named` says it, joined by `tests_between`, `{failed}` the link of the first run and `{again}` of the run

@@ -45,6 +45,21 @@ flaky_check = "The check `{check}` failed on the full workflows of the commit {c
 # `tests_between`, and the other words as above.
 flaky_job = "The job `{job}` of `{workflow}` did not pass on the commit {commit} ({failed}){step}, with no failed test of its own, and passed when the check ran `{workflow}` again on that commit ({again}): it may be flaky."
 step_named = " at the step `{step}`"
+# What the check says of the budgets the project gives the steps its commands took: a file ending `.budgets.csv` beside
+# their files of seconds. It is kept as an observation of the last work of the lot, and fails and holds nothing. Steps
+# that took longer than their budget, in the full workflows: `over_budget`, `{commit}` the commit checked, `{steps}` each
+# as `over_budget_step` says it, joined by line breaks: `{step}`, `{command}`, `{unit}` as `budget_unit` says it where
+# the step has one, `{job}`, `{seconds}` it took, `{budget}` it may take, and `{url}` the run's. Where the run judged more
+# than one work, `over_budget_lot` follows, with `{works}` in order.
+over_budget = "These steps took longer than the budget the project gives them, in the full workflows of the check on the commit {commit}, which fails and holds nothing for it:\n{steps}"
+over_budget_step = "- the step `{step}` of `{command}`{unit}, in the job `{job}`, took {seconds} s against its budget of {budget} s ({url})"
+over_budget_lot = "The full workflows ran on the last commit of a lot of the works {works}, so any of them may have made it."
+budget_unit = " for the unit `{unit}`"
+# Budgets that no step of the full workflows' runs matches, said only where every job of every run passed, so that a
+# step missing is not one a job that did not pass left unrun: `{rows}` each as `budget_unmatched_row` says it, joined by
+# line breaks, with `{step}`, `{command}`, `{unit}` as `budget_unit` says it, `{budget}` in seconds and `{file}`.
+budget_unmatched = "Every job of the full workflows passed, yet these budgets match no step they ran, so no step was judged by them. A name or a unit in the file may be wrong:\n{rows}"
+budget_unmatched_row = "- the step `{step}` of `{command}`{unit}, budget {budget} s, in `{file}`"
 again_whole = "`{workflow}` was run again on the commit {commit}, once, as {jobs} did not pass with no failed test of its own ({failed}); it did not pass again ({again})."
 # A full workflow that did not pass on the commit only by jobs nothing of its own explains, and did not pass again when
 # run again, is read on the head of {main} as well, once for each head; where the check runs it there, `again_on_main`

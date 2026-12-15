@@ -69,7 +69,7 @@ use super::{GitHub, Given, log, output};
 use crate::comparing;
 use crate::git;
 use crate::held::Stop;
-use crate::host::{Asking, Failed, Measure, Named, NewTest, Part, Verdict};
+use crate::host::{Asking, Budgets, Failed, Measure, Named, NewTest, Part, Verdict};
 use crate::programs::Git;
 use decide::Obstacle;
 use service::{Along, Queued};
@@ -510,9 +510,12 @@ struct Ran<T = results::Run> {
     run: Run,
     jobs: Vec<Check>,
     results: Result<T, String>,
-    /// What each step of the commands the jobs ran took, as their files of seconds report it; none where the run
-    /// uploaded none or its results could not be read.
+    /// What each step of the commands the jobs ran took, as their files of seconds report it, with its budget where a
+    /// file of budgets gives one; none where the run uploaded none or its results could not be read.
     steps: Vec<results::Seconds>,
+    /// The budgets its files of budgets give that no step of the run matches; none where the run uploaded none or its
+    /// results could not be read.
+    unmatched: Vec<results::Budget>,
     ends: Vec<StepEnd>,
     /// An unread runner check or a busy runner whose job still could not be attributed when the slice ended.
     runner_check_problem: Option<String>,
@@ -543,10 +546,10 @@ trait Reader: Sync {
     /// What the files of the artifact say, or why they say nothing.
     fn read(&self, files: &[File]) -> Result<Self::Read, String>;
 
-    /// What each step of the commands the run's jobs ran took, as the files of seconds of the artifact say; none for a
-    /// reader whose artifact has none.
-    fn seconds(&self, _files: &[File]) -> Result<Vec<results::Seconds>, String> {
-        Ok(Vec::new())
+    /// What each step of the commands the run's jobs ran took, as the files of seconds of the artifact say, and the
+    /// budgets its files of budgets give; none for a reader whose artifact has none.
+    fn seconds(&self, _files: &[File]) -> Result<results::Steps, String> {
+        Ok(results::Steps::default())
     }
 
     /// The ids of the jobs that failed with nothing in what was read to say why, whose logs are read.
@@ -563,7 +566,7 @@ impl Reader for Junit {
         results::read(files)
     }
 
-    fn seconds(&self, files: &[File]) -> Result<Vec<results::Seconds>, String> {
+    fn seconds(&self, files: &[File]) -> Result<results::Steps, String> {
         results::seconds(files)
     }
 
@@ -866,7 +869,7 @@ struct OnMainFull {
 /// What a step of the search of a lot came to on its commit ([`GitHub::judge_part`]): its verdict, or, where what it
 /// ran there could not judge what failed, why, in words.
 enum Searched {
-    Judged(Verdict),
+    Judged(Box<Verdict>),
     Unjudged(String),
 }
 
@@ -914,6 +917,59 @@ fn whole_again(check: &flow::agents::Check, commit: &str, reran: &Reran) -> Stri
         ("again", reran.again.as_str()),
     ];
     fill(&check.again_whole, &slots)
+}
+
+/// What the runs of the full workflows say of the budgets the project gives the steps its commands took, each as a line
+/// in the words of the check: every step that took longer than its budget, whatever else the runs came to, and every
+/// budget that no step of its run matches, said only where every run came whole (its results read, not cut by the
+/// engine, and every job passed), since a job that did not pass has no steps to match. Neither fails or holds the
+/// commit.
+fn budgets_of(check: &flow::agents::Check, ran: &[Ran]) -> Budgets {
+    let unit_of = |unit: &str| {
+        if unit.is_empty() {
+            String::new()
+        } else {
+            fill(&check.budget_unit, &[("unit", unit)])
+        }
+    };
+    let mut budgets = Budgets::default();
+    for one in ran {
+        for step in &one.steps {
+            let Some(budget) = step.budget.filter(|budget| step.millis > *budget) else {
+                continue;
+            };
+            budgets.over.push(fill(
+                &check.over_budget_step,
+                &[
+                    ("step", &step.step),
+                    ("command", &step.command),
+                    ("unit", &unit_of(&step.unit)),
+                    ("job", &step.job),
+                    ("seconds", &seconds(step.millis)),
+                    ("budget", &seconds(budget)),
+                    ("url", &one.run.url),
+                ],
+            ));
+        }
+    }
+    let whole = ran.iter().all(|one| {
+        one.results.is_ok() && one.cut == Cut::Never && one.jobs.iter().all(|job| job.outcome == Outcome::Passed)
+    });
+    if whole {
+        for row in ran.iter().flat_map(|one| &one.unmatched) {
+            budgets.unmatched.push(fill(
+                &check.budget_unmatched_row,
+                &[
+                    ("step", &row.step),
+                    ("command", &row.command),
+                    ("unit", &unit_of(&row.unit)),
+                    ("budget", &seconds(row.millis)),
+                    ("file", &row.file),
+                ],
+            ));
+        }
+    }
+    budgets
 }
 
 /// The tests that took long in the full workflows, as the check says each of them is not judged yet.
@@ -3174,6 +3230,7 @@ impl<A: Api> GitHub<A> {
         let flaky = flaky_jobs(check, commit, &reran);
         verdict.notes.extend(flaky.iter().cloned());
         verdict.observations = flaky;
+        verdict.budgets = budgets_of(check, &ran);
         let slow = match given.ci.as_ref().and_then(Ci::test_limit_millis) {
             Some(limit) => Slow {
                 limit,
@@ -3876,7 +3933,7 @@ impl<A: Api> GitHub<A> {
         };
         match searched {
             None => Ok(None),
-            Some(Searched::Judged(verdict)) => Ok(Some(Judgment::alone(verdict))),
+            Some(Searched::Judged(verdict)) => Ok(Some(Judgment::alone(*verdict))),
             Some(Searched::Unjudged(why)) => {
                 let check = (self.config.check.as_ref())
                     .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
@@ -3969,7 +4026,7 @@ impl<A: Api> GitHub<A> {
             ..Verdict::default()
         };
         if red_tests.is_empty() && red_new.is_empty() && red_checks.is_empty() {
-            return Ok(Some(Searched::Judged(verdict)));
+            return Ok(Some(Searched::Judged(Box::new(verdict))));
         }
         let mut failed = vec![fill(&check.search_ran, &[("commit", commit), ("run", &run)])];
         for new in &red_new {
@@ -3988,7 +4045,7 @@ impl<A: Api> GitHub<A> {
             checks: red_checks,
             new_tests: red_new,
         });
-        Ok(Some(Searched::Judged(verdict)))
+        Ok(Some(Searched::Judged(Box::new(verdict))))
     }
 
     /// A step of the search on the full workflows that failed the lot's last commit by its own change: those alone are
@@ -4051,7 +4108,7 @@ impl<A: Api> GitHub<A> {
             ..Verdict::default()
         };
         if red.is_empty() {
-            return Ok(Some(Searched::Judged(verdict)));
+            return Ok(Some(Searched::Judged(Box::new(verdict))));
         }
         let found = fill(&check.search_ran, &[("commit", commit), ("run", &run)]);
         let again = (reran.iter())
@@ -4059,7 +4116,7 @@ impl<A: Api> GitHub<A> {
             .map(|reran| whole_again(check, commit, reran));
         verdict.failed = Some(std::iter::once(found).chain(again).collect::<Vec<_>>().join("\n\n"));
         verdict.part = Some(Part::Workflows(red));
-        Ok(Some(Searched::Judged(verdict)))
+        Ok(Some(Searched::Judged(Box::new(verdict))))
     }
 
     /// Waits for the run of the workflow the plan asks for, and reads what it uploaded: the run its request asked for
@@ -4463,7 +4520,7 @@ impl<A: Api> GitHub<A> {
         let artifact = |text: &str, why: &str| fill(text, &[("name", plan.results), ("why", why)]);
         // A run that ended cancelled by the engine for its time, or that GitHub had not ended then, found nothing: no
         // result is known. One the engine cancelled beside a check the project runs first that failed is read as it ended.
-        let mut steps = Vec::new();
+        let mut steps = results::Steps::default();
         let results = if cut_for_time {
             let unended = if unended { words.over_limit_unended.as_str() } else { "" };
             let limit = super::span(plan.limit);
@@ -4523,7 +4580,8 @@ impl<A: Api> GitHub<A> {
             run,
             jobs,
             results,
-            steps,
+            steps: steps.steps,
+            unmatched: steps.unmatched,
             ends,
             runner_check_problem,
             cut,
@@ -4956,6 +5014,39 @@ fn said_lines(
     }));
     if !said_jobs.is_empty() {
         lines.push(format!("{}\n{}", words.jobs_title, said_jobs.join("\n")));
+    }
+    // The steps of the commands the fast workflow ran that the project gives a budget, each with how it came out
+    // against it; a step with none is not said, there being many, and is in the records.
+    if matches!(role, Role::Fast) {
+        let budgeted: Vec<String> = (ran.iter().flat_map(|r| &r.steps))
+            .filter_map(|step| {
+                let budget = step.budget?;
+                let unit = if step.unit.is_empty() {
+                    String::new()
+                } else {
+                    fill(&words.step_unit, &[("unit", &step.unit)])
+                };
+                let how = if step.millis > budget {
+                    &words.step_over
+                } else {
+                    &words.step_within
+                };
+                Some(fill(
+                    &words.step,
+                    &[
+                        ("step", &step.step),
+                        ("command", &step.command),
+                        ("unit", &unit),
+                        ("seconds", &seconds(step.millis)),
+                        ("budget", &seconds(budget)),
+                        ("how", how),
+                    ],
+                ))
+            })
+            .collect();
+        if !budgeted.is_empty() {
+            lines.push(format!("{}\n{}", words.steps_title, budgeted.join("\n")));
+        }
     }
     if !tests.is_empty() {
         lines.push(format!("{}\n{}", words.tests_title, tests.join("\n")));
@@ -5959,6 +6050,7 @@ mod machines {
                 job("tree", &["ubuntu-24.04"]),
             ],
             steps: Vec::new(),
+            unmatched: Vec::new(),
             cut: Cut::Never,
             results: Ok(results::Run {
                 cases: vec![
@@ -6153,5 +6245,144 @@ mod deadline {
         let plan = plan_of(Inputs::Fixed(fixed.clone()), "f00d");
         let made = plan.dispatch_inputs(no_time).unwrap();
         assert_eq!(made.into_owned(), fixed);
+    }
+}
+
+#[cfg(test)]
+mod budgets {
+    use super::*;
+
+    fn step(name: &str, unit: &str, (millis, budget): (u64, Option<u64>)) -> results::Seconds {
+        results::Seconds {
+            job: "test".to_string(),
+            commit: None,
+            command: "rust".to_string(),
+            step: name.to_string(),
+            unit: unit.to_string(),
+            millis,
+            budget,
+        }
+    }
+
+    fn row(name: &str) -> results::Budget {
+        results::Budget {
+            file: "budgets/rust.budgets.csv".to_string(),
+            command: "rust".to_string(),
+            step: name.to_string(),
+            unit: String::new(),
+            millis: 1250,
+        }
+    }
+
+    fn job(outcome: Outcome) -> Check {
+        Check {
+            id: 1,
+            name: "test".to_string(),
+            outcome,
+            url: None,
+            took: Some(60),
+            queued: Some(2),
+            labels: Vec::new(),
+            runner: None,
+            created: None,
+            failed_step: None,
+            unsettled: None,
+        }
+    }
+
+    /// A run of a workflow with this job, whose files gave these steps and these rows of budgets that match none.
+    fn ran(job: Check, steps: Vec<results::Seconds>, unmatched: Vec<results::Budget>) -> Ran {
+        Ran {
+            machine: "github".to_string(),
+            why: Why::Only,
+            run: Run {
+                id: 1,
+                title: "run".to_string(),
+                started: true,
+                completed: true,
+                cancelled: false,
+                url: "https://github.example/actions/runs/1".to_string(),
+                took: Some(90),
+                created: 0,
+                attempt: Some(1),
+            },
+            jobs: vec![job],
+            results: Ok(results::Run::default()),
+            steps,
+            unmatched,
+            ends: Vec::new(),
+            runner_check_problem: None,
+            cut: Cut::Never,
+        }
+    }
+
+    // Reference: the words of the check (`flow/agents/acts/check.toml`). A step is over where it took more than its
+    // budget: a step that took exactly its budget, or has none, is not; the unit of a step that has one is said and one
+    // that has none is not. Fails where a step within its budget is given, one over it is not, or the words are not the
+    // check's. Well under a second alone, which reads the check's words; the one test of which steps are over.
+    #[test]
+    fn a_step_is_over_where_it_took_more_than_its_budget_and_is_said_with_its_job_its_seconds_and_its_run() {
+        let steps = vec![
+            step("cargo", "", (40_500, Some(35_000))),
+            step("compiling", "a", (3_000, Some(3_000))),
+            step("compiling", "b", (3_000, Some(2_500))),
+            step("linking", "", (2_000, None)),
+        ];
+        let run = ran(job(Outcome::Passed), steps, Vec::new());
+        let said = budgets_of(&crate::acts::words().check, &[run]);
+        let url = "https://github.example/actions/runs/1";
+        assert_eq!(
+            said.over,
+            [
+                format!(
+                    "- the step `cargo` of `rust`, in the job `test`, took 40.5 s against its budget of 35 s ({url})"
+                ),
+                format!(
+                    "- the step `compiling` of `rust` for the unit `b`, in the job `test`, took 3 s against its budget of 2.5 s ({url})"
+                ),
+            ]
+        );
+        assert_eq!(said.unmatched, Vec::<String>::new());
+    }
+
+    // A budget that no step of a run matches is said where every run came whole: its results read, not cut by the engine,
+    // and every job passed. Where a job did not pass (it failed, was skipped, ended without judging, or is not ended), or
+    // the engine cut the run, or its results could not be read, the steps of that job may be what is missing, and the
+    // row is not said, of that run or of any beside it; a step that was read is still judged. Fails where a row is said of
+    // a run that did not come whole, or is not said of one that did.
+    #[test]
+    fn a_budget_matching_no_step_is_said_only_where_every_run_came_whole() {
+        let check = &crate::acts::words().check;
+        let line = "- the step `gone` of `rust`, budget 1.25 s, in `budgets/rust.budgets.csv`".to_string();
+        let whole = || ran(job(Outcome::Passed), Vec::new(), vec![row("gone")]);
+        assert_eq!(budgets_of(check, &[whole()]).unmatched, [line]);
+        let broken = [
+            Outcome::Failed("failure".to_string()),
+            Outcome::Skipped,
+            Outcome::Broken("cancelled".to_string()),
+            Outcome::Pending,
+            Outcome::Queued,
+            Outcome::Unknown(None),
+        ];
+        for outcome in broken {
+            let said = budgets_of(check, &[ran(job(outcome.clone()), Vec::new(), vec![row("gone")])]);
+            assert_eq!(said.unmatched, Vec::<String>::new(), "{outcome:?}");
+            // Another run beside it that came whole does not say its own row either.
+            let beside = budgets_of(check, &[whole(), ran(job(outcome.clone()), Vec::new(), Vec::new())]);
+            assert_eq!(beside.unmatched, Vec::<String>::new(), "{outcome:?}");
+        }
+        for cut in [Cut::OverLimit, Cut::Unended, Cut::BesideFirst] {
+            let mut run = whole();
+            run.cut = cut;
+            assert_eq!(budgets_of(check, &[run]).unmatched, Vec::<String>::new(), "{cut:?}");
+        }
+        let mut unread = whole();
+        unread.results = Err("no JUnit".to_string());
+        assert_eq!(budgets_of(check, &[unread]).unmatched, Vec::<String>::new());
+        // A step that was read is judged whether or not the run came whole.
+        let over = vec![step("cargo", "", (40_500, Some(35_000)))];
+        let failed = ran(job(Outcome::Failed("failure".to_string())), over, vec![row("gone")]);
+        let said = budgets_of(check, &[failed]);
+        assert_eq!((said.over.len(), said.unmatched.len()), (1, 0));
     }
 }

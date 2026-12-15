@@ -6,6 +6,8 @@
 //! - `ends`: the pull request's text and draft, the checks that hold no work, main red, and the end of a work.
 //! - `again`: a check or a call of `run_tests` given again after the engine started again, which finds the runs it
 //!   asked for.
+//! - `budgets`: a check whose full workflows ran steps the project gave a budget: the files of the run reach the
+//!   verdict's steps over their budget and budgets that match none.
 //! - `red`: a check whose full workflows failed tests alone, which are run again on the commit and on main's head.
 //! - `first`: a check whose project runs some checks first, beside the full workflows, whose runs are cancelled as soon
 //!   as one of those checks fails.
@@ -43,6 +45,7 @@
 //! - `closing`: a pull request the architect of the project closes, with its reason said on it.
 
 mod again;
+mod budgets;
 mod building;
 mod closing;
 mod continued;

@@ -455,6 +455,19 @@ judgment costs does not grow with the runs kept (`research/fast-step-bases-measu
 an observation for the architect; it holds no work for it, since what a request costs follows what the work changed
 (decision `the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit`).
 
+A project may also give its steps a budget: a file ending `.budgets.csv` in the same artifact as the files of seconds, with
+the header `command,step,unit,budget`, a row for each step it budgets, and the seconds the step may take, in the unit the
+`seconds` of that step are in. The engine joins a row to the steps of the same command, step and unit in the run's files,
+whichever job's they are, and compares the two itself; it does not read the project's own verdict or its table of budgets,
+and a project that writes no such file is not judged (decision `a-steps-budgets-are-given-in-a-file-of-their-own-beside-the-seconds`). The result of a request of the fast workflow says each step that has
+a budget, with its seconds and whether it was over; a step with none is not said, being many, and is in the records. The
+check before a merge says, in an observation of the last work of the lot, each step of the full workflows that was over its
+budget, naming the lot's works where it judged more than one, since the full workflows run on the lot's last commit and
+cannot say which work made the step slow; and, where every job of every run passed, each budget that no step of the run
+matches, since a name or a unit written wrong judges nothing. Neither fails or holds the commit: a step a little over its
+budget on one machine is within it on another, and a red the work did not make is not sent back (decision
+`a-red-the-change-did-not-make-is-not-sent-back`). The budget is not kept in the records: nothing reads it there.
+
 Beside the steps of requests, the engine reads the steps of a nightly workflow of the project that reports them
 (`ci.nightly.step_seconds` of the declaration): a file `<job>.seconds.csv` in the run's artifact whose rows name, before
 the command, the commit of main each was measured at. Each commit is a reading of its own, kept once with that commit's
