@@ -41,7 +41,6 @@ function actText(step: Step): string {
 
 const ARCHITECT: Actor = { Architect: { project: 'PROJECT', work: 1, run: 1, call: 1 } };
 const LET_ON = ' let C go on past its limit of send-backs, and its count started anew';
-const PAUSED = ' paused the work. Only a note to a cell is answered, and a round under way goes on.';
 
 describe('who let a cell go on past its limit, as the step says it', () => {
   // A let-on names the architect of a project, a session, the owner, or no one, where who did it was not kept. Fails
@@ -76,25 +75,25 @@ describe('who let the work on, as the step says it', () => {
   // where a let-on with no maker is said as the owner's.
   it('names the session that let the work on', () => {
     expect(actText({ kind: 'resumed', at: 5, time: 5000, actor: { Session: 'architect' } })).toContain(
-      'The session architect let the work on: its rounds begin again',
+      'Let on by the session architect',
     );
   });
 
   it('names the architect of the project that let the work on', () => {
     expect(actText({ kind: 'resumed', at: 5, time: 5000, actor: ARCHITECT })).toContain(
-      'The architect of PROJECT let the work on: its rounds begin again',
+      'Let on by the architect of PROJECT',
     );
   });
 
   it('still names the owner for the owner', () => {
     expect(actText({ kind: 'resumed', at: 5, time: 5000, actor: 'Owner' })).toContain(
-      'The owner let the work on: its rounds begin again',
+      'Let on by the owner',
     );
   });
 
   it('says someone who was not kept let the work on where who did it was not kept', () => {
     expect(actText({ kind: 'resumed', at: 5, time: 5000 })).toContain(
-      'Someone who was not kept let the work on: its rounds begin again',
+      'Let on by someone who was not kept',
     );
   });
 });
@@ -105,24 +104,24 @@ describe('who paused the work, as the step says it', () => {
   it('names the session that paused the work', () => {
     expect(
       actText({ kind: 'paused', at: 4, time: 4000, by: 'owner', why: null, actor: { Session: 'architect' } }),
-    ).toContain(`The session architect${PAUSED}`);
+    ).toContain(`Paused by the session architect`);
   });
 
   it('names the architect of the project that paused the work', () => {
     expect(actText({ kind: 'paused', at: 4, time: 4000, by: 'owner', why: null, actor: ARCHITECT })).toContain(
-      `The architect of PROJECT${PAUSED}`,
+      `Paused by the architect of PROJECT`,
     );
   });
 
   it('still names the owner for the owner', () => {
     expect(actText({ kind: 'paused', at: 4, time: 4000, by: 'owner', why: null, actor: 'Owner' })).toContain(
-      `The owner${PAUSED}`,
+      `Paused by the owner`,
     );
   });
 
   it('says someone who was not kept paused the work where who did it was not kept', () => {
     expect(actText({ kind: 'paused', at: 4, time: 4000, by: 'owner', why: null })).toContain(
-      `Someone who was not kept${PAUSED}`,
+      `Paused by someone who was not kept`,
     );
   });
 });

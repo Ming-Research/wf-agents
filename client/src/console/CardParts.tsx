@@ -39,6 +39,7 @@ import {
   ACT_PROSE,
   ACTOR_WORDS,
   DID_WORDS,
+  actorSaid,
   OVERSEER,
   PART_WORDS,
   VERSION_WORDS,
@@ -348,15 +349,15 @@ function Wrote({ write, show }: { write: DidWrite; show: { title: string; go: ()
   );
 }
 
-/// Who did a thing to the item: the owner, a session by its name, or the architect, the name opening the run of the
-/// architect's work that did it; and that it was not kept, where it was not.
+/// Who did a thing to the item, in the words `actorSaid` gives: the owner, a session by its name (in monospace), the
+/// architect of the project, the run that made it opened by its link, or someone who was not kept.
 export function Who({ by }: { by: ChangeDone['by'] }) {
-  if (by === null) return <span className="muted">{ACTOR_WORDS.unknown}</span>;
-  if (by === 'Owner') return <span className="status-word">{ACTOR_WORDS.owner}</span>;
+  if (by === null) return <span className="muted">{actorSaid(by)}</span>;
+  if (by === 'Owner') return <span className="status-word">{actorSaid(by)}</span>;
   if ('Session' in by) {
     return (
       <span className="status-word">
-        {ACTOR_WORDS.session} <span className="mono">{by.Session}</span>
+        {ACTOR_WORDS.session}<span className="mono">{by.Session}</span>
       </span>
     );
   }
@@ -368,7 +369,7 @@ export function Who({ by }: { by: ChangeDone['by'] }) {
       href={hashOf({ view: 'work', work: run.work, run: run.run })}
       title={ACTOR_WORDS.run(workName(run.work), run.run)}
     >
-      {ACTOR_WORDS.projectArchitect}
+      {actorSaid(by)}
     </a>
   );
 }

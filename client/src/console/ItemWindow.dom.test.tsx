@@ -33,6 +33,7 @@ import {
 } from '../works/words';
 import type {
   Act,
+  Actor,
   CellNow,
   Item,
   Items,
@@ -258,12 +259,12 @@ describe('the panel of the item selected', () => {
     // then when it was added, and at its right the cell the work stands at, by its id, before the strip; what it waits
     // for is its work's line's to say.
     expect(itemLine).toBe('Open – Added 1.1d ago review_plan');
-    expect(workLine).toContain('Waiting for you review_plan Review the plan');
+    expect(workLine).toContain('Waiting for the owner review_plan Review the plan');
     expect(noKeys(el)).toBe(true);
     // What it waits for is its card, under the line, in the look of every stop: why, and the button that ends it.
     const card = el.querySelector('[data-wait="limit"]') as HTMLElement;
     expect(card.className).toBe('cw-choice cw-choice-holds');
-    expect(text(card, '.cw-choice-q')).toEqual(['judge sent the cell back, 3 in a row, which is its limit.']);
+    expect(text(card, '.cw-choice-q')).toEqual(['judge sent the cell back, 3 in a row, which is its limit. Waiting for the owner.']);
     // It belongs to no cell, so its frame names none and is unbroken.
     expect(card.querySelector('.cw-choice-by')).toBe(null);
     expect(card.querySelector('button')?.title).toBe('Run the cell again past its limit');
@@ -312,15 +313,15 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.drawer-belongs')).toEqual(['wf-agents']);
   });
 
-  it("says a work the engine paused as waiting for you, its reason on its card, which alone lets it on: the switch shows the owner's own pause", () => {
+  it("says a work the engine paused as waiting for the owner, its reason on its card, which alone lets it on", () => {
     const sent: Sent = [];
     const el = draw(4, answered(sent));
     const [, workLine] = lines(el);
-    expect(workLine).toContain('Waiting for you');
+    expect(workLine).toContain('Waiting for the owner');
     expect(noKeys(el)).toBe(true);
     const card = el.querySelector('[data-wait="pause"]') as HTMLElement;
     expect(text(card, '.cw-choice-q')).toEqual([
-      "The engine paused the work. The agent's program exited with an error: the session could not be resumed.",
+      "The engine paused the work. The agent's program exited with an error: the session could not be resumed. Waiting for the owner.",
     ]);
     // The cell it is stopped at is filled in the stop's red in its strip, as on its card.
     const marks = [...el.querySelectorAll<HTMLElement>('.cw-item > .status-line .strip .state-mark')];
@@ -330,6 +331,26 @@ describe('the panel of the item selected', () => {
     act(() => (card.querySelector('button') as HTMLButtonElement).click());
     expect(sent).toEqual([[4, { kind: 'resume' }]]);
     expect(card.querySelector('button')?.textContent).toBe('Resume');
+  });
+
+  it('lifts a pause by a session or an architect with the work pause switch', async () => {
+    const actors: Actor[] = [
+      { Session: 'reviewer' },
+      { Architect: { project: 'wf-agents', work: 1, run: 2, call: 3 } },
+    ];
+    for (const actor of actors) {
+      const item = itemOf(12);
+      const work = { ...item.work, state: 'paused' as const, paused: 'owner' as const, pausedBy: actor };
+      const sent: Sent = [];
+      const el = draw({ ...item, work }, answered(sent));
+      const control = el.querySelector('.cw-acts [role="group"]');
+      const start = control?.querySelector<HTMLButtonElement>('button');
+      expect(control?.getAttribute('aria-label')).toBe('Work pause');
+      expect(text(el, '.cw-acts [aria-pressed="true"]')).toEqual(['Pause']);
+      expect(start?.title).toBe('Lift the pause and let the work go on');
+      await act(async () => start?.click());
+      expect(sent).toEqual([[12, { kind: 'resume' }]]);
+    }
   });
 
   it("shows the work's cells in the works page's strip, one mark per cell in the flow's order, each by its state", () => {
@@ -366,10 +387,10 @@ describe('the panel of the item selected', () => {
   it("says on the work's line what the work waits for and who gives it, and a run at its limit as a card under the state line", () => {
     const el = draw(20, answered([]));
     const [, workLine] = lines(el);
-    expect(workLine).toContain('Waiting for you implement Implement');
+    expect(workLine).toContain('Waiting for the owner implement Implement');
     expect(noKeys(el)).toBe(true);
     const card = el.querySelector('[data-wait="limit"]') as HTMLElement;
-    expect(text(card, '.cw-choice-q')).toEqual(["The cell's run had 2 returns sent back, which is its limit."]);
+    expect(text(card, '.cw-choice-q')).toEqual(["The cell's run had 2 returns sent back, which is its limit. Waiting for the owner."]);
     // It holds the work: on the red tint, with no line to say so, and it is no question: it has no frame of a cell.
     expect(card.className).toBe('cw-choice cw-choice-holds');
     expect(card.tagName).toBe('DIV');
@@ -704,7 +725,7 @@ describe('the panel of the item selected', () => {
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
     const [, workLine] = lines(el);
-    expect(workLine).toContain('Waiting for you research Initial research W25');
+    expect(workLine).toContain('Waiting for the owner research Initial research W25');
     expect(workLine).not.toContain('scope');
     expect(text(el, '.cw-item > .status-line .cell-id')).toEqual(['research']);
     expect(text(el, '.cw-item > .status-line .cell-title')).toEqual(['Initial research']);
@@ -825,9 +846,9 @@ describe("the work's state line, one part for every state", () => {
     }
   });
 
-  it("says a round under way as running, in one line, and the work's own pause on the switch alone", () => {
+  it("says a round under way as running, in one line, with the work's pause named beside it and pressed on the switch", () => {
     const el = at({ kind: 'round', cell: 'implement', run: 9, round: 2, since, at: null }, cellsAt('implement', 'running'), true);
-    expect(lines(el)[1]).toBe('Running implement Implement W25');
+    expect(lines(el)[1]).toBe('Running · Paused by someone who was not kept implement Implement W25');
     expect(noKeys(el)).toBe(true);
     expect(text(el, '.cw-acts [aria-pressed="true"]')).toEqual(['Pause']);
   });
@@ -933,7 +954,7 @@ describe('the questions put to the owner, in the panel of the item selected', ()
     );
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
-    expect(text(el, '.cw-choice-q')).toEqual(['What of scope?']);
+    expect(text(el, '.cw-choice-q')).toEqual(['What of scope?Waiting for the owner.']);
     // It holds the work: on the red tint, edged in red, with no line to say so.
     expect(el.querySelector('.cw-choice')?.className).toBe('cw-choice cw-choice-holds');
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it']]);
@@ -1002,9 +1023,11 @@ describe('the questions put to the owner, in the panel of the item selected', ()
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
     const [, workLine] = lines(el);
-    expect(workLine).toBe('Waiting for you merge Merge W25');
-    expect(text(el, '.cw-choice-q')).toEqual(['What of measure?', 'What of old?', 'What of read-time?']);
-    // No line says why the merge waits for them: each card is red and the work's line names the cell.
+    expect(workLine).toBe('Waiting for the owner merge Merge W25');
+    expect(text(el, '.cw-choice-q')).toEqual([
+      'What of measure?Waiting for the owner.', 'What of old?', 'What of read-time?Waiting for the owner.',
+    ]);
+    // The red cards name who can answer, and the work's line names the cell the waits hold.
     expect(el.textContent).not.toContain('The merge waits for this answer');
     // Those the merge waits for hold the work, on the red tint; the one answered stands with its answer, and is not
     // asked again.
@@ -1042,7 +1065,7 @@ describe('the questions put to the owner, in the panel of the item selected', ()
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
     // A list is drawn as every list is, each item a paragraph; a diff as the text it changes.
-    expect(text(el, '.cw-choice-q p')).toEqual(['Whether the change may merge.', 'flow/agents/tools/run_tests.toml: changed']);
+    expect(text(el, '.cw-choice-q p')).toEqual(['Whether the change may merge.', 'flow/agents/tools/run_tests.toml: changed', 'Waiting for the owner.']);
     // The diff stands folded under a row that says it is the diff, the words above naming its file.
     expect(text(el, '.cw-choice-q .cw-file')).toEqual(['The diff']);
     expect(diffLines(el)).toEqual([]);
@@ -1110,14 +1133,14 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
       { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'scope' }] },
       [question('scope', { waits: true })],
       answered(sent),
-      [answering('scope')],
+      [{ ...answering('scope'), architect: 'wf-agents' }],
     );
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
     // One card, which the address of what the work waits for names, and none under the status line.
     expect(el.querySelectorAll('[data-wait="answer-scope"]')).toHaveLength(1);
     expect(el.querySelector('.cw-waits')).toBeNull();
-    expect(text(el, '.cw-choice-q')).toEqual(['What of scope?']);
+    expect(text(el, '.cw-choice-q')).toEqual(['What of scope?Waiting for the owner or the architect of wf-agents.']);
     // It holds the work: on the red tint, edged in red, with no line to say so.
     expect(el.querySelector('.cw-choice')?.className).toBe('cw-choice cw-choice-holds');
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it']]);
@@ -1129,7 +1152,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(sent).toEqual([[12, { kind: 'answer', question: 'scope', version: 30, option: 2 }]]);
   });
 
-  it('shows a question the merge waits for as holding the work, which waits for you, and sends its answer', async () => {
+  it('shows a question the merge waits for as holding the work, which waits for the owner, and sends its answer', async () => {
     const sent: Sent = [];
     const merge: Now = {
       kind: 'waits',
@@ -1140,8 +1163,8 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     const el = drawQuestions(merge, [question('measure'), old], answered(sent), [answering('measure')]);
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
-    // It waits for you at the merge's check, in one line.
-    expect(lines(el)[1]).toContain('Waiting for you merge Merge');
+    // It waits for the owner at the merge's check, in one line.
+    expect(lines(el)[1]).toContain('Waiting for the owner merge Merge');
     expect(noKeys(el)).toBe(true);
     // The card the address of the engine's wait for its answer opens, which says what it asks; the one answered asks
     // nothing.
@@ -1230,6 +1253,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(text(card, '.cw-choice-q p').slice(1)).toEqual([
       'flow/agents/tools/run_tests.toml (+2 −2 words): The tool needs a longer timeout.',
       'wf-agents.toml (+2 −0 words): it gives none.',
+      'Waiting for the owner.',
     ]);
     openDiffs(card);
     expect(diffLines(card)).toEqual(['ms = -[1000] +[2000]', '+[name = "x"]']);
@@ -1250,10 +1274,11 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
 
   it("shows the architect's remark under a question's options, and nothing at all where there is none", async () => {
     const at = Date.now() - 12 * 60_000;
+    const actor = { Architect: { project: 'trial', work: 1, run: 2, call: 3 } };
     const el = drawQuestions(
       { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'scope' }] },
       [
-        question('scope', { waits: true, remark: { version: 30, at, text: 'Take **1**.\n\nIt is short.' } }),
+        question('scope', { waits: true, remark: { version: 30, at, text: 'Take **1**.\n\nIt is short.', ...{ actor } } }),
         question('none', { remark: null }),
         // As an engine before remarks gives it.
         question('unsaid'),
@@ -1265,7 +1290,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     await act(async () => undefined);
     // It is Markdown, as a message in the item's talk is, under who wrote it and how long ago.
     expect(remarks(el)).toEqual([
-      ['cw-remark', ['Architect', '12m ago'], '<p>Take <strong>1</strong>.</p><p>It is short.</p>'],
+      ['cw-remark', ['the architect of trial', '12m ago'], '<p>Take <strong>1</strong>.</p><p>It is short.</p>'],
       null,
       null,
     ]);
@@ -1283,20 +1308,19 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
       [
-        question('earlier', { remark: { version: 29, at, text: 'Take 1.' } }),
+        question('earlier', { remark: { version: 29, at, text: 'Take 1.', ...{ actor: { Session: 'architect' } } } }),
         // On a version of another cell's questions, which has no number among this cell's.
         question('elsewhere', { remark: { version: null, at, text: 'Take 2.' } }),
-        question('latest', { remark: { version: 30, at, text: 'Take 1.' } }),
+        question('latest', { remark: { version: 30, at, text: 'Take 1.', ...{ actor: 'Owner' as const } } }),
       ],
       answered([]),
     );
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
-    const before = ['cw-remark muted', ['Architect', REMARK_WORDS.before, '3h ago']];
     expect(remarks(el).map((remark) => remark?.slice(0, 2))).toEqual([
-      before,
-      before,
-      ['cw-remark', ['Architect', '3h ago']],
+      ['cw-remark muted', ['the session architect', REMARK_WORDS.before, '3h ago']],
+      ['cw-remark muted', ['someone who was not kept', REMARK_WORDS.before, '3h ago']],
+      ['cw-remark', ['the owner', '3h ago']],
     ]);
   });
 
@@ -1312,7 +1336,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     // Answered, it opens folded.
     expect(remarks(el)).toEqual([null]);
     act(() => (el.querySelector('.fold-line') as HTMLButtonElement).click());
-    expect(remarks(el).map((r) => r?.slice(0, 2))).toEqual([['cw-remark', ['Architect', '1m ago']]]);
+    expect(remarks(el).map((r) => r?.slice(0, 2))).toEqual([['cw-remark', ['someone who was not kept', '1m ago']]]);
     expect(el.querySelector('.cw-remark')?.previousElementSibling?.className).toBe('cw-options');
   });
 
@@ -1335,32 +1359,34 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     // Settled: its options words alone, with no radio mark to press, the one taken marked by a tick that says so.
     expect(options(el)).toEqual([['Keep itRecommended', 'Drop it *']]);
     expect(el.querySelector('.cw-option, .cw-radio')).toBeNull();
-    expect(el.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('The option you took');
+    expect(el.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('Option taken by someone who was not kept');
     expect([...el.querySelectorAll('button')].filter((b) => b.textContent?.startsWith('Send ('))).toEqual([]);
   });
 
   // A question the architect answered for the owner says so on its tick and under its options, with the reason it gave, and
   // never that the owner took the option; one the owner answered says what it did. Fails where the architect's answer
   // reads as the owner's, or its reason is not shown.
-  it("says a question the architect answered was answered by the architect, with its reason, and not that the owner took the option", async () => {
+  it('names the recorded answerer on the option and its reason', async () => {
     const architect = { Architect: { project: 'wf', work: 3, run: 5, call: 9 } };
-    const at = Date.now() - 60_000;
+    const time = Date.now() - 60_000;
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
       [
-        question('theirs', { answer: { option: 1, at, why: 'It is what the asker recommends.', wrote: null, actor: architect } }),
+        question('theirs', { answer: { option: 1, at: 39, time, why: 'It is what the asker recommends.', wrote: null, actor: architect } }),
         question('mine', { answer: { option: 2, at: 40, why: null, wrote: null, actor: 'Owner' } }),
+        question('session', { answer: { option: 1, at: 41, why: null, wrote: null, actor: { Session: 'architect' } } }),
       ],
       answered([]),
     );
     await act(async () => undefined);
     for (const fold of el.querySelectorAll('.fold-line')) act(() => (fold as HTMLButtonElement).click());
-    const [theirs, mine] = [...el.querySelectorAll('.cw-choice')];
-    expect(theirs.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('The option the architect took for you');
-    expect(theirs.querySelector('.cw-remark .status-line')?.textContent).toContain('answered for you');
+    const [theirs, mine, session] = [...el.querySelectorAll<HTMLElement>('.cw-choice')];
+    expect(theirs.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('Option taken by the architect of wf');
+    expect(text(theirs, '.cw-remark .status-line > span')).toEqual(['the architect of wf', 'answered', '1m ago']);
     expect(theirs.querySelector('.cw-remark .cw-md')?.textContent).toContain('It is what the asker recommends.');
-    expect(mine.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('The option you took');
+    expect(mine.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('Option taken by the owner');
     expect(mine.querySelector('.cw-remark')).toBeNull();
+    expect(session.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label')).toBe('Option taken by the session architect');
   });
 
   it('draws the number of an item in the options of a question answered as a link, and in those still to pick as plain words, which stand in buttons', async () => {
@@ -2199,9 +2225,13 @@ describe('the talk with the architect in the window', () => {
   const MIN = 60_000;
   /// The talk of an item: the owner asked, the architect answered, and the owner's last words wait for an answer.
   const TALK: TalkMessage[] = [
-    { n: 1, at: Date.now() - 50 * MIN, from: 'owner', after: 0, text: 'Why is it back at the implementation?', answered: true },
-    { n: 2, at: Date.now() - 30 * MIN, from: 'architect', after: 1, text: 'The review asked for the old counts too.', answered: true },
-    { n: 3, at: Date.now() - 10 * MIN, from: 'owner', after: 2, text: 'Then merge it today.', answered: false },
+    { n: 1, at: Date.now() - 50 * MIN, from: 'owner', actor: 'Owner', after: 0, text: 'Why is it back at the implementation?', answered: true },
+    {
+      n: 2, at: Date.now() - 30 * MIN, from: 'architect',
+      actor: { Architect: { project: 'wf-agents', work: 1, run: 2, call: 3 } },
+      after: 1, text: 'The review asked for the old counts too.', answered: true,
+    },
+    { n: 3, at: Date.now() - 10 * MIN, from: 'owner', actor: 'Owner', after: 2, text: 'Then merge it today.', answered: false },
   ];
   type Talking = Pick<ReturnType<typeof talking>, 'loadTalk' | 'sayInTalk'>;
   type Ask = { way: 1 | -1; begin: boolean; seq: number };
@@ -2270,7 +2300,7 @@ describe('the talk with the architect in the window', () => {
     talkMessages(el).map((m) => (m.classList.contains('cw-message-owner') ? m.querySelector('svg')?.getAttribute('aria-label') : m.title));
 
   it('stands as a section named Architect before Agents, which was the discussion, and holds the talk in order, each message drawn as a message of Agents', async () => {
-    const { el } = await talkPanel();
+    const { el, item } = await talkPanel();
     // The window ends with the item's record of changes, which holds the item's adding alone.
     expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')).toEqual(['Architect 3', 'Agents 0', 'Changes 1']);
     expect(
@@ -2281,9 +2311,9 @@ describe('the talk with the architect in the window', () => {
         m.getAttribute('data-talk'),
       ]),
     ).toEqual([
-      ['cw-message cw-message-owner', 'You', TALK[0].text, '1'],
-      ['cw-message', 'Architect', TALK[1].text, '2'],
-      ['cw-message cw-message-owner', 'You', TALK[2].text, '3'],
+      ['cw-message cw-message-owner', 'the owner', TALK[0].text, '1'],
+      ['cw-message', `the architect of ${item.project}`, TALK[1].text, '2'],
+      ['cw-message cw-message-owner', 'the owner', TALK[2].text, '3'],
     ]);
     // Each mark says whether the one the message is for has taken it in: the architect answered the owner's first words
     // and not the last, and the owner has read the architect's.

@@ -337,7 +337,7 @@ pub struct NotGoingOn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Stuck {
-    /// The owner paused its work, or it was added paused and not let on.
+    /// A person paused its work, or it was added paused and not let on.
     Paused,
     /// Its work waits on the owner.
     ForAPerson,
@@ -658,6 +658,9 @@ impl Line {
                 hash.num(waits.len() as u64);
                 for wait in waits {
                     hash.text(&wait.key).kind(&wait.ends);
+                    if let Some(project) = &wait.architect {
+                        hash.text(project);
+                    }
                 }
             }
             Line::Turn { project, holder, .. } => {
@@ -2559,6 +2562,7 @@ mod tests {
                 key: "question".to_string(),
                 why: why.to_string(),
                 ends,
+                architect: None,
             }],
         }
     }

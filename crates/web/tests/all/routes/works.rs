@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::routes::{START, get_json, greeted, pass, post, refused, running, running_scripted, trial_script};
+use crate::routes::{START, get_json, greeted, pass, post, post_as, refused, running, running_scripted, trial_script};
 
 const WHY: &str = "The cell's run had 2 returns sent back, its limit.";
 
@@ -398,18 +398,31 @@ async fn a_run_is_read_whole_by_its_own_route() {
         read,
         json!({ "run": run_of(&page), "sessions": sessions, "blocks": [] })
     );
-    // The owner lets the plan go on past its limit, and its next round hands in the plan.
+    // A session lets the plan go on past its limit, and its next round hands in the plan.
     let halt = page["summary"]["now"]["on"][0]["halt"].clone();
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "goOn", "halt": halt }))
-            .await
-            .0,
+        post_as(
+            router,
+            "/api/v1/works/2/acts",
+            &json!({ "kind": "goOn", "halt": halt }),
+            Some("session:reviewer"),
+        )
+        .await
+        .0,
         StatusCode::NO_CONTENT
     );
     pass(2000).await;
     let page = get_json(router, "/api/v1/works/2").await;
     let read = get_json(router, "/api/v1/works/2/runs/1").await;
     assert_eq!(read["run"], run_of(&page));
+    let released = read["run"]["halts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["halt"] == halt)
+        .unwrap();
+    assert!(released["done"].is_u64(), "{released}");
+    assert_eq!(released["actor"], json!({ "Session": "reviewer" }));
     assert_eq!(read["run"]["end"]["kind"], json!("finished"), "{read}");
     let written: Vec<(&Value, Vec<&Value>)> = (read["blocks"].as_array().unwrap().iter())
         .map(|block| {

@@ -6,14 +6,14 @@ use flow::agents::sentence;
 use hyper::Method;
 use web::record::{Entry, RecordPart};
 use web::works::{
-    Act, Back, Block, CellState, Dependency, Earlier, FirstItem, Halt, Message, Now, Pauser, QuestionPage, Region, Run,
-    Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
+    Act, Back, Block, CellState, Dependency, Earlier, Ends, FirstItem, Halt, Message, Now, Pauser, QuestionPage,
+    Region, Run, Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
 };
 
 use super::present;
 use super::said::{
-    Fit, PARAGRAPH, call_past, continues_words, cost_past, duration, first_line, item_changed, level, project, spent,
-    time_past, utc, who,
+    Fit, PARAGRAPH, architect_name, call_past, continues_words, cost_past, duration, first_line, item_changed, level,
+    project, session_name, spent, time_past, utc, who,
 };
 use super::{LISTED, clock, encoded, item_number, send, warned, work_number};
 
@@ -291,15 +291,22 @@ pub(super) async fn ask_cancel(address: SocketAddr, work: u64, why: String) -> R
 }
 
 /// A question as it stands, in lines: its name, cell and version, by its number, the first line of what it asks, its
-/// options, the owner's answer and the architect's remark, whole or its first line alone; of one withdrawn, why.
-fn question(q: &QuestionPage, whole: bool) -> Vec<String> {
+/// options, the owner's answer and the architect's remark, whole or its first line alone; of one withdrawn, why. Where
+/// `ask_above` says the work's waits give what it asks already, with who can answer, it says only that, and the ask is
+/// not given twice.
+fn question(q: &QuestionPage, whole: bool, ask_above: bool) -> Vec<String> {
     let by = if q.engine { ", asked by the engine" } else { "" };
     let waits = if q.waits { ", waits" } else { "" };
+    let above = if ask_above && q.withdrawn.is_none() {
+        ", its ask is above"
+    } else {
+        ""
+    };
     // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
     // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
     // for a withdrawn question, which returns earlier.
     let version = q.version.map_or_else(|| "none".to_string(), |n| n.to_string());
-    let head = format!("  {} (of {}, version {version}{by}{waits})", q.name, q.cell);
+    let head = format!("  {} (of {}, version {version}{by}{waits}{above})", q.name, q.cell);
     if let Some(why) = &q.withdrawn {
         return vec![format!("{head}: withdrawn: {why}")];
     }
@@ -310,7 +317,11 @@ fn question(q: &QuestionPage, whole: bool) -> Vec<String> {
     // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
     // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
     // for a withdrawn question, which returns earlier.
-    let mut lines = vec![format!("{head}: {}", first.unwrap_or_default())];
+    let ask = first.unwrap_or_default();
+    let mut lines = vec![match above {
+        "" => format!("{head}: {ask}"),
+        _ => head,
+    }];
     for (i, way) in q.options.iter().enumerate() {
         let n = i as u64 + 1;
         let recommended = if q.recommends == Some(n) { " (recommended)" } else { "" };
@@ -507,6 +518,7 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
     let summary = &page.summary;
     let work = summary.number;
     let (named_work, named_item) = (work_number(work), item_number(summary.item));
+    let now_words = present::now_for_show(summary, fit);
     let mut lines = vec![
         format!(
             "Work {named_work} of item {named_item} \"{}\" at {}, {}, on the flow {}.",
@@ -515,7 +527,7 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
             project(page.project.as_deref()),
             summary.flow
         ),
-        format!("Now: {}", sentence(&present::now(&summary.now, fit))),
+        format!("Now: {}", sentence(&now_words)),
         format!(
             "Paused: {}.",
             match summary.paused {
@@ -567,7 +579,11 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
             earlier.before
         ));
     }
-    lines.extend(history_entries(record, fit).into_iter().flatten());
+    lines.extend(
+        history_entries(record, fit, held_by(summary, record).as_ref())
+            .into_iter()
+            .flatten(),
+    );
     lines.push("Cells:".to_string());
     for cell in &summary.cells {
         // default: a cell with no open run leaves out `in run N`.
@@ -620,7 +636,16 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
         // Those not answered first, which may hold the work for the owner.
         let (waiting, other): (Vec<&QuestionPage>, Vec<&QuestionPage>) = page.questions.iter().partition(|q| open(q));
         let order: Vec<&QuestionPage> = waiting.iter().chain(&other).copied().collect();
-        lines.extend(order.iter().take(SHOWN).flat_map(|q| question(q, false)));
+        // What a question that the work waits on for a person asks is said once, by the wait, with who can answer.
+        let asked_above = |q: &QuestionPage| {
+            (summary.waits.iter())
+                .any(|wait| matches!(&wait.ends, Ends::Answer { question, .. } if *question == q.name))
+        };
+        lines.extend(
+            (order.iter())
+                .take(SHOWN)
+                .flat_map(|q| question(q, false, asked_above(q))),
+        );
         let more = order.len().saturating_sub(SHOWN);
         if more > 0 {
             let of = match waiting.len().saturating_sub(SHOWN) {
@@ -763,13 +788,16 @@ fn waits_said(summary: &web::works::Summary, fit: Fit) -> Vec<String> {
     if summary.waits.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec!["Waits for the owner:".to_string()];
+    let mut lines = vec!["Waits for a person:".to_string()];
     for wait in &summary.waits {
         let why = fit.text(&wait.why);
-        let mut why = why.lines();
-        // default: a wait whose reason is empty is said by its key alone.
-        lines.push(format!("  {}: {}", wait.key, why.next().unwrap_or_default()));
-        lines.extend(why.map(|line| format!("    {line}")));
+        let makers = super::attention::wait_makers(wait.architect.as_deref());
+        let said = format!("{} Waiting for {makers}.", sentence(&why));
+        let said = said.trim_start();
+        // default: a reason of one line has no lines after it.
+        let (first, rest) = said.split_once('\n').unwrap_or((said, ""));
+        lines.push(format!("  {}: {first}", wait.key));
+        lines.extend(rest.lines().map(|line| format!("    {line}")));
     }
     lines
 }
@@ -834,10 +862,40 @@ fn because(why: Option<&str>, fit: Fit) -> String {
     why.map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)))
 }
 
+/// The pause of a person that holds a work now, as a step of its item's record page, which `show` says already: who
+/// made it under `Paused`, and, where the work is stopped, why under `Now`.
+struct Held {
+    /// The place of the step in the work's records.
+    at: u64,
+    /// Whether `Now` gives its reason.
+    why_above: bool,
+}
+
+/// The step of the record page that is the pause holding the work now, where a person's pause does: the latest pause or
+/// let-on of a person the page holds, when it is a pause.
+fn held_by(summary: &web::works::Summary, record: &RecordPart) -> Option<Held> {
+    if summary.paused != Some(Pauser::Owner) {
+        return None;
+    }
+    let mut held = None;
+    for entry in record.in_order() {
+        match entry {
+            Entry::Step(Step::Paused { at, .. }) => held = Some(*at),
+            Entry::Step(Step::Resumed { .. }) => held = None,
+            _ => {}
+        }
+    }
+    held.map(|at| Held {
+        at,
+        why_above: matches!(summary.now, Now::Paused { by: Pauser::Owner, .. }),
+    })
+}
+
 /// What happened to a work's item since it was added, as a page of its record holds it ([`RecordPart`]): the changes
 /// made to it, and what a person did to its work, each at its time and by whom, in the order they happened, each its
-/// lines, each free text as `fit` gives it. The adding is said by the item's own line ([`added`]).
-fn history_entries(record: &RecordPart, fit: Fit) -> Vec<Vec<String>> {
+/// lines, each free text as `fit` gives it; the pause that `held` says `show` has said already, only when it was made.
+/// The adding is said by the item's own line ([`added`]).
+fn history_entries(record: &RecordPart, fit: Fit, held: Option<&Held>) -> Vec<Vec<String>> {
     let mut happened = Vec::new();
     for entry in record.in_order() {
         let line = match entry {
@@ -879,10 +937,22 @@ fn history_entries(record: &RecordPart, fit: Fit) -> Vec<Vec<String>> {
                     who(actor.as_ref()),
                     fit.quoted(why)
                 ),
-                Step::Paused { time, why, actor, .. } => {
-                    let why = because(why.as_deref(), fit);
-                    format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref()))
-                }
+                Step::Paused {
+                    at, time, why, actor, ..
+                } => match held.filter(|held| held.at == *at) {
+                    Some(held) => {
+                        let why = if held.why_above {
+                            String::new()
+                        } else {
+                            because(why.as_deref(), fit)
+                        };
+                        format!("  {}: paused, the pause that holds the work now{why}", utc(*time))
+                    }
+                    None => {
+                        let why = because(why.as_deref(), fit);
+                        format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref()))
+                    }
+                },
                 Step::Resumed { time, actor, why, .. } => {
                     let why = because(why.as_deref(), fit);
                     format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref()))
@@ -921,7 +991,7 @@ fn show_record(number: u64, record: &RecordPart, before: Option<u64>) -> String 
         Some(before) => format!(" before {}", utc(before)),
         None => String::new(),
     };
-    let entries = history_entries(record, Fit::Within(number));
+    let entries = history_entries(record, Fit::Within(number), None);
     // default: a page that reaches the adding has none before it.
     let earlier = record.earlier.map_or(0, |earlier| earlier.entries.saturating_sub(1));
     if entries.is_empty() && earlier == 0 {
@@ -940,7 +1010,7 @@ fn show_record(number: u64, record: &RecordPart, before: Option<u64>) -> String 
 
 /// The entries of a work's questions, in the order of their names, each its lines.
 fn question_entries(page: &WorkPage) -> Vec<Vec<String>> {
-    page.questions.iter().map(|q| question(q, true)).collect()
+    page.questions.iter().map(|q| question(q, true, false)).collect()
 }
 
 /// How a round missed its session's cache and why: what differed from the call before, that nothing did, which is a
@@ -1205,10 +1275,10 @@ fn run_or_none(run: Option<u64>) -> String {
 
 fn writer(writer: &Writer) -> String {
     match writer {
-        Writer::Owner => "the owner".to_string(),
-        Writer::Architect => "the architect, for the owner".to_string(),
-        Writer::Session { name } => format!("the session {name}"),
-        Writer::Unknown => "someone not recorded".to_string(),
+        Writer::Owner => who(Some(&service::Actor::Owner)),
+        Writer::Architect { project } => architect_name(project),
+        Writer::Session { name } => session_name(name),
+        Writer::Unknown => who(None),
         Writer::Outside => "the outside".to_string(),
         Writer::Run { run, cell } => format!("{cell} in run {run}"),
     }
@@ -1281,6 +1351,142 @@ mod tests {
         );
         assert!(!whole.contains("(cut;"), "{whole}");
         assert!(!said(None).contains("Reason for the pause"));
+    }
+
+    #[test]
+    fn show_names_a_pauser_once() {
+        let mut page = work(0, 0, 0, 0, 0);
+        let actor = service::Actor::Session("assistant".to_string());
+        let why = "Wait for the review.\nThe review covers both changes.";
+        page.summary.paused = Some(Pauser::Owner);
+        page.summary.paused_by = Some(actor.clone());
+        page.summary.now = paused_for(Some(why));
+        if let Now::Paused { actor: now_actor, .. } = &mut page.summary.now {
+            *now_actor = Some(actor.clone());
+        }
+        let records = record(
+            0,
+            &[Step::Paused {
+                at: 3,
+                time: 18,
+                by: Pauser::Owner,
+                why: Some(why.to_string()),
+                actor: Some(actor),
+            }],
+            SHOWN,
+        );
+        let said = show(&page, &records, 18);
+        assert_eq!(said.matches("the session assistant").count(), 1, "{said}");
+        assert_eq!(said.matches("Wait for the review.").count(), 1, "{said}");
+        assert!(said.contains("The review covers both changes."), "{said}");
+        let history = history_said(&records);
+        assert!(history.contains("paused, by the session assistant"), "{history}");
+        assert!(history.contains("The review covers both changes."), "{history}");
+    }
+
+    // A pause that holds a work under way, which `Now` does not say, is named once and its reason given once: the pause's
+    // own line of the history says when it was made and that it is the one in force, and leaves who and why where `show`
+    // says them. A pause the work was let on from, and one that is not the latest, are said whole. Fails where the
+    // history names the pauser or the reason again, or says nothing of the reason where `Now` does not give it.
+    #[test]
+    fn show_says_the_pause_in_force_once_in_the_history_whether_or_not_now_gives_its_reason() {
+        let actor = service::Actor::Session("assistant".to_string());
+        let paused = |at, time, why: &str| Step::Paused {
+            at,
+            time,
+            by: Pauser::Owner,
+            why: Some(why.to_string()),
+            actor: Some(actor.clone()),
+        };
+        let mut page = work(0, 0, 0, 0, 0);
+        page.summary.paused = Some(Pauser::Owner);
+        page.summary.paused_by = Some(actor.clone());
+        let records = record(
+            0,
+            &[
+                paused(3, 18, "Hold for the old review."),
+                Step::Resumed {
+                    at: 4,
+                    time: 19,
+                    actor: Some(service::Actor::Owner),
+                    why: None,
+                },
+                paused(5, 20, "Hold for the new review."),
+            ],
+            SHOWN,
+        );
+        // A round of the work is under way: `Now` says no reason, so the history says it, and who is said under `Paused`.
+        page.summary.now = Now::Round {
+            cell: "plan".to_string(),
+            run: 1,
+            round: 1,
+            since: 1,
+            at: None,
+            queued_for: None,
+        };
+        let said = show(&page, &records, 20);
+        assert_eq!(said.matches("the session assistant").count(), 2, "{said}");
+        assert_eq!(said.matches("Hold for the new review.").count(), 1, "{said}");
+        assert!(
+            said.contains(&format!(
+                "{}: paused, the pause that holds the work now, because",
+                utc(20)
+            )),
+            "{said}"
+        );
+        // The pause the work was let on from is a past one and is said whole, who and why.
+        assert!(
+            said.contains(&format!(
+                "{}: paused, by the session assistant, because \"Hold for the old review.\"",
+                utc(18)
+            )),
+            "{said}"
+        );
+        // Let on after the pause, no pause is in force and every line is said whole.
+        let mut after = records;
+        after.steps.pop();
+        page.summary.paused = None;
+        let said = show(&page, &after, 20);
+        assert_eq!(said.matches("the session assistant").count(), 1, "{said}");
+        assert!(!said.contains("the pause that holds the work now"), "{said}");
+    }
+
+    #[test]
+    fn show_names_who_can_end_each_wait() {
+        let mut page = work(0, 0, 0, 2, 2);
+        for (question, (name, ask)) in page
+            .questions
+            .iter_mut()
+            .zip([("hold_before_merge", "May it merge?"), ("approach", "Which approach?")])
+        {
+            question.name = name.to_string();
+            question.ask = Some(ask.to_string());
+            question.version = Some(1);
+        }
+        page.summary.now = Now::Waits {
+            at: "merge".to_string(),
+            on: ["hold_before_merge", "approach"]
+                .into_iter()
+                .map(|name| Waited::Answer {
+                    question: name.to_string(),
+                })
+                .collect(),
+        };
+        page.summary.waits = serde_json::from_value(serde_json::json!([
+            { "key": "answer-hold_before_merge", "why": "May it merge?", "ends": { "kind": "answer", "question": "hold_before_merge", "version": 1 } },
+            { "key": "answer-approach", "why": "Which approach?", "architect": "trial", "ends": { "kind": "answer", "question": "approach", "version": 1 } }
+        ])).unwrap();
+        let said = show(&page, &record(0, &[], SHOWN), 0);
+        assert!(said.contains("May it merge? Waiting for the owner."), "{said}");
+        assert!(
+            said.contains("Which approach? Waiting for the owner or the architect of trial."),
+            "{said}"
+        );
+        assert_eq!(said.matches("May it merge?").count(), 1, "{said}");
+        assert_eq!(said.matches("Which approach?").count(), 1, "{said}");
+        let questions = questions_said(&page, 1);
+        assert!(questions.contains("May it merge?"), "{questions}");
+        assert!(questions.contains("Which approach?"), "{questions}");
     }
 
     // What `show` says of the follow is bounded: it names at most NEWS_SHOWN areas and counts the rest, however many a
@@ -1441,7 +1647,7 @@ mod tests {
 
     /// The lines of a question after what it asks and whether it is answered: those of its remark.
     fn remark_lines(q: &QuestionPage, whole: bool) -> Vec<String> {
-        question(q, whole).split_off(2)
+        question(q, whole, false).split_off(2)
     }
 
     const NONE_YET: &str = "    no remark on it yet: wf-agents remark <work> scope 2 --text TEXT";
@@ -1457,11 +1663,12 @@ mod tests {
             page.answer = Some(web::works::AnswerPage {
                 option: 1,
                 at: 5,
+                time: None,
                 why: None,
                 actor: answer,
                 wrote: None,
             });
-            question(&page, false)
+            question(&page, false, false)
         };
         let lines = said(
             Some(service::Actor::Session("assistant".to_string())),
@@ -1523,6 +1730,7 @@ mod tests {
             answer: Some(web::works::AnswerPage {
                 option: 1,
                 at: 5,
+                time: None,
                 why: None,
                 actor: Some(service::Actor::Owner),
                 wrote: None,
@@ -1826,6 +2034,7 @@ mod tests {
                 name: "run_tests".to_string(),
                 input: String::new(),
             },
+            actor: None,
             made: halt,
             done: Some(halt + 1),
             chars: None,
@@ -2180,7 +2389,11 @@ mod tests {
             lines: None,
             writer: match &by {
                 Writer::Run { cell, .. } => Some(cell.clone()),
-                Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown | Writer::Outside => None,
+                Writer::Owner
+                | Writer::Architect { .. }
+                | Writer::Session { .. }
+                | Writer::Unknown
+                | Writer::Outside => None,
             },
             versions: vec![Version {
                 at,
@@ -2213,7 +2426,9 @@ mod tests {
         assert_eq!(texts_of(&page, None), Ok(vec![("request".to_string(), 1)]));
         // The architect's, a session's, and one whose writer the work did not keep are the item's own text as well.
         for by in [
-            Writer::Architect,
+            Writer::Architect {
+                project: "wf-agents".to_string(),
+            },
             Writer::Session {
                 name: "architect".to_string(),
             },
@@ -2317,13 +2532,14 @@ mod tests {
         page.summary.waits = vec![web::works::Wait {
             key: "answer-way".to_string(),
             why: text.clone(),
+            architect: None,
             ends: web::works::Ends::Answer {
                 question: "way".to_string(),
                 version: Some(1),
             },
         }];
         let shown = show(&page, &record(0, &[], SHOWN), 0);
-        assert!(shown.contains("\nWaits for the owner:\n  answer-way: "), "{shown}");
+        assert!(shown.contains("\nWaits for a person:\n  answer-way: "), "{shown}");
         for line in head.lines() {
             assert!(shown.contains(line), "a line of the reason's beginning is left out");
         }

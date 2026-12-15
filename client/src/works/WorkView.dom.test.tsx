@@ -243,7 +243,7 @@ describe('the list of works', () => {
       false,
     ]);
     // The column of states holds the state and the cell alone, never why (principle a-column-holds-what-is-alike).
-    expect(rows[2].querySelector('.now-words')?.textContent).toBe('Waiting for you · plan');
+    expect(rows[2].querySelector('.now-words')?.textContent).toBe('Waiting for the owner · plan');
     expect(rows[2].querySelectorAll('.strip .state-mark')).toHaveLength(6);
     await click(rows[7]);
     expect(window.location.hash).toBe('#/works/41');
@@ -306,7 +306,7 @@ describe('the list of works', () => {
       expect(g.querySelectorAll('table.works > thead th')).toHaveLength(9);
     }
     // The view's line counts every work and what waits for the owner, and holds no choice of a project.
-    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 5 things wait for you');
+    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 5 things wait for the owner');
     expect(page.querySelector('.view-line select')).toBeNull();
   });
 
@@ -405,10 +405,10 @@ describe('the list of works', () => {
     expect(fitted()[0]).toBe('130px');
   });
 
-  it("says that a work the engine paused waits for you in the owner's tone, its stop's cell in red, and a fault in the tone of what failed", () => {
+  it("says that a work the engine paused waits for the owner in the owner's tone, its stop's cell in red, and a fault in the tone of what failed", () => {
     const page = draw(<WorksTable items={fixtureItems()} />, fixtureSource());
     const row = page.querySelector('[data-work="50"]') as HTMLElement;
-    expect(row.querySelector('.now-words')?.textContent).toBe('Waiting for you · implement');
+    expect(row.querySelector('.now-words')?.textContent).toBe('Waiting for the owner · implement');
     expect(row.querySelector('.now')?.className).toContain('now-owner');
     expect(row.querySelector('.now-paused')).toBeNull();
     // The cell the work is stopped at is filled in the stop's red, and no other, and says it is stopped.
@@ -484,10 +484,10 @@ describe('the filter of the list of works by state', () => {
     const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
     // 47 merged and 48 cancelled are left out; the rest stand in the list's order.
     expect(listed(page)).toEqual([42, 50, 43, 44, 45, 46, 49, 41]);
-    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 2 hidden by state, 5 things wait for you');
+    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 2 hidden by state, 5 things wait for the owner');
     // Every state has a button in the same order, even when no works are in it.
     expect.soft(buttons(page)).toEqual([
-      ['5', 'true', 'Waiting for you: 5 works, shown. Press to hide them'],
+      ['5', 'true', 'Waiting for the owner: 5 works, shown. Press to hide them'],
       ['1', 'true', 'Stuck: 1 work, shown. Press to hide it'],
       ['1', 'true', 'Running: 1 work, shown. Press to hide it'],
       ['0', 'true', 'Waiting: 0 works, shown. Press to hide them'],
@@ -512,7 +512,7 @@ describe('the filter of the list of works by state', () => {
     expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('notStarted,cancelled');
     await click(pressing(page, 'Running'));
     expect(listed(page)).toEqual([50, 43, 44, 45, 46, 49, 41, 47]);
-    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 2 hidden by state, 5 things wait for you');
+    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 2 hidden by state, 5 things wait for the owner');
     expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('running,notStarted,cancelled');
     // Drawn anew, as after a reload, the list hides what the owner last chose.
     expect(listed(draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource()))).toEqual([
@@ -521,7 +521,7 @@ describe('the filter of the list of works by state', () => {
     // Every state shown, it says nothing of hidden works.
     for (const state of ['Not started', 'Cancelled', 'Running']) await click(pressing(page, state));
     expect(listed(page)).toHaveLength(10);
-    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 5 things wait for you');
+    expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 5 things wait for the owner');
     expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('');
   });
 
@@ -1135,7 +1135,7 @@ describe('what the owner does', () => {
   it("does it in the work's item window, and reads the work again once it is taken", async () => {
     const { page, source, acted } = await drawWork(42);
     const window = page.querySelector('aside') as HTMLElement;
-    expect(window.querySelector('.cw-acts .switch')?.getAttribute('aria-label')).toBe('Your own pause of the work');
+    expect(window.querySelector('.cw-acts .switch')?.getAttribute('aria-label')).toBe('Work pause');
     await click(button(window, 'Pause'));
     expect(source.acts).toEqual([{ work: 42, what: { kind: 'pause' } }]);
     expect(acted.times).toBe(1);

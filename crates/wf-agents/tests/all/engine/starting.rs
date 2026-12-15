@@ -170,9 +170,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "request=Please.",
     ]);
     engine.says(&["resume", "3"]);
-    engine.until(&["show", "3"], |line| {
-        line.starts_with("Now: waits at plan for the owner")
-    });
+    engine.until(&["show", "3"], |line| line.starts_with("  limit: "));
     drop(engine);
 
     let engine = Engine::start(&place);

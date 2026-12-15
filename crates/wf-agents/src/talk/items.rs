@@ -702,7 +702,7 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
                 format!("{item} was pinned to no account already.", item = item_number(*item))
             }
             (ChangeAsked::HoldsBeforeMerge { item, holds: true }, true) => format!(
-                "{item} holds its work before its merge: once everything before the check has passed, the work waits for your answer to the question it asks, and cancelling the item merges nothing.",
+                "{item} holds its work before its merge: once everything before the check has passed, the work waits for the owner's answer to the question it asks, and cancelling the item merges nothing.",
                 item = item_number(*item)
             ),
             (ChangeAsked::HoldsBeforeMerge { item, holds: true }, false) => {
@@ -1214,6 +1214,19 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    // A change that holds an item's work before its merge says whom the work then waits for: the owner, by name, and
+    // the owner alone, since a session reads the line and would take `your` for itself. Fails where the line speaks of
+    // `your` answer or leaves out who answers.
+    #[test]
+    fn a_hold_before_the_merge_says_the_work_waits_for_the_owners_answer_by_name() {
+        let said = changed(&[ChangeAsked::HoldsBeforeMerge { item: 5, holds: true }], &[true], None);
+        assert!(
+            said.contains("the work waits for the owner's answer to the question it asks"),
+            "{said}"
+        );
+        assert!(!said.contains("your"), "{said}");
     }
 
     // The lines of a list are bounded: whatever free text a clause holds, the line gives its first line cut to a

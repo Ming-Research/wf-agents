@@ -267,7 +267,7 @@ export const MARKS: Record<MarkKey, Entry> = {
   notRun: ofRun('notRun', 'did not run'),
   trackModel: ofTrack('model', 'model ran'),
   trackTool: ofTrack('tool', 'tools ran'),
-  trackOwner: ofTrack('owner', 'waits for you'),
+  trackOwner: ofTrack('owner', 'waits for the owner'),
   trackPaused: ofTrack('paused', 'pause'),
   trackItems: ofTrack('items', 'waits for items'),
   trackTurn: ofTrack('turn', 'waits for turn'),
@@ -286,7 +286,7 @@ export const MARKS: Record<MarkKey, Entry> = {
   cardElsewhere: { name: 'shown elsewhere', draw: () => <CardSample look="elsewhere" /> },
   followed: { name: 'you follow it', draw: () => <FollowStar /> },
   forYou: {
-    name: 'for you',
+    name: 'for the owner',
     draw: () => (
       <span className="tag legend-for-you" aria-hidden="true">
         1

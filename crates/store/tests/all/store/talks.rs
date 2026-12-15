@@ -4,6 +4,7 @@
 
 use decide::FollowCause;
 use store::{Divergence, Entry, Fault, ItemChange, ItemNumber, TalkStanding, Talks, Unanswered, Who};
+use work::{Acted, Actor};
 
 use super::*;
 
@@ -50,6 +51,88 @@ impl Talking {
         let all = self.talks.standing().expect("the standing is read");
         all.into_iter().find(|standing| standing.item == ItemNumber(item))
     }
+}
+
+// An old message with no act at its moment has no author, even if the preceding moment has one.
+// The side still reports the reply correctly.
+#[test]
+fn a_talk_reads_the_author_of_its_own_moment_and_lists_the_last_author() {
+    let mut t = Talking::new();
+    let item = ItemNumber(1);
+    let number = WorkNumber(1);
+    let architect = Actor::Architect {
+        project: "trial".to_string(),
+        work: 5,
+        run: decide::RunId(7),
+        call: decide::HaltId(9),
+    };
+    let mut work = t.store.load(number).expect("the work loads");
+    for (n, side, actor) in [
+        (1, Who::Owner, Some(Actor::Owner)),
+        (2, Who::Architect, Some(Actor::Session("architect".into()))),
+        (3, Who::Architect, Some(architect.clone())),
+        (4, Who::Architect, None),
+    ] {
+        handle(
+            &t.flow,
+            &mut work,
+            Time(n * 10).into(),
+            Event::Talked {
+                who: side,
+                after: if side == Who::Owner { 0 } else { 1 },
+                text: format!("message {n}"),
+            },
+        )
+        .expect("the message is taken");
+        if let Some(by) = actor {
+            let from = work.moments.last().expect("a moment").from;
+            work.acted.insert(from, Acted::by(by));
+        }
+        t.store.save(number, &work).expect("the message is kept");
+        let listed = t.talks.listed(&[(item, number)].into()).expect("the talk is listed");
+        assert_eq!(
+            listed[0].last_actor.as_ref(),
+            work.acted_for(work.talked.last().unwrap().at).map(|act| &act.by)
+        );
+    }
+    let read = |before| {
+        t.talks
+            .part(item, before, 2)
+            .expect("the talk is read")
+            .expect("an item")
+            .messages
+            .into_iter()
+            .map(|m| (m.n, m.who, m.actor, m.answered))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        read(None),
+        [
+            (3, Who::Architect, Some(architect), false),
+            (4, Who::Architect, None, false)
+        ]
+    );
+    assert_eq!(
+        read(Some(3)),
+        [
+            (1, Who::Owner, Some(Actor::Owner), true),
+            (2, Who::Architect, Some(Actor::Session("architect".into())), false),
+        ]
+    );
+
+    // A corrupt maker is a read fault. Only a missing act is read as having no author.
+    let place = work.moments.iter().rev().nth(1).expect("the architect's moment").from;
+    rusqlite::Connection::open(&t._db.path)
+        .expect("the database opens")
+        .execute(
+            "UPDATE acted SET by = ?1 WHERE work = ?2 AND place = ?3",
+            rusqlite::params![r#""NotAnActor""#, number.0, place.0],
+        )
+        .expect("the test leaves an unreadable actor");
+    assert!(matches!(
+        t.talks.part(item, None, 2),
+        Err(Fault::Value { table: "acted", .. })
+    ));
 }
 
 // Messages are numbered within the item from one in the order they are said; each side's unanswered messages are those
@@ -268,6 +351,7 @@ fn a_message_kept_that_the_work_given_changes_or_lacks_is_refused_and_nothing_is
 #[test]
 fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_project() {
     let mut t = Talking::new();
+    let works = (1..=2).map(|n| (ItemNumber(n), WorkNumber(n))).collect();
     t.store
         .add(
             &first("second", "2", &[]),
@@ -283,7 +367,7 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
         1,
         "the second item's talk is numbered from one"
     );
-    let listed = t.talks.listed().expect("listed");
+    let listed = t.talks.listed(&works).expect("listed");
     let seen: Vec<(u64, &str, Option<&str>, u64)> = listed
         .iter()
         .map(|l| {
@@ -319,7 +403,7 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
             None,
         )
         .expect("the changes are kept");
-    let listed = t.talks.listed().expect("listed");
+    let listed = t.talks.listed(&works).expect("listed");
     let titles: Vec<(u64, &str)> = listed.iter().map(|l| (l.standing.item.0, l.title.as_str())).collect();
     assert_eq!(titles, [(1, "the item"), (2, "second, narrowed")]);
     let whole = t
@@ -349,17 +433,47 @@ fn each_item_has_a_talk_of_its_own_and_the_listing_names_each_by_its_title_and_p
 #[test]
 fn a_talk_of_an_item_the_store_does_not_hold_is_a_fault_in_the_listing_and_not_left_out() {
     let mut t = Talking::new();
+    let works = (1..=1).map(|n| (ItemNumber(n), WorkNumber(n))).collect();
     t.said(1, Who::Owner, 0, "First item.", 10);
-    assert_eq!(t.talks.listed().expect("listed").len(), 1);
+    assert_eq!(t.talks.listed(&works).expect("listed").len(), 1);
     let file = Connection::open(t._db.path.as_path()).expect("the database opens");
     file.pragma_update(None, "foreign_keys", "OFF")
         .expect("the foreign keys are let be");
     file.execute_batch("DELETE FROM items")
         .expect("the items are removed by hand");
-    match t.talks.listed() {
+    match t.talks.listed(&works) {
         Err(Fault::Value { table, message }) => {
             assert_eq!(table, "item_talk");
             assert_eq!(message, "the talk of item 1 is of an item the store does not hold");
+        }
+        other => panic!("not a fault of a value: {other:?}"),
+    }
+}
+
+// A page of the talk of an item whose work the store does not hold is a fault naming the item, not an item with no talk
+// and not the author of a message guessed. The rows are made to disagree by hand, since the engine adds an item with its
+// work. Fails where the page is read with no work, or says there is no item.
+#[test]
+fn a_page_of_an_item_with_no_work_is_a_fault_and_not_an_empty_talk() {
+    let mut t = Talking::new();
+    t.said(1, Who::Owner, 0, "First item.", 10);
+    assert_eq!(
+        t.talks
+            .part(ItemNumber(1), None, 8)
+            .expect("read")
+            .expect("the item")
+            .latest,
+        1
+    );
+    let file = Connection::open(t._db.path.as_path()).expect("the database opens");
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the foreign keys are let be");
+    file.execute_batch("DELETE FROM works")
+        .expect("the works are removed by hand");
+    match t.talks.part(ItemNumber(1), None, 8) {
+        Err(Fault::Value { table, message }) => {
+            assert_eq!(table, "works");
+            assert_eq!(message, "the item #1 has no work");
         }
         other => panic!("not a fault of a value: {other:?}"),
     }

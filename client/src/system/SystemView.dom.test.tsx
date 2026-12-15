@@ -1186,7 +1186,7 @@ describe('the System view', () => {
       more: t.querySelector('.tile-more')?.textContent?.trim(),
     }));
     expect(tiles).toEqual([
-      { label: 'For you', value: '2h 0m', more: '6 stops · median 20m 0s, longest 50m 0s' },
+      { label: 'For the owner', value: '2h 0m', more: '6 stops · median 20m 0s, longest 50m 0s' },
       { label: 'For items', value: '30m 0s', more: '2 stops · median 15m 0s, longest 20m 0s' },
       { label: 'For a slot', value: '15m 0s', more: '9 stops · median 1m 0s, longest 5m 0s' },
       { label: 'For its turn', value: '10m 0s', more: '1 stop · median 10m 0s, longest 10m 0s' },
@@ -1214,7 +1214,7 @@ describe('the System view', () => {
     const week = tableUnder(waited, 'Week by week');
     expect(texts(week, 'th')).toEqual([
       'Week of',
-      'For you',
+      'For the owner',
       'For items',
       'For a slot',
       'For its turn',

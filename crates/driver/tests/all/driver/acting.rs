@@ -82,6 +82,10 @@ reply = "{reply}"
 /// A flow of one agent's cell that plans the work and asks the owner questions of its own, one of which, `split`, its
 /// file names as the question in which it asks how its work is to be split.
 fn splitting() -> Compiled {
+    splitting_with(&[])
+}
+
+fn splitting_with(extra: &[(&str, &str)]) -> Compiled {
     let flow = r#"
         name = "splitting"
         order = ["plan"]
@@ -114,6 +118,7 @@ fn splitting() -> Compiled {
         plan_words = "all"
         text = "latest"
     "#;
+    let parts: Vec<_> = parts.into_iter().chain(extra.iter().copied()).collect();
     compiled(flow, &parts, &[("plan", plan)])
 }
 
@@ -1052,6 +1057,40 @@ fn with_the_switch_on_answer_refuses_a_question_only_the_owner_answers() {
     let call = asks(&mut h, keeper);
     let batched = h.act_batch(keeper, call, "Agreed.", answering(planned, "split", split, 1));
     assert!(batched.made(), "{batched:?}");
+}
+
+// Read the asks file the flow uses, and compare two standing questions under the same switch.
+#[test]
+fn only_the_ordinary_wait_names_the_architect_when_the_merge_hold_also_stands() {
+    let asks = flow::asks_file();
+    let flow = splitting_with(&[(asks.as_str(), include_str!("../../../../../flow/agents/asks.toml"))]);
+    let mut h = H::with(vec![plain(), deliver(), keeper(), flow]);
+    let (root, _) = root(&mut h);
+    let (_, work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Plan the greeting", &[], "splitting")
+    });
+    h.set_architect_answers(true);
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![asked("hold_before_merge"), asked("ordinary")];
+    h.returns(work, came);
+    let driver = h.d();
+    let at_once = driver.at_once();
+    let view = driver.view_at(work, &at_once).expect("the work has a view");
+    let kept = driver.work(work).expect("the work");
+    let waits = driver.waits_on_owner_at(work, &view, driver.held_at(work, &at_once), &at_once);
+    let recipients: BTreeMap<_, _> = waits
+        .iter()
+        .map(|wait| {
+            (
+                wait.key.as_str(),
+                driver::owner::architect_for_wait(kept, driver.architect_answers(), &wait.ends),
+            )
+        })
+        .collect();
+    assert_eq!(recipients.get("answer-hold_before_merge"), Some(&None));
+    assert_eq!(recipients.get("answer-ordinary"), Some(&Some(PROJECT)));
 }
 
 // The root of the project is no item an act answers on, with the switch on as with it off: the question of whether to

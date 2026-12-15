@@ -32,7 +32,7 @@ const wait = (key: string): Wait => ({ key, why: `${key}.`, ends: { kind: 'resum
 
 describe('where a work stands', () => {
   it('names the tiles by the states\' own words', () => {
-    expect(STANDING_WORDS.owner.name).toBe('Waiting for you');
+    expect(STANDING_WORDS.owner.name).toBe('Waiting for the owner');
     expect(STANDING_WORDS.others.name).toBe('Waiting for others');
     expect(STANDING_WORDS.stuck.name).toBe('Stuck');
     // A work whose state the engine could not work out has a tile of its own, named as its state is, and the stuck

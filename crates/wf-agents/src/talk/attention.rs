@@ -9,7 +9,7 @@ use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
 use web::works::{Now, Pauser};
 
 use super::present::{self, reason_clause, shared_wait};
-use super::said::{Fit, cut_title, duration, excerpt, numbers, utc, who};
+use super::said::{Fit, architect_name, cut_title, duration, excerpt, numbers, utc, who};
 use super::{clock, item_number, send, work_number};
 
 /// Waits for what needs whoever plans the work.
@@ -256,7 +256,11 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 "{} paused it {} ago and said no reason; now {}",
                 who(actor.as_ref()),
                 duration(now.saturating_sub(*since)),
-                present::now_after_the_pauser(is, Fit::Excerpt(of.work))
+                if matches!(is, Now::Paused { by: Pauser::Owner, .. }) {
+                    present::now_after_the_pauser(is, Fit::Excerpt(of.work))
+                } else {
+                    present::now(is, Fit::Excerpt(of.work))
+                }
             ),
         ),
         Line::Slots {
@@ -311,9 +315,6 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 said.join("; ")
             );
         }
-        // What it waits on the owner for, at the cell it stands at, each by why, a question by the first line of what
-        // it asks, each a sentence. What the owner does about the agents' command line is said on the line of the wait
-        // every work shares.
         Line::ForAPerson {
             of,
             since,
@@ -325,12 +326,27 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 Now::Round { cell, .. } | Now::Next { cell } => format!(" at {cell}"),
                 _ => String::new(),
             };
-            let why: Vec<String> = waits
-                .iter()
-                .map(|wait| sentence(&excerpt(&wait.why, of.work)))
-                .collect();
             let waited = duration(now.saturating_sub(*since));
-            (of, format!("waits for the owner{at} for {waited}: {}", why.join(" ")))
+            let project = waits.first().and_then(|wait| wait.architect.as_deref());
+            let same = waits.iter().all(|wait| wait.architect.as_deref() == project);
+            let why = waits
+                .iter()
+                .map(|wait| {
+                    let reason = excerpt(&wait.why, of.work);
+                    if same {
+                        sentence(&reason)
+                    } else {
+                        format!("{} ({})", sentence(&reason), wait_makers(wait.architect.as_deref()))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let waits_for = if same {
+                format!("waits for {}{at}", wait_makers(project))
+            } else {
+                format!("waits{at}")
+            };
+            (of, format!("{waits_for} for {waited}: {why}"))
         }
         // The step it stands for is the overseer's: the blocks it writes are named, and `wf-agents write` writes them.
         Line::ForTheOverseer { of, since, blocks } => (
@@ -613,6 +629,15 @@ fn nightly_unknown(project: &str, workflow: &str, reason: &NightlyReason, since:
         NightlyReason::CadenceUnknown => format!(
             "The nightly workflow {workflow} of {project} has run once, so how often it runs is not known, for {held}."
         ),
+    }
+}
+
+/// Who can end a wait, as the engine gives it.
+pub(super) fn wait_makers(project: Option<&str>) -> String {
+    let owner = who(Some(&service::Actor::Owner));
+    match project {
+        Some(project) => format!("{owner} or {}", architect_name(project)),
+        None => owner,
     }
 }
 
@@ -1460,6 +1485,7 @@ mod tests {
             waits: vec![web::works::Wait {
                 key: "answer-way".to_string(),
                 why: long_text(),
+                architect: None,
                 ends: web::works::Ends::Answer {
                     question: "way".to_string(),
                     version: Some(1),
@@ -1513,6 +1539,47 @@ mod tests {
             said.chars().count() <= 500,
             "{} characters: {said}",
             said.chars().count()
+        );
+    }
+
+    // Read the same JSON shape as the command. An older answer with no architect names the owner.
+    #[test]
+    fn a_wait_line_names_who_can_end_each_wait() {
+        use serde_json::json;
+
+        let said = |waits| {
+            let line = serde_json::from_value(json!({
+                "kind": "forAPerson",
+                "of": { "work": 5, "item": 40, "title": "Greet" },
+                "since": 0,
+                "now": { "kind": "next", "cell": "plan" },
+                "waits": waits,
+            }))
+            .unwrap();
+            heed(&line, 0)
+        };
+        let mut answer = json!({
+            "key": "answer-way", "why": "Which way?",
+            "ends": { "kind": "answer", "question": "way", "version": 1 },
+        });
+        let owner = said(json!([answer.clone()]));
+        answer["architect"] = json!("wf-agents");
+        let shared = said(json!([answer.clone()]));
+        let mixed = said(json!([answer, {
+            "key": "agents", "why": "The command line could not run.",
+            "ends": { "kind": "outside", "what": "Repair the command line." },
+        }]));
+        assert_eq!(
+            owner,
+            "Item #40 \"Greet\", work W5: waits for the owner at plan for 0s: Which way?"
+        );
+        assert_eq!(
+            shared,
+            "Item #40 \"Greet\", work W5: waits for the owner or the architect of wf-agents at plan for 0s: Which way?"
+        );
+        assert_eq!(
+            mixed,
+            "Item #40 \"Greet\", work W5: waits at plan for 0s: Which way? (the owner or the architect of wf-agents) The command line could not run. (the owner)."
         );
     }
 }

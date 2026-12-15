@@ -81,6 +81,40 @@ fn mark(answer: &Value) -> String {
     answer["mark"].as_str().unwrap().to_string()
 }
 
+// Switching who can release a run changes both reads of the same wait and makes it new to a CLI reader.
+#[tokio::test(start_paused = true)]
+async fn a_limit_wait_names_the_architect_only_while_the_switch_is_on() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let before = get_json(router, "/api/v1/attention").await;
+    assert_eq!(standing(&before), [asked()]);
+    let mut seen = mark(&before);
+
+    for (on, architect) in [(true, json!("trial")), (false, Value::Null)] {
+        assert_eq!(
+            post(
+                router,
+                "/api/v1/engine/acts",
+                &json!({"kind": "architectAnswers", "on": on})
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+        let answer = get_json(router, &format!("/api/v1/attention?since={seen}")).await;
+        let read = standing(&answer);
+        assert_eq!(read.len(), 1, "{answer}");
+        assert_eq!(read[0]["waits"].as_array().unwrap().len(), 1);
+        assert_eq!(read[0]["waits"][0]["architect"], architect);
+        seen = mark(&answer);
+        let page = get_json(router, "/api/v1/works/2").await;
+        let waits = page["summary"]["waits"].as_array().unwrap();
+        assert_eq!(waits.len(), 1);
+        assert_eq!(waits[0]["architect"], architect);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_stands_is_given_whole_with_no_mark_and_nothing_again_from_the_mark_given_with_it() {
     let running = running();

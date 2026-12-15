@@ -31,9 +31,15 @@ fn a_failed_round_and_the_engines_pause_are_said_with_the_reason() {
     );
     engine.until(&["list"], |line| plain_line(line) == paused);
     let shown = engine.says(&["show", "3"]);
+    // `Now` says where the work is paused and `Paused` who paused it; the reason is said once, by the wait the engine's
+    // pause is, with who can end it.
+    assert!(
+        shown.contains("\nNow: paused at plan.\nPaused: by the engine.\n"),
+        "{shown}"
+    );
     assert!(
         shown.contains(&format!(
-            "\nNow: paused at plan by the engine. The round failed. The cause: {WHY}.\nPaused: by the engine.\n"
+            "\nWaits for a person:\n  pause: The engine paused the work. The round failed. The cause: {WHY}. Waiting for the owner.\n"
         )),
         "{shown}"
     );

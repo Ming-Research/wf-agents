@@ -85,7 +85,7 @@ const RECORDS = new Map<number, { recorded: Recorded; steps: Step[] }>();
 const TALK = (item: number): Promise<TalkPage> => Promise.resolve(talkOf(item, '', null, []));
 
 /// Draws the window of this item, as wide as the console's window stands, in the look of the console.
-function draw(item: Item, page: WorkPage, contents: Record<string, string> = CONTENTS): HTMLElement {
+function draw(item: Item, page: WorkPage, contents: Record<string, string> = CONTENTS, loadTalk = TALK): HTMLElement {
   host = document.createElement('div');
   host.className = 'console';
   host.style.width = '640px';
@@ -110,7 +110,7 @@ function draw(item: Item, page: WorkPage, contents: Record<string, string> = CON
             loadVersion={(_work, block, number) =>
               Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' })
             }
-            loadTalk={TALK}
+            loadTalk={loadTalk}
             sayInTalk={() => Promise.resolve({ n: 1 })}
             onTitle={() => undefined}
           />
@@ -120,6 +120,35 @@ function draw(item: Item, page: WorkPage, contents: Record<string, string> = CON
   );
   return host;
 }
+
+describe('the authors of an item talk in the browser', () => {
+  it('names each recorded author and says when none was kept', async () => {
+    const now = Date.now();
+    const { item, page } = architectPage(now);
+    const talk: TalkPage = {
+      item: item.number,
+      title: item.title,
+      project: item.project,
+      latest: 4,
+      answered: { owner: 1, architect: 0 },
+      messages: [
+        { n: 1, at: now - 4000, from: 'owner', actor: 'Owner', after: 0, text: 'What happened?', answered: true },
+        { n: 2, at: now - 3000, from: 'architect', actor: { Session: 'architect' }, after: 1, text: 'I read it.', answered: false },
+        {
+          n: 3, at: now - 2000, from: 'architect',
+          actor: { Architect: { project: 'wf-agents', work: 1, run: 7, call: 2 } },
+          after: 1, text: 'I checked it.', answered: false,
+        },
+        { n: 4, at: now - 1000, from: 'architect', actor: null, after: 1, text: 'It passed.', answered: false },
+      ],
+    };
+    const el = draw(item, page, CONTENTS, async () => talk);
+    await expect.poll(() => el.querySelectorAll('[data-talk]').length).toBe(4);
+    expect([...el.querySelectorAll('[data-talk] .status-word')].map((word) => word.textContent)).toEqual([
+      'the owner', 'the session architect', 'the architect of wf-agents', 'someone who was not kept',
+    ]);
+  });
+});
 
 const box = (el: Element) => el.getBoundingClientRect();
 
@@ -138,6 +167,21 @@ describe("the root's window, as the browser lays it out", () => {
   it("says on one line who made each change of an item's record and when, and what it did under it", async () => {
     const { item: rootItem, page: rootPage } = architectPage(Date.now());
     const { item, recorded, steps } = letOnItem(rootItem, Date.now());
+    const now = Date.now();
+    recorded.history.changes.push(
+      {
+        time: now - 10_000,
+        why: 'The session changed the title.',
+        by: { Session: 'reviewer' },
+        what: { kind: 'title', title: 'A session title' },
+      },
+      {
+        time: now - 5_000,
+        why: 'The maker was not kept.',
+        by: null,
+        what: { kind: 'title', title: 'An unrecorded title' },
+      },
+    );
     const record = recordPartOf(recorded, steps).entries;
     const page = { ...rootPage, outline: { ...rootPage.outline, card: ['notes'] }, record, steps };
     RECORDS.set(item.work.number, { recorded, steps });
@@ -148,8 +192,18 @@ describe("the root's window, as the browser lays it out", () => {
       );
     await expect.poll(() => changesHead() !== undefined).toBe(true);
     flushSync(() => changesHead()?.click());
-    await expect.poll(() => el.querySelectorAll('.cw-change').length).toBe(4);
+    await expect.poll(() => el.querySelectorAll('.cw-change').length).toBe(6);
     const first = el.querySelector('.cw-change') as HTMLElement;
+    expect(
+      [...el.querySelectorAll('.cw-change')].map((row) => row.querySelector('.status-line > :first-child')?.textContent?.trim()),
+    ).toEqual([
+      'someone who was not kept',
+      'the session reviewer',
+      'the architect of wf-agents',
+      'the architect of wf-agents',
+      'the owner',
+      'the owner',
+    ]);
     const who = box(first.querySelector('.status-line > :first-child') as HTMLElement);
     const when = box(first.querySelector('.status-line > :last-child') as HTMLElement);
     const what = box(first.querySelector('p.cw-round-line') as HTMLElement);

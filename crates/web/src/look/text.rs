@@ -48,7 +48,7 @@ pub(super) fn view(
     let by = match written {
         Some(written) if written.by == Outsider::Person => match actor_of(work, at) {
             Some(actor) => said.actor(Some(&actor)),
-            None => said.text("person", &[]),
+            None => said.text("actor_unknown", &[]),
         },
         Some(_) => said.text("engine", &[]),
         None => {

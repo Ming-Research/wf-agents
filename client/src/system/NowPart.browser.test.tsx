@@ -84,4 +84,44 @@ describe('the rounds under way of the System view', () => {
     }
     root.unmount();
   });
+
+  it('says who can end each reason in a mixed wait list', () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const items = fixtureItems();
+    const first = items.items[0]!;
+    const work = {
+      ...first.work,
+      state: 'owner' as const,
+      waits: [
+        { key: 'hold', why: 'May it merge?', ends: { kind: 'answer' as const, question: 'hold_before_merge', version: 1 } },
+        { key: 'approach', why: 'Which approach?', architect: 'trial', ends: { kind: 'answer' as const, question: 'approach', version: 1 } },
+      ],
+    };
+    try {
+      flushSync(() =>
+        root.render(
+          <NowPart
+            items={{ ...items, items: [{ ...first, work }] }}
+            engine={null}
+            copies={fixtureCopies()}
+            copiesFailed={null}
+            system={null}
+            going={[]}
+          />,
+        ),
+      );
+      const tile = [...host.querySelectorAll<HTMLButtonElement>('button.tile')].find((t) => t.textContent?.includes('things wait'));
+      expect(tile).toBeDefined();
+      flushSync(() => tile?.click());
+      const line = host.querySelector('tbody')?.textContent;
+      expect(line).toContain('May it merge? Waiting for the owner.');
+      expect(line).toContain('Which approach? Waiting for the owner or the architect of trial.');
+      expect(line?.match(/May it merge\?/g)).toHaveLength(1);
+      expect(line?.match(/Which approach\?/g)).toHaveLength(1);
+    } finally {
+      root.unmount();
+    }
+  });
 });

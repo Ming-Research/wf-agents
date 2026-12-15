@@ -6,6 +6,7 @@ use axum::Router;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use service::Scripted;
+use std::sync::Arc;
 use store::Store;
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -87,6 +88,7 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_b
             "project": "trial",
             "messages": 2,
             "last": "owner",
+            "lastActor": "Owner",
             "lastAt": START + 2000,
             "owner": { "count": 2, "first": START + 1000, "last": START + 2000 },
             "architect": null,
@@ -108,9 +110,9 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_b
             "latest": 3,
             "answered": { "owner": 1, "architect": 0 },
             "messages": [
-                { "n": 1, "at": START + 1000, "from": "owner", "after": 0, "text": "Why is it paused?", "answered": true },
-                { "n": 2, "at": START + 2000, "from": "owner", "after": 0, "text": "And the title?", "answered": false },
-                { "n": 3, "at": START + 3000, "from": "architect", "after": 1, "text": "It waits for the owner.", "answered": false },
+                { "n": 1, "at": START + 1000, "from": "owner", "actor": "Owner", "after": 0, "text": "Why is it paused?", "answered": true },
+                { "n": 2, "at": START + 2000, "from": "owner", "actor": "Owner", "after": 0, "text": "And the title?", "answered": false },
+                { "n": 3, "at": START + 3000, "from": "architect", "actor": { "Session": "architect" }, "after": 1, "text": "It waits for the owner.", "answered": false },
             ],
         })
     );
@@ -135,6 +137,7 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_b
         assert_eq!(status, StatusCode::BAD_REQUEST, "{asked}: {words}");
     }
     let row = &get_json(router, "/api/v1/talks").await["talks"][0];
+    assert_eq!(row["lastActor"], json!({ "Session": "architect" }));
     assert_eq!(
         row["owner"],
         json!({ "count": 1, "first": START + 2000, "last": START + 2000 })
@@ -167,6 +170,47 @@ async fn a_talks_page_asked_with_nothing_is_its_latest_eight_messages() {
     assert_eq!(latest["latest"], json!(10));
     let before = get_json(router, &format!("/api/v1/items/{item}/talk?before=3")).await;
     assert_eq!(numbers(&before), [1, 2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_talk_page_reads_its_recorded_author_without_the_engine_loop() {
+    let (dir, mut driver) = super::look::opened();
+    let home = super::look::home(&mut driver, "trial");
+    let (item, number) = super::look::add(&mut driver, ("Greet the user", "trial", "Please."), &[home], &[]);
+    let actor = work::Acted::by(work::Actor::Session("architect".to_string()));
+    driver
+        .happened_by(
+            work::Time(START + 1),
+            number,
+            Some(&actor),
+            engine::Event::Talked {
+                who: work::talk::Who::Architect,
+                after: 0,
+                text: "Read me from the store.".to_string(),
+            },
+        )
+        .unwrap();
+    drop(driver);
+    let file = dir.path().join("store.sqlite");
+    let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
+    let (service, inbox) = service::Service::open(
+        Box::new(Store::open(&file).unwrap()),
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        Scripted::new(trial_script()).carriers(&projects()),
+        Arc::new(service::TokioClock::new(work::Time(START + 2))),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    drop(inbox);
+    let router = web::talks::router(service.handle(), web::talks::Talks::open(&file).unwrap());
+    let page = get_json(&router, &format!("/api/v1/items/{}/talk", item.0)).await;
+    assert_eq!(page["latest"], json!(1), "{page}");
+    assert_eq!(
+        page["messages"][0]["actor"],
+        json!({ "Session": "architect" }),
+        "{page}"
+    );
+    assert_eq!(page["messages"][0]["text"], json!("Read me from the store."), "{page}");
 }
 
 // The list is read in the order the architect reads it: the items whose owner's words are unanswered first, the one that

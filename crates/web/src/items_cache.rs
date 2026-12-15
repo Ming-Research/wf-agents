@@ -131,6 +131,8 @@ struct Inner {
     entries: BTreeMap<u64, Entry>,
     /// What holds every work at once as the last check found it, which every summary is made from.
     outages: Option<Outages>,
+    /// The switch setting used to name who can end waits in the cached summaries.
+    architect_answers: bool,
     /// What the whole installation waits on the owner for as the last check found it.
     waits: Vec<InstallationWait>,
     /// The time at which the pages are to be told to read the items again, where a wait for it is under way: the
@@ -167,6 +169,7 @@ impl ItemsCache {
                 rev: 0,
                 entries: BTreeMap::new(),
                 outages: None,
+                architect_answers: false,
                 waits: Vec::new(),
                 waking: None,
             }),
@@ -195,6 +198,8 @@ impl ItemsCache {
         let outages = Outages::of(&at_once);
         let mut inner = self.lock();
         let everything_changed = inner.outages.as_ref() != Some(&outages);
+        let architect_answers = driver.architect_answers();
+        let wait_makers_changed = inner.architect_answers != architect_answers;
         let mut every: Option<EveryWork> = None;
         let mut checked = Checked { never: Vec::new() };
         for kept in driver.works() {
@@ -213,6 +218,7 @@ impl ItemsCache {
                 Some(entry) => {
                     everything_changed
                         || entry.key != key
+                        || (wait_makers_changed && !entry.base.work.waits.is_empty())
                         || (bar == Some(item)
                             && entry.live_bar
                             && (now.0.saturating_sub(entry.built_at.0) >= self.bound
@@ -278,6 +284,7 @@ impl ItemsCache {
             }
         }
         inner.outages = Some(outages);
+        inner.architect_answers = architect_answers;
         inner.waits = (driver.installation_waits(&at_once).into_iter())
             .map(InstallationWait::of)
             .collect();

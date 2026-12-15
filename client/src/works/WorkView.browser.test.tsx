@@ -23,7 +23,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { CHOICE_KEYS } from '../kept';
-import type { Changed } from '../works-api';
+import type { Actor, Changed, HaltRow, Now, StateOf } from '../works-api';
 import {
   fixtureHalt,
   fixtureCopies,
@@ -100,7 +100,7 @@ describe("a work's time bar", () => {
         <WorkScreen page={page} onActed={() => undefined} />
       </SourceContext.Provider>,
     );
-    await expect.poll(() => host.querySelector('.cw-track .us-owner')?.getAttribute('title') ?? '').toContain('Waiting for you');
+    await expect.poll(() => host.querySelector('.cw-track .us-owner')?.getAttribute('title') ?? '').toContain('Waiting for the owner');
   });
 });
 
@@ -158,6 +158,112 @@ describe("a work's page opened on a round's address", () => {
     }
     expect(window.scrollX).toBe(0);
     expect(window.scrollY).toBe(0);
+  });
+});
+
+describe("the people named in a work's page", () => {
+  it('names the recorded pauser in its state and history line', async () => {
+    await browserPage.viewport(1280, 600);
+    const page = structuredClone(fixtureWork(50));
+    const stopped = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null } as const;
+    page.summary.paused = 'owner';
+    page.summary.waits = [];
+    const last = page.steps.at(-1);
+    if (last === undefined) throw new Error('the work has no history step');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    unmount = () => flushSync(() => root.unmount());
+    const cases: [Actor | null, string, StateOf, Now, string][] = [
+      [{ Session: 'reviewer' }, 'the session reviewer', 'paused', stopped, 'Paused'],
+      [
+        { Architect: { project: 'wf-agents', work: 1, run: 2, call: 3 } },
+        'the architect of wf-agents',
+        'notStarted',
+        { ...stopped, ran: false },
+        'Not started',
+      ],
+      [
+        null,
+        'someone who was not kept',
+        'running',
+        { kind: 'round', cell: 'implement', run: 1, round: 1, since: last.time },
+        'Running',
+      ],
+    ];
+    const titles: (string | null | undefined)[] = [];
+    for (const [actor, who, state, now, status] of cases) {
+      const paused = structuredClone(page);
+      Object.assign(paused.summary, { pausedBy: actor, now, state });
+      paused.steps.push({ kind: 'paused', at: last.at + 1, time: last.time + 1000, by: 'owner', why: null, actor });
+      const items = fixtureItems();
+      items.items = items.items.map((item) =>
+        item.work.number === paused.summary.number ? { ...item, work: paused.summary } : item,
+      );
+      flushSync(() =>
+        root.render(
+          <div className="page">
+            <div className="view">
+              <SourceContext.Provider value={{ ...source, loadItems: async () => items }}>
+                <WorkScreen key={who} page={paused} onActed={() => undefined} />
+              </SourceContext.Provider>
+            </div>
+          </div>,
+        ),
+      );
+      const title = () => host.querySelectorAll('.cw-item > .status-line > .status-word')[1]?.textContent;
+      // The window draws its title once the items are read, a turn after the first drawing: a poll every 5 ms, in place of
+      // vitest's 50 ms, keeps the three cases from costing a wait of 50 ms each.
+      await expect.poll(title, { interval: 5 }).toContain(status);
+      titles.push(title());
+      expect(host.querySelector('.divider-row:last-child')?.getAttribute('title')).toContain(`paused by ${who}`);
+    }
+    expect(titles).toEqual([
+      'Paused by the session reviewer',
+      'Not started · Paused by the architect of wf-agents',
+      'Running · Paused by someone who was not kept',
+    ]);
+  });
+
+  it('names the person who answered a question in the history mark, or says the maker was not kept', async () => {
+    await browserPage.viewport(1280, 600);
+    const page = manyRuns(6, Date.now());
+    const runs = page.steps.filter((step) => step.kind === 'run');
+    const calls = runs.filter((run) => run.kind === 'run' && run.halts.length > 0);
+    const [unknown, session] = calls;
+    if (unknown?.kind !== 'run' || session?.kind !== 'run') throw new Error('the history has no calls to name');
+    const first = unknown.halts[0];
+    const second = session.halts[0];
+    if (first === undefined || second === undefined) throw new Error('a call is missing');
+    first.what = { kind: 'question', who: 'owner', question: 'First answer' };
+    Object.assign(first, { actor: null });
+    second.what = { kind: 'question', who: 'owner', question: 'Second answer' };
+    Object.assign(second, { actor: { Session: 'reviewer' } });
+    const next = runs.find(
+      (run) => run.kind === 'run' && run.because.some((cause) => cause.kind === 'results' && cause.halts.includes(second.halt)),
+    );
+    if (next?.kind !== 'run') throw new Error('no run uses the question result');
+    const results = next.because.find((cause) => cause.kind === 'results' && cause.halts.includes(second.halt));
+    if (results?.kind !== 'results') throw new Error('the run has no question result');
+    results.halts.push(first.halt);
+    next.because = [results];
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    flushSync(() =>
+      root.render(
+        <div className="page">
+          <div className="view">
+            <SourceContext.Provider value={source}>
+              <WorkScreen page={page} onActed={() => undefined} />
+            </SourceContext.Provider>
+          </div>
+        </div>,
+      ),
+    );
+    unmount = () => flushSync(() => root.unmount());
+    await expect.poll(() => host.querySelector('svg[aria-label="the session reviewer"]')).not.toBeNull();
+    expect(host.querySelector('svg[aria-label="someone who was not kept"]')).not.toBeNull();
   });
 });
 
@@ -240,6 +346,33 @@ describe("the Step of a work's item window, where the work holds nothing of what
       at.right <= window.innerWidth
     );
   };
+
+  it('distinguishes a pending run limit from a release and names its recorded maker', async () => {
+    const page = runPageOf(fixtureWork(41), 1);
+    const round = page.run.rounds[0]!;
+    round.back = { kind: 'asked', asks: [] };
+    const pending: HaltRow = {
+      halt: 101, what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } },
+      made: round.began, done: null, chars: null, size: null, time: null,
+    };
+    const done = { ...pending, done: round.began + 1, chars: 5 };
+    page.run.halts = [
+      pending,
+      { ...done, halt: 102, actor: { Session: 'reviewer' } },
+      { ...done, halt: 103, actor: { Architect: { project: 'trial', work: 1, run: 2, call: 3 } } },
+      { ...done, halt: 104 },
+    ];
+    const host = drawRun(page.run.run, { loadRun: async () => page });
+    await expect.poll(() => host.querySelectorAll('aside .round dd li').length).toBeGreaterThanOrEqual(4);
+    for (const words of [
+      'waiting to go on past its limit',
+      'let on by the session reviewer',
+      'let on by the architect of trial',
+      'let on by someone who was not kept',
+    ]) {
+      expect(host.querySelector('aside')?.textContent).toContain(words);
+    }
+  });
 
   it('says the work shows no result where a call that has ended is read with none, and the words are seen', async () => {
     const host = drawRun(3, { loadHalt: async (n, call) => ({ ...fixtureHalt(n, call), result: null }) });

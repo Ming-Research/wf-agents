@@ -97,7 +97,7 @@ pub struct InstallationWait {
 
 impl InstallationWait {
     pub(crate) fn of(waiting: driver::owner::InstallationWaiting) -> InstallationWait {
-        let wait = Wait::of(waiting.waiting);
+        let wait = Wait::of(waiting.waiting, None);
         InstallationWait {
             key: wait.key,
             why: wait.why,
@@ -759,6 +759,9 @@ pub struct Wait {
     pub key: String,
     pub why: String,
     pub ends: Ends,
+    /// The project whose architect can end this wait as well as the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architect: Option<String>,
 }
 
 /// What the owner does that ends a wait on them.
@@ -782,11 +785,12 @@ pub enum Ends {
 }
 
 impl Wait {
-    pub(crate) fn of(waiting: driver::owner::Waiting) -> Wait {
+    fn of(waiting: driver::owner::Waiting, architect: Option<&str>) -> Wait {
         use driver::owner::Ends as EndsOf;
         Wait {
             key: waiting.key,
             why: waiting.why,
+            architect: architect.map(str::to_string),
             ends: match waiting.ends {
                 EndsOf::Answer { question, version } => Ends::Answer { question, version },
                 EndsOf::GoOn { halt } => Ends::GoOn { halt: halt.0 },
@@ -800,6 +804,17 @@ impl Wait {
             },
         }
     }
+}
+
+fn waits_of(driver: &Driver, kept: Kept<'_>, view: &View, held: Option<Holder>, at_once: &driver::AtOnce) -> Vec<Wait> {
+    driver
+        .waits_on_owner_at(kept.head.number, view, held, at_once)
+        .into_iter()
+        .map(|waiting| {
+            let architect = driver::owner::architect_for_wait(kept, driver.architect_answers(), &waiting.ends);
+            Wait::of(waiting, architect)
+        })
+        .collect()
 }
 
 /// What a pause of a work that a build before `ran` was said wrote reads as: it has run, so that no work is said to be
@@ -1493,12 +1508,16 @@ pub struct WayPage {
     pub follows: String,
 }
 
-/// The owner's answer to a version of a question: the option taken, counted from one, when, and why where said.
+/// The answer to a version of a question: the option taken, counted from one, and why where said.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnswerPage {
     pub option: u64,
+    /// The answer's place in the work.
     pub at: u64,
+    /// The time of the answer in milliseconds since the start of 1970, where it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<u64>,
     pub why: Option<String>,
     /// Who answered, where that was kept.
     #[serde(default)]
@@ -1619,6 +1638,7 @@ impl QuestionPage {
                     answer: q.answer.map(|a| AnswerPage {
                         option: a.option,
                         at: a.at.0,
+                        time: work.time_of(a.at).map(|time| time.0),
                         why: a.why.clone(),
                         actor: actor_of(work, a.at),
                         // The engine writes the answer into the cell's questions in the same act, at the next place.
@@ -1842,7 +1862,9 @@ impl Block {
         let holding: Vec<&Version> = versions.iter().filter(|version| !version.empty).collect();
         let cell = |version: &&Version| match &version.by {
             Writer::Run { cell, .. } => Some(cell.clone()),
-            Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown | Writer::Outside => None,
+            Writer::Owner | Writer::Architect { .. } | Writer::Session { .. } | Writer::Unknown | Writer::Outside => {
+                None
+            }
         };
         let writers: BTreeSet<Option<String>> = holding.iter().map(cell).collect();
         let writer = match writers.len() {
@@ -1867,8 +1889,10 @@ impl Block {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Writer {
     Owner,
-    /// The architect of a project, in the engine; no session's name makes it the architect.
-    Architect,
+    /// The architect of the named project, in the engine; no session's name makes it the architect.
+    Architect {
+        project: String,
+    },
     Session {
         name: String,
     },
@@ -1887,7 +1911,7 @@ impl Writer {
     pub fn by_a_person(&self) -> bool {
         matches!(
             self,
-            Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown
+            Writer::Owner | Writer::Architect { .. } | Writer::Session { .. } | Writer::Unknown
         )
     }
 }
@@ -2322,6 +2346,9 @@ pub struct Handed {
 pub struct HaltRow {
     pub halt: u64,
     pub what: Halt,
+    /// Who answered the question halt or let the run go on at its limit, where the engine kept the act.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<work::Actor>,
     /// When it was made.
     pub made: u64,
     /// When it had its result; none while it has none.
@@ -3171,16 +3198,18 @@ impl Item {
     pub(crate) fn of(kept: Kept<'_>, driver: &Driver, every: &EveryWork<'_>, levels: &Levels, now: Time) -> Item {
         let number = kept.head.number;
         // What waits on the owner is read from the work's view alone, so a work whose records cannot be read still says it.
-        let waits_of = |view: &View| -> Vec<Wait> {
-            let held = driver.held_at(number, &every.at_once);
-            (driver.waits_on_owner_at(number, view, held, &every.at_once).into_iter())
-                .map(Wait::of)
-                .collect()
-        };
         let work = match viewed_at(driver, number, &every.at_once) {
             Ok(view) => Summary::of(kept, &view, driver, every, levels, now)
                 // default: a state that cannot be worked out is given as `Broken` with the reason.
-                .unwrap_or_else(|broken| Summary::broken(kept, broken, levels, waits_of(&view))),
+                .unwrap_or_else(|broken| {
+                    let held = driver.held_at(number, &every.at_once);
+                    Summary::broken(
+                        kept,
+                        broken,
+                        levels,
+                        waits_of(driver, kept, &view, held, &every.at_once),
+                    )
+                }),
             Err(broken) => Summary::broken(kept, broken, levels, Vec::new()),
         };
         Item {
@@ -3470,9 +3499,7 @@ impl Summary {
         };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
         let pull = own_pull(work);
-        let waits: Vec<Wait> = (driver.waits_on_owner_at(number, view, held, &every.at_once).into_iter())
-            .map(Wait::of)
-            .collect();
+        let waits = waits_of(driver, kept, view, held, &every.at_once);
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         // What is new to the owner, read from what the driver keeps of the work's words and card.
         let words = (driver.words(number))
@@ -6250,7 +6277,7 @@ fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<W
     Ok(match context::author_from(&from, &kept.work.records, block, version) {
         Author::Person => match actor_of(kept.work, version.at) {
             Some(work::Actor::Owner) => Writer::Owner,
-            Some(work::Actor::Architect { .. }) => Writer::Architect,
+            Some(work::Actor::Architect { project, .. }) => Writer::Architect { project },
             Some(work::Actor::Session(name)) => Writer::Session { name },
             None => Writer::Unknown,
         },
@@ -6649,9 +6676,15 @@ fn halt_row(
 ) -> Result<HaltRow, Broken> {
     // A wait follows the run's rounds that came back before it was made, found among the run's own returns.
     let obstacle = || obstacle_after(work, run, ended.iter().filter(|at| **at < halted.at).count());
+    let what = halt_of(work, halted.halt, obstacle)?;
+    let actor = match &what {
+        Halt::Question { .. } | Halt::AtLimit { .. } => done.and_then(|done| actor_of(work, done.at)),
+        _ => None,
+    };
     Ok(HaltRow {
         halt: halted.halt.0,
-        what: halt_of(work, halted.halt, obstacle)?,
+        what,
+        actor,
         made: time(work, halted.at)?,
         done: done.map(|done| time(work, done.at)).transpose()?,
         chars: work.result_text(halted.halt).map(|result| result.chars().count()),
@@ -7289,6 +7322,7 @@ pub(crate) mod tests {
         Wait {
             key: "pause".to_string(),
             why: "The engine paused the work.".to_string(),
+            architect: None,
             ends: Ends::Resume {},
         }
     }
@@ -7566,6 +7600,7 @@ pub(crate) mod tests {
             answer: Some(AnswerPage {
                 option: 1,
                 at: 0,
+                time: None,
                 why: None,
                 actor: None,
                 wrote: None,
@@ -7581,6 +7616,7 @@ pub(crate) mod tests {
         let held = Wait {
             key: "answer-held".to_string(),
             why: "Let it merge?".to_string(),
+            architect: None,
             ends: Ends::Answer {
                 question: "held".to_string(),
                 version: Some(1),
@@ -9124,7 +9160,12 @@ pub(crate) mod tests {
         let session = |name: &str| work::Actor::Session(name.to_string());
         let kept_for = [
             (Some(work::Actor::Owner), Writer::Owner),
-            (Some(architect), Writer::Architect),
+            (
+                Some(architect),
+                Writer::Architect {
+                    project: "one".to_string(),
+                },
+            ),
             (
                 Some(session("architect")),
                 Writer::Session {

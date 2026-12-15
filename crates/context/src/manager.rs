@@ -978,7 +978,7 @@ fn by(flow: &Compiled, work: &Work, block: &BlockId, version: &VersionView) -> B
         }
         Author::Person => match work.acted_for(version.at).map(|acted| &acted.by) {
             Some(Actor::Owner) => By::Owner,
-            Some(Actor::Architect { .. }) => By::Architect,
+            Some(Actor::Architect { project, .. }) => By::Architect(project.clone()),
             Some(Actor::Session(name)) => By::Session(name.clone()),
             None => By::Unknown,
         },

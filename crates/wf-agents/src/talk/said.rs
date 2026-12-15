@@ -276,10 +276,18 @@ pub(super) fn spent(spent: &Spent) -> String {
 pub(super) fn who(by: Option<&service::Actor>) -> String {
     match by {
         Some(service::Actor::Owner) => "the owner".to_string(),
-        Some(service::Actor::Session(name)) => format!("the session {name}"),
-        Some(service::Actor::Architect { project, .. }) => format!("the architect of {project}"),
+        Some(service::Actor::Session(name)) => session_name(name),
+        Some(service::Actor::Architect { project, .. }) => architect_name(project),
         None => "someone who was not kept".to_string(),
     }
+}
+
+pub(super) fn session_name(name: &str) -> String {
+    format!("the session {name}")
+}
+
+pub(super) fn architect_name(project: &str) -> String {
+    format!("the architect of {project}")
 }
 
 #[cfg(test)]

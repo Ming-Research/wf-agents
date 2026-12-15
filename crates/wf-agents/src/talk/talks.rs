@@ -3,9 +3,9 @@
 use std::net::SocketAddr;
 
 use hyper::Method;
-use web::talks::{NewTalkMessage, Side, TalkAdded, TalkPage, TalksPage};
+use web::talks::{NewTalkMessage, TalkAdded, TalkPage, TalksPage};
 
-use super::said::{cut_title, duration, utc};
+use super::said::{cut_title, duration, utc, who};
 use super::{clock, encoded, item_number, send};
 
 /// The items that have a talk.
@@ -68,14 +68,6 @@ pub(super) async fn ask_talk_say(address: SocketAddr, item: u64, after: u64, tex
     ))
 }
 
-/// What a talk's side is called.
-fn side(side: Side) -> &'static str {
-    match side {
-        Side::Owner => "owner",
-        Side::Architect => "architect",
-    }
-}
-
 /// How many messages, in words.
 fn messages_of(count: u64) -> String {
     match count {
@@ -126,11 +118,11 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
             state.push("answered".to_string());
         }
         lines.push(format!(
-            "{}. Item {item} \"{}\"{project}: {}, the {} spoke last {} ago; {}.",
+            "{}. Item {item} \"{}\"{project}: {}, {} spoke last {} ago; {}.",
             first + at,
             cut_title(&row.title),
             messages_of(row.messages),
-            side(row.last),
+            who(row.last_actor.as_ref()),
             duration(now.saturating_sub(row.last_at)),
             state.join("; "),
             item = item_number(row.item)
@@ -203,9 +195,9 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
     for message in shown {
         let answered = if message.answered { "answered" } else { "unanswered" };
         lines.push(format!(
-            "Message {}, the {}, {}, read up to {}, {answered}:",
+            "Message {}, {}, {}, read up to {}, {answered}:",
             message.n,
-            side(message.from),
+            who(message.actor.as_ref()),
             utc(message.at),
             message.after
         ));
@@ -243,6 +235,7 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
 mod tests {
     use super::*;
     use crate::talk::fixtures::row;
+    use web::talks::Side;
 
     // The list says each item's talk in a line with what waits for whom and for how long, the engine's order kept, and
     // is cut at its limit with how many more there are and the command that gives them. Fails where a line leaves out
@@ -262,7 +255,7 @@ mod tests {
             said,
             "1. Item #7 \"item 7\" of trial: 3 messages, the owner spoke last 1h 00m ago; waits for the architect: 2 \
              messages of the owner's unanswered, the oldest 3h 00m ago.\n\
-             2. Item #3 \"item 3\" of trial: 2 messages, the architect spoke last 2h 00m ago; waits for the owner: 1 \
+             2. Item #3 \"item 3\" of trial: 2 messages, the session architect spoke last 2h 00m ago; waits for the owner: 1 \
              message of the architect's unanswered, the oldest 2h 00m ago.\n\
              And 1 more: wf-agents talks --from 3\n\
              Read one with `wf-agents talk ITEM`; say something in it with `wf-agents talk-say ITEM --after N --text TEXT`."
@@ -275,7 +268,7 @@ mod tests {
         let rest = talks_said(&page, Some(3), 2, Some("trial"), 10 * hour);
         assert!(
             rest.starts_with(
-                "3. Item #9 \"item 9\" of trial: 2 messages, the architect spoke last 6h 00m ago; answered.\n"
+                "3. Item #9 \"item 9\" of trial: 2 messages, the session architect spoke last 6h 00m ago; answered.\n"
             ),
             "{rest}"
         );
@@ -307,11 +300,41 @@ mod tests {
                     n,
                     at: 1_794_268_800_000 + n * 3_600_000,
                     from: if n % 2 == 1 { Side::Owner } else { Side::Architect },
+                    actor: Some(if n % 2 == 1 {
+                        service::Actor::Owner
+                    } else {
+                        service::Actor::Session("architect".into())
+                    }),
                     after: n.saturating_sub(1),
                     text: format!("Words {n}.\nMore words."),
                     answered: n < count,
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn talk_names_the_recorded_author_separately_from_the_side() {
+        let mut page = serde_json::to_value(talk_of(4)).unwrap();
+        for (index, actor) in [
+            serde_json::json!("Owner"),
+            serde_json::json!({ "Session": "architect" }),
+            serde_json::json!({ "Architect": { "project": "trial", "work": 1, "run": 2, "call": 3 } }),
+            serde_json::Value::Null,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            page["messages"][index]["actor"] = actor;
+        }
+        let said = talk_said(&serde_json::from_value(page).unwrap(), None, 4, false);
+        for (number, name) in [
+            (1, "the owner"),
+            (2, "the session architect"),
+            (3, "the architect of trial"),
+            (4, "someone who was not kept"),
+        ] {
+            assert!(said.contains(&format!("Message {number}, {name},")), "{said}");
         }
     }
 
@@ -362,7 +385,7 @@ mod tests {
         assert_eq!(lines[1], "5 messages earlier, left out: wf-agents talk 7 --from 1");
         assert_eq!(
             lines[2],
-            "Message 6, the architect, 2026-11-10 06:00 UTC, read up to 5, answered:"
+            "Message 6, the session architect, 2026-11-10 06:00 UTC, read up to 5, answered:"
         );
         assert_eq!(&lines[3..5], ["  Words 6.", "  More words."]);
         assert!(said.contains("Message 25, the owner, "), "{said}");

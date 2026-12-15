@@ -15,7 +15,6 @@ use decide::{BlockId, Seq};
 use driver::{Driver, Kept};
 use serde_json::{Value, json};
 use service::Levels;
-use work::talk::Who;
 
 use super::{Said, ago, char_start, cut_at};
 use crate::record::{Entry, Found, Record, RecordChange, Walk};
@@ -309,10 +308,10 @@ fn now(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
 /// Who wrote a version of a block, by the rule a round is told it by: of a person's write, who where it was kept.
 fn writer(said: &Said<'_>, kept: Kept<'_>, by: &Writer, at: u64) -> String {
     match by {
-        Writer::Owner | Writer::Architect | Writer::Session { .. } | Writer::Unknown => {
+        Writer::Owner | Writer::Architect { .. } | Writer::Session { .. } | Writer::Unknown => {
             match actor_of(kept.work, Seq(at)) {
                 Some(actor) => said.actor(Some(&actor)),
-                None => said.text("person", &[]),
+                None => said.text("actor_unknown", &[]),
             }
         }
         Writer::Outside => said.text("engine", &[]),
@@ -482,8 +481,9 @@ fn question_entry(
     text
 }
 
-/// The talk between the owner and the architect, each message numbered, of an item of the asking work's own project:
-/// the whole view gives the latest of them, each cut at its bound.
+/// The talk between the owner and the architect, each message numbered and named by who said it as the work kept it
+/// (the side of the talk a reply goes to is not who said it), of an item of the asking work's own project: the whole
+/// view gives the latest of them, each cut at its bound.
 fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
     if !own {
         return Part::whole("talk", format!("{}\n", said.text("not_own", &[])), Vec::new());
@@ -491,10 +491,7 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
     let talked = &kept.work.talked;
     let entries = (talked.iter())
         .map(|message| {
-            let by = match message.who {
-                Who::Owner => said.text("owner", &[]),
-                Who::Architect => said.text("architect_side", &[]),
-            };
+            let by = said.actor(kept.work.acted_for(message.at).map(|acted| &acted.by));
             let at = kept.work.time_of(message.at).map(|time| time.0);
             let text = said.text(
                 "message",

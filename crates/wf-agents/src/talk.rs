@@ -495,7 +495,7 @@ mod tests {
 
     // The engine's batch and a person's batch stand together, and the line says each in the words the wait's line uses:
     // the engine's as it started, a person's as the owner, a session or an architect of a project. Fails where a person's
-    // batch is said as paused by you, or where the two are said in other words.
+    // batch is said as paused by the owner alone, or where the two are said in other words.
     #[test]
     fn the_engines_batch_and_a_persons_batch_stand_together_each_said_in_its_own_words() {
         let answer = r#"{"slots":[{"project":"wf","slots":3,"taken":1}],"going":0,"pausedTogether":{"byOwner":1,"byEngine":1,"since":null},"keepWarm":true}"#;

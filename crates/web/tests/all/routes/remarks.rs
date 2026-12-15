@@ -379,6 +379,7 @@ async fn the_add_an_answer_and_a_remark_are_given_with_who_made_them() {
         post_as(router, ACTS, &answer("scope", 1), Some("session:assistant")).await,
         taken
     );
+    pass(500).await;
     assert_eq!(post(router, ACTS, &answer("bench", 2)).await, taken);
     let page = get_json(router, "/api/v1/works/2").await;
     let actor = |name: &str| {
@@ -391,11 +392,12 @@ async fn the_add_an_answer_and_a_remark_are_given_with_who_made_them() {
     assert_eq!(actor("bench"), json!("Owner"));
     // Each answer names the version of its cell's questions the engine wrote with it, at the place right after it, a
     // step of the work's history: what a row names the answer's question by in whichever part of the history it is.
-    for name in ["scope", "bench"] {
+    for (name, time) in [("scope", START + 2000), ("bench", START + 2500)] {
         let q = (page["questions"].as_array().unwrap().iter())
             .find(|q| q["name"] == name)
             .unwrap();
         let at = q["answer"]["at"].as_u64().expect("the answer's place");
+        assert_eq!(q["answer"]["time"], json!(time), "{name}");
         assert_eq!(q["answer"]["wrote"], json!(at + 1), "{name}");
         let wrote = (page["steps"].as_array().unwrap().iter())
             .find(|step| step["at"] == json!(at + 1))

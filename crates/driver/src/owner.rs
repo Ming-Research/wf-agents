@@ -70,6 +70,50 @@ pub enum Ends {
     Outside { what: String },
 }
 
+/// The project's architect can end this wait if it can act on the work and the act follows the flow and switch.
+pub fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, ends: &Ends) -> Option<&'a str> {
+    let project = kept.item.project.as_deref()?;
+    if kept.on.stands_at_root() {
+        return None;
+    }
+    let can_end = match ends {
+        Ends::Answer { question, .. } => architect_answer(kept.flow, answers, question).is_ok(),
+        Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume => answers,
+        Ends::Write { block, value } => {
+            value.is_none()
+                && kept
+                    .flow
+                    .blocks
+                    .get(block)
+                    .is_some_and(|block| block.writers.people && block.values.is_none())
+        }
+        Ends::Outside { .. } => false,
+    };
+    can_end.then_some(project)
+}
+
+/// Why the project's architect cannot answer this question. The flow names both exceptions to the switch.
+pub(crate) enum AnswerRefusal {
+    SwitchOff,
+    OwnersOnly,
+}
+
+pub(crate) fn architect_answer(flow: &flow::Compiled, answers: bool, question: &str) -> Result<(), AnswerRefusal> {
+    if flow
+        .cells
+        .iter()
+        .any(|cell| cell.split_question.as_deref() == Some(question))
+    {
+        Ok(())
+    } else if !answers {
+        Err(AnswerRefusal::SwitchOff)
+    } else if flow.owner_only_questions.iter().any(|name| name == question) {
+        Err(AnswerRefusal::OwnersOnly)
+    } else {
+        Ok(())
+    }
+}
+
 /// One thing the whole installation waits on the owner for, which no work does: since when it has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallationWaiting {

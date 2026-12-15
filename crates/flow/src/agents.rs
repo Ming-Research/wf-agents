@@ -240,6 +240,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "past_end",
             "moment",
             "unknown",
+            "makers_none",
             "none",
             "named",
             "other",
@@ -247,6 +248,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "owner",
             "session",
             "architect",
+            "actor_unknown",
             "engine",
             "head",
             "not_own",
@@ -297,7 +299,6 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "card",
             "datum",
             "card_empty",
-            "person",
             "run_by",
             "blocks",
             "block_line",
@@ -313,7 +314,6 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "recommends",
             "remark",
             "talk",
-            "architect_side",
             "message",
             "earlier",
             "course",
@@ -3551,7 +3551,7 @@ pub struct Given {
     /// worked from, an earlier one: `{last_number}` that version's number. Nothing otherwise.
     pub since: String,
     /// Who wrote a version, as a round is told it at `{by}` in each heading of a version: the line of the cell whose
-    /// run wrote it, `{line}`; of a person, the owner, the architect, a session by its name `{name}`, or no one the
+    /// run wrote it, `{line}`; of a person, the owner, the architect of `{project}`, a session by `{name}`, or no one the
     /// work kept (`by_unknown`). Nothing where none of them did (design document `data-and-context`, 29).
     pub by_line: String,
     pub by_owner: String,
@@ -3619,7 +3619,7 @@ pub struct Results {
     pub tool: String,
     /// A tool run on nothing.
     pub tool_alone: String,
-    /// The owner's word at a limit.
+    /// The run went on past its limit.
     pub at_limit: String,
     /// A call the work does not hold.
     pub unknown: String,

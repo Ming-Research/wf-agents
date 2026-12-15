@@ -605,13 +605,13 @@ impl Said<'_> {
         ms.map_or_else(|| self.text("unknown", &[]), |ms| self.moment(ms))
     }
 
-    /// Who did a thing a person does: not known where that was not kept.
+    /// Who did a thing a person does, as the record keeps it.
     fn actor(&self, actor: Option<&Actor>) -> String {
         match actor {
             Some(Actor::Owner) => self.text("owner", &[]),
             Some(Actor::Session(name)) => self.text("session", &[("name", name)]),
             Some(Actor::Architect { project, .. }) => self.text("architect", &[("project", project)]),
-            None => self.text("unknown", &[]),
+            None => self.text("actor_unknown", &[]),
         }
     }
 
@@ -886,7 +886,7 @@ impl Said<'_> {
     /// none.
     fn makers(&self, by: &[Maker]) -> String {
         if by.is_empty() {
-            return self.text("unknown", &[]);
+            return self.text("makers_none", &[]);
         }
         let each: Vec<String> = (by.iter())
             .map(|maker| match maker {
@@ -913,6 +913,32 @@ impl Said<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_names_each_actor_and_says_where_the_actor_was_not_kept() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
+        let tool = beside.tools.remove("look").expect("the tool `look` has a file");
+        let said = Said {
+            tool: &tool,
+            bounds: tool.bounds.as_ref().expect("the file gives bounds"),
+            now: Time(0),
+            project: None,
+            host: None,
+        };
+        for (actor, words) in [
+            (Some(Actor::Owner), "the owner"),
+            (Some(Actor::Session("reviewer".to_string())), "the session reviewer"),
+            (
+                Some(serde_json::from_str(r#"{"Architect":{"project":"trial","work":1,"run":1,"call":1}}"#).unwrap()),
+                "the architect of trial",
+            ),
+            (None, "someone who was not kept"),
+        ] {
+            assert_eq!(said.actor(actor.as_ref()), words);
+        }
+        assert_eq!(said.makers(&[]), "someone the flow does not name");
+    }
 
     // A cut keeps whole lines where the last line's end leaves at least half the room, and whole characters always.
     // Fails where a cut splits a character, which would make the result no text.

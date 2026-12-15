@@ -140,6 +140,20 @@ const drawn = (r: HistoryRow) => ({
 });
 
 describe('the rows of a history', () => {
+  it('names who let a run past its limit among the results it was given', () => {
+    const limit: HaltRow = {
+      halt: 2, what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } },
+      made: 2010, done: 2020, actor: { Session: 'reviewer' }, chars: 5, time: null, size: null,
+    };
+    const [row] = placeSteps({
+      steps: [run(1, 'plan', 2, [{ kind: 'results', halts: [2] }], [], { halts: [limit] })],
+      outline: OUTLINE,
+      blocks: [],
+      summary: summary({ kind: 'next', cell: 'implement' }),
+    });
+    expect(partsText(row.did)).toContain('the results of the run let on by the session reviewer past its limit');
+  });
+
   it("makes a row of each run, in its cell's column, named by what woke it, with an arrow from the cell whose run wrote it", () => {
     const rows = placeSteps(fixtureWork(41));
     // The writes of the owner and of the outside are no rows: the runs they woke name them.
@@ -164,7 +178,7 @@ describe('the rows of a history', () => {
     expect(rows.map((r) => r.from?.column ?? null)).toEqual([null, 0, 1, null, 0, 0, 2, 3, 2, 3, 2, null]);
     expect(rows[7].from?.words).toBe('review: outputs opinions_implement v1');
     // The owner's request and the main the outside wrote are named with the sign of who wrote them.
-    expect(rows[0].names).toEqual([{ name: 'request', mark: 'people' }]);
+    expect(rows[0].names).toEqual([{ name: 'request', mark: 'people', who: 'the owner' }]);
     expect(rows[11].names).toEqual([{ name: 'main', mark: 'outside' }]);
     // A run of the implementation abandoned runs again; each other run handed in.
     expect(rows.map((r) => r.run?.state)).toEqual(['handedIn', 'handedIn', 'again', ...Array(9).fill('handedIn')]);
@@ -266,9 +280,9 @@ describe('the rows of a history', () => {
   it("names a request by who wrote it where a run it woke began from it: the architect's, a session's and one nobody kept are not the owner's", () => {
     const by: [Writer, string][] = [
       [OWNER, 'woken by request v1 from the owner'],
-      [{ kind: 'architect' }, 'woken by request v1 from the architect, for the owner'],
+      [{ kind: 'architect', project: 'wf-agents' }, 'woken by request v1 from the architect of wf-agents'],
       [{ kind: 'session', name: 'architect' }, 'woken by request v1 from the session architect'],
-      [{ kind: 'unknown' }, 'woken by request v1 from someone not recorded'],
+      [{ kind: 'unknown' }, 'woken by request v1 from someone who was not kept'],
     ];
     for (const [writer, did] of by) {
       const rows = placeSteps({

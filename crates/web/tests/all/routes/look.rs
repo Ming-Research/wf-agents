@@ -210,11 +210,37 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
         after,
         text: text.to_string(),
     };
-    let first = talked(work::talk::Who::Owner, 0, "Is this the right order?");
-    happened(&mut driver, START + S, work, first);
-    let second = talked(work::talk::Who::Architect, 1, "Yes, it is.");
-    happened(&mut driver, START + 2 * S, work, second);
-    planned(&mut driver, START + 3 * S, work);
+    let owner = work::Acted::by(work::Actor::Owner);
+    let session = work::Acted::by(work::Actor::Session("architect".to_string()));
+    let architect = work::Acted::by(work::Actor::Architect {
+        project: "trial".to_string(),
+        work: 1,
+        run: decide::RunId(2),
+        call: decide::HaltId(3),
+    });
+    for (n, actor, side, after, text) in [
+        (1, Some(&owner), work::talk::Who::Owner, 0, "Is this the right order?"),
+        (2, Some(&session), work::talk::Who::Architect, 1, "Yes, it is."),
+        (
+            3,
+            Some(&architect),
+            work::talk::Who::Architect,
+            1,
+            "The plan can go on.",
+        ),
+        (
+            4,
+            None,
+            work::talk::Who::Architect,
+            1,
+            "A message from before authors were kept.",
+        ),
+    ] {
+        driver
+            .happened_by(work::Time(START + n * S), work, actor, talked(side, after, text))
+            .unwrap();
+    }
+    planned(&mut driver, START + 5 * S, work);
     let looking = looking(|_| {});
     let now = START + 100 * S;
     let result = look(&driver, &looking, now, "trial", &format!(r#"[{{"item": {}}}]"#, a.0));
@@ -227,9 +253,11 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
     assert!(view.starts_with(&head), "{view}");
     let parts = [
         "\nNow: ",
-        "\nTalk, 2 messages:\n- 1. the owner at 2026-11-10T00:00:01Z (1m 39s ago), having read to 0: Is this",
-        "\n- 2. the architect at ",
+        "\nTalk, 4 messages:\n- 1. the owner at 2026-11-10T00:00:01Z (1m 39s ago), having read to 0: Is this",
+        "\n- 2. the session architect at ",
         "having read to 1: Yes, it is.",
+        "\n- 3. the architect of trial at ",
+        "\n- 4. someone who was not kept at ",
         "\nCard:\n### request, version 1, by ",
         "\nGreet the user, please.",
         "\nOther blocks:\n",
@@ -258,11 +286,14 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
     };
     let whole = talk(0);
     let whole = first_view(&whole);
-    let body = whole.strip_prefix("Talk, 2 messages:\n").expect("the talk's head");
+    let body = whole.strip_prefix("Talk, 4 messages:\n").expect("the talk's head");
     let second = body.find("- 2. ").expect("the second message");
     let on = talk(second);
     let on = first_view(&on);
-    assert!(on.starts_with("Talk, 2 messages:\n- 2. the architect at "), "{on}");
+    assert!(
+        on.starts_with("Talk, 4 messages:\n- 2. the session architect at "),
+        "{on}"
+    );
     assert!(!on.contains("Is this the right order?"), "{on}");
 }
 

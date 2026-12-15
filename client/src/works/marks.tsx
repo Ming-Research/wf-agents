@@ -11,12 +11,13 @@ import type { CellNow, Summary } from '../works-api';
 import { type RunState, cellRunState, stripStyle } from './state-marks';
 import {
   type Part,
-  STATE,
   type Tone,
   callsTook,
   callsWaited,
   nowTone,
   nowWords,
+  pausedUnder,
+  pausedWords,
   stateOf,
   stateWords,
   stoppedAt,
@@ -106,14 +107,13 @@ export const STRIP_MARKS: MarkKey[] = [
   'stopped',
 ];
 
-/// Whether the owner's pause of a work is to be said beside its state: wherever it holds the work and the state says
-/// something else, a round still under way or whatever it waits for, what waits on the owner among it, so that the head
-/// says each thing that holds it. A pause's own states, Paused and Not started, say it themselves, as does the engine's
-/// pause, as what waits on the owner; a work that has ended is held by no pause of the owner's.
+/// Whether a person's pause of a work is to be said beside its state in the head: wherever it holds the work and the
+/// state says something else, a round still under way or whatever it waits for, what waits on the owner among it, so
+/// that the head says each thing that holds it ([`pausedUnder`]). A pause's own states, Paused and Not started, say it
+/// themselves, as does the engine's pause, as what waits on the owner; a work that has ended is held by no pause. The
+/// work's title, which holds no state of its own beside its word, says who paused a work not started too.
 export function pauseDiffers(work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused'>): boolean {
-  const { which } = stateOf(work);
-  const ended = work.now.kind === 'merged' || work.now.kind === 'cancelled';
-  return work.paused === 'owner' && !ended && which !== 'paused' && which !== 'notStarted';
+  return pausedUnder(work) && stateOf(work).which !== 'notStarted';
 }
 
 /// What a work does now: a dot in its tone, its state's words, the state's word first, from the one catalogue, with how
@@ -121,7 +121,7 @@ export function pauseDiffers(work: Pick<Summary, 'state' | 'now' | 'cells' | 'wa
 /// states, which holds the state alone (principle a-column-holds-what-is-alike); and its pause where the state says
 /// something else.
 export function NowLine({ work, why = true }: {
-  work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused'>;
+  work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy'>;
   why?: boolean;
 }) {
   const now = useNow(callsWaited(work).length > 0);
@@ -130,7 +130,7 @@ export function NowLine({ work, why = true }: {
     <span className={`now now-${nowTone(work)}`} title={words}>
       <span className="now-dot" aria-hidden="true" />
       <span className="now-words">{words}</span>
-      {pauseDiffers(work) && <span className="now-paused">{STATE.paused}</span>}
+      {pauseDiffers(work) && <span className="now-paused">{pausedWords(work.pausedBy)}</span>}
     </span>
   );
 }

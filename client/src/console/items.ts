@@ -10,7 +10,7 @@
 //
 // It reads the items as `works-api.ts` gives them, each with its main dependent as the engine's store keeps it.
 
-import type { CellNow, Held, Item, Items, Lately, Now, Pauser, Region, StateOf, Summary, Wait } from '../works-api';
+import type { Actor, CellNow, Held, Item, Items, Lately, Now, Pauser, Region, StateOf, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
 import { stateOf } from '../works/words';
@@ -31,6 +31,8 @@ export type ShownWork = {
   state: StateOf;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
+  /// Who paused it, where a person did and the engine kept who it was.
+  pausedBy?: Actor | null;
   /// The batch its pause was written in, where it is one of a press of Pause all or of the engine's pause as it started
   /// again with works going on; whoever pressed it, the work's own switch lets it on.
   batch?: number | null;
@@ -118,7 +120,7 @@ export type Shown = {
   shadow: boolean;
   /// How its work stands as the engine says, whether or not the card draws the work: what pointing at the card says
   /// (`stateSaid`). None for a shadow, and for an item with no work.
-  stands: Pick<ShownWork, 'state' | 'now' | 'cells' | 'waits'> | null;
+  stands: Pick<ShownWork, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'> | null;
   /// Its work while it goes on, once it has run a round, or before that while it is stuck or waits for the owner, the
   /// card then of one row ([`drawn`]), and once it has merged, where it ran; else none, the card of one row.
   work: ShownWork | null;
@@ -359,7 +361,7 @@ export function shownTree(
       followed: follows.has(id),
       underWay: w !== undefined && underWay(w),
       shadow: false,
-      stands: w === undefined ? null : { state: w.state, now: w.now, cells: w.cells, waits: waitsOf(w) },
+      stands: w === undefined ? null : { state: w.state, now: w.now, cells: w.cells, waits: waitsOf(w), pausedBy: w.pausedBy },
       work:
         w !== undefined && drawn(w) && !deliverable && !w.delivers
           ? {
@@ -367,6 +369,7 @@ export function shownTree(
               now: w.now,
               state: w.state,
               paused: w.paused,
+              pausedBy: w.pausedBy,
               // default: `batch` is an optional wire field: none when absent.
               batch: w.batch ?? null,
               cells: w.cells,

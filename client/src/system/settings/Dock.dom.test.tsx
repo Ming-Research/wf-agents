@@ -110,7 +110,7 @@ describe('the bar at the foot of the Settings view', () => {
     expect(s.restarted).toEqual(['Held']);
     expect(savedBefore).toBe(1);
     expect(page.querySelector('[role="status"]')?.textContent).toContain(
-      'The engine was told to restart; the works running now wait for you to let them on.',
+      'The engine was told to restart; the works running now wait for the owner to let them on.',
     );
   });
 

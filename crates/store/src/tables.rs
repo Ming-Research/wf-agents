@@ -2673,7 +2673,7 @@ fn json<T: Serialize>(table: &'static str, value: &T) -> Result<String, Fault> {
 }
 
 /// The value the JSON is.
-fn parse<T: DeserializeOwned>(table: &'static str, text: &str) -> Result<T, Fault> {
+pub(crate) fn parse<T: DeserializeOwned>(table: &'static str, text: &str) -> Result<T, Fault> {
     serde_json::from_str(text).map_err(|e| Fault::Value {
         table,
         message: e.to_string(),

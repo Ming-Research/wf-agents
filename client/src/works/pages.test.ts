@@ -85,7 +85,7 @@ describe("a cell's words, as made-up data gives them", () => {
       empty: false,
       ...over,
     });
-    for (const by of [{ kind: 'owner' }, { kind: 'architect' }, { kind: 'session', name: 'architect' }, { kind: 'unknown' }] as const) {
+    for (const by of [{ kind: 'owner' }, { kind: 'architect', project: 'wf-agents' }, { kind: 'session', name: 'architect' }, { kind: 'unknown' }] as const) {
       expect(isMessage(version(by))).toBe(true);
       expect(isMessage(version(by, { empty: true }))).toBe(false);
     }

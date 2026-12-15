@@ -148,6 +148,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
             answer: (n > open).then_some(web::works::AnswerPage {
                 option: 1,
                 at: n,
+                time: None,
                 why: None,
                 actor: None,
                 wrote: None,
@@ -221,6 +222,10 @@ pub(super) fn row(
         project: Some("trial".to_string()),
         messages,
         last,
+        last_actor: Some(match last {
+            Side::Owner => service::Actor::Owner,
+            Side::Architect => service::Actor::Session("architect".into()),
+        }),
         last_at,
         owner: owner.map(pending),
         architect: architect.map(pending),

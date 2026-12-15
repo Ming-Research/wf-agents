@@ -2,7 +2,9 @@
 //! say it alike.
 
 use flow::agents::{capital, sentence};
-use web::works::{Checked, Failure, Found, Halt, Limit, Maker, Now, Outage, Pauser, Person, Until, Waited};
+use web::works::{
+    Checked, Ends, Failure, Found, Halt, Limit, Maker, Now, Outage, Pauser, Person, Summary, Until, Waited,
+};
 
 use super::said::{Fit, duration, numbers, utc, who};
 use super::{clock, work_number};
@@ -12,13 +14,61 @@ pub(super) fn now(now: &Now, fit: Fit) -> String {
     now_clause(now, fit, Naming::InClause)
 }
 
-/// What the work does now, as a clause, for a line that already says who paused the work. A person's pause then says
-/// where it is and until what, without the maker again.
+/// The current state where the line has already named the pauser.
 pub(super) fn now_after_the_pauser(now: &Now, fit: Fit) -> String {
     now_clause(now, fit, Naming::Elsewhere)
 }
 
-/// Where a person's pause names who made it: in its own clause, or in the line the clause is in.
+/// The current state in `show`, where the pause's maker and the waits in its summary have their own lines.
+pub(super) fn now_for_show(s: &Summary, fit: Fit) -> String {
+    let naming = if s.paused.is_some() {
+        Naming::Elsewhere
+    } else {
+        Naming::InClause
+    };
+    match &s.now {
+        Now::Waits { at, on } => {
+            let reasons: Vec<String> = on
+                .iter()
+                .filter(|raw| !s.waits.iter().any(|wait| describes_wait(raw, at, &wait.ends)))
+                .map(|raw| waited(raw, fit))
+                .collect();
+            waits_at(at, &reasons)
+        }
+        Now::Paused {
+            at,
+            by: Pauser::Engine,
+            ran,
+            ..
+        } if s.paused.is_some() && s.waits.iter().any(|wait| matches!(wait.ends, Ends::Resume {})) => {
+            format!("{}paused at {at}", not_started(*ran))
+        }
+        _ => now_clause(&s.now, fit, naming),
+    }
+}
+
+/// Whether a summary wait already gives this reason and what ends it.
+fn describes_wait(raw: &Waited, at: &str, ends: &Ends) -> bool {
+    match (raw, ends) {
+        (Waited::Answer { question }, Ends::Answer { question: named, .. }) => question == named,
+        (Waited::Halt { halt, .. }, Ends::GoOn { halt: named }) => halt == named,
+        (Waited::Limit { .. } | Waited::Calls { .. }, Ends::LetGo { cell }) => cell == at,
+        (Waited::New { block, by }, Ends::Write { block: written, .. }) => {
+            block == written && by.as_slice() == [Maker::Owner]
+        }
+        _ => false,
+    }
+}
+
+fn waits_at(at: &str, reasons: &[String]) -> String {
+    if reasons.is_empty() {
+        format!("waits at {at}")
+    } else {
+        format!("waits at {at} for {}", reasons.join("; and for "))
+    }
+}
+
+/// Where a pause names who made it: in its own clause or elsewhere in the output.
 #[derive(Clone, Copy)]
 enum Naming {
     InClause,
@@ -59,26 +109,24 @@ fn now_clause(now: &Now, fit: Fit, naming: Naming) -> String {
             at,
             by: Pauser::Engine,
             ran,
-            why: Some(why),
+            why,
             ..
-        } => format!(
-            "{}paused at {at} by the engine. {}",
-            not_started(*ran),
-            sentence(&fit.text(why))
-        ),
-        Now::Paused {
-            at,
-            by: Pauser::Engine,
-            ran,
-            why: None,
-            ..
-        } => format!(
-            "{}paused at {at} by the engine, which gave no reason",
-            not_started(*ran)
-        ),
+        } => {
+            let by = if matches!(naming, Naming::InClause) {
+                " by the engine"
+            } else {
+                ""
+            };
+            let reason = match (why, naming) {
+                (Some(why), _) => format!(". {}", sentence(&fit.text(why))),
+                (None, Naming::InClause) => ", which gave no reason".to_string(),
+                (None, Naming::Elsewhere) => ". No reason was given".to_string(),
+            };
+            format!("{}paused at {at}{by}{reason}", not_started(*ran))
+        }
         Now::Waits { at, on } => {
             let on: Vec<String> = on.iter().map(|on| waited(on, fit)).collect();
-            format!("waits at {at} for {}", on.join("; and for "))
+            waits_at(at, &on)
         }
         Now::Next { cell } => format!("about to go on at {cell}"),
         Now::Stalled { at, why, .. } => format!("stalled at {at}. {}", fit.text(why)),

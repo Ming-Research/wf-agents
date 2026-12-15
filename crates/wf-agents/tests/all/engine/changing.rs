@@ -303,9 +303,7 @@ fn a_work_that_has_begun_waits_for_an_item_it_comes_to_depend_on_and_goes_on_whe
     engine.add(&add("Say goodbye", "request=Please."));
     // The first work begins, and its plan's run rests at the owner's call, which it made at its limit of returns.
     assert_eq!(engine.says(&["resume", "3"]), "Work W3 goes on.\n");
-    engine.until(&["show", "3"], |line| {
-        line.starts_with("Now: waits at plan for the owner to answer halt 2")
-    });
+    engine.until(&["show", "3"], |line| line.starts_with("  limit: "));
     // It comes to depend on an item whose work never begins, and is said to wait for it, in the list and as shown.
     assert_eq!(
         engine.says(&["add-dependency", "3", "5", "--why", "The greeting needs the goodbye."]),

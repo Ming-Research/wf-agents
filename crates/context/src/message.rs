@@ -230,7 +230,8 @@ pub enum Standing {
 pub enum By {
     Line(String),
     Owner,
-    Architect,
+    /// The architect of the named project.
+    Architect(String),
     Session(String),
     /// A person wrote it, and the work kept no one for it: a thing done before who did it was kept.
     Unknown,
@@ -292,7 +293,7 @@ pub struct Result {
 pub enum HaltHead {
     /// A tool, run on this.
     Tool { name: String, input: String },
-    /// The owner's word at a limit.
+    /// The run went on past its limit.
     AtLimit,
     /// A halt the work does not hold.
     Unknown(HaltId),
@@ -615,7 +616,7 @@ fn by_words(given: &flow::agents::Given, by: &By) -> String {
     match by {
         By::Line(line) => given.by_line.replace("{line}", line),
         By::Owner => given.by_owner.clone(),
-        By::Architect => given.by_architect.clone(),
+        By::Architect(project) => given.by_architect.replace("{project}", project),
         By::Session(name) => given.by_session.replace("{name}", name),
         By::Unknown => given.by_unknown.clone(),
         By::Nobody => String::new(),

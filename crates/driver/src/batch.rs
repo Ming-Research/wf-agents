@@ -1360,18 +1360,13 @@ impl OnCopies<'_> {
         let Some(held) = self.held_of(copies, item) else {
             return Ok(());
         };
-        // The question is told apart by the name the cell's file gives it, and by nothing in the code.
-        if (held.flow.cells.iter()).any(|cell| cell.split_question.as_deref() == Some(question)) {
-            return Ok(());
-        }
-        let refused = |why: OutOfReach| Err(BatchRefused::OutOfReach(why));
-        if !self.driver.architect_answers() {
-            return refused(OutOfReach::AnsweringOff(question.to_string()));
-        }
-        if held.flow.owner_only_questions.iter().any(|name| name == question) {
-            return refused(OutOfReach::OwnersOnly(question.to_string()));
-        }
-        Ok(())
+        owner::architect_answer(&held.flow, self.driver.architect_answers(), question).map_err(|why| {
+            let question = question.to_string();
+            BatchRefused::OutOfReach(match why {
+                owner::AnswerRefusal::SwitchOff => OutOfReach::AnsweringOff(question),
+                owner::AnswerRefusal::OwnersOnly => OutOfReach::OwnersOnly(question),
+            })
+        })
     }
 
     /// Tells the architect of the project the words: an entry of what other projects' architects said, in the words its

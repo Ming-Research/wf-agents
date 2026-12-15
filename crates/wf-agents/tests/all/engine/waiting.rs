@@ -125,7 +125,9 @@ fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the
     ]);
     let shown = engine.says(&["show", "5"]);
     assert!(
-        shown.contains("paused at plan by the session architect until #3 merges or is cancelled: After the greeting."),
+        shown.contains(
+            "\nNow: not started, paused at plan until #3 merges or is cancelled: After the greeting.\nPaused: by the session architect.\n"
+        ),
         "{shown}"
     );
     let candidates = engine.says(&["candidates"]);
@@ -148,9 +150,7 @@ fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the
     );
 
     engine.says(&["resume", "3"]);
-    engine.until(&["show", "3"], |line| {
-        line.starts_with("Now: waits at plan for the owner")
-    });
+    engine.until(&["show", "3"], |line| line.starts_with("  limit: "));
     engine.says(&["let-go", "3", "--halt", "2"]);
     let line = engine.until(&["wait", "--for", "0"], |line| {
         line.starts_with("Item #5 ") && line.contains("its pause waited for")
@@ -166,7 +166,7 @@ fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the
     let shown = engine.says(&["show", "5"]);
     assert!(
         shown.contains(
-            "paused at plan by the session architect, and what it waited for is over: #3 merged or was cancelled: After the greeting."
+            "paused at plan, and what it waited for is over: #3 merged or was cancelled: After the greeting.\nPaused: by the session architect.\n"
         ),
         "{shown}"
     );

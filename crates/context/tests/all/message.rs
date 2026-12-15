@@ -274,6 +274,36 @@ fn results(calls: &[(&str, &str, &str)]) -> String {
     format!("{}\n\n{}\n\n{}", words.heading, calls.join("\n\n"), words.after)
 }
 
+// A round given a result that let its run go on needs the fact that it can proceed.
+#[test]
+fn a_round_let_on_past_its_limit_is_told_of_the_release() {
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    let round = sim.round().expect("the plan runs");
+    let cell = sim.cell(&round);
+    let result = context::message::Result {
+        halt: context::message::HaltHead::AtLimit,
+        result: Some(engine::GO_ON.to_string()),
+    };
+    let run = context::message::Run {
+        results: vec![result],
+        ..Default::default()
+    };
+    let situation = context::Situation {
+        results: vec!["at_limit".to_string()],
+        ..Default::default()
+    };
+    let sent = context::message(&sim.flow, &sim.words, cell, &situation, Values::Run(&run));
+    let sent = context::message::text(&sent);
+    let (_, released) = sent
+        .split_once("### The run went on past its limit\n\n")
+        .expect("the result says the run went on past its limit");
+    assert!(
+        released.starts_with(&format!("{}\n\nGo on with the task.", engine::GO_ON)),
+        "{released}"
+    );
+}
+
 /// A datum's content or change as a message sets it apart from its own words.
 fn fence(text: &str) -> String {
     format!("```\n{}\n```", text.trim_end_matches('\n'))
@@ -336,10 +366,10 @@ fn a_version_a_person_wrote_is_told_as_written_by_who_the_work_kept_for_it() {
     let session = |name: &str| work::Actor::Session(name.to_string());
     let cases = [
         (Some(work::Actor::Owner), by_owner()),
-        (Some(architect), told().given.by_architect.clone()),
+        (Some(architect), ", written by the architect of `wf-agents`".to_string()),
         (Some(session("architect")), by_session("architect")),
         (Some(session("assistant")), by_session("assistant")),
-        (None, told().given.by_unknown.clone()),
+        (None, ", written by someone who was not kept".to_string()),
     ];
     for (actor, by) in cases {
         let mut sim = support::small();

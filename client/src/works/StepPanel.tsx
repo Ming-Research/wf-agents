@@ -39,7 +39,7 @@ import {
   actorSaid,
   callState,
   callWaitParts,
-  haltWords,
+  haltRowWords,
   callsWaited,
   causeRest,
   CHOSEN_SECTION,
@@ -129,7 +129,7 @@ function HaltLine({ row, reader, abandoned }: { row: HaltRow; reader: Reader; ab
   const what = row.what;
   return (
     <ListRow>
-      <span>{haltWords(what)}</span>
+      <span>{haltRowWords(row)}</span>
       {what.kind === 'tool' && <span className="mono call-input">{what.input}</span>}
       {what.kind === 'question' && <span className="question">{what.question}</span>}
       <span className="muted small">
@@ -593,9 +593,9 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
     paused:
       step.kind === 'paused' && step.by === 'engine'
         // default: an engine that pauses with no reason says it gave none.
-        ? `The engine paused the work. Only a note to a cell is answered until the owner lets it on. ${plain(sentence(step.why ?? 'It gave no reason'))}`
-        : `${actorSaid(maker, true)} paused the work. Only a note to a cell is answered, and a round under way goes on.`,
-    resumed: `${actorSaid(maker, true)} let the work on: its rounds begin again`,
+        ? `Only a note to a cell is answered until the pause is lifted. ${plain(sentence(step.why ?? 'No reason was given'))}`
+        : 'Only a note to a cell is answered, and a round under way goes on.',
+    resumed: 'Its rounds begin again.',
     cancelled: `The work's item was cancelled: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${
       step.kind === 'cancelled' && step.why ? sentence(step.why) : ''
     }`,
@@ -607,9 +607,14 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
         ? `The work was reopened, paused until it is let on, when it makes its place again and goes on from its records. ${sentence(step.why)}`
         : '',
   }[step.kind];
+  const word = step.kind === 'paused'
+    ? `Paused by ${step.by === 'engine' ? 'the engine' : actorSaid(maker)}`
+    : step.kind === 'resumed'
+      ? `Let on by ${actorSaid(maker)}`
+      : ACT_WORDS[step.kind];
   return (
     <>
-      <StatusLine word={step.kind === 'paused' && step.by === 'engine' ? 'Paused by the engine' : ACT_WORDS[step.kind]}>
+      <StatusLine word={word}>
         {fullTime(step.time)}
       </StatusLine>
       <Fold title="What was done">

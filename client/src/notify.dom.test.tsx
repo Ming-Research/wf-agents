@@ -206,7 +206,7 @@ describe("the browser's notifications", () => {
   it("tell once of the engine's batch of pauses each time it begins, which no work waits on the owner for, and open the console", () => {
     const engineStopped = (since: number): InstallationWait => ({
       key: 'batch',
-      why: 'The engine paused 2 works when it started, and waits for you to let them go on.',
+      why: 'The engine paused 2 works when it started, and waits for the owner to let them go on.',
       ends: { kind: 'resume' },
       since,
     });
@@ -216,7 +216,7 @@ describe("the browser's notifications", () => {
     expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag, n.options.renotify])).toEqual([
       [
         'Let the paused works go on',
-        'The engine paused 2 works when it started, and waits for you to let them go on.',
+        'The engine paused 2 works when it started, and waits for the owner to let them go on.',
         'wf-agents-batch',
         true,
       ],

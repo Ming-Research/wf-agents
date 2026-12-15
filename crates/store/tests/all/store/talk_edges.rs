@@ -2,6 +2,8 @@
 //! migration, what is unanswered against a model that shares no code with the store, the talks read while the engine's
 //! own connection writes, and a file made before messages had places, migrated.
 
+use std::collections::BTreeMap;
+
 use store::{Fault, ItemNumber, Talks, Unanswered, Who};
 
 use super::*;
@@ -223,6 +225,7 @@ fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
     let talks = Talks::open(&db.path).expect("the talks open");
     let flow = judged();
     let start = std::sync::Barrier::new(2);
+    let works = BTreeMap::from([(ItemNumber(1), WorkNumber(1))]);
     std::thread::scope(|scope| {
         let writing = scope.spawn(|| {
             start.wait();
@@ -248,7 +251,9 @@ fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
             start.wait();
             for _ in 0..40 {
                 talks.standing().expect("the talks are read while the store writes");
-                talks.listed().expect("the talks are listed while the store writes");
+                talks
+                    .listed(&works)
+                    .expect("the talks are listed while the store writes");
             }
         });
         writing.join().expect("the items and messages are kept");
@@ -259,7 +264,7 @@ fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
         .expect("read")
         .expect("the item is there");
     assert_eq!(whole.messages.len(), 20);
-    assert_eq!(talks.listed().expect("listed").len(), 1);
+    assert_eq!(talks.listed(&works).expect("listed").len(), 1);
     assert!(
         talks.part(ItemNumber(21), None, u64::MAX).expect("read").is_some(),
         "an item added while the talks were read is not there"

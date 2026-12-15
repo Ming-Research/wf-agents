@@ -25,7 +25,7 @@
 //! each time it is asked for ([`store::Talks`]), through connections of its own, beside the engine's loop, as the
 //! observations are read.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -97,7 +97,7 @@ impl Talks {
     }
 }
 
-/// Who says something in a talk, as the interface writes it.
+/// Which side a message belongs to for replies and read marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Side {
@@ -167,6 +167,8 @@ pub struct TalkRow {
     pub project: Option<String>,
     pub messages: u64,
     pub last: Side,
+    /// The actor who said the last message, where kept.
+    pub last_actor: Option<Actor>,
     pub last_at: u64,
     /// What the owner said that the architect has not answered.
     pub owner: Option<Pending>,
@@ -180,6 +182,7 @@ impl TalkRow {
             standing,
             title,
             project,
+            last_actor,
         } = listed;
         TalkRow {
             item: standing.item.0,
@@ -187,6 +190,7 @@ impl TalkRow {
             project: project.clone(),
             messages: standing.messages,
             last: Side::of(standing.last_who),
+            last_actor: last_actor.clone(),
             last_at: standing.last_at.0,
             owner: Pending::of(standing.owner),
             architect: Pending::of(standing.architect),
@@ -239,6 +243,7 @@ pub struct TalkMessage {
     pub n: u64,
     pub at: u64,
     pub from: Side,
+    pub actor: Option<Actor>,
     /// How far into the talk the one who said it had read: the other's messages up to this number it answers.
     pub after: u64,
     pub text: String,
@@ -319,27 +324,27 @@ async fn all(State(inner): State<Inner>, asked: Result<Query<Listed>, QueryRejec
     };
     // The items followed, as their works' records say, read before the talks: an item followed between the two reads is
     // listed at the next.
-    let followed = inner.handle.read(|driver| {
+    let project = asked.project.clone();
+    let followed = inner.handle.read(move |driver| {
         (driver.works())
-            .filter(|kept| kept.work.records.followed())
-            .map(|kept| kept.head.item)
-            .collect::<BTreeSet<ItemNumber>>()
+            .filter(|kept| kept.work.records.followed() && (project.is_none() || kept.item.project == project))
+            .map(|kept| (kept.head.item, kept.head.number))
+            .collect::<BTreeMap<_, _>>()
     });
     let followed = match followed.await {
         Ok(followed) => followed,
         Err(refusal) => return refused(&refusal),
     };
-    let listed = on_file(&inner, |talks| {
+    let listed = on_file(&inner, move |talks| {
         talks
             .file()?
-            .listed()
+            .listed(&followed)
             .map_err(|fault| service::store_fault_words(&fault))
     })
     .await;
     match listed {
         Ok(listed) => {
             let rows: Vec<TalkRow> = (listed.iter())
-                .filter(|listed| followed.contains(&listed.standing.item))
                 .map(TalkRow::of)
                 .filter(|row| asked.project.is_none() || row.project == asked.project)
                 .collect();
@@ -403,6 +408,8 @@ async fn one(
         );
     }
     let before = asked.before;
+    // The page is read from the store's file alone, the item's work found in the same read, so that it waits for no turn
+    // of the engine's loop.
     let page = on_file(&inner, move |talks| {
         talks
             .file()?
@@ -420,13 +427,14 @@ async fn one(
                 owner: talk.answered.owner,
                 architect: talk.answered.architect,
             },
-            messages: (talk.messages.iter())
+            messages: (talk.messages.into_iter())
                 .map(|m| TalkMessage {
                     n: m.n,
                     at: m.at.0,
                     from: Side::of(m.who),
+                    actor: m.actor,
                     after: m.after,
-                    text: m.text.clone(),
+                    text: m.text,
                     answered: m.answered,
                 })
                 .collect(),

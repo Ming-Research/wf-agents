@@ -35,7 +35,7 @@ import {
   LISTED_STATES,
   type Part,
   actorSaid,
-  haltWords,
+  haltRowWords,
   causeWords,
   listedState,
   plain,
@@ -55,6 +55,8 @@ export type SessionStep = Step & { kind: 'session' };
 export interface Named {
   name: string;
   mark: 'people' | 'outside' | 'tools' | null;
+  /// The person shown by a people mark; none of other marks.
+  who?: string;
 }
 
 export interface HistoryRow {
@@ -135,12 +137,14 @@ function wakings(
       continue;
     }
     const version = `${block} v${wrote.number}`;
+    const mark = writerSign(wrote.by);
+    const writer = writerWords(wrote.by);
     out.push({
       time: wrote.time,
       at: wrote.at,
       // default: a write that answers no question is named by its block.
-      names: [{ name: answered.get(wrote.at)?.question ?? name, mark: writerSign(wrote.by) }],
-      words: [{ name: version }, ` from ${writerWords(wrote.by)}`],
+      names: [{ name: answered.get(wrote.at)?.question ?? name, mark, who: mark === 'people' ? writer : undefined }],
+      words: [{ name: version }, ` from ${writer}`],
       by: wrote.by.kind === 'run' ? { cell: wrote.by.cell, run: wrote.by.run, version } : null,
       person: byAPerson(wrote.by),
     });
@@ -151,15 +155,15 @@ function wakings(
     const made = cause.halts.flatMap((id) => halts.get(id) ?? []);
     const names = made.map((c): Named => {
       if (c.what.kind === 'tool') return { name: c.what.name, mark: 'tools' };
-      if (c.what.kind === 'question') return { name: c.what.who, mark: 'people' };
+      if (c.what.kind === 'question') return { name: c.what.who, mark: 'people', who: actorSaid(c.actor) };
       return { name: c.what.kind, mark: null };
     });
     out.push({
       // default: a call not done counts from the time it was made.
       time: Math.max(-Infinity, ...made.map((c) => c.done ?? c.made)),
       at: Infinity,
-      names: names.filter((n, i) => names.findIndex((m) => m.name === n.name && m.mark === n.mark) === i),
-      words: ['the results of ', made.map((c) => haltWords(c.what)).join(' and ') || `halts ${cause.halts.join(', ')}`],
+      names: names.filter((n, i) => names.findIndex((m) => m.name === n.name && m.mark === n.mark && m.who === n.who) === i),
+      words: ['the results of ', made.map(haltRowWords).join(' and ') || `halts ${cause.halts.join(', ')}`],
       by: null,
       person: false,
     });
@@ -184,7 +188,7 @@ function runRow(
   const said = rest.filter((w) => w.person && (before === null || w.time > before));
   // default: a run with no waking has no names.
   const all = [...(latest?.names ?? []), ...said.flatMap((w) => w.names)];
-  const names = all.filter((n, i) => all.findIndex((m) => m.name === n.name && m.mark === n.mark) === i);
+  const names = all.filter((n, i) => all.findIndex((m) => m.name === n.name && m.mark === n.mark && m.who === n.who) === i);
   const at = column.get(run.cell);
   const state = runState(run, page.summary);
   // default: a run with no waking has no cell it was woken from.

@@ -98,6 +98,7 @@ fn runs() -> Vec<Run> {
             name: "shell".to_string(),
             input: "npm test".to_string(),
         },
+        actor: None,
         made: 40 * MINUTE,
         done: Some(45 * MINUTE),
         chars: Some(3),

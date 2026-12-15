@@ -319,8 +319,10 @@ describe('the tree', () => {
       scene.step();
       return canvas().title;
     };
-    expect(said(standing(1, paused, [failed]))).toBe('Paused · implement · its last round is to be given once the pause is lifted');
-    expect(said(standing(2, paused, [resting]))).toBe('Paused · implement');
+    expect(said(standing(1, paused, [failed]))).toBe(
+      'Paused by someone who was not kept · implement · its last round is to be given once the pause is lifted',
+    );
+    expect(said(standing(2, paused, [resting]))).toBe('Paused by someone who was not kept · implement');
     expect(said(standing(3, waits, [resting]))).toBe(`${STATE.items} · implement`);
     // Never run, it is a plain card of one row with no work drawn, and says Not started as the engine does.
     expect(said({ ...card(4), stands: keyed({ now: never, cells: [], waits: [] }) })).toBe('Not started · plan');

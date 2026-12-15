@@ -136,7 +136,8 @@ export function messageOf(entry: string, v: Version, block: WordsBlock, cell: st
   const { quote, text: said } = quoted(placesOf(entry, text('owner'))?.get('words') ?? entry);
   // default: an engine that does not say whether the cell was told it says it was not.
   const taken = v.taken ?? false;
-  return { who: 'owner', at: v.time, to: [cell], quote, text: said, taken, place: v.at, of };
+  const author = v.by.kind === 'owner' ? {} : { author: v.by };
+  return { who: 'owner', ...author, at: v.time, to: [cell], quote, text: said, taken, place: v.at, of };
 }
 
 /// Whether a message of a cell's words is one of the item's conversation: the owner's words that say something, or a
@@ -148,8 +149,9 @@ export const isConversation = (m: Message): boolean => (m.who === 'owner' ? m.te
 export function inOrder(said: (Message & { place: number })[]): Message[] {
   return [...said]
     .sort((a, b) => a.at - b.at || a.place - b.place)
-    .map(({ who, at, to, quote, text, taken, reply, of }) => ({
+    .map(({ who, author, at, to, quote, text, taken, reply, of }) => ({
       who,
+      ...(author === undefined ? {} : { author }),
       at,
       to,
       quote,
@@ -230,6 +232,7 @@ export async function readBody(
 export interface Ruling {
   key: string;
   why: string;
+  architect?: string;
   block: string;
   /// The place of its latest version; none where it has none.
   at: number | null;
@@ -257,6 +260,7 @@ export async function readRulings(page: WorkPage, waits: Wait[], load: LoadVersi
       const read = async (): Promise<Ruling> => ({
         key: w.key,
         why: w.why,
+        ...(w.architect === undefined ? {} : { architect: w.architect }),
         block: ends.block,
         // default: a block with no version has no latest one, so no time of it.
         at: v?.at ?? null,

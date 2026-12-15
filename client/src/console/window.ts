@@ -3,7 +3,7 @@
 // it, the owner's and the replies, where the questions put to the owner stand among them, and which sections start
 // folded. Pure, so that the window draws made-up items as it will draw real ones.
 
-import type { MessageOf, Region, Remark } from '../works-api';
+import type { MessageOf, Question, Region, Remark, Writer } from '../works-api';
 import { pointersIn } from './markdown';
 
 /// Who writes a message, or is named in one to receive it, besides a cell or a line of the flow.
@@ -31,14 +31,13 @@ export type Part =
       confirmed?: boolean;
       asks?: { cell: string; question: string; version: number };
       holds?: boolean;
+      waitFor?: string;
       /// Why the cell that asked it does not run now, where its condition does not hold: the question holds the work at
       /// no cell.
       skipped?: string;
-      /// The architect's remark on it.
+      /// The recorded remark on it.
       remark?: Remark;
-      /// Where the architect answered it for the owner: when, and why it said. None where the owner answered, or the
-      /// question is not answered.
-      answeredByArchitect?: { at: number; why: string | null };
+      answer?: NonNullable<Question['answer']>;
     };
 
 export type Choice = Extract<Part, { kind: 'choice' }>;
@@ -47,6 +46,8 @@ export type Choice = Extract<Part, { kind: 'choice' }>;
 /// one, or is written to, by its id.
 export type Message = {
   who: Who | MessageCell;
+  /// The recorded writer of a person's message to a cell.
+  author?: Writer;
   at: number;
   to: (Who | MessageCell)[];
   quote: string | null;

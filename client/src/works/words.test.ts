@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { keyed } from '../testing';
-import type { Now, RanOn, Round, StateOf, Step, Summary, Wait, Waited, Writer } from '../works-api';
+import type { Actor, Now, RanOn, Round, StateOf, Step, Summary, Wait, Waited, Writer } from '../works-api';
 import {
+  ARCHITECT_ANSWERS_WORDS,
   SETTINGS_RUNNING_WORDS,
   SPAN_WORDS,
   STATE,
   agentSentUnreadable,
+  actorSaid,
   asOf,
   callState,
   callsWaited,
@@ -39,6 +41,7 @@ import {
   spentKeys,
   systemReadFailedWords,
   stateOf,
+  stateParts,
   stateSaid,
   stateWords,
   steppedPieces,
@@ -85,12 +88,21 @@ const limit: Wait = {
   ends: { kind: 'letGo', cell: 'merge' },
 };
 
+describe('the Architects answer switch, in words', () => {
+  it('says what architects can answer with the switch on and off', () => {
+    expect(ARCHITECT_ANSWERS_WORDS.onTitle).toContain('answers ordinary questions');
+    expect(ARCHITECT_ANSWERS_WORDS.onTitle).toContain('any option');
+    expect(ARCHITECT_ANSWERS_WORDS.onTitle).toContain('hold before a merge');
+    expect(ARCHITECT_ANSWERS_WORDS.offTitle).toContain('can still answer how to split the work');
+  });
+});
+
 describe('who wrote a version, in words', () => {
   it("names a person's version by who the engine kept for it, and the owner only where the owner wrote it", () => {
     expect(writerWords({ kind: 'owner' })).toBe('the owner');
-    expect(writerWords({ kind: 'architect' })).toBe('the architect, for the owner');
+    expect(writerWords({ kind: 'architect', project: 'wf-agents' })).toBe('the architect of wf-agents');
     expect(writerWords({ kind: 'session', name: 'architect' })).toBe('the session architect');
-    expect(writerWords({ kind: 'unknown' })).toBe('someone not recorded');
+    expect(writerWords({ kind: 'unknown' })).toBe('someone who was not kept');
     expect(writerWords({ kind: 'outside' })).toBe('the outside');
     expect(writerWords({ kind: 'run', run: 3, cell: 'plan' })).toBe('plan');
   });
@@ -98,7 +110,7 @@ describe('who wrote a version, in words', () => {
   it('marks every person with the people sign, the outside with its own, and a cell with none', () => {
     const people: Writer[] = [
       { kind: 'owner' },
-      { kind: 'architect' },
+      { kind: 'architect', project: 'wf-agents' },
       { kind: 'session', name: 'architect' },
       { kind: 'unknown' },
     ];
@@ -118,11 +130,22 @@ describe('who wrote a version, in words', () => {
       value: null,
       chars: 5,
     });
-    for (const by of [{ kind: 'owner' }, { kind: 'architect' }, { kind: 'session', name: 'assistant' }, { kind: 'unknown' }] as Writer[]) {
+    for (const by of [{ kind: 'owner' }, { kind: 'architect', project: 'wf-agents' }, { kind: 'session', name: 'assistant' }, { kind: 'unknown' }] as Writer[]) {
       expect(steppedPieces(wrote(by))).toEqual(['Wrote ', { name: 'request' }]);
     }
     expect(steppedPieces(wrote({ kind: 'outside' }))).toBeNull();
     expect(steppedPieces(wrote({ kind: 'run', run: 3, cell: 'plan' }))).toBeNull();
+  });
+});
+
+describe('who did a thing, in words', () => {
+  it('uses the same words for the owner, a session, an architect and someone not kept', () => {
+    expect(actorSaid('Owner')).toBe('the owner');
+    expect(actorSaid({ Session: 'reviewer' })).toBe('the session reviewer');
+    expect(actorSaid({ Architect: { project: 'wf-agents', work: 1, run: 1, call: 1 } })).toBe(
+      'the architect of wf-agents',
+    );
+    expect(actorSaid(null)).toBe('someone who was not kept');
   });
 });
 
@@ -158,18 +181,19 @@ describe('what a work does now, in words', () => {
     );
     // What waits on the owner is still said first, and the broken state is not hidden by it.
     expect(nowWords(doing({ kind: 'broken', words: 'the driver names no turn' }, [limit]))).toBe(
-      'Waiting for you · review sent the cell back, 3 in a row, which is its limit. the driver names no turn',
+      'Waiting · review sent the cell back, 3 in a row, which is its limit. Waiting for the owner. the driver names no turn',
     );
     expect(nowWords(doing({ kind: 'round', cell: 'implement', run: 5, round: 2, since }))).toBe('Running · implement');
     // A paused or held work names the cell it would go on at, as the engine names it.
-    expect(nowWords(doing({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }))).toBe('Paused · plan');
+    expect(nowWords(doing({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }))).toBe(
+      'Paused by someone who was not kept · plan',
+    );
     // A stall is said as the engine says it, its names bare on the line.
     const stall = 'Nothing new runs this last cell, and no cell can write what runs it.';
     expect(nowWords(doing({ kind: 'stalled', at: 'M2', on: [], by: [], why: stall }))).toBe(
       'Stuck · M2 · Nothing new runs this last cell, and no cell can write what runs it.',
     );
-    // What the engine's list holds waits for you, said by the engine's reasons, each a sentence, after the cell the
-    // work waits at, named once where the state names one.
+    // Each of the engine's reasons is followed by who can end that wait. The cell is named once.
     const pause: Wait = {
       key: 'pause',
       why: 'The engine paused the work. The agent could not start',
@@ -177,11 +201,11 @@ describe('what a work does now, in words', () => {
     };
     const engine = doing({ kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'The agent could not start' }, [pause]);
     expect(nowWords(engine)).toBe(
-      'Waiting for you · plan · The engine paused the work. The agent could not start.',
+      'Waiting · plan · The engine paused the work. The agent could not start. Waiting for the owner.',
     );
     // The cell is said once, in its place: the reason beside it does not name it.
     const atLimit = nowWords(doing({ kind: 'waits', at: 'merge', on: [precondition, { kind: 'limit', runs: 3, by: 'review' }] }, [limit]));
-    expect(atLimit).toBe('Waiting for you · merge · review sent the cell back, 3 in a row, which is its limit.');
+    expect(atLimit).toBe('Waiting · merge · review sent the cell back, 3 in a row, which is its limit. Waiting for the owner.');
     expect(atLimit.split('merge').length).toBe(2);
     // Two reasons are two sentences, a name in backticks said bare on the line.
     const ruling: Wait = {
@@ -197,8 +221,9 @@ describe('what a work does now, in words', () => {
     expect(
       nowWords(doing({ kind: 'waits', at: 'merge', on: [precondition, sentBackTwice] }, [sentBackLimit, ruling, pause])),
     ).toBe(
-      "Waiting for you · merge · The cell's run had 2 returns sent back, which is its limit. verdict keeps verdict = " +
-        'yes from holding. The engine paused the work. The agent could not start.',
+      "Waiting · merge · The cell's run had 2 returns sent back, which is its limit. Waiting for the owner. " +
+        'verdict keeps verdict = yes from holding. Waiting for the owner. ' +
+        'The engine paused the work. The agent could not start. Waiting for the owner.',
     );
     // A question the merge waits for is said by what it asks, each once.
     const merge = (name: string, ask: string): Wait => ({
@@ -208,7 +233,7 @@ describe('what a work does now, in words', () => {
     });
     const both = [merge('scope', '选哪一种？'), merge('keep', 'Keep the old table?')];
     expect(nowWords(doing({ kind: 'waits', at: 'M1', on: [precondition] }, both))).toBe(
-      'Waiting for you · M1 · 选哪一种？ Keep the old table?',
+      'Waiting · M1 · 选哪一种？ Waiting for the owner. Keep the old table? Waiting for the owner.',
     );
     // What waits for another names who gives it.
     expect(nowWords(doing({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }))).toBe(
@@ -276,10 +301,16 @@ describe('what a work does now, in words', () => {
   it('says the state word of the catalogue, and the cell only where the state names one', () => {
     expect(stateOf(doing({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }))).toEqual({
       tone: 'quiet',
-      word: STATE.paused,
+      word: 'Paused by someone who was not kept',
       which: 'paused',
       cell: 'plan',
     });
+    expect(
+      stateOf({
+        ...doing({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }),
+        pausedBy: { Session: 'reviewer' },
+      }).word,
+    ).toBe('Paused by the session reviewer');
     expect(stateOf(doing({ kind: 'fault', words: 'x' }))).toEqual({
       tone: 'failed',
       word: STATE.stuck,
@@ -352,9 +383,40 @@ describe('what a work does now, in words', () => {
   it('says Not started of a pause no round of the work has begun, and Paused of one after a round', () => {
     const owner = (ran: boolean) => doing({ kind: 'paused', ran, at: 'plan', by: 'owner', why: null });
     expect(stateOf(owner(false))).toEqual({ tone: 'quiet', word: STATE.notStarted, which: 'notStarted', cell: 'plan' });
-    expect(stateOf(owner(true))).toEqual({ tone: 'quiet', word: STATE.paused, which: 'paused', cell: 'plan' });
+    expect(stateOf(owner(true))).toEqual({
+      tone: 'quiet',
+      word: 'Paused by someone who was not kept',
+      which: 'paused',
+      cell: 'plan',
+    });
     expect(stateWords(owner(false))).toBe('Not started · plan');
     expect(STATE.notStarted).not.toBe(STATE.paused);
+  });
+
+  // A person's pause that holds a work whose state says something else is said beside the state, in the work's title,
+  // with who made it as the record kept it, or as someone who was not kept. The states Paused and the engine's pause
+  // name themselves, and a work that has ended is held by no pause. Fails where a state hides the pause, names no one
+  // where none was kept, or names a pause that does not hold.
+  it("says beside a state that is not Paused who paused the work, as the record kept it, and for no work that has ended", () => {
+    const round: Now = { kind: 'round', cell: 'implement', run: 1, round: 1, since: 0 };
+    const held = (now: Now, paused: 'owner' | 'engine' | null, by?: Actor | null) =>
+      stateParts({ ...keyed({ now, cells: [], waits: [] }), paused, pausedBy: by });
+    const reviewer: Actor = { Session: 'reviewer' };
+    expect(held(round, 'owner', reviewer)).toEqual(['Running', ' · ', 'Paused by the session reviewer']);
+    expect(held(round, 'owner', null)).toEqual(['Running', ' · ', 'Paused by someone who was not kept']);
+    expect(held(round, 'owner')).toEqual(['Running', ' · ', 'Paused by someone who was not kept']);
+    const never: Now = { kind: 'paused', ran: false, at: 'plan', by: 'owner', why: null };
+    expect(held(never, 'owner', { Architect: { project: 'wf-agents', work: 1, run: 2, call: 3 } })).toEqual([
+      'Not started',
+      ' · ',
+      'Paused by the architect of wf-agents',
+    ]);
+    const after: Now = { ...never, ran: true };
+    expect(held(after, 'owner', reviewer)).toEqual(['Paused by the session reviewer']);
+    expect(held(round, 'engine', reviewer)).toEqual(['Running']);
+    expect(held(round, null)).toEqual(['Running']);
+    expect(held({ kind: 'merged', time: 5000 }, 'owner', reviewer)).toEqual(['Merged']);
+    expect(held({ kind: 'cancelled', time: 5000 }, 'owner', reviewer)).toEqual(['Cancelled']);
   });
 
   it('says when a round to be given again is given: after the pause is lifted where a pause holds it back', () => {
@@ -369,9 +431,9 @@ describe('what a work does now, in words', () => {
     const resting = [{ cell: 'plan', state: 'resting' as const, finished: 0, record: null, open: 1 }];
     const held = { kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null } as const;
     expect(stateSaid(keyed({ now: held, cells: failed, waits: [] }))).toBe(
-      'Paused · plan · its last round is to be given once the pause is lifted',
+      'Paused by someone who was not kept · plan · its last round is to be given once the pause is lifted',
     );
-    expect(stateSaid(keyed({ now: held, cells: resting, waits: [] }))).toBe('Paused · plan');
+    expect(stateSaid(keyed({ now: held, cells: resting, waits: [] }))).toBe('Paused by someone who was not kept · plan');
     expect(stateSaid(keyed({ now: { kind: 'next', cell: 'plan' }, cells: failed, waits: [] }))).toBe('Running · plan');
     // Pause and wait are told apart by these words, though they share a colour.
     const waiting: Now = { kind: 'waits', at: 'plan', on: [{ kind: 'items', items: [3] }] };
@@ -567,8 +629,8 @@ describe('what a work does now, in words', () => {
   });
 
   it('says the one count one way', () => {
-    expect(waitCount(1)).toBe('1 thing waits for you');
-    expect(waitCount(3)).toBe('3 things wait for you');
+    expect(waitCount(1)).toBe('1 thing waits for the owner');
+    expect(waitCount(3)).toBe('3 things wait for the owner');
   });
 
   it('says the wait every work shares in two sentences where no check found it down, the error of the round that met it not among them', () => {
@@ -746,8 +808,8 @@ describe('reasons said one after another', () => {
   });
 
   it('count what waits for the owner after its number, one way', () => {
-    expect(waitCounted(1)).toBe('thing waits for you');
-    expect(waitCounted(2)).toBe('things wait for you');
+    expect(waitCounted(1)).toBe('thing waits for the owner');
+    expect(waitCounted(2)).toBe('things wait for the owner');
   });
 });
 

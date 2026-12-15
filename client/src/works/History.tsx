@@ -71,7 +71,7 @@ const RUN_REACH = 6;
 
 /// What a name's mark says on pointing at it: who wrote it or acted.
 const WHO: Record<NonNullable<Named['mark']>, string | undefined> = {
-  people: 'the owner',
+  people: undefined,
   outside: 'the outside',
   tools: undefined,
 };
@@ -336,10 +336,11 @@ function StepRow(props: {
           }}
         >
           {row.names.map((n) => (
-            <span key={`${n.name} ${n.mark}`} className="step-name">
+            <span key={[n.name, n.mark, n.who].join(' ')} className="step-name">
               <span className="block-name">{n.name}</span>
               {groups.has(n.name) && <span className="row-label">group</span>}
-              {n.mark !== null && MARKS[n.mark].draw(WHO[n.mark])}
+              {/* default: a mark that names no person is said by its own words, and the tools' none. */}
+              {n.mark !== null && MARKS[n.mark].draw(n.who ?? WHO[n.mark])}
             </span>
           ))}
         </button>

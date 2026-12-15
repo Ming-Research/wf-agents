@@ -18,12 +18,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params};
-use work::Time;
+use rusqlite::{Connection, OptionalExtension, Statement, params};
+use work::{Actor, Time};
 
 pub use work::talk::Who;
 
-use crate::{Fault, ItemNumber};
+use crate::{Fault, ItemNumber, WorkNumber};
 
 /// How the table writes who said a message.
 pub(crate) fn kept(who: Who) -> &'static str {
@@ -52,6 +52,7 @@ pub struct Message {
     pub n: u64,
     pub at: Time,
     pub who: Who,
+    pub actor: Option<Actor>,
     /// How far into the talk the one who said it had read: the other's messages up to this number are answered by it.
     pub after: u64,
     pub text: String,
@@ -90,6 +91,7 @@ pub struct TalkListed {
     pub standing: TalkStanding,
     pub title: String,
     pub project: Option<String>,
+    pub last_actor: Option<Actor>,
 }
 
 /// A page of an item's talk, with the item's title as it stands and the project it belongs to: the messages asked for,
@@ -151,7 +153,23 @@ const FURTHEST: &str = "SELECT MAX(after) FROM item_talk WHERE item = ?1 AND who
 const AFTER: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 AND n > ?2 ORDER BY n";
 
 /// The latest messages of the item numbered below this, at most so many, the latest first.
-const PAGE: &str = "SELECT n, at, who, after, text FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
+const PAGE: &str =
+    "SELECT n, at, who, after, text, place FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
+
+const PLACE: &str = "SELECT place FROM item_talk WHERE item = ?1 AND n = ?2";
+
+/// The item's work, by the index of works by item: whose entries its messages are.
+const WORK_OF: &str = "SELECT number FROM works WHERE item = ?1";
+
+/// Like `Work::acted_for`, find the moment that owns the entry before looking for an act at its start.
+const ACTOR_AT: &str = "SELECT by FROM acted WHERE work = ?1 AND place = (
+    SELECT place FROM moments WHERE work = ?1 AND place <= ?2 ORDER BY place DESC LIMIT 1
+)";
+
+fn actor_at(query: &mut Statement<'_>, work: WorkNumber, place: u64) -> Result<Option<Actor>, Fault> {
+    let by: Option<String> = query.query_row(params![work.0, place], |row| row.get(0)).optional()?;
+    by.as_deref().map(|by| crate::tables::parse("acted", by)).transpose()
+}
 
 /// What the item's message of this number says.
 const MESSAGE: &str = "SELECT text FROM item_talk WHERE item = ?1 AND n = ?2";
@@ -261,19 +279,24 @@ impl Talks {
         standings(&read)
     }
 
-    /// How each item's talk stands, with the item's title and project, for the items that have one, in the order of
-    /// their numbers, read in one transaction. Only the rows of the items that have a talk are read of the items.
-    pub fn listed(&self) -> Result<Vec<TalkListed>, Fault> {
+    /// How each selected item's talk stands, with its title, project and last speaker, in the order of their numbers.
+    /// The selected works are keyed by item. The talks and their acts are read in one transaction.
+    pub fn listed(&self, works: &BTreeMap<ItemNumber, WorkNumber>) -> Result<Vec<TalkListed>, Fault> {
         let mut db = self.connect()?;
         let db = db.transaction()?;
-        let talks = standings(&db)?;
-        let numbers: Vec<u64> = talks.iter().map(|standing| standing.item.0).collect();
+        let talks: Vec<_> = standings(&db)?
+            .into_iter()
+            .filter_map(|standing| Some((*works.get(&standing.item)?, standing)))
+            .collect();
+        let numbers: Vec<u64> = talks.iter().map(|(_, standing)| standing.item.0).collect();
         let items: BTreeMap<ItemNumber, (String, Option<String>)> = (crate::items::items_of(&db, Some(&numbers))?
             .into_iter())
         .map(|item| (item.number, (item.title, item.project)))
         .collect();
         let mut listed = Vec::new();
-        for standing in talks {
+        let mut place = db.prepare(PLACE)?;
+        let mut actor = db.prepare(ACTOR_AT)?;
+        for (work, standing) in talks {
             let Some((title, project)) = items.get(&standing.item) else {
                 let item = standing.item.0;
                 return Err(Fault::Value {
@@ -281,10 +304,12 @@ impl Talks {
                     message: format!("the talk of item {item} is of an item the store does not hold"),
                 });
             };
+            let last = place.query_row(params![standing.item.0, standing.messages], |row| row.get(0))?;
             listed.push(TalkListed {
                 standing,
                 title: title.clone(),
                 project: project.clone(),
+                last_actor: actor_at(&mut actor, work, last)?,
             });
         }
         Ok(listed)
@@ -309,19 +334,30 @@ impl Talks {
     }
 
     /// A page of an item's talk: its latest messages numbered below `before` (all where none), at most `count` of them,
-    /// in the order they were said; none where there is no item of this number. An item with no message has a talk of
-    /// none. It is read in one transaction, so that how far each side is answered and the page agree.
+    /// in the order they were said, each with who said it as the item's work kept it; none where there is no item of
+    /// this number. An item with no message has a talk of none. It is read in one transaction, the item's work found in
+    /// it, so that how far each side is answered and the page agree and no engine takes part in the read.
     pub fn part(&self, item: ItemNumber, before: Option<u64>, count: u64) -> Result<Option<Talk>, Fault> {
         let mut db = self.connect()?;
         let db = db.transaction()?;
         let Some(found) = crate::items::items_of(&db, Some(&[item.0]))?.into_iter().next() else {
             return Ok(None);
         };
+        let work: Option<u64> = db
+            .query_row(WORK_OF, params![sql(item.0)], |row| row.get(0))
+            .optional()?;
+        let Some(work) = work.map(WorkNumber) else {
+            return Err(Fault::Value {
+                table: "works",
+                message: format!("the item {item} has no work"),
+            });
+        };
         let latest: Option<u64> = db
             .query_row(LATEST, params![sql(item.0)], |row| row.get(0))
             .optional()?;
         let answered = answered(&db, item.0)?;
         let mut query = db.prepare(PAGE)?;
+        let mut actor = db.prepare(ACTOR_AT)?;
         // default: with no `before` the page is of the latest messages, which no number reaches past.
         let below = before.map_or(i64::MAX, sql);
         let kept = query.query_map(params![sql(item.0), below, sql(count)], |row| {
@@ -331,16 +367,18 @@ impl Talks {
                 row.get::<_, String>(2)?,
                 row.get::<_, u64>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, u64>(5)?,
             ))
         })?;
         let mut messages = Vec::new();
         for row in kept {
-            let (n, at, who, after, text) = row?;
+            let (n, at, who, after, text, place) = row?;
             let who = who_of(&who)?;
             messages.push(Message {
                 n,
                 at: Time(at),
                 who,
+                actor: actor_at(&mut actor, work, place)?,
                 after,
                 text,
                 answered: n <= answered.of(who),
@@ -385,7 +423,7 @@ mod tests {
     // makes the furthest read of a side read all its messages.
     #[test]
     fn every_read_of_a_talk_searches_an_index_and_reads_no_table_through() {
-        for query in [TALKED_ITEMS, LATEST, FURTHEST, AFTER, PAGE, MESSAGE] {
+        for query in [TALKED_ITEMS, LATEST, FURTHEST, AFTER, PAGE, MESSAGE, PLACE] {
             let steps = plan(query);
             assert!(
                 steps.iter().any(|step| step.starts_with("SEARCH item_talk")),
@@ -400,5 +438,34 @@ mod tests {
             plan(FURTHEST).iter().any(|step| step.contains("item_talk_read")),
             "the furthest read of a side is found by the index of what each side read"
         );
+    }
+
+    // The work a page's messages belong to is found by the index of works by item, not by reading the works through.
+    #[test]
+    fn the_work_of_a_talk_is_found_by_the_index_of_works_by_item() {
+        let steps = plan(WORK_OF);
+        assert!(
+            steps
+                .iter()
+                .any(|step| step.starts_with("SEARCH works") && step.contains("works_by_item")),
+            "{steps:?}"
+        );
+        assert!(!steps.iter().any(|step| step.starts_with("SCAN works")), "{steps:?}");
+    }
+
+    #[test]
+    fn a_talk_author_seeks_to_the_moment_and_its_act() {
+        let steps = plan(ACTOR_AT);
+        for table in ["moments", "acted"] {
+            assert!(
+                steps.iter().any(|step| step.starts_with(&format!("SEARCH {table}"))),
+                "{steps:?}"
+            );
+            assert!(
+                !steps.iter().any(|step| step.starts_with(&format!("SCAN {table}"))),
+                "{steps:?}"
+            );
+        }
+        assert!(!steps.iter().any(|step| step.contains("TEMP B-TREE")), "{steps:?}");
     }
 }

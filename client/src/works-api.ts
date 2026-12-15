@@ -256,9 +256,8 @@ export type Now =
       at?: string | null;
       queuedFor?: string | null;
     }
-  /// It is paused, and what it would do next is begin a round: by the owner, who gives no reason, or by the engine
-  /// for this one. `ran` is whether a round of it has begun: a work that is paused and has not is not started.
-  | { kind: 'paused'; at: string; by: Pauser; ran: boolean; why: string | null }
+  /// It is paused, and what it would do next is begin a round. `ran` says whether a round of it has begun.
+  | { kind: 'paused'; at: string; by: Pauser; ran: boolean; why: string | null; actor?: Actor | null }
   /// It waits at this cell, for each of these.
   | { kind: 'waits'; at: string; on: Waited[] }
   /// It is about to do something at this cell; a work is never left so between two things that happen to it.
@@ -362,6 +361,8 @@ export interface Summary {
   added: number;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
+  /// Who paused it, where a person did and the engine kept who it was; absent for an engine pause or older data.
+  pausedBy?: Actor | null;
   /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's pause
   /// as it started again with works going on; absent where it was paused by itself. Whoever pressed it, the work is let
   /// on with its own switch.
@@ -547,6 +548,8 @@ export interface Wait {
   key: string;
   why: string;
   ends: Ends;
+  /// The project whose architect can end this wait as well as the owner.
+  architect?: string;
 }
 
 /// What the owner does that ends a wait on them.
@@ -826,7 +829,7 @@ export interface CellDetail {
 /// an act of the engine; or a cell, by a run of it, a question it asked included.
 export type Writer =
   | { kind: 'owner' }
-  | { kind: 'architect' }
+  | { kind: 'architect'; project: string }
   | { kind: 'session'; name: string }
   | { kind: 'unknown' }
   | { kind: 'outside' }
@@ -1136,6 +1139,8 @@ export type Fill =
 export interface HaltRow {
   halt: number;
   what: Halt;
+  /// Who answered a question halt or let the run go on at its limit, where the engine kept the act.
+  actor?: Actor | null;
   made: number;
   done: number | null;
   /// How long its result is, in characters; none while it has none, and none where the engine does not hold its
@@ -1382,6 +1387,7 @@ export interface Remark {
   version: number | null;
   at: number;
   text: string;
+  actor?: Actor | null;
 }
 
 /// A question put to the owner, as it stands: its latest version, with the keys a return writes it with, and the
@@ -1404,11 +1410,9 @@ export interface Question {
   ask: string | null;
   options: { does: string; follows: string }[];
   recommends: number | null;
-  /// The owner's answer to the latest version: the option taken, counted from one, when, and why where said; and the
-  /// place of the version of the cell's questions the engine wrote with it, none where the cell has none of its own.
-  /// Who answered is `actor`: the architect where it answered for the owner, none where it was not kept or where a
-  /// person did; absent from an engine that does not give it.
-  answer: { option: number; at: number; why: string | null; wrote: number | null; actor?: Actor | null } | null;
+  /// The latest answer, with its option counted from one, its place, its time and actor where kept, and its reason.
+  /// `wrote` is the place of the version the engine wrote with the answer, if the cell has questions of its own.
+  answer: { option: number; at: number; time?: number; why: string | null; wrote: number | null; actor?: Actor | null } | null;
   /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was
   /// asked anew since. None while it has none; absent from an engine that does not give it.
   remark?: Remark | null;
@@ -1643,6 +1647,7 @@ export interface TalkMessage {
   n: number;
   at: number;
   from: TalkSide;
+  actor?: Actor | null;
   after: number;
   text: string;
   answered: boolean;

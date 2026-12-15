@@ -6089,6 +6089,11 @@ impl Driver {
         Some(held.item.project.clone())
     }
 
+    /// The number of the item's work.
+    pub fn work_of_item(&self, item: ItemNumber) -> Option<WorkNumber> {
+        self.of_item.get(&item).copied()
+    }
+
     /// The work of this number.
     pub fn work(&self, number: WorkNumber) -> Option<Kept<'_>> {
         (self.works.get(&number))

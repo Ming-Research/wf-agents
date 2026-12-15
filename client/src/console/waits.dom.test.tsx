@@ -278,7 +278,7 @@ const none = () => Promise.resolve(null);
 
 /// Words a card says around what it is about, which no card of a stop says: a card says the engine's one sentence of
 /// why, and nothing of the page's own.
-const FILLER = ['The work waits for you', 'Still to confirm', 'The work waits for this ruling'];
+const FILLER = ['The work waits for the owner', 'Still to confirm', 'The work waits for this ruling'];
 
 describe("what waits for the owner, as the engine's one list names it", () => {
   it.each(OWNERS)('is counted, marked, carded once in the look of a stop and said on the state line alike: %s', async (_, now, w) => {
@@ -333,12 +333,12 @@ describe("the work's state line", () => {
     expect(said({ kind: 'broken', words: 'the driver names no turn' })).toEqual({ word: 'Broken', cell: null, keys: null });
     expect(said(STALLED)).toEqual({ word: 'Stuck', cell: 'merge', keys: null });
     expect(said({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null })).toEqual({
-      word: 'Paused',
+      word: 'Paused by someone who was not kept',
       cell: 'plan',
       keys: null,
     });
-    expect(said(OWNERS[2][1], [OWNERS[2][2]])).toEqual({ word: 'Waiting for you', cell: 'plan', keys: null });
-    expect(said(OWNERS[1][1], [OWNERS[1][2]])).toEqual({ word: 'Waiting for you', cell: 'plan', keys: null });
+    expect(said(OWNERS[2][1], [OWNERS[2][2]])).toEqual({ word: 'Waiting for the owner', cell: 'plan', keys: null });
+    expect(said(OWNERS[1][1], [OWNERS[1][2]])).toEqual({ word: 'Waiting for the owner', cell: 'plan', keys: null });
     expect(said({ kind: 'waits', at: 'M2', on: [{ kind: 'turn', holder: 12, lot: [12], since: 0 }] })).toEqual({
       word: 'Waiting for W12',
       cell: 'M2',
@@ -405,7 +405,7 @@ describe('the cards of what waits for the owner', () => {
     const [, now, w] = OWNERS[6];
     const container = draw(now, [w], undefined, none);
     const card = container.querySelector('[data-wait="agents"]');
-    expect(card?.textContent).toBe(`The agents' command line cannot run. Not logged in.${MEND}`);
+    expect(card?.textContent).toBe(`The agents' command line cannot run. Not logged in. Waiting for the owner.${MEND}`);
     expect(container.textContent?.split('Sign it in again').length).toBe(2);
   });
 
@@ -428,7 +428,7 @@ describe('the cards of what waits for the owner', () => {
       press(el, w.key);
       unmount();
     }
-    // The engine's pause is lifted by Resume, which no switch of the owner's own pause is named.
+    // The engine's pause is lifted by Resume on its card.
     expect(labels).toEqual(['Let it go on', 'Let it go on', 'Resume']);
     expect(sent).toEqual([
       { kind: 'goOn', halt: 4 },
@@ -456,13 +456,13 @@ describe('the cards of what waits for the owner', () => {
     expect(refusing.textContent).toContain('refused here');
   });
 
-  it('say a question the merge waits for by what it asks and nothing more, as at its cell', async () => {
+  it('say a question the merge waits for by what it asks and who can answer it, as at its cell', async () => {
     const [, now, w] = OWNERS[4];
     const container = draw(now, [w], undefined, none);
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
     const card = container.querySelector('[data-wait="answer-measure"]') as HTMLElement;
-    expect(card.querySelector('.cw-choice-q')?.textContent).toBe('What of measure?');
+    expect(card.querySelector('.cw-choice-q')?.textContent).toBe('What of measure?Waiting for the owner.');
     // No line says why the merge waits for it: the card is red and the line names the cell.
     expect(container.textContent).not.toContain('The merge waits for this answer');
   });
@@ -510,7 +510,7 @@ describe('the cards of what waits for the owner', () => {
     const reason = container.querySelector('[data-wait="pause"] .cw-choice-q') as HTMLElement;
     expect([...reason.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['pytest']);
     expect(reason.querySelector('strong, em, h1, h2, h3, h4, ul, ol, li, pre')).toBeNull();
-    expect(reason.textContent).toBe(said.replace('`pytest`', 'pytest'));
+    expect(reason.textContent).toBe(`${said.replace('`pytest`', 'pytest')} Waiting for the owner.`);
   });
 
   it('are opened by an address that keeps the name of what waits whole, whatever its characters', () => {
@@ -520,11 +520,11 @@ describe('the cards of what waits for the owner', () => {
     }
   });
 
-  it("let the engine's pause on from its card alone: the pause switch shows only the owner's own pause, and says so", () => {
+  it("let the engine's pause on from its card alone: the work pause switch stays on Start", () => {
     const pressed = (el: HTMLElement) => el.querySelector('.cw-acts [aria-pressed="true"], .cw-acts [aria-checked="true"]')?.textContent;
     const [, now, w] = OWNERS[2];
     const engine = draw(now, [w], undefined, none, { paused: 'engine' });
-    expect(engine.querySelector('.cw-acts .switch')?.getAttribute('aria-label')).toBe('Your own pause of the work');
+    expect(engine.querySelector('.cw-acts .switch')?.getAttribute('aria-label')).toBe('Work pause');
     expect(pressed(engine)).toBe('Start');
     unmount();
     const own = draw({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }, [], undefined, none, { paused: 'owner' });

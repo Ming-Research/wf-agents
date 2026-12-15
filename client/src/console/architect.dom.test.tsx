@@ -22,7 +22,7 @@ import type {
   WorkPage,
 } from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
-import { ACTOR_WORDS, DID_WORDS, NEW_WORD, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
+import { DID_WORDS, NEW_WORD, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
 import {
   BATCH_ANSWER,
   CONTENTS,
@@ -95,8 +95,12 @@ const recordsRead: number[] = [];
 const TALK = (item: number): Promise<TalkPage> =>
   Promise.resolve(
     talkOf(item, '', 'wf-agents', [
-      { n: 1, at: Date.now() - 600_000, from: 'owner', after: 0, text: 'Why is #44 paused?' },
-      { n: 2, at: Date.now() - 500_000, from: 'architect', after: 1, text: 'It waits for #43.' },
+      { n: 1, at: Date.now() - 600_000, from: 'owner', actor: 'Owner', after: 0, text: 'Why is #44 paused?' },
+      {
+        n: 2, at: Date.now() - 500_000, from: 'architect',
+        actor: { Architect: { project: 'wf-agents', work: 1, run: 2, call: 3 } },
+        after: 1, text: 'It waits for #43.',
+      },
     ]),
   );
 
@@ -242,8 +246,8 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(el.textContent).not.toContain(P1_REPLIED);
     // The talk's answers are the architect's.
     expect([...section(el, WINDOW_SECTIONS.talk).querySelectorAll('.cw-message .status-word')].map(words)).toEqual([
-      'You',
-      'Architect',
+      'the owner',
+      'the architect of wf-agents',
     ]);
   });
 
@@ -286,7 +290,7 @@ describe("the window of a project's root, whose card names the parts of every wo
     const el = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
     const frame = (at: HTMLElement) => section(at, 'Policy').querySelector('.cw-section-frame') as HTMLElement;
     expect(said(frame(el))).toEqual([
-      ['You', OWNER_TO_P1],
+      ['the owner', OWNER_TO_P1],
       ['Draft the policy', P1_REPLIED],
     ]);
     expect(section(el, WINDOW_SECTIONS.agents)).toBeUndefined();
@@ -324,7 +328,7 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(words(frame.querySelector('.cw-md'))).toContain('The flow chart comes next.');
     expect(frame.querySelector('[data-wait="answer-follow"]')).toBeNull();
     expect(said(frame)).toEqual([
-      ['You', OWNER_TO_P1],
+      ['the owner', OWNER_TO_P1],
       ['Draft the policy', P1_REPLIED],
     ]);
     expect(frame.querySelector('textarea')).not.toBeNull();
@@ -343,7 +347,7 @@ describe("the window of a project's root, whose card names the parts of every wo
     const policy = section(el, 'Policy');
     expect(policy.querySelector('.cw-section-frame')).toBeNull();
     expect(said(policy)).toEqual([
-      ['You', OWNER_TO_P1],
+      ['the owner', OWNER_TO_P1],
       ['Draft the policy', P1_REPLIED],
     ]);
     expect(policy.querySelector('[data-unread]')).not.toBeNull();
@@ -998,10 +1002,10 @@ describe("the window of another item, whose record of changes the engine keeps",
     expect(recordsRead).toEqual([item.work.number]);
     const rows = [...changes.querySelectorAll<HTMLElement>('.cw-change')];
     expect(rows.map((r) => words(r.querySelector('.status-line > :first-child')))).toEqual([
-      ACTOR_WORDS.projectArchitect,
-      ACTOR_WORDS.projectArchitect,
-      ACTOR_WORDS.owner,
-      ACTOR_WORDS.owner,
+      'the architect of wf-agents',
+      'the architect of wf-agents',
+      'the owner',
+      'the owner',
     ]);
     expect(rows.map((r) => words(r.querySelector('p.cw-round-line')))).toEqual([
       'Let it on',

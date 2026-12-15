@@ -439,12 +439,20 @@ export function haltWords(halt: Halt): string {
     case 'question':
       return `a question to ${personWords(halt.who)}`;
     case 'atLimit':
-      return `the owner letting the run go on at its limit (${limitWords(halt.limit)})`;
+      return `the run waiting to go on past its limit (${limitWords(halt.limit)})`;
     case 'wait':
       return halt.obstacle
         ? `the engine's wait until ${clock(halt.until)}, before the round the host kept from running is tried again: ${obstacleWords(halt.obstacle)} (${halt.failed} in a row)`
         : `the engine's wait until ${clock(halt.until)}, before a round that failed in passing is tried again (${halt.failed} in a row)`;
   }
+}
+
+/// What happened at a halt, including who released a run that reached its limit.
+export function haltRowWords(row: HaltRow): string {
+  if (row.what.kind === 'atLimit' && row.done !== null) {
+    return `the run let on by ${actorSaid(row.actor)} past its limit (${limitWords(row.what.limit)})`;
+  }
+  return haltWords(row.what);
 }
 
 /// The kind of cause of a round that failed, as a clause.
@@ -629,7 +637,7 @@ export function itemsWords(items: number[]): string {
 /// row of the Works list, the System view's tiles and a stretch of a work's bar. A work
 /// that waits for anyone but the owner is waiting for them, by name (`waitingFor`).
 export const STATE = {
-  owner: 'Waiting for you',
+  owner: 'Waiting for the owner',
   stuck: 'Stuck',
   /// The engine could not work the state out; the engine goes on with the work.
   broken: 'Broken',
@@ -666,7 +674,7 @@ function heldRoundWords(s: Pick<Summary, 'now' | 'cells'>): string | null {
 
 /// What pointing at the card of an item says of how its work stands: the engine's state, in its words with the cell it
 /// names, as every view says it (`stateWords`), and, where a pause holds a round that is to be given again, that.
-export function stateSaid(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): string {
+export function stateSaid(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
   return [stateWords(s, time), heldRoundWords(s)].filter((x) => x !== null && x !== '').join(' · ');
 }
 
@@ -728,33 +736,29 @@ export const CHOSEN_SECTION = 'Where the link you followed points';
 /// elsewhere in the item's window.
 export const SHOW_QUESTION = 'Show the question this points to';
 
-/// The mark on the option the owner took in a question answered, said on pointing at it.
-export const TAKEN = 'The option you took';
-
-/// The mark on the option the architect took in a question it answered for the owner, said on pointing at it; and what is
-/// said of the architect's reason, which is drawn under the options as its remark is.
-export const TAKEN_BY_ARCHITECT = 'The option the architect took for you';
-export const ARCHITECT_ANSWER_WORDS = { answered: 'answered for you' } as const;
+/// The mark on the option taken in an answered question, and the label beside the answerer's reason.
+export const optionTakenBy = (actor: Actor | null | undefined): string => `Option taken by ${actorSaid(actor)}`;
+export const ANSWERED_WORD = 'answered';
 
 /// What the bar's switch of the architects' answers says: its name, which stays the same in either state so that
 /// nothing in the bar moves when it is turned, and what each state does on pointing at it.
 export const ARCHITECT_ANSWERS_WORDS = {
   name: 'Architects answer',
   onTitle:
-    'Each project\'s architect answers the questions put to you whose answer it agrees with: the option the one who asked recommends, and never one about the policy, a password or key, or money. What it answered is marked as its own, and you can answer again with another option. It also lets on works the engine paused or stopped at a limit, and says in its reason what it saw of the work.',
+    "Each project's architect answers ordinary questions and can choose any option. A hold before a merge, credentials and whether to follow the policy stay with the owner. The architect also lets on works the engine paused or stopped at a limit. It gives a reason for what it decides.",
   offTitle:
-    'The architects answer no question put to you, let on no work the engine holds, and write a remark on a question as they always did.',
+    "Each project's architect can still answer how to split the work and leave remarks. Other questions and works held by the engine wait for the owner.",
 } as const;
 
-/// What the switch that pauses a work is: the owner's own pause of it, which the engine's pause is not.
-export const OWN_PAUSE = {
-  label: 'Your own pause of the work',
-  on: { name: 'Start', title: 'Lift your pause and let the work go on' },
+/// The control for the work's pause, apart from the engine's hold card.
+export const WORK_PAUSE = {
+  label: 'Work pause',
+  on: { name: 'Start', title: 'Lift the pause and let the work go on' },
   paused: { name: 'Pause', title: 'Nothing of the work goes on by itself; what you write to it is still answered' },
 } as const;
 
 /// What a count of the things that wait for the owner counts, after the number.
-export const waitCounted = (n: number): string => `${n === 1 ? 'thing waits' : 'things wait'} for you`;
+export const waitCounted = (n: number): string => `${n === 1 ? 'thing waits' : 'things wait'} for the owner`;
 
 /// How many things wait for the owner, the one count, said one way wherever it is said.
 export const waitCount = (n: number): string => `${n} ${waitCounted(n)}`;
@@ -817,7 +821,7 @@ export const DID_WORDS = {
   fresh: (n: number): string => `${n} new`,
   newTitle: 'New since you last read this item',
   readUpTo: (age: string): string => `Read up to here, ${age} ago`,
-  youSaid: 'You said in',
+  youSaid: 'The owner said in',
   versionOf: 'A new version of',
   more: (n: number): string => `and ${n} more`,
   earlierBatches: (n: number): string => (n === 1 ? 'and 1 earlier batch' : `and ${n} earlier batches`),
@@ -929,30 +933,39 @@ export const pageWords = (words: string, places: { age?: string; n?: number }): 
     .replaceAll('{age}', places.age ?? '{age}')
     .replaceAll('{n}', places.n === undefined ? '{n}' : String(places.n));
 
-/// Who did a thing to an item, in the record of its changes: the owner, a session by the name it gave itself, or the
-/// architect, whose run that did it the name opens; and what is said where who did it was not kept.
+/// The title of the link from a change of an item to the architect's run that made it; who made it is said by
+/// `actorSaid`.
 export const ACTOR_WORDS = {
-  owner: 'You',
-  session: 'Session',
-  projectArchitect: 'Architect',
   run: (work: string, run: number): string => `Open the run ${run} of ${work} that made it`,
-  unknown: 'Who did it was not kept',
+  session: 'the session ',
 } as const;
 
 /// Who did a thing, as a sentence names them: the owner, the session by its name, the architect of a project by the
-/// project's name, or someone who was not kept, where who did it was not kept. The words the command line gives too,
+/// project's name, or someone who was not kept if the record has no actor. The command line uses the same words,
 /// and `start` capitals the first letter for a sentence that begins with them.
-export function actorSaid(actor: Actor | null | undefined, start = false): string {
+export function actorSaid(actor: Actor | { Architect: { project: string } } | null | undefined, start = false): string {
   const words =
     actor === undefined || actor === null
       ? 'someone who was not kept'
       : actor === 'Owner'
         ? 'the owner'
         : 'Session' in actor
-          ? `the session ${actor.Session}`
+          ? `${ACTOR_WORDS.session}${actor.Session}`
           : `the architect of ${actor.Architect.project}`;
   return start ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : words;
 }
+
+export const projectArchitect = (project: string | null | undefined): string =>
+  actorSaid(project == null ? null : { Architect: { project } });
+
+export const waitMakers = (architect: string | null | undefined): string =>
+  architect == null ? actorSaid('Owner') : `${actorSaid('Owner')} or ${projectArchitect(architect)}`;
+
+export const waitMakersLine = (architect: string | null | undefined): string => `Waiting for ${waitMakers(architect)}.`;
+
+/// A person's pause, said with who paused it as the record keeps it, or as someone who was not kept where it kept none.
+/// Only a pause by a person is said so: the engine's pause is what waits on the owner, and names no one.
+export const pausedWords = (actor: Actor | null | undefined): string => `${STATE.paused} by ${actorSaid(actor)}`;
 
 /// A piece of a line of the item's record of changes: words, a name or a value in the monospace, or an item by its
 /// number, which the window draws as a link to it.
@@ -1243,11 +1256,24 @@ export function callsTook(calls: CallWaited[], time: number): string | null {
   return made.length === 0 ? null : duration(time - Math.min(...made));
 }
 
+/// Whether a person's pause holds a work whose state says something else than Paused: a round still under way,
+/// whatever it waits for, or that it has not started. Its own state word names who paused it, as `pausedWords` says; a
+/// work that has ended is held by no pause.
+export function pausedUnder(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused'>): boolean {
+  const ended = s.now.kind === 'merged' || s.now.kind === 'cancelled';
+  return s.paused === 'owner' && !ended && stateOf(s).which !== 'paused';
+}
+
 /// The word of a work's state in pieces, as a line that can hold a link draws it: the calls of tools it waits for
-/// with where they run (`callWaitParts`), at `time`, else the word alone.
-export function stateParts(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): Part[] {
+/// with where they run (`callWaitParts`), at `time`, else the word alone; and, where a person's pause holds the work
+/// beside it, who paused it (`pausedUnder`).
+export function stateParts(
+  s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy'>,
+  time = Date.now(),
+): Part[] {
   const state = stateOf(s, time);
-  return state.tone === 'calling' ? callWaitParts(callsWaited(s), time) : [state.word];
+  const parts = state.tone === 'calling' ? callWaitParts(callsWaited(s), time) : [state.word];
+  return pausedUnder(s) ? [...parts, ' · ', pausedWords(s.pausedBy)] : parts;
 }
 
 /// What a work's state line says: the tone of its dot, the word of its state from the catalogue, and the cell it
@@ -1266,13 +1292,13 @@ export type StateKey = keyof typeof STATE | 'calling';
 
 /// The state of a work, which the engine works out once and gives as `state` (`State::of` of the engine): the page
 /// takes the tone and the word of the catalogue for the key, and the cell from what the work does now. Of the engine's
-/// states, a wait on the owner is waiting for you; a fault and a stalled work are stuck; a state the engine could not
+/// states, a wait on the owner is waiting for the owner; a fault and a stalled work are stuck; a state the engine could not
 /// work out is broken; a pause of the work, by itself or in a batch, is a pause, or not started where no round of
 /// the work has begun; an agent's round under way is running; the calls of tools the engine carries out for a
 /// cell, and the act of an engine cell under way, which the engine carries out as it does a call and marks its cell so,
 /// are waited for, each by its tool and where it runs, in the yellow of a call, and are neither running nor done; a
 /// work at its last cell that nothing new runs is idle; anything else waits for whoever gives it.
-export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): WorkState {
+export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): WorkState {
   const now = s.now;
   const cell =
     now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused'
@@ -1298,7 +1324,14 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, t
     case 'idle':
       return { tone: 'quiet', word: STATE.idle, which, cell };
     case 'paused':
-      return { tone: 'quiet', word: STATE.paused, which, cell };
+      return {
+        tone: 'quiet',
+        // default: a pause the work's page names no maker of is said by the maker its state names, and where that names
+        // none either, as someone who was not kept.
+        word: s.now.kind === 'paused' && s.now.by === 'owner' ? pausedWords(s.pausedBy ?? s.now.actor) : STATE.paused,
+        which,
+        cell,
+      };
     case 'notStarted':
       return { tone: 'quiet', word: STATE.notStarted, which, cell };
     case 'stuck':
@@ -1411,9 +1444,9 @@ export const ORDER_WORDS: Record<OrderBy, Record<Way, string>> = {
   item: { descending: 'Order by item, the newest first', ascending: 'Order by item, the oldest first' },
   title: { ascending: 'Order by title, from A to Z', descending: 'Order by title, from Z to A' },
   state: {
-    ascending: 'Order by state: waiting for you, stuck, running, waiting, idle, paused, not started, merged, cancelled',
+    ascending: 'Order by state: waiting for the owner, stuck, running, waiting, idle, paused, not started, merged, cancelled',
     descending:
-      'Order by state: cancelled, merged, not started, paused, idle, waiting, running, stuck, waiting for you',
+      'Order by state: cancelled, merged, not started, paused, idle, waiting, running, stuck, waiting for the owner',
   },
   level: {
     descending: 'Order by level, the highest first, those with none last',
@@ -1458,7 +1491,7 @@ export const UNREADABLE_FIGURE = {
 /// A work's state in a line: its state's word; how long it has waited, at `time`, for the calls of tools it waits for;
 /// and the cell where the state names one; as the Works list's column of states says it, `Paused · R0`, `Merged`,
 /// `Waiting for run_tests in CI · 4m 12s · I1`.
-export function stateWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): string {
+export function stateWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
   const { tone, word, cell } = stateOf(s, time);
   const took = tone === 'calling' ? callsTook(callsWaited(s), time) : null;
   return [word, took, cell].filter((x) => x !== null && x !== '').join(' · ');
@@ -1468,10 +1501,10 @@ export function stateWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>
 /// reasons, each a sentence; for a fault, a state that cannot be worked out or a stall, what is wrong, a stall as the
 /// engine says it; for what waits on another, what it waits for, but the calls of tools, which its state's words say;
 /// and for an idle work nothing, as it waits for no one.
-export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): string {
+export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
   const now = s.now;
   const waits = waitsOf(s);
-  const asked = waits.map((w) => sentence(firstLine(w.why))).join(' ');
+  const asked = waits.map((w) => `${sentence(firstLine(w.why))} ${waitMakersLine(w.architect)}`.trim()).join(' ');
   const why =
     // A state that cannot be worked out is said whatever else the work waits for.
     now.kind === 'broken'
@@ -1485,7 +1518,10 @@ export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, 
             : now.kind === 'waits' && s.state !== 'idle'
               ? now.on.filter((w) => !engineToolCall(w)).map(waitedWords).join('; ')
               : null;
-  return [stateWords(s, time), why === null ? null : plain(why)].filter((x) => x !== null && x !== '').join(' · ');
+  const state = s.state === 'owner' && waits.length > 0
+    ? [STATE.waiting, stateOf(s, time).cell].filter(Boolean).join(' · ')
+    : stateWords(s, time);
+  return [state, why === null ? null : plain(why)].filter((x) => x !== null && x !== '').join(' · ');
 }
 
 /// The tone of what a work does now, as its state takes it (`stateOf`).
@@ -1522,13 +1558,13 @@ export function writerSign(writer: Writer): 'people' | 'outside' | null {
 export function writerWords(writer: Writer): string {
   switch (writer.kind) {
     case 'owner':
-      return 'the owner';
+      return actorSaid('Owner');
     case 'architect':
-      return 'the architect, for the owner';
+      return projectArchitect(writer.project);
     case 'session':
-      return `the session ${writer.name}`;
+      return actorSaid({ Session: writer.name });
     case 'unknown':
-      return 'someone not recorded';
+      return actorSaid(null);
     case 'outside':
       return 'the outside';
     case 'run':
@@ -1748,7 +1784,7 @@ export const PRODUCED_WORDS = {
 
 /// The name each cause of a wait has in a tile and as a head of the week table, and what it counts, said on pointing at it.
 export const WAIT_WORDS: Record<import('../system/api').WaitReason, { name: string; title: string }> = {
-  owner: { name: 'For you', title: 'A work stopped for what only you can give: an answer, a decision, a fault to mend' },
+  owner: { name: 'For the owner', title: 'A work stopped for a person to answer, decide or mend a fault' },
   items: { name: 'For items', title: 'A work stopped for the items its item depends on to merge or be cancelled' },
   slot: {
     name: 'For a slot',
@@ -2535,7 +2571,7 @@ export const SETTINGS_VIEW_WORDS = {
   andCommitted: ', and committed',
   toldToRestart: 'The engine was told to restart;',
   worksGoOn: 'the works running now go on',
-  worksWait: 'the works running now wait for you to let them on',
+  worksWait: 'the works running now wait for the owner to let them on',
   notRestarted: (why: string): string =>
     `The engine was not restarted: ${why}. What was saved stands, and the engine takes it as it starts again.`,
   wouldHold: (held: string[]): string =>

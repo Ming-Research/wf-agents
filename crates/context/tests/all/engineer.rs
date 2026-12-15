@@ -750,7 +750,7 @@ fn writers() -> Vec<(Option<work::Actor>, String)> {
     let session = |name: &str| work::Actor::Session(name.to_string());
     vec![
         (Some(work::Actor::Owner), given.by_owner.clone()),
-        (Some(architect), given.by_architect.clone()),
+        (Some(architect), given.by_architect.replace("{project}", "wf-agents")),
         (
             Some(session("architect")),
             given.by_session.replace("{name}", "architect"),

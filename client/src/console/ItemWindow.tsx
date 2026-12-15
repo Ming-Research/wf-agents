@@ -116,7 +116,7 @@ import { StepTab } from '../works/StepPanel';
 import { UsageTab } from '../works/Usage';
 import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waiting';
 import {
-  ARCHITECT_ANSWER_WORDS,
+  ANSWERED_WORD,
   BAR_WORDS,
   CANCEL_DOES,
   CANCEL_WHY,
@@ -125,13 +125,12 @@ import {
   ENDS_WORDS,
   FOLD_WORDS,
   MESSAGE_BOX,
-  OWN_PAUSE,
+  WORK_PAUSE,
   REMARK_WORDS,
   REPLY_READ,
   SHOW_QUESTION,
   SPEAKING_WORDS,
-  TAKEN,
-  TAKEN_BY_ARCHITECT,
+  optionTakenBy,
   TALK_WORDS,
   type Tone as WorkTone,
   PART_WORDS,
@@ -141,13 +140,17 @@ import {
   VERSION_WORDS,
   WINDOW_SECTIONS,
   WRITE_WORDS,
+  actorSaid,
   count,
   itemName,
+  projectArchitect,
   roundName,
   stateOf,
   stateParts,
+  waitMakersLine,
   waitedWords,
   workName,
+  writerWords,
 } from '../works/words';
 import { type CardDatum, type CardEntry, cardData, cardEntries, versionsShown } from './card';
 import { DidPart, EarlierVersions, VersionLine } from './CardParts';
@@ -236,19 +239,20 @@ const titleOf = (page: WorkPage | null, cell: string) =>
 
 /// What a question's card says of the engine's wait for its answer, where the engine's list names one: that it holds
 /// the work.
-function holding(s: Summary, key: string): Pick<Choice, 'holds'> {
-  return { holds: waitsOf(s).some((w) => w.key === key) };
+function holding(s: Summary, key: string): Pick<Choice, 'holds' | 'waitFor'> {
+  const wait = waitsOf(s).find((w) => w.key === key);
+  return wait === undefined ? { holds: false } : { holds: true, waitFor: waitMakersLine(wait.architect) };
 }
 
 /// The key the engine's list gives the wait for a question of the work's own, by its name.
 const answerKey = (question: string) => `answer-${question}`;
 
 /// Whether the architect of a project made the thing, as the engine kept who did it: a person, or no one kept, did not.
-const architectAnswered = (actor: Actor | null | undefined): boolean =>
+const architectAnswered = (actor: Actor | null | undefined): actor is Extract<Actor, { Architect: unknown }> =>
   typeof actor === 'object' && actor !== null && 'Architect' in actor;
 
 /// The questions put to the owner that stand, as the work's page gives them, each as a choice: what it asks, its
-/// options, the one it recommends, and the owner's answer to its latest version, which confirms it. One the engine's
+/// options, the one it recommends, and the answer to its latest version, which confirms it. One the engine's
 /// list names holds the work, at its cell or at the merge.
 function questionsStanding(questions: Question[] | undefined, s: Summary): Choice[] {
   // default: an item read with no questions has none to stand.
@@ -268,9 +272,7 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
         asks: { cell: q.cell, question: q.name, version: q.version },
         ...(q.skipped ? { skipped: q.skipped } : {}),
         ...(q.remark ? { remark: q.remark } : {}),
-        ...(q.answer !== null && architectAnswered(q.answer.actor)
-          ? { answeredByArchitect: { at: q.answer.at, why: q.answer.why } }
-          : {}),
+        ...(q.answer !== null ? { answer: q.answer } : {}),
         ...held,
       },
     ];
@@ -391,17 +393,26 @@ function useSending<T = Act>(act: (what: T) => Promise<unknown>) {
 /// Why what the owner did was refused, in words.
 const refusal = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/// The words for who writes a message or is named in one that is no cell of a flow.
-const WRITER: Record<string, string> = {
-  owner: 'You',
+/// Display names beside the composer’s mention suggestions.
+const MENTIONS: Record<string, string> = {
   architect: 'Architect',
   assistant: 'Assistant',
 };
 
 /// Who writes a message or is named in one, in words: a cell, such as one that asked a question, by its title in the
 /// work's flow.
-const writerOf = (x: Who | MessageCell, page: WorkPage | null): string =>
-  Object.hasOwn(WRITER, x) ? WRITER[x] : titleOf(page, x);
+function writerOf(x: Who | MessageCell, page: WorkPage | null): string {
+  switch (x) {
+    case 'owner':
+      return actorSaid('Owner');
+    case 'architect':
+      return projectArchitect(page?.project);
+    case 'assistant':
+      return actorSaid({ Session: x });
+    default:
+      return titleOf(page, x);
+  }
+}
 
 /// Where a message of a work stands in the window, to jump to it.
 const messageId = (work: number, at: number) => `cw-message-${work}-${at}`;
@@ -2186,7 +2197,7 @@ function ItemView({
             </span>
           )}
           {item.holdsBeforeMerge === true && (
-            <span className="drawer-belongs" title="Its work waits for your yes before the check that precedes the merge">
+            <span className="drawer-belongs" title="Its work waits for the owner's yes before the check that precedes the merge">
               Holds before merge
             </span>
           )}
@@ -2481,10 +2492,8 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
   );
 }
 
-/// What the owner does to a work that goes on: start it or pause it, with one switch, named the owner's own pause, whose
-/// pressed choice says whether that pause holds it, the engine's being let on from its card alone; cancel it, once they
-/// confirm and say why. While one is under way, none takes effect. Why it is cancelled is kept as it is typed, by the
-/// work, until the cancel is sent (principle typed-words-are-kept).
+/// Start or pause the work with one switch. An engine pause is let on from its card. Cancelling requires a reason and
+/// confirmation. The reason stays with the work until the cancel is sent (principle typed-words-are-kept).
 function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what: Act) => Promise<unknown> }) {
   const { waiting, refused, send } = useSending(act);
   const draft = useDraft(cancelKey(work));
@@ -2525,10 +2534,10 @@ function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what
       {/* Going on and paused exclude each other, so they are one switch that shows which the work is in: pressing the
           other choice starts or pauses it. */}
       <Switch<'on' | 'paused'>
-        label={OWN_PAUSE.label}
+        label={WORK_PAUSE.label}
         choices={[
-          { value: 'on', name: OWN_PAUSE.on.name, disabled: showing, title: showing ? pauseTitle : OWN_PAUSE.on.title },
-          { value: 'paused', name: OWN_PAUSE.paused.name, disabled: showing, title: showing ? pauseTitle : OWN_PAUSE.paused.title },
+          { value: 'on', name: WORK_PAUSE.on.name, disabled: showing, title: showing ? pauseTitle : WORK_PAUSE.on.title },
+          { value: 'paused', name: WORK_PAUSE.paused.name, disabled: showing, title: showing ? pauseTitle : WORK_PAUSE.paused.title },
         ]}
         value={paused ? 'paused' : 'on'}
         onChange={(to) => {
@@ -2622,7 +2631,7 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
     <div className="cw-waits">
       {stuck !== null && <StopCard why={stuck} />}
       {waits.map((w) => (
-        <StopCard key={w.key} wait={w.key} why={w.why}>
+        <StopCard key={w.key} wait={w.key} why={w.why} who={waitMakersLine(w.architect)}>
           <WaitButton wait={w} waiting={stands} send={(what) => send(w.key, what)} />
         </StopCard>
       ))}
@@ -2634,7 +2643,7 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
 /// A stop of a work, the one look of every stop: on the red tint, framed in red; its reason as the engine gives it, its
 /// marked names and values in the monospace and the rest plain text, then what stands under it and the buttons that
 /// end it, inside the card.
-function StopCard({ wait, why, children }: { wait?: string; why: string; children?: ReactNode }) {
+function StopCard({ wait, why, who, children }: { wait?: string; why: string; who?: string; children?: ReactNode }) {
   const lit = useChosen(wait);
   return (
     <div className="cw-part">
@@ -2642,6 +2651,7 @@ function StopCard({ wait, why, children }: { wait?: string; why: string; childre
         <div className="cw-choice-q">
           <p>
             <Coded text={why} />
+            {who === undefined ? null : <> {who}</>}
           </p>
         </div>
         {children}
@@ -2823,19 +2833,18 @@ function Options({ options, chosen, recommended = null, pick, code = false }: {
 /// that can be pressed; the one taken in the text's colour, marked at its left by a drawn tick that says on pointing at
 /// it that it was taken, the others muted; the one recommended tagged. Nothing here is a button, so the number of an
 /// item in an option's words is a link, as in the other texts of the window.
-function Settled({ options, chosen, recommended, byArchitect }: {
+function Settled({ options, chosen, recommended, actor }: {
   options: { label: string; detail: string }[];
   chosen: number | null;
   recommended: number | null;
-  /// The architect took the option for the owner, and the tick says so.
-  byArchitect: boolean;
+  actor: Actor | null | undefined;
 }) {
   const titles = useItemTitles();
   return (
     <ul className="cw-options">
       {options.map((o, i) => (
         <li key={o.label} className={chosen === i ? 'cw-settled cw-settled-taken' : 'cw-settled'}>
-          {chosen === i ? <TickSign words={byArchitect ? TAKEN_BY_ARCHITECT : TAKEN} /> : <span className="cw-tick" aria-hidden="true" />}
+          {chosen === i ? <TickSign words={optionTakenBy(actor)} /> : <span className="cw-tick" aria-hidden="true" />}
           <span className="cw-option-text">
             <span className="cw-option-label">
               {linkItemNumbers(o.label, titles)}
@@ -2947,6 +2956,7 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
       <Asked by={by} />
       <div className={open ? 'cw-choice-q' : 'cw-choice-q cw-choice-few'}>
         <Markdown text={p.question} pointers={links} />
+        {p.waitFor === undefined ? null : <p>{p.waitFor}</p>}
       </div>
       {p.skipped !== undefined ? <div className="muted small cw-choice-skipped">{p.skipped}</div> : null}
       {!open ? <FoldLine open={false} says={FOLD_WORDS.show} onTurn={turn} /> : null}
@@ -2957,12 +2967,14 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
             options={p.options}
             chosen={p.chosen}
             recommended={p.recommended}
-            byArchitect={p.answeredByArchitect !== undefined}
+            actor={p.answer?.actor}
           />
         ) : (
           <Options options={p.options} chosen={p.chosen} recommended={p.recommended} pick={pick} />
         ))}
-      {open && p.answeredByArchitect !== undefined ? <ArchitectAnswer answer={p.answeredByArchitect} /> : null}
+      {open && p.answer !== undefined && (p.answer.why !== null || architectAnswered(p.answer.actor)) ? (
+        <AnswerReason answer={p.answer} />
+      ) : null}
       {open && p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
       {foot ? (
         <div className="cw-choice-foot">
@@ -2991,29 +3003,27 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
   );
 }
 
-/// What the architect said of a question it answered for the owner, under its options, drawn as its remark is: the
-/// architect's, with that it answered, and the reason it gave, where it gave one.
-function ArchitectAnswer({ answer }: { answer: NonNullable<Choice['answeredByArchitect']> }) {
+/// The answerer's reason, drawn as a remark under the options.
+function AnswerReason({ answer }: { answer: NonNullable<Choice['answer']> }) {
   return (
     <div className="cw-remark">
       <div className="status-line">
-        <span className="status-word">{WRITER.architect}</span>
-        <span className="muted">{ARCHITECT_ANSWER_WORDS.answered}</span>
-        <span className="mono muted">{ago(answer.at)} ago</span>
+        <span className="status-word">{actorSaid(answer.actor)}</span>
+        <span className="muted">{ANSWERED_WORD}</span>
+        {answer.time !== undefined && <span className="mono muted">{ago(answer.time)} ago</span>}
       </div>
       {answer.why !== null && <Markdown text={answer.why} />}
     </div>
   );
 }
 
-/// The architect's remark on a question, under its options: the architect's, as a message in the item's talk is, and,
-/// where the question was asked anew since it was written, muted and said to be on what was asked before.
+/// The remark and its author, muted where the question was asked anew since it was written.
 function Remark({ remark, asks }: { remark: NonNullable<Choice['remark']>; asks: Choice['asks'] }) {
   const before = asks !== undefined && remark.version !== asks.version;
   return (
     <div className={before ? 'cw-remark muted' : 'cw-remark'}>
       <div className="status-line">
-        <span className="status-word">{WRITER.architect}</span>
+        <span className="status-word">{actorSaid(remark.actor)}</span>
         {before && <span className="muted">{REMARK_WORDS.before}</span>}
         <span className="mono muted">{ago(remark.at)} ago</span>
       </div>
@@ -3057,7 +3067,7 @@ function RulingBox({ ruling, act, links }: {
         <div className={`cw-choice cw-choice-holds${lit}`} data-wait={ruling.key}>
           <div className="cw-choice-q">
             <p>
-              <Coded text={ruling.why} />
+              <Coded text={ruling.why} /> {waitMakersLine(ruling.architect)}
             </p>
             {ruling.text !== '' && <Markdown text={ruling.text} pointers={links} />}
           </div>
@@ -3257,7 +3267,7 @@ function MessageRow({ name, work, page, message, at, unread, followed, mark, poi
       {...(m.reply === undefined ? {} : turnsReadProps(followed, !unread, () => mark(m, unread)))}
     >
       <div className="status-line">
-        <span className="status-word">{writerOf(m.who, page)}</span>
+        <span className="status-word">{m.author === undefined ? writerOf(m.who, page) : writerWords(m.author)}</span>
         {unread && <NewMark word={UNREAD_WORD} />}
         <span className="muted">to {to}</span>
         <span className="mono muted">{ago(m.at)} ago</span>
@@ -3624,7 +3634,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
         <div className="cw-names">
           {offered.map((x) => (
             <button key={x} type="button" className="button" onClick={() => name(x)}>
-              {Object.hasOwn(WRITER, x) ? `@${x} · ${WRITER[x]}` : `@${x}`}
+              {Object.hasOwn(MENTIONS, x) ? `@${x} · ${MENTIONS[x]}` : `@${x}`}
             </button>
           ))}
         </div>
@@ -3711,7 +3721,7 @@ function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, read
             {...(m.from === 'owner' ? {} : turnsReadProps(followed, !unreadNow, () => mark(m, unreadNow)))}
           >
             <div className="status-line">
-              <span className="status-word">{WRITER[m.from]}</span>
+              <span className="status-word">{actorSaid(m.actor)}</span>
               {unreadNow && <NewMark word={UNREAD_WORD} />}
               <span className="mono muted">{ago(m.at)} ago</span>
               {m.from === 'owner' && (
@@ -3755,7 +3765,7 @@ function TalkBox({ item, after, say, sent, quote, unquote, box }: {
       if (quote !== null) unquote();
       const { receipt, content } = done.answer;
       const n = receipt?.n;
-      if (n !== undefined) sent({ n, at: Date.now(), from: 'owner', after, text: content, answered: false });
+      if (n !== undefined) sent({ n, at: Date.now(), from: 'owner', actor: 'Owner', after, text: content, answered: false });
     });
   };
   return (

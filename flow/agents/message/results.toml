@@ -1,6 +1,7 @@
 # What a round is told of the results of the halts it is given: `heading`, then each halt with its result, then `after`.
 # A halt is headed by what it was: `tool` a tool run on `{input}`, or `tool_alone` one run on nothing, `{name}` the
-# tool's name; `at_limit` the owner's word at a limit; `unknown` a halt the work does not hold, `{halt}` its number.
+# tool's name; `at_limit` a run that went on past its limit, with no word of who let it on; `unknown` a halt the work
+# does not hold, `{halt}` its number.
 # `none` stands in place of a result where a halt has none. `bytes` is the most bytes of tool results a round is given
 # whole, counted from the latest: the latest is always whole, and the first older one that would pass `bytes` and every
 # one older than it stands, under its heading, as a sentence in place of its result. A result whose whole is written to
@@ -13,7 +14,7 @@
 heading = "## The results of what you asked for"
 tool = "### The tool `{name}`, on: {input}"
 tool_alone = "### The tool `{name}`"
-at_limit = "### The owner let the run go on at its limit"
+at_limit = "### The run went on past its limit"
 unknown = "### Call {halt}, which the work does not have"
 none = "(It has no result.)"
 after = "Go on with the task."

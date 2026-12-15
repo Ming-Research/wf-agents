@@ -44,12 +44,14 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
         again.contains("The work is not paused, so letting it on changes nothing"),
         "{again}"
     );
-    let now = engine.until(&["show", "3"], |line| line.starts_with("Now: waits"));
+    // `Now` says where it waits; the wait says why, and who can end it, once.
+    let wait = engine.until(&["show", "3"], |line| line.starts_with("  limit: "));
     assert_eq!(
-        now,
-        "Now: waits at plan for the owner to answer halt 2: its run reached its limit, 2 returns having been sent back."
+        wait,
+        "  limit: The cell's run had 2 returns sent back, its limit. Waiting for the owner."
     );
     let shown = engine.says(&["show", "3"]);
+    assert!(shown.contains("\nNow: waits at plan.\nPaused: no.\n"), "{shown}");
     assert!(
         shown.starts_with("Work W3 of item #3 \"Greet the user\" at level 1, project script, on the flow trial.\n"),
         "{shown}"
