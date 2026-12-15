@@ -3,14 +3,15 @@
 //! (`observations`) and what waits on the owner (`owner`). Each is worked out from a driver over a store of items added
 //! here, in the words of the repository's file of the tool, as the views of `routes::look` are.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde_json::Value;
-use store::{ItemNumber, NewObservation, ObservationChange, Observations, WorkNumber};
+use store::{ItemNumber, NewObservation, ObservationChange, Observations, Store, WorkNumber};
 use work::{Acted, Actor, Time};
 
-use crate::routes::START;
-use crate::routes::look::{add, asked_in, first_view, happened, home, look, looking, opened};
+use crate::routes::look::{add, asked_in, first_view, happened, home, in_memory_dir, look, looking, opened, opus};
+use crate::routes::{START, project_slots, trial_dir, trial_has_with_words};
 
 const S: u64 = 1000;
 const HOUR: u64 = 3_600_000;
@@ -811,6 +812,437 @@ fn what_waits_on_the_owner_past_its_bound_says_how_many_lines_are_left_out() {
     assert!(given > 0, "the view is cut after a line of a work: {view}");
     let left = format!("(Lines left out past the view's bound: {}.)", 5 - given);
     assert!(view.trim_end().ends_with(&left), "{view}");
+}
+
+/// The architect's flow of the repository. Where `old`, it does not yet watch owner waits. Where `slice` is given, one
+/// run of K1 is given at most that many owner waits, in place of the flow's own number, so that a few waits fill more
+/// than one run.
+fn architect_flow(path: &Path, old: bool, slice: Option<usize>) -> flow::Compiled {
+    let mut source = flow::read(&path.join("architect")).unwrap();
+    if let (false, Some(slice)) = (old, slice) {
+        let cell = source.cells.get_mut("K1").unwrap();
+        let own = "owner_waits = { new_entries = 20 }";
+        assert!(cell.contains(own), "K1 bounds the owner waits it is given");
+        *cell = cell.replace(own, &format!("owner_waits = {{ new_entries = {slice} }}"));
+    }
+    if old {
+        source.flow = source.flow.replace(", \"owner_waits\"", "");
+        source.flow.push_str("\n# Before watching owner waits.\n");
+        let cell = source.cells.get_mut("K1").unwrap();
+        *cell = cell.replace(", \"owner_waits\"", "");
+        *cell = cell
+            .lines()
+            .filter(|line| !line.starts_with("owner_waits = "))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect();
+    let has = flow::Has {
+        sources: names(&[
+            "answer",
+            "answering",
+            "architects",
+            "happened",
+            "main",
+            "owner_waits",
+            "session",
+            "start",
+            "talks",
+            "tree",
+            "words",
+        ]),
+        acts: names(&["place", "adopt"]),
+        tools: names(&["act", "look", "query", "version"]),
+        texts: driver::texts(),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).unwrap()
+}
+
+fn pending_round(driver: &driver::Driver, work: WorkNumber) -> Option<(decide::RunId, decide::CellId)> {
+    driver.pending().into_iter().find_map(|todo| match todo.effect {
+        engine::Effect::Round {
+            run, cell, number: 1, ..
+        } if todo.work == work => Some((run, cell)),
+        _ => None,
+    })
+}
+
+fn finish_round(driver: &mut driver::Driver, now: u64, work: WorkNumber, came: engine::Came) {
+    let (run, _) = pending_round(driver, work).expect("a round is due");
+    happened(
+        driver,
+        now,
+        work,
+        engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: opus(),
+        },
+    );
+    happened(
+        driver,
+        now,
+        work,
+        engine::Event::Returned {
+            run,
+            came,
+            spent: engine::Spent::NOTHING,
+        },
+    );
+}
+
+/// The trial flow with a plan that asks `names` as questions only the owner answers.
+fn asking_trial(names: &[String]) -> flow::Compiled {
+    let mut source = flow::read(&trial_dir().join("flow")).unwrap();
+    source.files.insert(
+        "../data/of_a_cell/questions.toml".to_string(),
+        include_str!("../../../../../flow/data/of_a_cell/questions.toml").to_string(),
+    );
+    source.files.insert(
+        "../data/of_a_cell/words.toml".to_string(),
+        include_str!("../../../../../flow/data/of_a_cell/words.toml").to_string(),
+    );
+    let plan = source.cells.get_mut("plan").unwrap();
+    *plan = plan
+        .replace(
+            "watches = [\"request\"]",
+            "watches = [\"request\", \"plan_questions\", \"plan_words\"]",
+        )
+        .replace(
+            "outputs = [\"plan\"]",
+            "outputs = [\"plan\", \"plan_questions\", \"plan_words\"]",
+        );
+    plan.push_str("\nplan_questions = \"all\"\nplan_words = \"all\"\n");
+    let mut trial = flow::compile(&source, &trial_has_with_words(&source)).unwrap();
+    trial.owner_only_questions = names.to_vec();
+    trial
+}
+
+/// A driver over the store in this directory, on the trial flow and the architect's, started at this time.
+fn open_with_architect(
+    dir: &Path,
+    trial: &flow::Compiled,
+    old: bool,
+    slice: Option<usize>,
+    now: u64,
+) -> driver::Driver {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    driver::Driver::open(
+        Box::new(Store::open(dir.join("store.sqlite")).unwrap()),
+        vec![trial.clone(), architect_flow(&path, old, slice)],
+        project_slots(10),
+        None,
+        driver::ToolWords::default(),
+        Time(now),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap()
+    .0
+}
+
+/// The round of a cell that hands in this block.
+fn hand_in(name: &str) -> engine::Came {
+    engine::Came::hands_in(vec![engine::Handed {
+        block: name.into(),
+        content: format!("The {name}."),
+        matters: true,
+        value: None,
+    }])
+}
+
+/// The project's architect, added as the project's root, let on, and past its first two cells: the item of the root and
+/// the architect's work.
+fn started_architect(driver: &mut driver::Driver) -> (ItemNumber, WorkNumber) {
+    let (root, architect, _, _) = driver
+        .add(
+            Time(START),
+            driver::NewItem {
+                title: "The architect".to_string(),
+                project: "trial".to_string(),
+                default_level: "2".to_string(),
+                flow: "architect".to_string(),
+                root: true,
+                ..Default::default()
+            },
+            &Actor::Owner,
+        )
+        .unwrap();
+    let_on(driver, START, architect, "Start the architect.");
+    finish_round(driver, START, architect, hand_in("place"));
+    finish_round(driver, START, architect, engine::Came::hands_in(vec![]));
+    (root, architect)
+}
+
+/// The plan's return that asks each of these questions, which waits for the owner.
+fn asks_all(names: &[String]) -> engine::Came {
+    let mut came = hand_in("plan");
+    came.said.questions = names
+        .iter()
+        .map(|name| work::Question::Asked {
+            name: name.clone(),
+            waits: true,
+            recommends: Some(1),
+            ask: format!("Review {name}. The owner decides the wording."),
+            options: vec![
+                work::Way {
+                    does: "Keep it.".to_string(),
+                    follows: "The wording stands.".to_string(),
+                },
+                work::Way {
+                    does: "Revise it.".to_string(),
+                    follows: "The wording changes.".to_string(),
+                },
+            ],
+            about: None,
+            reasons: Default::default(),
+        })
+        .collect();
+    came
+}
+
+// Owner waits that stood before the architect watched them, with the notices before them already dealt with, are
+// handed on to the architect when the owner first switches answers on, a run of K1 at a time up to the flow's bound of
+// entries, though the view of `look` for `owner` left some of them out for its own bound. Fails where a wait that view
+// left out is not handed on, one is handed on twice, or the late one is not in the later run.
+#[test]
+fn enabling_answers_hands_on_even_the_waits_left_out_of_look_owner() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    // Five owner waits and a late one, which one run of K1 takes four of, the late one being left for the next.
+    const SLICE: usize = 4;
+    let names: Vec<_> = (1..=5).map(|n| format!("owner-review-{n:02}")).collect();
+    let trial = asking_trial(&names);
+
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, true, Some(SLICE), START);
+    let (root, architect) = started_architect(&mut driver);
+
+    let (_item, early) = add(
+        &mut driver,
+        ("Owner decisions", "trial", "Ask for the decisions."),
+        &[root],
+        &[],
+    );
+    let_on(&mut driver, START, early, "Ask the owner.");
+    finish_round(&mut driver, START, early, asks_all(&names));
+    let (late_item, late) = add(
+        &mut driver,
+        ("Late work ready to resume", "trial", "Do the work."),
+        &[root],
+        &[],
+    );
+    engine_paused(&mut driver, START + S, late, "The round failed.");
+    let now = START + HOUR;
+    for _ in 0..2 {
+        driver.tick(Time(now), None, None).unwrap();
+        let Some((_, cell)) = pending_round(&driver, architect) else {
+            break;
+        };
+        assert_eq!(cell.as_str(), "K1");
+        finish_round(&mut driver, now, architect, engine::Came::hands_in(vec![]));
+    }
+    let kept = driver.work(architect).unwrap();
+    let happened_id = decide::BlockId::from("happened");
+    let k1 = kept.flow.cells.iter().find(|cell| cell.id.as_str() == "K1").unwrap();
+    let latest = decide::latest_version(&kept.work.records, &happened_id, None).expect("old notices were written");
+    assert!(
+        kept.work.records.finished.iter().any(|finish| {
+            let start = kept.work.records.started_of(finish.run).unwrap();
+            start.cell == k1.id && start.basis.get(&happened_id) == Some(&Some(latest))
+        }),
+        "K1 consumed the old notices"
+    );
+    driver.ask_to_stop(Time(now), true, store::OnRestart::GoOn).unwrap();
+    drop(driver);
+    let mut driver = open_with_architect(dir.path(), &trial, false, Some(SLICE), now + S);
+    assert!(!driver.architect_answers());
+    assert!(pending_round(&driver, architect).is_none());
+
+    // A bound that holds about two of the six lines: the waits past it are left out of the view.
+    let result = look(
+        &driver,
+        &looking(|bounds| bounds.owner = 450),
+        now + S,
+        "trial",
+        r#"[{"owner": 0}]"#,
+    );
+    let view = first_view(&result);
+    assert!(view.starts_with("What in trial waits on the owner, 6:\n"), "{view}");
+    assert!(view.contains("Lines left out past the view's bound"), "{view}");
+    assert!(!view.contains("Late work ready to resume"), "{view}");
+
+    driver.set_architect_answers(Time(now + S), true).unwrap();
+    let words = flow::agents::read(&path).unwrap();
+    let carried = context::Carried {
+        about: context::For {
+            work: "W1",
+            item: "#1",
+            title: "The architect",
+        },
+        main: None,
+        compared: &BTreeSet::new(),
+        changes: &BTreeMap::new(),
+        given_as: &BTreeMap::new(),
+        added: &BTreeMap::new(),
+        named: &flow::system::Settings::default(),
+        results: &BTreeMap::new(),
+    };
+    let stream = decide::BlockId::from("owner_waits");
+    let switch = decide::BlockId::from("answering");
+    let late_name = format!("{late_item} \"Late work ready to resume\"");
+    let mut received = Vec::new();
+    for count in [SLICE, names.len() + 1 - SLICE] {
+        let (run, cell) = pending_round(&driver, architect).expect("K1 is due for the next slice");
+        assert_eq!(cell.as_str(), "K1");
+        let kept = driver.work(architect).unwrap();
+        let start = kept.work.records.started_of(run).unwrap();
+        assert!(start.basis.get(&switch).is_some_and(Option::is_some));
+        assert!(start.basis.get(&stream).is_some_and(Option::is_some));
+        let entered = context::enter(kept.flow, &words, kept.work, run, 1, &carried, true).unwrap();
+        assert!(entered.text.contains("The owner has switched on"));
+        assert_eq!(entered.run.data[&stream].versions.len(), count);
+        received.push(entered.text);
+        finish_round(&mut driver, now + S, architect, engine::Came::hands_in(vec![]));
+    }
+    assert!(!received[0].contains(&late_name));
+    assert!(received[1].contains(&late_name));
+    for name in &names {
+        assert_eq!(
+            received
+                .iter()
+                .filter(|text| text.contains(&format!("{name}:")))
+                .count(),
+            1,
+            "{name}"
+        );
+    }
+    assert!(driver.set_architect_answers(Time(now + S), true).unwrap().is_empty());
+    assert!(pending_round(&driver, architect).is_none());
+    assert_eq!(
+        driver
+            .work(architect)
+            .unwrap()
+            .work
+            .contents
+            .keys()
+            .filter(|(name, _)| name == &stream)
+            .count(),
+        names.len() + 1
+    );
+}
+
+// A call of `look` for `owner` that names a delivered wait by its reference says whether the wait still waits on the
+// owner, and gives proof of the one that no longer waits and of no other; a reference that names no delivered wait is
+// said so. Where a status does not fit the owner bound of the view it says that and gives no proof, and where the bound
+// of the whole view leaves the statuses out it gives none. Of two questions the work asked one is answered, and a late
+// work stands paused, queued. Fails where a status is told wrong, or proof is given of a wait that still waits, of a
+// reference that names none or of a status that did not fit.
+#[test]
+fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_waits() {
+    let names: Vec<_> = (1..=2).map(|n| format!("owner-review-{n:02}")).collect();
+    let trial = asking_trial(&names);
+    let dir = in_memory_dir();
+    // A run of K1 is given the two questions: the late work's wait is queued, told to no run yet.
+    let mut driver = open_with_architect(dir.path(), &trial, false, Some(2), START);
+    let (root, architect) = started_architect(&mut driver);
+    let (_item, early) = add(
+        &mut driver,
+        ("Owner decisions", "trial", "Ask for the decisions."),
+        &[root],
+        &[],
+    );
+    let_on(&mut driver, START, early, "Ask the owner.");
+    finish_round(&mut driver, START, early, asks_all(&names));
+    let (_late_item, late) = add(
+        &mut driver,
+        ("Late work ready to resume", "trial", "Do the work."),
+        &[root],
+        &[],
+    );
+    engine_paused(&mut driver, START + S, late, "The round failed.");
+    let at = START + HOUR;
+    driver.set_architect_answers(Time(at), true).unwrap();
+    let reference = |driver: &driver::Driver, text: &str| {
+        driver
+            .work(architect)
+            .unwrap()
+            .work
+            .contents
+            .iter()
+            .find(|((block, _), entry)| block.as_str() == "owner_waits" && entry.contains(text))
+            .unwrap()
+            .1
+            .lines()
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let cleared = reference(&driver, "owner-review-01:");
+    let still_waiting = reference(&driver, "owner-review-02:");
+    let queued = reference(&driver, "Late work ready to resume");
+
+    happened(
+        &mut driver,
+        at,
+        early,
+        engine::Event::Answer {
+            question: names[0].clone(),
+            version: 1,
+            option: 1,
+            why: None,
+        },
+    );
+    // The answer runs the cell that asked, and a work with a round due waits on no one: the check of a wait that stands
+    // is worked out once that round has ended and the work waits on the owner again.
+    let (_, asked) = pending_round(&driver, early).expect("the answer runs the cell that asked");
+    assert_eq!(asked.as_str(), "plan");
+    finish_round(&mut driver, at, early, engine::Came::hands_in(vec![]));
+    let request = serde_json::json!([
+        {"owner": 0, "wait": cleared},
+        {"owner": 0, "wait": still_waiting},
+        {"owner": 0, "wait": queued},
+        {"owner": 0}
+    ]);
+    let input = request.to_string();
+    let (_, cell) = pending_round(&driver, architect).expect("K1 is due");
+    assert_eq!(cell.as_str(), "K1");
+    finish_round(
+        &mut driver,
+        at,
+        architect,
+        engine::Came::asks(vec![engine::Ask::Tool {
+            name: "look".to_string(),
+            input: input.clone(),
+        }]),
+    );
+    let kept = driver.work(architect).unwrap();
+    let halt = kept.work.records.halted.last().unwrap().halt;
+    let asking = (architect, Some("trial"));
+    let view = |bound: &web::look::Looking, input: &str| {
+        service::Views::look_call(bound, &driver, Time(at), asking, halt, input, None)
+    };
+    let (cut, proof) = view(&looking(|bounds| bounds.owner = 20), &input);
+    assert!(cut.contains("The wait's status did not fit."), "{cut}");
+    assert!(proof.is_empty());
+    let (omitted, proof) = view(&looking(|bounds| bounds.total = 150), &input);
+    assert!(!omitted.contains("no longer waits on the owner."), "{omitted}");
+    assert!(proof.is_empty());
+    let (result, proof) = view(&looking(|_| {}), &input);
+    assert!(
+        result.contains(&format!("{cleared} no longer waits on the owner.")),
+        "{result}"
+    );
+    assert!(result.contains(&format!("{still_waiting} still waits.")), "{result}");
+    assert!(result.contains("No delivered wait could be checked"), "{result}");
+    assert_eq!(proof.len(), 1);
+    assert_eq!(proof[0].reference, cleared);
+    assert_eq!(proof[0].work, early.0);
+    happened(
+        &mut driver,
+        at,
+        architect,
+        engine::Event::tool_result(halt, result, proof, false),
+    );
 }
 
 // A view's own key holding what the view does not take, a search of no words, a key another view takes, and a key one

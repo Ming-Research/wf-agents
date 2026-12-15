@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::sync::{Arc, OnceLock};
 
+use decide::records::CallProgress;
 use decide::{
     Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, Gathered,
     HaltId, Halted, Heard, Held, Hurried, LetGo, List, Map, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn,
@@ -1291,6 +1292,21 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             })
         },
     )?);
+    for (at, evidence) in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, evidence FROM call_progress WHERE work = ?1 ORDER BY at",
+            End::at("call_progress"),
+        ),
+        &values,
+        |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?)),
+    )? {
+        out.records.push_call_progress(CallProgress {
+            at,
+            evidence: parse("call_progress", &evidence)?,
+        });
+    }
     out.records.extend_gathered(rows(
         db,
         query!(
@@ -1771,6 +1787,7 @@ pub(crate) fn save(
     let merge_sent = after("merge_sent", &h.merge_sent, &g.merge_sent, |m| m.at)?;
     let merge_settled = after("merge_settled", &h.merge_settled, &g.merge_settled, |m| m.at)?;
     let gathered = after("gathered", &h.gathered, &g.gathered, |e| e.at)?;
+    let call_progress = after("call_progress", &h.call_progress, &g.call_progress, |e| e.at)?;
     let timed = after("timed", &held.timed, &given.timed, |t| t.at)?;
     let short_of_time = after("short_of_time", &held.short_of_time, &given.short_of_time, |s| s.at)?;
     let on_flow = after("on_flow", &held.flows, &given.flows, |f| f.at)?;
@@ -2288,6 +2305,13 @@ pub(crate) fn save(
             db,
             "INSERT INTO merge_settled (work, at, sent, landed) VALUES (?1, ?2, ?3, ?4)",
             params![w, m.at.0, m.sent.0, m.landed],
+        )?;
+    }
+    for e in call_progress {
+        execute(
+            db,
+            "INSERT INTO call_progress (work, at, evidence) VALUES (?1, ?2, ?3)",
+            params![w, e.at.0, json("call_progress", &e.evidence)?],
         )?;
     }
     for e in gathered {

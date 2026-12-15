@@ -17,7 +17,7 @@ order = ["S1", "L1", "P1", "P2", "K1"]
 # `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`, its lines in `lines/`, its
 # named tests in `tests/` and its cells in `cells/`, one file each. `main` is the head the work's directory is moved to
 # before each run, which a work that follows main must have.
-data = ["start", "main", "tree", "session", "happened", "talks", "architects", "answering"]
+data = ["start", "main", "tree", "session", "happened", "owner_waits", "talks", "architects", "answering"]
 
 # What the item's card shows the owner of the work, in this order: what the architect did, first, as what the owner
 # comes to the tab to read; the item's talk, where the owner and the architect speak of it; the section Policy, which
@@ -58,8 +58,8 @@ reads = ["{each}_questions", "{each}_words"]
 # P1 for a change of the policy; three of K1's runs in a row that each ask for one, with no run of P1 for the owner's
 # answer or words between, show that the two do not agree, and the owner decides. `returns`, as in the other flows: a
 # return sent back three times in one run is a fault the agent does not see. `calls` stands only where too few rows of a
-# cell's runs asking for calls and dealing with nothing are history to draw a line from: the line of those rows, of the
-# cell's own or of the flow's, is its limit otherwise. Chosen, not measured.
+# cell's runs asking for calls with no verified progress are history to draw a line from: the line of those rows, of
+# the cell's own or of the flow's, is its limit otherwise. Chosen, not measured.
 [limits]
 runs = 3
 returns = 3

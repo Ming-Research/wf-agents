@@ -4,12 +4,14 @@
 //! opening the driver again adds one for each thing the opening itself caused, and none for what stood before. A batch
 //! of the architect's acts (the tool `act`) is such a call, made by the architect.
 
+use std::path::Path;
+
 use driver::batch::{Adding, BatchAct, Changing, Named};
 use driver::entries::HAPPENED;
 use driver::{Asked, NewItem};
 use flow::{Source, compile};
 use store::Storage;
-use work::{Actor, Question, Way, Work};
+use work::{Actor, Handed, Question, Way, Work};
 
 use super::entries::{entries, keeper, root};
 use super::*;
@@ -18,15 +20,20 @@ use super::*;
 /// datum of its own, made from the file every flow of the repository takes them from, and it asks how its work is to be
 /// split in the question named `split`.
 fn asking() -> flow::Compiled {
-    let flow = r#"
+    asking_with_merge_gate(false)
+}
+
+fn asking_with_merge_gate(merge_gate: bool) -> flow::Compiled {
+    let mut flow = r#"
         name = "asking"
         order = ["write", "merge"]
         [limits]
         runs = 2
         returns = 2
         calls = 3
-    "#;
-    let parts = [
+    "#
+    .to_string();
+    let mut parts = vec![
         ("lines/main.toml", ""),
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
@@ -55,14 +62,50 @@ fn asking() -> flow::Compiled {
         write_questions = "all"
         write_words = "all"
     "#;
-    let merge = r#"
+    let mut merge = r#"
         title = "Merge"
         kind = "engine"
         act = "merge"
         watches = ["text"]
         outputs = ["merged"]
+    "#
+    .to_string();
+    if !merge_gate {
+        return compiled(&flow, &parts, &[("write", write), ("merge", &merge)]);
+    }
+    flow = flow.replace(
+        "[\"write\", \"merge\"]",
+        "[\"write\", \"check\", \"merge\"]\ndata = [\"asked\"]",
+    );
+    merge.push_str("\nrequires = { asked = \"answered\" }\n");
+    merge = merge.replace("watches = [\"text\"]", "watches = [\"checked\"]");
+    parts.extend([
+        ("blocks/checked.toml", ""),
+        (
+            "../data/asked.toml",
+            include_str!("../../../../../flow/data/asked.toml"),
+        ),
+    ]);
+    let check = r#"
+        title = "Check"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Check the text."
+        watches = ["text"]
+        outputs = ["checked"]
+
+        [kinds]
+        text = "latest"
     "#;
-    compiled(flow, &parts, &[("write", write), ("merge", merge)])
+    let mut has = has();
+    has.sources.insert("asked".to_string());
+    let source = Source {
+        flow,
+        cells: test_support::texts(&[("write", write), ("check", check), ("merge", &merge)]),
+        files: beside_with(&parts),
+    };
+    compile(&source, &has).expect("the flow with a merge gate compiles")
 }
 
 /// A harness with the flows of these tests, the project having this many slots.
@@ -277,6 +320,944 @@ fn a_question_asked_tells_the_architect_and_the_split_question_says_so() {
             format!("write of {a} \"a\" asked how to split its work, in the question split, version 2."),
         ]
     );
+}
+
+fn project_architect(watches_waits: bool) -> flow::Compiled {
+    architect_flow(watches_waits, None)
+}
+
+/// The architect's flow of the repository, with the flow's limit of calls it writes, or this one.
+fn architect_flow(watches_waits: bool, calls: Option<u32>) -> flow::Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
+    let mut source = flow::read(&dir).expect("the architect's flow is read");
+    if let Some(calls) = calls {
+        assert!(source.flow.contains("calls = 40"), "the flow writes its limit of calls");
+        source.flow = source.flow.replace("calls = 40", &format!("calls = {calls}"));
+    }
+    if !watches_waits {
+        source.flow = source.flow.replace(", \"owner_waits\"", "");
+        source.flow.push_str("\n# Before the owner wait watch.\n");
+        let k1 = source.cells.get_mut("K1").expect("K1 has a file");
+        *k1 = k1.replace(", \"owner_waits\"", "");
+        *k1 = k1
+            .lines()
+            .filter(|line| !line.starts_with("owner_waits = "))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let has = flow::Has {
+        sources: names(&[
+            "answer",
+            "answering",
+            "architects",
+            "happened",
+            "main",
+            "owner_waits",
+            "session",
+            "start",
+            "talks",
+            "tree",
+            "words",
+        ]),
+        acts: names(&["place", "adopt"]),
+        tools: names(&["act", "look", "query", "version"]),
+        texts: driver::texts(),
+        ..Default::default()
+    };
+    compile(&source, &has).expect("the architect's flow compiles")
+}
+
+fn with_project_architect() -> (H, ItemNumber, WorkNumber) {
+    let mut h = H::with_slots(
+        vec![project_architect(true), asking(), plain(), short(), judged()],
+        SLOTS,
+    );
+    let (top, ours) = start_architect(&mut h);
+    (h, top, ours)
+}
+
+fn start_architect(h: &mut H) -> (ItemNumber, WorkNumber) {
+    let (top, ours) = h.add(NewItem {
+        root: true,
+        ..new_item("the architect", &[], "architect")
+    });
+    h.let_on(ours);
+    h.hands_in(ours, &[("place", None)]);
+    h.hands_in(ours, &[]);
+    (top, ours)
+}
+
+fn ask_the_owner(h: &mut H, top: ItemNumber) -> (ItemNumber, Vec<Todo>) {
+    let (item, work) = h.add(under(top, "a work that asks", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true)];
+    let todos = h.returns(work, came);
+
+    assert!(matches!(h.decision(work), Decision::Wait { on, .. }
+        if on.iter().any(|wait| matches!(wait, Waited::Answer { question } if question == "scope"))));
+    (item, todos)
+}
+
+fn architect_input(h: &H, work: WorkNumber, name: &str) -> String {
+    let (run, cell, _, _) = h.round(work);
+    assert_eq!(cell, "K1");
+    let kept = h.d().work(work).expect("the architect's work");
+    let started = kept.work.records.started_of(run).expect("the run's start");
+    let block = block(name);
+    let version = started
+        .basis
+        .get(&block)
+        .copied()
+        .flatten()
+        .unwrap_or_else(|| panic!("K1 was given no {name}"));
+    kept.work.contents[&(block, version)].to_string()
+}
+
+fn was_told_wait(h: &H, ours: WorkNumber, item: ItemNumber, detail: &str) {
+    let input = architect_input(h, ours, "owner_waits");
+    assert!(
+        input.contains(&item.to_string()) && input.contains(detail),
+        "K1 was given {input:?}"
+    );
+}
+
+fn waits_on_owner(h: &H, work: WorkNumber) -> Vec<driver::owner::Waiting> {
+    let driver = h.d();
+    let at = driver.at_once();
+    let view = driver.view_at(work, &at).expect("the work is shown");
+    driver.waits_on_owner_at(work, &view, driver.held_at(work, &at), &at)
+}
+
+// The question wakes the architect on the same step, with the question in its input.
+#[test]
+fn a_question_that_stops_a_work_runs_the_architect_without_gathering() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, todos) = ask_the_owner(&mut h, top);
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    was_told_wait(&h, ours, item, "scope");
+}
+
+// Answering one of a work's two questions runs the cell that asked, and the work waits for no one while it runs. The
+// other question stands again once the cell has run: it is the same wait, so the architect is not told of it a second
+// time, and while the cell runs the check of a delivered wait says neither that it waits nor that it is cleared. Fails
+// where the question left is told again, or the check of it answers while the cell's round is not over.
+#[test]
+fn a_wait_that_stands_again_once_its_cell_has_run_is_not_told_again() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (_, work) = h.add(under(top, "Two decisions for the owner", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true), question("timing", true)];
+    assert_eq!(rounds(&h.returns(work, came)), [(ours, "K1".to_string(), 1)]);
+    let notices = entries(&h, ours, "owner_waits");
+    assert_eq!(notices.len(), 2);
+    let reference = |question: &str| {
+        notices
+            .iter()
+            .find(|notice| notice.contains(&format!("{question}:")))
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let (scope, timing) = (reference("scope"), reference("timing"));
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let now = h.now();
+    let status = |h: &H, reference: &str| h.d().check_owner_wait(ours, call, reference, now);
+    assert!(matches!(status(&h, &timing), Some(driver::OwnerWaitStatus::Waiting(_))));
+
+    let version = waits_on_owner(&h, work)
+        .into_iter()
+        .find_map(|wait| match wait.ends {
+            driver::owner::Ends::Answer {
+                question,
+                version: Some(version),
+            } if question == "scope" => Some(version),
+            _ => None,
+        })
+        .expect("the scope question waits");
+    let todos = h.on(
+        work,
+        Event::Answer {
+            question: "scope".to_string(),
+            version,
+            option: 1,
+            why: None,
+        },
+    );
+    assert_eq!(rounds(&todos), [(work, "write".to_string(), 1)]);
+    assert!(
+        waits_on_owner(&h, work).is_empty(),
+        "the work runs a cell and waits for no one"
+    );
+    assert!(
+        status(&h, &scope).is_none(),
+        "a work whose cell runs says nothing of its waits"
+    );
+    assert!(
+        status(&h, &timing).is_none(),
+        "a work whose cell runs says nothing of its waits"
+    );
+
+    h.hands_in(work, &[]);
+    assert_eq!(waits_on_owner(&h, work).len(), 1);
+    assert!(matches!(status(&h, &scope), Some(driver::OwnerWaitStatus::Gone(_))));
+    assert!(matches!(status(&h, &timing), Some(driver::OwnerWaitStatus::Waiting(_))));
+    assert_eq!(
+        entries(&h, ours, "owner_waits"),
+        notices,
+        "the question that stands again is not told again"
+    );
+}
+
+// The limit of the architect's flow is one run that asks for calls and deals with nothing, as no history draws another.
+// Two works ask the owner a question while the architect is not to answer, and it is told both at once when it may. It
+// answers each in a call of its own: each answer is progress, so it goes on to the next one, one more answer than the
+// limit allows without progress, and hands in the batch at the end. Fails where it is held at its limit after the first
+// or the second answer, or cannot hand in.
+#[test]
+fn successful_batches_let_the_architect_clear_two_waits_at_a_call_limit_of_one() {
+    let mut h = H::with_slots(vec![architect_flow(true, Some(1)), asking()], SLOTS);
+    // The calls that start the architect, add the works, let them ask and switch the answers on are checked after each
+    // by other tests of this module, and the check of the first call after them holds all the store has: this test is
+    // of what follows.
+    h.checking = false;
+    let (top, ours) = start_architect(&mut h);
+    let mut waiting = Vec::new();
+    for title in ["the first question", "the second question"] {
+        let (item, work) = h.add(under(top, title, "asking"));
+        h.let_on(work);
+        let mut came = hands_in(&[("text", None)]);
+        came.said.questions = vec![question("scope", true)];
+        assert!(h.returns(work, came).is_empty());
+        waiting.push(item);
+    }
+    assert_eq!(rounds(&h.set_architect_answers(true)), [(ours, "K1".to_string(), 1)]);
+    h.checking = true;
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 2);
+    was_told_wait(&h, ours, waiting[1], "scope");
+
+    for &item in &waiting {
+        let act = asks_a_batch(&mut h, ours);
+        let acted = h.act_batch(ours, act, "The recommended option works.", vec![scope_answer(&h, item)]);
+        assert!(acted.made(), "{acted:?}");
+        assert!(
+            (h.d().pending().iter()).any(|todo| todo.work == ours && matches!(&todo.effect, Effect::Round { .. })),
+            "K1 must continue after answering {item}, but it is {:?}",
+            h.decision(ours)
+        );
+    }
+    assert!(h.hands_in(ours, &[]).is_empty());
+}
+
+// Batches that clear no wait still hold the architect at its limit, here the flow's of two runs in a row that ask for
+// calls and deal with nothing, as no history draws another. Fails where progress that was never made lets it go on.
+#[test]
+fn batches_that_clear_no_wait_still_hold_the_architect_at_its_limit() {
+    let mut h = H::with_slots(vec![architect_flow(true, Some(2)), asking()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, _) = ask_the_owner(&mut h, top);
+    was_told_wait(&h, ours, item, "scope");
+    for _ in 0..2 {
+        let call = asks_a_batch(&mut h, ours);
+        assert!(h.act_batch(ours, call, "Check what can be done.", vec![]).made());
+    }
+    assert!(matches!(h.decision(ours), Decision::Wait { on, .. }
+        if on.contains(&Waited::Calls { runs: 2 })));
+}
+
+const WORDS: &str = "Only you can decide when this work starts.";
+
+/// The architect, and a work of its project that asks three questions of the owner, `scope` and `timing` of which only
+/// the owner answers: the architect has been told of each. The work, its item and the architect's work are given.
+fn three_questions_asked() -> (H, WorkNumber, ItemNumber, WorkNumber) {
+    let mut reserved = asking();
+    reserved.owner_only_questions = vec!["scope".to_string(), "timing".to_string()];
+    let mut h = H::with_slots(vec![project_architect(true), reserved], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "Three decisions for the owner", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![
+        question("scope", true),
+        question("timing", true),
+        question("other", true),
+    ];
+    h.returns(work, came);
+    (h, ours, item, work)
+}
+
+/// The first line of the entry that told the architect of the wait for the answer to this question.
+fn reference_of(h: &H, ours: WorkNumber, question: &str) -> String {
+    let notices = entries(h, ours, "owner_waits");
+    let notice = (notices.iter())
+        .find(|notice| notice.contains(&format!("waits on the owner. {question}: ")))
+        .expect("the architect was told of the wait");
+    notice.lines().next().expect("an entry has a first line").to_string()
+}
+
+/// The number of the latest version of the question the work asks.
+fn version_of(h: &H, work: WorkNumber, name: &str) -> u64 {
+    waits_on_owner(h, work)
+        .into_iter()
+        .find_map(|wait| match wait.ends {
+            driver::owner::Ends::Answer {
+                question,
+                version: Some(version),
+            } if name == question => Some(version),
+            _ => None,
+        })
+        .expect("the question waits")
+}
+
+fn talk_about(item: ItemNumber, text: &str, wait: Option<String>) -> BatchAct {
+    BatchAct::Talk {
+        item: Named::Item(item),
+        after: 0,
+        text: text.to_string(),
+        wait,
+    }
+}
+
+fn remark_on(item: ItemNumber, question: &str, version: u64, text: &str) -> BatchAct {
+    BatchAct::Remark {
+        item: Named::Item(item),
+        question: question.to_string(),
+        version,
+        text: text.to_string(),
+    }
+}
+
+/// The architect asks for a call and makes this batch of it: whether the batch is made.
+fn one_batch(h: &mut H, ours: WorkNumber, why: &str, acts: Vec<BatchAct>) -> bool {
+    let call = asks_a_batch(h, ours);
+    h.act_batch(ours, call, why, acts).made()
+}
+
+/// How many runs each row of the architect's runs that ask for calls and deal with nothing had, once it ended.
+fn rows(h: &H, ours: WorkNumber) -> Vec<u32> {
+    call_samples(h, ours).into_iter().map(|(_, runs)| runs).collect()
+}
+
+// A batch that explains no wait delivered to the architect is no progress: a talk that names no wait, a talk that names
+// the reference of no delivered wait, an answer to a question only the owner answers, and a remark on a version that is
+// not the question's latest, the last two refused. Each is one run that asked for calls and dealt with nothing, so that
+// the row they make is four. Fails where one of them ends it.
+#[test]
+fn a_batch_that_explains_no_delivered_wait_is_no_progress() {
+    let (mut h, ours, item, work) = three_questions_asked();
+    let scope = reference_of(&h, ours, "scope");
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Talk about the work.",
+        vec![talk_about(item, WORDS, None)]
+    ));
+    let answer = BatchAct::Answer {
+        item: Named::Item(item),
+        question: "scope".to_string(),
+        version: version_of(&h, work, "scope"),
+        option: 1,
+    };
+    assert!(!one_batch(&mut h, ours, "Try to answer.", vec![answer]));
+    let other = Some(format!("{scope}/other"));
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Name no wait.",
+        vec![talk_about(item, WORDS, other)]
+    ));
+    let version = version_of(&h, work, "scope");
+    let old = remark_on(item, "scope", version + 1, "Only you can approve the scope.");
+    assert!(!one_batch(&mut h, ours, "Explain another version.", vec![old]));
+    assert!(call_samples(&h, ours).is_empty());
+    h.hands_in(ours, &[]);
+    assert_eq!(rows(&h, ours), [4]);
+}
+
+// A batch that changes nothing, a message that says nothing, which is refused, and a note on a question the architect
+// may answer itself, by its version or by a talk that names its wait, are no progress either: only the explanation of a
+// wait that the owner alone can clear is. The row they make is four. Fails where one of them ends it.
+#[test]
+fn a_batch_that_changes_no_wait_or_explains_one_the_architect_may_answer_is_no_progress() {
+    let (mut h, ours, item, work) = three_questions_asked();
+    let timing = reference_of(&h, ours, "timing");
+    let other = reference_of(&h, ours, "other");
+    assert!(one_batch(&mut h, ours, "Nothing to do yet.", vec![]));
+    assert!(!one_batch(
+        &mut h,
+        ours,
+        "Say nothing.",
+        vec![talk_about(item, " ", Some(timing))]
+    ));
+    let remark = remark_on(
+        item,
+        "other",
+        version_of(&h, work, "other"),
+        "Only you can approve this.",
+    );
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Explain what the architect may answer.",
+        vec![remark]
+    ));
+    let talk = talk_about(item, WORDS, Some(other));
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Link what the architect may answer.",
+        vec![talk]
+    ));
+    assert!(call_samples(&h, ours).is_empty());
+    h.hands_in(ours, &[]);
+    assert_eq!(rows(&h, ours), [4]);
+}
+
+// The explanation of a wait that only the owner can clear, in a remark on its question at its version or in a talk that
+// names its reference, is progress once for each wait: the same again is not, and the wait stays the owner's. Fails
+// where an explanation is not counted, is counted twice, or clears the wait.
+#[test]
+fn the_exact_explanation_of_a_reserved_wait_is_progress_once() {
+    let (mut h, ours, item, work) = three_questions_asked();
+    let timing = reference_of(&h, ours, "timing");
+    let remark = remark_on(
+        item,
+        "scope",
+        version_of(&h, work, "scope"),
+        "Only you can approve the scope.",
+    );
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Explain the scope decision.",
+        vec![remark.clone()]
+    ));
+    assert!(one_batch(&mut h, ours, "Repeat the explanation.", vec![remark]));
+    let talk = talk_about(item, WORDS, Some(timing));
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Explain the timing decision.",
+        vec![talk.clone()]
+    ));
+    assert!(one_batch(&mut h, ours, "Repeat the explanation.", vec![talk]));
+    h.hands_in(ours, &[]);
+    assert_eq!(rows(&h, ours), [1, 1]);
+    assert_eq!(waits_on_owner(&h, work).len(), 3);
+}
+
+#[test]
+fn verified_progress_ends_the_streak_at_the_last_result() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, _) = ask_the_owner(&mut h, top);
+
+    let [look] = architect_calls(&mut h, ours, vec![tool("look")]).try_into().unwrap();
+    h.answer(ours, look);
+    assert!(call_samples(&h, ours).is_empty());
+
+    let [act, look] = architect_calls(&mut h, ours, vec![tool("act"), tool("look")])
+        .try_into()
+        .unwrap();
+    let batched = h.act_batch(ours, act, "Answer the current question.", vec![scope_answer(&h, item)]);
+    assert!(batched.made(), "{batched:?}");
+    assert!(call_samples(&h, ours).is_empty(), "one result is still outstanding");
+    h.answer(ours, look);
+    let records = &h.d().work(ours).unwrap().work.records;
+    let completed = records.done.last().unwrap().at;
+    assert!(decide::streaks(&records.before(completed)).is_empty());
+    assert_eq!(call_samples(&h, ours), [(completed, 1)]);
+    assert_eq!(
+        decide::streaks(records)
+            .iter()
+            .map(|s| (s.at, s.runs))
+            .collect::<Vec<_>>(),
+        [(completed, 1)]
+    );
+    h.restart();
+    assert_eq!(call_samples(&h, ours), [(completed, 1)]);
+}
+
+#[test]
+fn progress_from_a_committed_answer_waits_through_restart_for_the_close_result() {
+    let (mut h, top, ours) = with_project_architect();
+    // The calls up to the architect's batch are checked after each by other tests of this module, and the check of the
+    // batch holds all the store has: this test is of the batch and what follows.
+    h.checking = false;
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, _) = ask_the_owner(&mut h, top);
+    let [look] = architect_calls(&mut h, ours, vec![tool("look")]).try_into().unwrap();
+    h.answer(ours, look);
+    h.checking = true;
+    let call = asks_a_batch(&mut h, ours);
+    let answer = scope_answer(&h, item);
+    let close = BatchAct::ClosePull {
+        pull: 12,
+        said: "Closed: replaced.".to_string(),
+    };
+    let batched = h.act_batch(
+        ours,
+        call,
+        "Unblock the work and close the old pull request.",
+        vec![answer, close],
+    );
+    assert!(batched.closing);
+    assert!(waits_on_owner(&h, h.d().works().find(|w| w.head.item == item).unwrap().head.number).is_empty());
+    assert!(call_samples(&h, ours).is_empty());
+    h.restart();
+    assert!(call_samples(&h, ours).is_empty());
+    let [pending]: [store::PullClosing; 1] = h.d().pull_closings().unwrap().try_into().unwrap();
+    assert_eq!((pending.work, pending.call, pending.progress.len()), (ours, call, 1));
+    let verified = || Event::Verified {
+        halt: call,
+        result: "The host could not close the pull request.".to_string(),
+        waits: pending.progress.clone(),
+        brought: false,
+    };
+    let disposed = |h: &H| {
+        (h.d().work(ours).unwrap().work.records.call_progress.iter())
+            .filter(|entry| matches!(entry.evidence, decide::records::CallEvidence::Disposed { .. }))
+            .count()
+    };
+    assert_eq!(disposed(&h), 0);
+    h.on(ours, verified());
+    assert!(h.d().pull_closings().unwrap().is_empty());
+    assert_eq!(disposed(&h), 1);
+    let samples = call_samples(&h, ours);
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].1, 1);
+    // The host's second answer for the same call is refused, and nothing of it is kept.
+    let again = h.refused(|driver, now| driver.happened(now, ours, verified()).map(drop));
+    assert!(matches!(refusal(again), engine::Refused::AlreadyDone(halt) if halt == call));
+    assert_eq!(disposed(&h), 1);
+    assert_eq!(call_samples(&h, ours), samples);
+    h.restart();
+    assert!(h.d().pull_closings().unwrap().is_empty());
+    assert_eq!(disposed(&h), 1);
+    assert_eq!(call_samples(&h, ours), samples);
+}
+
+fn scope_answer(h: &H, item: ItemNumber) -> BatchAct {
+    let work = h.d().works().find(|w| w.head.item == item).unwrap().head.number;
+    let [wait]: [driver::owner::Waiting; 1] = waits_on_owner(h, work).try_into().unwrap();
+    let driver::owner::Ends::Answer {
+        question,
+        version: Some(version),
+    } = wait.ends
+    else {
+        panic!("expected a blocking question")
+    };
+    BatchAct::Answer {
+        item: Named::Item(item),
+        version,
+        question,
+        option: 1,
+    }
+}
+
+fn architect_calls(h: &mut H, work: WorkNumber, asks: Vec<engine::Ask>) -> Vec<HaltId> {
+    h.returns(work, Came::asks(asks))
+        .into_iter()
+        .filter_map(|todo| match todo.effect {
+            Effect::Halt { halt, .. } if todo.work == work => Some(halt),
+            _ => None,
+        })
+        .collect()
+}
+
+fn call_samples(h: &H, work: WorkNumber) -> Vec<(decide::Seq, u32)> {
+    h.d()
+        .tally(work)
+        .unwrap()
+        .streaks()
+        .iter()
+        .map(|s| (s.at, s.runs))
+        .collect()
+}
+
+#[test]
+fn a_wait_and_an_observation_from_the_same_return_reach_the_same_architect_run() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "a work with a question and an observation", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true)];
+    came.said.observations = vec!["There is no test for the file format.".to_string()];
+    let todos = h.returns(work, came);
+
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    was_told_wait(&h, ours, item, "scope");
+    assert!(architect_input(&h, ours, "happened").contains("There is no test for the file format."));
+}
+
+#[test]
+fn a_failed_release_after_the_merge_runs_the_architect_without_gathering() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "a work with a locked tree", "plain"));
+    h.let_on(work);
+    h.hands_in(work, &[("text", None)]);
+    h.hands_in(work, &[("merged", None)]);
+    assert_eq!(h.decision(work), Decision::Ended(End::Merged));
+
+    let todos = h.on(
+        work,
+        Event::NotReleased {
+            why: "the worktree is locked".to_string(),
+        },
+    );
+    assert!(
+        waits_on_owner(&h, work)
+            .iter()
+            .any(|wait| wait.ends == driver::owner::Ends::Resume)
+    );
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    was_told_wait(&h, ours, item, "worktree is locked");
+
+    h.hands_in(ours, &[]);
+    h.set_architect_answers(false);
+    h.hands_in(ours, &[]);
+    h.set_architect_answers(true);
+    was_told_wait(&h, ours, item, "worktree is locked");
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 2);
+}
+
+#[test]
+fn a_run_at_its_return_limit_runs_the_architect_without_gathering() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (dependency, _) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("a dependency", &[], "plain")
+    });
+    let (item, work) = h.add(under(top, "a run at its limit", "short"));
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    let limit = h.at_limit(work);
+    assert!(
+        waits_on_owner(&h, work)
+            .iter()
+            .any(|wait| wait.ends == driver::owner::Ends::GoOn { halt: limit })
+    );
+    was_told_wait(&h, ours, item, "limit");
+
+    let (changed, _) = h.change(item, store::ItemChange::DependsOn(dependency));
+    assert!(changed);
+    assert_eq!(h.d().items_waited_for(work), [dependency]);
+    assert_eq!(waits_on_owner(&h, work).len(), 1);
+    let todos = h.returns(
+        ours,
+        Came::asks(vec![engine::Ask::Tool {
+            name: "act".to_string(),
+            input: r#"{"why":"The dependency is still open.","acts":[]}"#.to_string(),
+        }]),
+    );
+    let call = todos
+        .iter()
+        .find_map(|todo| match &todo.effect {
+            Effect::Halt { halt, .. } if todo.work == ours => Some(*halt),
+            _ => None,
+        })
+        .expect("the architect asked to act");
+    let acted = h.act_batch(
+        ours,
+        call,
+        "It can go on when the dependency ends.",
+        vec![BatchAct::GoOn {
+            item: Named::Item(item),
+        }],
+    );
+    assert!(acted.made(), "{acted:?}");
+    assert_eq!(waits_on_owner(&h, work), []);
+    assert_eq!(h.d().items_waited_for(work), [dependency]);
+    assert_eq!(h.dependencies(work).as_deref(), Some("waiting"));
+    assert!(!h.d().pending().iter().any(|todo| todo.work == work));
+}
+
+#[test]
+fn consecutive_send_backs_wake_the_architect_without_gathering() {
+    let (mut h, top, ours) = with_project_architect();
+    let (item, work) = h.add(under(top, "a cell sent back by its judge", "judged"));
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let mut todos = Vec::new();
+    for attempt in 1..=3 {
+        assert_eq!(
+            rounds(&h.returns(
+                work,
+                Came::hands_in(vec![Handed {
+                    content: format!("Draft {attempt}"),
+                    ..handed("text", None)
+                }])
+            )),
+            [(work, "judge".to_string(), 1)]
+        );
+        assert!(
+            h.d().pending().iter().all(|todo| todo.work != ours),
+            "the architect is idle before judge return {attempt}"
+        );
+        todos = h.returns(
+            work,
+            Came::hands_in(vec![Handed {
+                content: format!("Send back draft {attempt}"),
+                ..handed("opinions", None)
+            }]),
+        );
+        if attempt < 3 {
+            assert_eq!(rounds(&todos), [(work, "write".to_string(), 1)]);
+        }
+    }
+    assert_eq!(
+        h.decision(work),
+        Decision::Wait {
+            at: "write".into(),
+            on: vec![Waited::Limit {
+                runs: 3,
+                by: "judge".into()
+            }],
+        }
+    );
+    assert!(
+        waits_on_owner(&h, work)
+            .iter()
+            .any(|wait| { wait.ends == driver::owner::Ends::LetGo { cell: "write".into() } })
+    );
+    assert_eq!(
+        entries(&h, ours, "owner_waits").len(),
+        1,
+        "the send-back adds one immediate notice. Ordinary notices: {:?}",
+        told(&h, ours)
+    );
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    was_told_wait(&h, ours, item, "sent the cell back");
+    h.hands_in(ours, &[]);
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 1);
+    assert!(h.d().pending().iter().all(|todo| todo.work != ours));
+}
+
+#[test]
+fn an_open_question_wakes_the_architect_when_it_blocks_the_merge() {
+    let mut h = H::with_slots(vec![project_architect(true), asking_with_merge_gate(true)], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "a work with a merge gate", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", false)];
+    assert_eq!(rounds(&h.returns(work, came)), [(work, "check".to_string(), 1)]);
+    assert!(entries(&h, ours, "owner_waits").is_empty());
+
+    let todos = h.hands_in(work, &[("checked", None)]);
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    was_told_wait(&h, ours, item, "scope");
+}
+
+#[test]
+fn an_engine_pause_of_one_work_runs_the_architect_without_gathering() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "a paused work", "plain"));
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    h.returns(work, Came::asks(vec![tool("ci")]));
+    let todos = h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Engine,
+            why: Some("The round failed.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    );
+    assert!(
+        waits_on_owner(&h, work)
+            .iter()
+            .any(|wait| wait.ends == driver::owner::Ends::Resume)
+    );
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    was_told_wait(&h, ours, item, "paused");
+}
+
+#[test]
+fn first_enabling_answers_gives_the_idle_architect_the_switch_and_existing_wait_together() {
+    let (mut h, top, ours) = with_project_architect();
+    let (item, todos) = ask_the_owner(&mut h, top);
+    assert!(todos.is_empty(), "the question was gathered while the switch was off");
+
+    let todos = h.set_architect_answers(true);
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    assert!(architect_input(&h, ours, "answering").contains("switched on"));
+    was_told_wait(&h, ours, item, "scope");
+}
+
+#[test]
+fn enabling_answers_hands_on_a_wait_an_older_run_can_still_consume() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    let (_, work) = h.add(under(top, "a work with twenty questions", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = (1..=20).map(|n| question(&format!("scope-{n:02}"), true)).collect();
+    assert!(h.returns(work, came).is_empty());
+    let (queued, todos) = ask_the_owner(&mut h, top);
+    assert!(todos.is_empty(), "the architect is still busy");
+    h.set_architect_answers(false);
+    h.hands_in(ours, &[]);
+    assert!(architect_input(&h, ours, "answering").contains("switched off"));
+    assert!(architect_input(&h, ours, "owner_waits").contains("scope-20:"));
+    let before = entries(&h, ours, "owner_waits");
+    assert_eq!(before.len(), 21);
+
+    h.set_architect_answers(true);
+    let after = entries(&h, ours, "owner_waits");
+    assert_eq!(&after[..21], &before);
+    assert_eq!(after.len(), 41, "only the twenty already given need another copy");
+    assert_eq!(&after[21..], &before[..20]);
+    h.hands_in(ours, &[]);
+    assert!(architect_input(&h, ours, "answering").contains("switched on"));
+    assert!(
+        !h.hands_in(ours, &[]).is_empty(),
+        "one wait remains after the first slice"
+    );
+    assert!(architect_input(&h, ours, "owner_waits").contains("scope-20:"));
+    assert!(h.hands_in(ours, &[]).is_empty());
+    assert!(before[20].contains(&format!("{queued} \"a work that asks\"")));
+}
+
+fn stop_with_the_works_going_on(h: &mut H) {
+    let now = h.now();
+    h.dm()
+        .ask_to_stop(now, true, store::OnRestart::GoOn)
+        .expect("the next opening lets the works go on");
+}
+
+#[test]
+fn installing_the_wait_watch_with_answers_on_hands_on_an_old_wait_once() {
+    let mut h = H::with_slots(vec![project_architect(false), asking()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, todos) = ask_the_owner(&mut h, top);
+    assert!(todos.is_empty(), "the old flow gathers the question");
+    let after = Time(h.clock + 10 * 60 * 1000);
+    let todos = h.tick(after, None);
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    assert!(architect_input(&h, ours, "happened").contains("scope"));
+    assert!(h.hands_in(ours, &[]).is_empty(), "the old notice is consumed");
+
+    stop_with_the_works_going_on(&mut h);
+    let todos = h.install(vec![project_architect(true), asking()]);
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    assert!(architect_input(&h, ours, "answering").contains("switched on"));
+    was_told_wait(&h, ours, item, "scope");
+    assert!(h.hands_in(ours, &[]).is_empty());
+
+    stop_with_the_works_going_on(&mut h);
+    let todos = h.install(vec![project_architect(true), asking()]);
+    assert!(todos.is_empty(), "the same flow has nothing new to hand on");
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 1);
+}
+
+/// The short flow after its first cell gains an owner's approval as its precondition.
+fn short_with_approval() -> flow::Compiled {
+    let flow = r#"
+        name = "short"
+        order = ["draft", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/plan.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+        DEPENDENCIES_BLOCK,
+        ("blocks/approval.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        (
+            "tests/may_draft.toml",
+            "says = \"The owner let the work draft its plan\"\nkind = \"all\"\nreads = [\"approval\"]\nis = \"yes\"\n",
+        ),
+    ];
+    let draft = r#"
+        title = "Draft"
+        kind = "agent"
+        line = "main"
+        task = "Draft the plan from the request."
+        effort = "high"
+        requires = { test = "may_draft" }
+        watches = ["start", "request"]
+        reads = ["deps"]
+        outputs = ["plan"]
+        [kinds]
+        start = "last_and_latest"
+        request = "last_and_latest"
+        deps = "latest"
+    "#;
+    let merge = r#"
+        title = "Merge"
+        kind = "engine"
+        act = "merge"
+        watches = ["plan"]
+        outputs = ["merged"]
+    "#;
+    compiled(flow, &parts, &[("draft", draft), ("merge", merge)])
+}
+
+#[test]
+fn moving_a_work_to_a_flow_that_waits_on_the_owner_tells_the_existing_architect_once() {
+    let upgraded = || vec![project_architect(true), short_with_approval(), plain()];
+    let mut h = H::with_slots(vec![project_architect(true), short(), plain()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (dependency, _) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("an unfinished dependency", &[], "plain")
+    });
+    let (item, work) = h.add(under(top, "a work that will need approval", "short"));
+    assert!(h.change(item, store::ItemChange::DependsOn(dependency)).0);
+    h.let_on(work);
+    assert_eq!(h.decision(work), waits_for_dependencies("draft"));
+    assert!(waits_on_owner(&h, work).is_empty());
+    assert!(entries(&h, ours, "owner_waits").is_empty());
+
+    stop_with_the_works_going_on(&mut h);
+    let todos = h.install(upgraded());
+    assert!(waits_on_owner(&h, work).iter().any(|wait| {
+        matches!(&wait.ends, driver::owner::Ends::Write { block, .. } if block.as_str() == "approval")
+    }));
+    assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
+    was_told_wait(&h, ours, item, "approval");
+    assert!(h.hands_in(ours, &[]).is_empty());
+
+    stop_with_the_works_going_on(&mut h);
+    assert!(h.install(upgraded()).is_empty());
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 1);
 }
 
 // With one slot, taken by a work's round, and an item that could start: the architect is told once the slot comes
@@ -728,4 +1709,81 @@ fn a_nightly_workflow_that_fails_on_main_tells_the_architect_once() {
     assert_eq!(told(&h, ours), wanted);
     h.outside("main", "Main is at 4.");
     assert_eq!(told(&h, ours), wanted, "told once");
+}
+
+// A run woken by the owner's words has no wait entry in its slice, so its calls are counted at its finish as ever, and
+// the run after it, given a wait that came while its call was out, is tracked: the answer that clears the wait is
+// progress, and ends the one run before it in a row of one, at the result. Fails where the two kinds of run are not
+// read as one row of the cell.
+#[test]
+fn a_run_given_no_wait_and_a_run_that_clears_one_make_one_row_of_the_cell() {
+    let (mut h, top, ours) = with_project_architect();
+    // The calls up to the architect's batch are checked after each by other tests of this module, and what this test
+    // holds of them it asserts itself; the check of the batch holds all the store has.
+    h.checking = false;
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (_, talked) = h.add(under(top, "a work the owner talks of", "plain"));
+    let todos = h.on(
+        talked,
+        Event::Talked {
+            who: work::talk::Who::Owner,
+            after: 0,
+            text: "Keep it for later.".to_string(),
+        },
+    );
+    assert!(
+        rounds(&todos)
+            .iter()
+            .any(|(work, cell, _)| *work == ours && cell == "K1")
+    );
+    let tracks = |h: &H| h.d().work(ours).unwrap().work.records.call_progress.len();
+    let [look] = architect_calls(&mut h, ours, vec![tool("look")]).try_into().unwrap();
+    assert_eq!(tracks(&h), 0, "the run was given no wait");
+    // A wait comes while the call is out: the run entered for the result is given it.
+    let (item, _) = ask_the_owner(&mut h, top);
+    h.answer(ours, look);
+    h.checking = true;
+    assert!(call_samples(&h, ours).is_empty());
+    let call = asks_a_batch(&mut h, ours);
+    assert_eq!(tracks(&h), 1, "the run was given the wait");
+    assert!(call_samples(&h, ours).is_empty());
+    let batched = h.act_batch(ours, call, "Answer the current question.", vec![scope_answer(&h, item)]);
+    assert!(batched.made(), "{batched:?}");
+    let records = &h.d().work(ours).unwrap().work.records;
+    let completed = records.done.last().unwrap().at;
+    assert!(decide::streaks(&records.before(completed)).is_empty());
+    assert_eq!(call_samples(&h, ours), [(completed, 1)]);
+    h.hands_in(ours, &[]);
+    assert_eq!(call_samples(&h, ours), [(completed, 1)]);
+    h.restart();
+    assert_eq!(call_samples(&h, ours), [(completed, 1)]);
+}
+
+// A finish that asks for three calls is settled by the last result, whichever call it is and whether or not it brought
+// evidence or was refused: the answer that cleared the wait is the second result, and the refused batch is the last.
+// Fails where the run settles at the call that brought the evidence, or where a refused batch ends it as no progress.
+#[test]
+fn the_last_result_of_three_calls_settles_the_run_whatever_it_is() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, _) = ask_the_owner(&mut h, top);
+    let [look] = architect_calls(&mut h, ours, vec![tool("look")]).try_into().unwrap();
+    h.answer(ours, look);
+    let [first, second, third] = architect_calls(&mut h, ours, vec![tool("look"), tool("act"), tool("act")])
+        .try_into()
+        .unwrap();
+    h.answer(ours, first);
+    let answer = scope_answer(&h, item);
+    let batched = h.act_batch(ours, second, "Answer the current question.", vec![answer.clone()]);
+    assert!(batched.made(), "{batched:?}");
+    assert!(call_samples(&h, ours).is_empty(), "one result is outstanding");
+    // The wait is answered, so that the same answer is refused.
+    let refused = h.act_batch(ours, third, "Answer it again.", vec![answer]);
+    assert!(!refused.made());
+    let records = &h.d().work(ours).unwrap().work.records;
+    let completed = records.done.last().unwrap().at;
+    assert!(decide::streaks(&records.before(completed)).is_empty());
+    assert_eq!(call_samples(&h, ours), [(completed, 1)]);
 }

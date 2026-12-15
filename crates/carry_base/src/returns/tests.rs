@@ -375,6 +375,7 @@ fn architect() -> Compiled {
             "architects",
             "happened",
             "main",
+            "owner_waits",
             "session",
             "start",
             "talks",

@@ -555,6 +555,7 @@ impl Work {
             .chain(read.of(&r.merge_sent).iter().map(|e| e.at))
             .chain(read.of(&r.merge_settled).iter().map(|e| e.at))
             .chain(read.of(&r.gathered).iter().map(|e| e.at))
+            .chain(read.of(&r.call_progress).iter().map(|e| e.at))
     }
 
     /// The place of each entry of the work's own lists, those beside its records, kind by kind, each list read as far as

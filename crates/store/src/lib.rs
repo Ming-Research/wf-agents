@@ -220,6 +220,8 @@ pub struct PullClosing {
     pub project: String,
     /// What the call's result says of the batch, before what came of each close.
     pub made: String,
+    /// Dispositions verified when the batch committed, to be counted with its result.
+    pub progress: Vec<decide::records::WaitDisposition>,
     /// Each pull request to close, in the order asked.
     pub closes: Vec<PullClose>,
     /// When the batch was made.
@@ -1679,15 +1681,23 @@ impl Storage for Store {
 
     fn keep_pull_closing(&mut self, closing: &PullClosing) -> Result<(), Fault> {
         self.write(|db| {
+            let progress = (!closing.progress.is_empty())
+                .then(|| serde_json::to_string(&closing.progress))
+                .transpose()
+                .map_err(|err| Fault::Value {
+                    table: "pull_closings",
+                    message: err.to_string(),
+                })?;
             execute(
                 db,
-                "INSERT INTO pull_closings (work, call, project, made, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO pull_closings (work, call, project, made, at, progress) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 rusqlite::params![
                     closing.work.0,
                     closing.call.0,
                     closing.project,
                     closing.made,
-                    closing.at.0
+                    closing.at.0,
+                    progress
                 ],
             )?;
             for (n, close) in (1u64..).zip(&closing.closes) {
@@ -1750,21 +1760,36 @@ impl Storage for Store {
         let mut closings = {
             let mut query = cached(
                 &self.db,
-                "SELECT c.work, c.call, c.project, c.made, c.at FROM pull_closings c \
+                "SELECT c.work, c.call, c.project, c.made, c.at, c.progress FROM pull_closings c \
                  WHERE NOT EXISTS (SELECT 1 FROM done d WHERE d.work = c.work AND d.halt = c.call) \
                  ORDER BY c.at, c.work, c.call",
             )?;
             let rows = query.query_map([], |row| {
-                Ok(PullClosing {
-                    work: WorkNumber(row.get(0)?),
-                    call: HaltId(row.get(1)?),
-                    project: row.get(2)?,
-                    made: row.get(3)?,
-                    closes: Vec::new(),
-                    at: Time(row.get(4)?),
-                })
+                Ok((
+                    PullClosing {
+                        work: WorkNumber(row.get(0)?),
+                        call: HaltId(row.get(1)?),
+                        project: row.get(2)?,
+                        made: row.get(3)?,
+                        closes: Vec::new(),
+                        at: Time(row.get(4)?),
+                        progress: Vec::new(),
+                    },
+                    row.get::<_, Option<String>>(5)?,
+                ))
             })?;
-            rows.collect::<Result<Vec<_>, _>>()?
+            let mut closings = Vec::new();
+            for row in rows {
+                let (mut closing, progress) = row?;
+                if let Some(progress) = progress {
+                    closing.progress = serde_json::from_str(&progress).map_err(|err| Fault::Value {
+                        table: "pull_closings",
+                        message: err.to_string(),
+                    })?;
+                }
+                closings.push(closing);
+            }
+            closings
         };
         for closing in &mut closings {
             let mut query = cached(

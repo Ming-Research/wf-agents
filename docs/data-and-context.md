@@ -497,8 +497,11 @@ new session lacks it.
     reads `policy`, `notes` and `policy_draft`, and writes `policy_draft`; as its run finishes, the engine asks in its
     questions `follow`, whether the work is to follow the draft, in the words of P2's test (34), without waiting for the
     answer. P2 The policy takes effect, an act of the engine's, runs on a new `policy_draft` where the owner answered
-    "Follow" to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`, `talks`,
-    `architects`, `policy` and `answering`, gathers `happened` and `architects` (wait ten minutes, twenty new versions
-    of the two together, 6), reads `notes` and `main`, and writes `notes` and `policy_change`. Every agent's cell is
+    "Follow" to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`,
+    `owner_waits`, `talks`, `architects`, `policy` and `answering`. It gathers `happened` and `architects` (wait ten
+    minutes, twenty new versions of the two together, 6). New `owner_waits` run K1 at once, with at most twenty of
+    those entries per run. The source declares that verified dispositions count as progress. The engine checks the
+    delivered slice and records the evidence with the tool result. The last result of a tool-only run settles its
+    contribution to the call limit. K1 reads `notes` and `main`, and writes `notes` and `policy_change`. Every agent's cell is
     given P1's questions and words (33, 35): the questions that stand and those answered since the cell last ran, and
     the latest twenty entries of the words, so that a work that never ends is not given more of them each round.

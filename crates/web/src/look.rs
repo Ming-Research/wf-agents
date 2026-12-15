@@ -101,7 +101,7 @@ enum View {
     /// One observation whole, from a byte of its text on.
     Observation { number: u64, from: usize },
     /// What in the project waits on the owner.
-    Owner,
+    Owner { wait: Option<String> },
     /// The open pull requests and the branches of the asking work's project on its host.
     Pulls,
     /// Main of the asking work's project: its head, whether it is red, and its nightly workflows.
@@ -128,18 +128,55 @@ impl service::Views for Looking {
         input: &str,
         host: Option<&HostRead>,
     ) -> String {
+        self.look_views(driver, now, (asking.0, asking.1, None), input, host).0
+    }
+
+    fn look_call(
+        &self,
+        driver: &Driver,
+        now: Time,
+        asking: (WorkNumber, Option<&str>),
+        halt: decide::HaltId,
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> (String, Vec<decide::records::WaitDisposition>) {
+        self.look_views(driver, now, (asking.0, asking.1, Some(halt)), input, host)
+    }
+
+    // The request of the view `item` alone, as a cell would ask it: the result begins with the moment it was worked
+    // out, and the view keeps its bound and its notes of what is cut.
+    fn item(&self, driver: &Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String {
+        let request = serde_json::json!([{ "item": item.0 }]);
+        service::Views::look(self, driver, now, asking, &request.to_string(), None)
+    }
+}
+
+impl Looking {
+    fn look_views(
+        &self,
+        driver: &Driver,
+        now: Time,
+        (work, project, halt): (WorkNumber, Option<&str>, Option<decide::HaltId>),
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> (String, Vec<decide::records::WaitDisposition>) {
         let said = Said {
             tool: &self.tool,
             bounds: &self.bounds,
             now,
-            project: asking.1,
+            project,
             host,
         };
         let asked = match serde_json::from_str::<Value>(input) {
             Ok(Value::Array(views)) => views,
             Ok(view @ Value::Object(_)) => vec![view],
-            Ok(other) => return said.text("unreadable", &[("error", &shortened(&other.to_string(), 200))]),
-            Err(e) => return said.text("unreadable", &[("error", &e.to_string())]),
+            Ok(other) => {
+                return (
+                    said.text("unreadable", &[("error", &shortened(&other.to_string(), 200))]),
+                    Vec::new(),
+                );
+            }
+            Err(e) => return (said.text("unreadable", &[("error", &e.to_string())]), Vec::new()),
         };
         let names: Vec<String> = asked.iter().map(Value::to_string).collect();
         let most = self.bounds.views.min(names.len());
@@ -154,6 +191,7 @@ impl service::Views for Looking {
         let past_total = |views: &[String]| said.text("past_total", &[("bytes", &total), ("views", &views.join(", "))]);
         let mut out = said.text("worked_out", &[("at", &engine_log::utc(now.0))]);
         let mut not_run: Vec<String> = Vec::new();
+        let mut waits = Vec::new();
         for (at, view) in asked[..most].iter().enumerate() {
             let heading = said.text("view", &[("view", &names[at])]);
             // What the result would still need were this view and every one after it not run: the line that names them,
@@ -166,7 +204,7 @@ impl service::Views for Looking {
                 not_run.push(names[at].clone());
                 continue;
             }
-            let given = self.view(driver, &said, view, left);
+            let given = self.view(driver, &said, view, left, (work, halt), &mut waits);
             out.push_str("\n\n");
             out.push_str(&heading);
             out.push('\n');
@@ -180,20 +218,19 @@ impl service::Views for Looking {
             out.push_str("\n\n");
             out.push_str(&line);
         }
-        out
+        (out, waits)
     }
 
-    // The request of the view `item` alone, as a cell would ask it: the result begins with the moment it was worked
-    // out, and the view keeps its bound and its notes of what is cut.
-    fn item(&self, driver: &Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String {
-        let request = serde_json::json!([{ "item": item.0 }]);
-        service::Views::look(self, driver, now, asking, &request.to_string(), None)
-    }
-}
-
-impl Looking {
     /// What the view gives, in at most `left` bytes and at most its own bound: or why it is not given.
-    fn view(&self, driver: &Driver, said: &Said<'_>, view: &Value, left: usize) -> String {
+    fn view(
+        &self,
+        driver: &Driver,
+        said: &Said<'_>,
+        view: &Value,
+        left: usize,
+        (work, halt): (WorkNumber, Option<decide::HaltId>),
+        waits: &mut Vec<decide::records::WaitDisposition>,
+    ) -> String {
         match read(said, view) {
             Err(why) => said.text("refused", &[("why", &why)]),
             Ok(View::Item { item, part }) => {
@@ -223,7 +260,25 @@ impl Looking {
             Ok(View::Observation { number, from }) => {
                 observations::one(driver, said, (number, from), left.min(self.bounds.observations))
             }
-            Ok(View::Owner) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
+            Ok(View::Owner { wait: None }) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
+            Ok(View::Owner { wait: Some(reference) }) => {
+                let live = halt.and_then(|halt| driver.check_owner_wait(work, halt, &reference, said.now));
+                let (line, proof) = match live {
+                    Some(driver::OwnerWaitStatus::Waiting(why)) => (
+                        said.text("exact_wait_open", &[("wait", &reference), ("why", &why)]),
+                        None,
+                    ),
+                    Some(driver::OwnerWaitStatus::Gone(proof)) => {
+                        (said.text("exact_wait_gone", &[("wait", &reference)]), Some(proof))
+                    }
+                    None => (said.text("exact_wait_unknown", &[]), None),
+                };
+                if line.len() > left.min(self.bounds.owner) {
+                    return said.text("exact_wait_cut", &[]);
+                }
+                waits.extend(proof);
+                line
+            }
             Ok(View::Pulls) => pulls::view(driver, said, (left.min(self.bounds.pulls), self.bounds.pulls)),
             Ok(View::Main) => main::view(driver, said, (left.min(self.bounds.main), self.bounds.main)),
         }
@@ -247,6 +302,7 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         "text" => &["block", "version", "from"],
         "recent" => &["to"],
         "search" => &["ended", "project"],
+        "owner" => &["wait"],
         "observations" => &["tag", "to", "from", "oldest", "after"],
         _ => &[],
     };
@@ -319,7 +375,9 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         // A view of the asking work's own project takes no number but 0, which names none.
         "startable" | "owner" | "pulls" | "main" if own != 0 => Err(not_a_value(said, name, &object[name])),
         "startable" => Ok(View::Startable),
-        "owner" => Ok(View::Owner),
+        "owner" => Ok(View::Owner {
+            wait: named_by("wait")?,
+        }),
         "pulls" => Ok(View::Pulls),
         "main" => Ok(View::Main),
         "search" => {

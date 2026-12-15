@@ -422,17 +422,17 @@ async fn a_close_cut_off_by_a_stop_is_made_once_and_the_call_answered_after_the_
     let before = works(&trial);
     // Taken until the host has said what came of the close, which is held back from the loop, as from a process that
     // stops before it takes it.
-    loop {
+    let stale_callback = loop {
         if trial.owners_call(work).is_some() {
             trial.let_go_on(work);
             continue;
         }
         let message = (trial.next_message().await).expect("the host says what came of the close");
         if matches!(message, Message::PullsClosed { .. }) {
-            break;
+            break message;
         }
         trial.taken(message);
-    }
+    };
     let said = "The project's architect closed this pull request: The greeting is done another way.";
     assert_eq!(host.closed(), [(12, said.to_string())]);
     assert_eq!(host.asked_to_close(&project), 1);
@@ -457,6 +457,13 @@ async fn a_close_cut_off_by_a_stop_is_made_once_and_the_call_answered_after_the_
         "the host is asked once after the start, and finds it closed"
     );
     assert_eq!(host.asked_to_close(&project), 2);
+    let results_before = trial.service.driver().work(work).unwrap().work.records.done.len();
+    trial.taken(stale_callback);
+    assert_eq!(
+        trial.service.driver().work(work).unwrap().work.records.done.len(),
+        results_before
+    );
+    assert_eq!(works(&trial), before + 1);
     assert!(
         trial
             .service

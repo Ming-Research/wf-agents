@@ -150,14 +150,13 @@ Its act, `adopt`, writes that draft, as it is, as the new `policy`, saying which
 exactly is what a program does without fault (principle mechanical-engine), and an engine step is a cell the owner
 sees on the chart (Article 7).
 
-**K1 Keep the items** (agent). Run by `happened`, `talks`, `architects`, `policy` and `answering`. It is given the policy,
-the notes and `main`, and, as every agent cell of the flow is, P1's questions and words; of the five that run it, it is given what
+**K1 Keep the items** (agent). Run by `happened`, `owner_waits`, `talks`, `architects`, `policy` and `answering`. It is given the policy,
+the notes and `main`, and, as every agent cell of the flow is, P1's questions and words; of the data that run it, it is given what
 it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`, and asks the
 owner no question: what concerns an item it writes in that item's talk, and a change of the policy goes through P1, so
 it never stops to wait for an answer. It gathers `happened` and `architects` (its file's `[gathers]`, decision
 a-cell-may-gather-what-runs-it): while only new versions of those two run it, it waits until twenty of them together are
-new or the earliest has waited ten minutes, and runs once for all that is new to it. `talks`, `policy` and `answering`
-are not gathered: each runs it at once, and the round is told of what was gathered too. A round costs about the same for
+new or the earliest has waited ten minutes, and runs once for all that is new to it. A change to `talks`, `policy` or `answering`, or an entry of `owner_waits`, runs it at once and brings what was gathered too. A round costs about the same for
 one entry as for twenty, which is why it gathers (decision the-architect-gathers-what-happened-and-what-architects-say).
 Twenty and ten minutes are values set for a start, not measured. Its task:
 
@@ -176,15 +175,19 @@ talk, and change the items where the answer needs it."; for `architects`, "Anoth
 wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
 `policy`, "The
 policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."; for
-`answering`, "The switch of your answers changed. Where it is on, go through what waits on the owner in the
-project (`look` `owner`) and deal with each as the rules say." Two
+`owner_waits`, "Clear each current wait you can by the architect's rules before marking the entries dealt with." Two
 architects that each answered every word of the other would run each other's K1 without end, so an architect answers
 only where it was asked for something.
+
+An answer or release that clears a delivered owner wait breaks K1's streak of calls without progress. For a wait
+reserved to the owner, a remark on its current question or a talk linked to its reference also counts. To confirm that
+a delivered wait has gone, use its reference in the `look` owner view. Each occurrence counts once, even if it was
+delivered again. K1 acknowledges its input with its usual outcome after it has handled the batch.
 
 The owner's words in an item's talk reach K1 with the item whole, given by the engine with the entry, so that K1 reads
 the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
 item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
-under way, as no entry of `happened`, `talks` or `architects` does: their files beside the flows say no `interrupts`.
+under way, as no entry of `happened`, `owner_waits`, `talks` or `architects` does: their files beside the flows say no `interrupts`.
 Unlike what happened and what other architects say, the owner's words are not gathered: they run K1 at once.
 
 ### The data
@@ -203,6 +206,7 @@ Unlike what happened and what other architects say, the owner's words are not ga
 | `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
 | `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
+| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; a wait that stands again once its work's cell has run is the same wait and is not handed again | those new to K1, the earliest twenty |
 | `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
@@ -215,8 +219,8 @@ the kinds the table says, so that what the owner answered and said is known to t
 a-cell-that-asks-has-its-own-questions and each-cell-that-asks-has-a-dialogue-with-the-owner), and a work that never
 ends is not given more of them each round.
 
-K1 is given `happened`, `talks` and `architects` as their new entries (`new_entries`), as a queue: each entry later than
-the one K1 last worked from, oldest first, up to a hundred of `happened`, three of `talks` and twenty of `architects`.
+K1 is given the new entries (`new_entries`), oldest first, up to a hundred of `happened`, three of `talks` and twenty
+each of `architects` and `owner_waits`.
 What K1 gathers decides when it runs, not how much it is given: twenty new versions of `happened` and `architects`
 together run it, and a run is then given them with the bounds above.
 Where more are new than that, as after days in which the work was paused and K1 did not run, its run is told of the
@@ -421,7 +425,8 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   the limit of a cell or of its run; with it off, `resume` of such a work and `go_on` are refused and the hold stays
   among what waits on the owner. `resume` leaves a limit as it is and `go_on` lifts no pause, so that each act has one
   meaning. These are let-ons, not answers: the batch's reason says what the architect saw of the work's progress, and
-  the engine tells K1, in `happened`, of each work that waits at a limit as it tells it of each it paused. The engine
+  the engine tells K1 in `owner_waits` of each work that waits at a limit or an engine pause, or in `happened` while
+  the switch is off. The engine
   puts no count on let-ons: the architect may let the same work on each time the engine stops it, and the reasons it
   gives are what the owner reads afterwards to judge whether the spend was worth it.
 
@@ -431,8 +436,12 @@ The owner turns one switch for every project, in the bar at the top of the page,
 on or off, so that nothing in the bar moves when it is turned; each turn is kept with who turned it and when, and it
 stands off until it is first turned on. The engine tells each project's architect how it stands in the datum
 `answering`, written into the work of the project's root as a new version at each change and for a root added later, and
-not before the switch is first turned on; K1 watches it, so a turn wakes K1, which goes through what waits on the owner.
-The switch is not in the system prompt, which a session cannot change midway. What stays the owner's, whatever the
+and first written when the switch is on. K1 watches it, so a turn wakes K1. The engine writes current waits with the
+switch on enablement, and hands off existing waits once when an installed flow gains the watch with the switch on.
+When a work moves onto a changed flow while the switch is on, the engine hands off the waits it finds on the new flow.
+A wait already queued for a future run needs no second copy. A run which already has the wait may consume it with
+the switch off, so the engine hands that wait on again if it still stands. K1 checks the work's live state, clears
+each wait it can and records the reason where the owner must act. What stays the owner's, whatever the
 switch says: the question whether to follow the policy (which holds no work), the hold before a merge, and the
 questions that ask for a password, a key or another credential; a step outside the engine goes to the overseer, as an
 outside item the work depends on, and the architect decides how much the works spend. The three things the engine stops
@@ -681,8 +690,9 @@ is given are in the data's table above; the page's are in part 2.
   after, and why this way was taken.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 - The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times
-  in a run, a cell's runs in a row that only ask for calls, and three of K1's runs in a row that each ask P1 for a
-  change of the policy with no run of P1 for the owner's answer or words between, the flow's one way round.
+  in a run, a cell's runs in a row that only ask for calls with no verified progress, and three of K1's runs in a row
+  that each ask P1 for a change of the policy with no run of P1 for the owner's answer or words between, the flow's one
+  way round.
 
 ### The overseer
 

@@ -29,12 +29,13 @@ A choice or list changes meaning when its value changes; prose when its writer s
 - rejected: an agent proposed that the engine not record such an empty write as a version when it takes the return; the owner rejected it, because the record would no longer show that the cell wrote it, and a later reader could not replay it by the rule of that time.
 
 ### decision every-way-round-has-a-limit
-Each of these has a limit at which the work waits for a person: the sends back of a cell by one sender in a row, the returns of its run sent back, and its runs in a row that only ask for calls.
+A work waits for a person at three limits: consecutive send-backs by one sender, rejected returns in one run, and consecutive runs that ask only for calls without verified progress.
 - replaced: Recording and reporting counts of a work's loops, with nothing limited, was on main; the owner changed it, because a loop that spends nothing but keeps going round still needs a limit or a count.
 - replaced: Counting all of a cell's ways round together, whoever sent it back, was on main; the owner changed it, because a work stopped at five send-backs from three different reviews, each mended in one round (data: `research/send-back-per-judge-measured.md`).
 
 ### decision the-limit-of-calls-is-the-line-of-the-cells-history
-A cell's runs in a row that only ask for calls are limited by the line of the history of such rows, the cell's own or the flow's, recorded with each return; the flow's limit stands till then.
+A cell's consecutive runs that only ask for calls without verified progress are limited by its own or the flow's history, recorded with each return, or by the flow's limit until then.
+- replaced: Counting every run that only asked for calls toward the limit was on main; the architect changed it for the owner, because successful actions exhausted the limit while more of the same batch still blocked work.
 - replaced: A limit of calls written in the flow, the same for every cell, was on main; the owner changed it, because the number was chosen and not measured, and each cell's own history says what is usual for it (data: `research/line-past-extremes-measured.md`).
 - rejected: an agent proposed no limit of calls where the history is too short to draw a line; the owner rejected it, because the loop of a new project would then have no limit.
 

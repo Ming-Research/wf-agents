@@ -25,6 +25,9 @@ use crate::{Driver, Failed, Fault, Standing, TEXT, Todo, Writing};
 /// The source of the record of what in a project needs its architect, one entry for each thing that happened.
 pub const HAPPENED: &str = "happened";
 
+/// The engine's record of current owner waits handed to a project's architect.
+pub const OWNER_WAITS: &str = "owner_waits";
+
 /// The source of the record of the owner's words in the talks of a project's items, the root's included, one entry for
 /// each message the owner says, in the words of [`TALKS_WORDS`].
 pub const TALKS: &str = "talks";
@@ -79,9 +82,13 @@ impl Driver {
     /// work of an item of that project that has not ended, where the block is a record of entries; in practice the work
     /// of the project's root. Unlike [`Driver::outside`], it is written though the block says the same already: each is
     /// an entry of its own, as two things that happened may be told in the same words. A block of the source that is no
-    /// record of entries is written nothing, nor is a work of another project's item or of an item of none. Fails only
-    /// where the driver is stopped, or stops on it, having kept none of the entry.
+    /// record of entries is written nothing, nor is a work of another project's item or of an item of none.
+    /// [`OWNER_WAITS`] is written by the driver alone. Fails only where the driver is stopped, or stops on it, having
+    /// kept none of the entry.
     pub fn append(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
+        if source == OWNER_WAITS {
+            return Ok(Vec::new());
+        }
         let said = |_: &flow::Block| content.to_string();
         self.add_entry(now, (project, source), &said)
     }

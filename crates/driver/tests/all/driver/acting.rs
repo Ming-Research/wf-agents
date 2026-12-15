@@ -412,6 +412,7 @@ fn an_act_reaches_only_the_projects_own_items() {
             change: Changing::Title("Say goodbye politely".to_string()),
         },
         BatchAct::Talk {
+            wait: None,
             item: Named::Item(other),
             after: 0,
             text: "Is this needed?".to_string(),
@@ -471,6 +472,7 @@ fn on_the_root_only_a_talk_and_its_dependencies_are_taken() {
     let call = asks(&mut h, keeper);
     let acts = vec![
         BatchAct::Talk {
+            wait: None,
             item: on_root,
             after: 0,
             text: "The greeting stands under the root now.".to_string(),

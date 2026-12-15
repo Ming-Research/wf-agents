@@ -429,6 +429,7 @@ pub struct BlockDef {
     /// Of a block a source outside the work writes, each version of it is an entry beside those before it, which
     /// replaces none: it is a record of entries.
     pub records_entries: bool,
+    pub verifies_call_progress: bool,
     /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs.
     pub interrupts: bool,
     /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of the text
@@ -505,6 +506,9 @@ pub struct BlockFile {
     /// out is no record.
     #[serde(default)]
     pub records_entries: bool,
+    /// Verified dispositions of entries of this source end a streak of calls.
+    #[serde(default)]
+    pub verifies_call_progress: bool,
     /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs, as
     /// the owner's words to a cell and an answer are: it stops a round under way of a cell after the one it runs,
     /// enters a cell that waits for the results of its calls or for the answer to its question, and is answered while
@@ -647,6 +651,7 @@ impl From<BlockFile> for BlockDef {
             writes: block.writes,
             changed_by: block.changed_by,
             records_entries: block.records_entries,
+            verifies_call_progress: block.verifies_call_progress,
             interrupts: block.interrupts,
             names_item: block.names_item,
             most_lines: block.most_lines,

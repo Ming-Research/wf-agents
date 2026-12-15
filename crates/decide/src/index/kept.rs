@@ -30,7 +30,7 @@ use crate::records::{
 use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
-const LISTS: usize = 25;
+const LISTS: usize = 26;
 
 /// Of how many catch-ups of an index one is held to the index built anew, built with debug assertions: the first after
 /// the index was built anew, and every third after it ([`Kept::catch_ups`]). Holding every catch-up cost 9.27 s of a
@@ -63,6 +63,7 @@ const READ_MARKS: usize = 17;
 const MERGE_SETTLED: usize = 19;
 const REOPENS: usize = 21;
 const GATHERED: usize = 24;
+const CALL_PROGRESS: usize = 25;
 
 /// The index of a work's records kept with them between readings, in [`Records`]: no record of the work. Records
 /// compare, print and serialize as though it were not there, and a copy of the records shares it until either is read
@@ -239,6 +240,7 @@ macro_rules! each_list {
             $each!(&$r.outside_merges, 22, |e| e.at),
             $each!(&$r.releases, 23, |at| *at),
             $each!(&$r.gathered, GATHERED, |e| e.at),
+            $each!(&$r.call_progress, CALL_PROGRESS, |e| e.at),
         ]
     };
 }
@@ -995,6 +997,7 @@ impl Kept {
             halt.done = Some(i);
             member(&mut index.open_halts, d.halt, false);
         }
+        index.update_call_progress(r, from[CALL_PROGRESS], from[FINISHED], from[DONE]);
         for (i, h) in positioned(&r.held, from[HELD]) {
             if !(index.halts.get(&h.halt)).is_some_and(|halt| halt.made.is_some())
                 || !(index.halts.get(&h.wait)).is_some_and(|halt| halt.made.is_some())

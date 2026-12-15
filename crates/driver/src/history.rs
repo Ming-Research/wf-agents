@@ -1295,7 +1295,7 @@ impl Tally {
         let forked = &work.forked[m.forked.len..];
         // The calls, finishes and lettings go of the runs, which the rows of runs that only ask for calls are read from,
         // from the place of the last finish read.
-        let finished_after = m.finished.last;
+        let finished_after = m.finished.last.max(m.done.last);
         let (halted, finished, let_go) = (
             &r.halted[m.halted.len..],
             &r.finished[m.finished.len..],
@@ -1649,7 +1649,7 @@ impl Tally {
         }
         // The rows of runs that only ask for calls ended by the runs that finished since: read from the cells of those
         // runs alone.
-        if !finished.is_empty() {
+        if !finished.is_empty() || (!r.call_progress.is_empty() && !done.is_empty()) {
             let streaks = decide::streaks_after(r, finished_after);
             self.streaks.extend(streaks.into_iter().map(|streak| Streaked {
                 at: streak.at,

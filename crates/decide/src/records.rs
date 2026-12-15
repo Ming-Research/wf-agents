@@ -131,6 +131,8 @@ pub struct Lists {
     /// gathered have none, and read so.
     #[serde(default)]
     pub gathered: List<Gathered>,
+    #[serde(default)]
+    pub call_progress: List<CallProgress>,
 }
 
 /// Records are read as their lists. No `DerefMut`: a list is changed only by the methods of [`Records`].
@@ -202,6 +204,7 @@ adding! {
     merge_sent: MergeSent => push_merge_sent, extend_merge_sent;
     merge_settled: MergeSettled => push_merge_settled, extend_merge_settled;
     gathered: Gathered => push_gathered, extend_gathered;
+    call_progress: CallProgress => push_call_progress, extend_call_progress;
 }
 
 impl Records {
@@ -267,6 +270,7 @@ impl Records {
         hold(&mut l.merge_sent, place, |e| e.at);
         hold(&mut l.merge_settled, place, |e| e.at);
         hold(&mut l.gathered, place, |e| e.at);
+        hold(&mut l.call_progress, place, |e| e.at);
         true
     }
 
@@ -299,6 +303,7 @@ impl Records {
             && l.merge_sent.held_from() == 0
             && l.merge_settled.held_from() == 0
             && l.gathered.held_from() == 0
+            && l.call_progress.held_from() == 0
     }
 
     /// The index kept of the records, which a reading takes out and puts back ([`Records::with_index`]).
@@ -398,6 +403,7 @@ impl Records {
             merge_sent: kept(&self.merge_sent, |e| e.at, place),
             merge_settled: kept(&self.merge_settled, |e| e.at, place),
             gathered: kept(&self.gathered, |e| e.at, place),
+            call_progress: kept(&self.call_progress, |e| e.at, place),
         })
     }
 
@@ -429,6 +435,7 @@ impl Records {
             .chain(self.outside_merges.tail_from(0).iter().map(|e| e.at))
             .chain(self.releases.tail_from(0).iter().copied())
             .chain(self.gathered.tail_from(0).iter().map(|e| e.at))
+            .chain(self.call_progress.tail_from(0).iter().map(|e| e.at))
     }
 
     /// The place the next entry would take: one after the latest of every entry's, every entry counted as read.
@@ -666,6 +673,35 @@ pub struct Held {
     pub wait: HaltId,
     pub at: Seq,
     pub obstacle: Obstacle,
+}
+
+/// A wait delivered to the architect that the engine verified: the work that waited and the reference its entry gave,
+/// which names the wait's occurrence (the place of its question or pause, the call of its limit, the cell's count), so
+/// that a wait is counted once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitDisposition {
+    pub work: u64,
+    pub reference: String,
+}
+
+/// Evidence kept beside a tool-only finish or a tool result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallProgress {
+    pub at: Seq,
+    pub evidence: CallEvidence,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallEvidence {
+    /// This finish counts once all its calls have results.
+    Track {
+        run: RunId,
+        block: BlockId,
+        from: Option<Seq>,
+        through: Seq,
+    },
+    /// Verified dispositions kept with the result that reports them.
+    Disposed { halt: HaltId, waits: Vec<WaitDisposition> },
 }
 
 /// A halt has its result.

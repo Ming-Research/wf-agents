@@ -3,6 +3,8 @@
 //! begin, nor is it given again, until the call is made again and has its result; the records keep that it was made
 //! again, and no answer of it is taken for a fault.
 
+use decide::records::{CallEvidence, WaitDisposition};
+
 use super::*;
 
 /// The owner's pause of the work, which holds back every round that would begin.
@@ -110,4 +112,86 @@ fn a_later_answer_of_a_call_made_again_is_dropped_and_a_second_answer_of_any_oth
     };
     assert_eq!(w.on(later), vec![]);
     assert_eq!(w.work, before, "the later answer changed the work");
+}
+
+// What a call disposed of is kept with its first verified answer: the call made again and answered a second and a third
+// time with the verified answer changes nothing, so that the evidence stays one entry. Fails where a later verified
+// answer keeps the evidence again.
+#[test]
+fn a_later_verified_answer_of_a_call_made_again_keeps_no_second_evidence() {
+    let (mut w, write, _) = W::requested();
+    let call = calls_of(&w.returns(write, Came::asks(vec![tool("query")])))[0].0;
+    let verified = |result: &str| Event::Verified {
+        halt: call,
+        result: result.into(),
+        waits: vec![WaitDisposition {
+            work: 1,
+            reference: "#2/question/8".to_string(),
+        }],
+        brought: false,
+    };
+    let disposed = |w: &W| {
+        (w.work.records.call_progress.iter())
+            .filter(|entry| matches!(entry.evidence, CallEvidence::Disposed { .. }))
+            .count()
+    };
+    w.on(verified("the first answer"));
+    assert_eq!(disposed(&w), 1);
+    // The engine starts again: the store kept that the call was answered, and no text of what it came to.
+    w.work.results.remove(&call);
+    w.on(verified("the answer again"));
+    assert_eq!(
+        disposed(&w),
+        1,
+        "the answer of the call made again kept the evidence again"
+    );
+    let before = w.work.clone();
+    assert_eq!(w.on(verified("a later answer")), vec![]);
+    assert_eq!(w.work, before, "the later answer changed the work");
+}
+
+// A result that brought in what the records hold nowhere else, answered with verified evidence, is kept as such: the
+// text stays with the work as it does for a result with no evidence, and the evidence is kept once. Fails where the
+// evidence drops the mark, so that a look of the host that also reports a wait gone loses its text at a restart.
+#[test]
+fn a_verified_result_that_brought_in_what_the_records_lack_is_marked_as_brought() {
+    let (mut w, write, _) = W::requested();
+    let call = calls_of(&w.returns(write, Came::asks(vec![tool("query")])))[0].0;
+    w.on(Event::tool_result(
+        call,
+        "the pull requests".into(),
+        vec![WaitDisposition {
+            work: 1,
+            reference: "#2/question/8".to_string(),
+        }],
+        true,
+    ));
+    assert!(
+        w.work.brought.contains_key(&call),
+        "the result is not marked as brought"
+    );
+    assert_eq!(w.work.results.get(&call).map(|r| &**r), Some("the pull requests"));
+    let disposed = (w.work.records.call_progress.iter())
+        .filter(|entry| matches!(entry.evidence, CallEvidence::Disposed { .. }))
+        .count();
+    assert_eq!(disposed, 1);
+}
+
+// The same result with no evidence is kept as brought too, and a result with none of either is not.
+#[test]
+fn a_result_with_no_evidence_is_marked_as_brought_only_where_it_brought_something() {
+    let (mut w, write, _) = W::requested();
+    let calls = calls_of(&w.returns(write, Came::asks(vec![tool("query"), tool("run_tests")])));
+    let (query, tests) = (calls[0].0, calls[1].0);
+    w.on(Event::tool_result(query, "plain".into(), Vec::new(), false));
+    w.on(Event::tool_result(tests, "host".into(), Vec::new(), true));
+    assert!(!w.work.brought.contains_key(&query));
+    assert!(w.work.brought.contains_key(&tests));
+    assert!(
+        w.work
+            .records
+            .call_progress
+            .iter()
+            .all(|entry| !matches!(entry.evidence, CallEvidence::Disposed { .. }))
+    );
 }

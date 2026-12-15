@@ -33,6 +33,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
 mod kept;
+mod progress;
+pub(crate) use progress::CallStep;
 
 pub use kept::KeptIndex;
 
@@ -159,6 +161,7 @@ pub(crate) struct Index {
     /// Each message whose latest mark says it is unread, with the position of that mark: the messages read otherwise
     /// that the owner's mark makes unread.
     marked_unread: SharedMap<Heard, usize>,
+    progress: progress::Progress,
 }
 
 /// How many entries a copy of a part of the index copies: none of a shared structure, which a copy shares whole, and every
@@ -212,6 +215,7 @@ impl Copies for Index {
             everything,
             marks,
             marked_unread,
+            progress: _,
         } = self;
         runs.copies()
             + did.copies()
@@ -689,6 +693,7 @@ impl Index {
             .map(|(halt, _)| *halt)
             .collect();
         index.halts = halts.into();
+        index.update_call_progress(records, 0, 0, 0);
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
         // Each version with whether it holds nothing, as its write recorded it, read with the write.
@@ -1027,6 +1032,7 @@ impl PartialEq for Index {
             && self.everything == other.everything
             && self.marks == other.marks
             && self.marked_unread == other.marked_unread
+            && self.progress == other.progress
     }
 }
 

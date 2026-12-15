@@ -294,6 +294,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "dependencies",
             "handed_in",
             "happened",
+            "owner_waits",
             "main",
             "session",
             "start",

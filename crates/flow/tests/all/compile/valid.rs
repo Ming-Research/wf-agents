@@ -182,6 +182,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
             with_nothing_but: BTreeMap::new(),
             names_tree_entries: false,
             holds_test_results: false,
+            verifies_call_progress: false,
             names_item: false,
             most_lines: None,
             page: BlockPage::default(),

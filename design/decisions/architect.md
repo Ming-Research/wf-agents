@@ -50,5 +50,6 @@ The architect's Item tab shows what it did, its talk, its policy with a draft no
 - replaced: A Rounds section of every run was on main; the owner changed it, because the owner reads there what the architect did, one block for each run that did something, and a run that only read did nothing.
 
 ### decision the-architect-gathers-what-happened-and-what-architects-say
-K1 gathers what happened and what other architects say, running at twenty new versions or when the earliest has waited ten minutes, and at once on the owner's words, the policy and the switch.
+K1 gathers ordinary events and other architects' words for twenty entries or ten minutes, and runs at once on the owner's words, policy, switch or a work's wait handed to it while the switch is on.
+- replaced: Gathering every project event was on main; the owner changed it, because waits that stopped a work needed help at once.
 - replaced: A round of K1 for each thing that happened was on main; the owner changed it, because a round costs about the same for one entry as for twenty.

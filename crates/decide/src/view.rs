@@ -231,6 +231,18 @@ pub fn runs_on(flow: &Flow, records: &Records, cell: &CellId, before: Option<Seq
     })
 }
 
+/// The latest version of the block the cell dealt with.
+pub fn consumed_version(records: &Records, cell: &CellId, block: &BlockId) -> Option<Seq> {
+    records.with_index(|index, _, _| Indexed::new(records, index).consumed(cell, block))
+}
+
+pub fn consumed_version_before(records: &Records, cell: &CellId, block: &BlockId, before: Seq) -> Option<Seq> {
+    crate::walk::read_then(records, Some(before), |ix| ix.consumed(cell, block))
+        // default: records the index cannot read before a place are read as a copy of them with only the entries
+        // before it.
+        .unwrap_or_else(|| consumed_version(&records.before(before), cell, block))
+}
+
 /// The versions of these blocks as [`seen_by`] gives them, each from the place given with it on: the first with its
 /// meaning read back to the latest version that gave the block one, and each after it as [`seen_by`] reads it, so that
 /// what is read grows with the versions given, not the block's history; every version of a block given with none. A

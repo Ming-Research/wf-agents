@@ -1398,6 +1398,15 @@ pub fn streaks_after(records: &Records, after: Option<Seq>) -> Vec<Streak> {
                     .filter_map(|f| ix.run(f.run))
                     .map(|run| &run.started.cell)
                     .collect();
+                if !records.call_progress.is_empty() {
+                    cells.extend(
+                        records
+                            .done
+                            .back()
+                            .take_while(|d| later(d.at))
+                            .filter_map(|d| ix.tracked_result_cell(d.halt)),
+                    );
+                }
                 cells.sort();
                 cells.dedup();
                 cells
@@ -1409,15 +1418,15 @@ pub fn streaks_after(records: &Records, after: Option<Seq>) -> Vec<Streak> {
             // The cell's runs that finished, back from the latest to the last before the place that was no such run, or
             // that a letting go parts from the run after it, either of which ends whatever row came before it; then read
             // in the order they finished, as the whole rows are.
-            let mut back: Vec<Fin<'_>> = Vec::new();
-            let mut stop: Option<Fin<'_>> = None;
+            let mut back = Vec::new();
+            let mut stop = None;
             // The stretch of lettings go the run's start is in.
-            let stretch_of = |run: &Fin<'_>| lets.partition_point(|at| *at < run.run.started.at);
-            for run in ix.finished_of(cell).rev() {
+            let stretch_of = |run: &crate::index::CallStep| lets.partition_point(|at| *at < run.start);
+            for run in ix.call_steps(cell) {
                 // A run in an earlier stretch than the run after it ends whatever row came before it too: the runs after
                 // a letting go are counted apart.
                 let parted = back.last().is_some_and(|after| stretch_of(&run) != stretch_of(after));
-                if !later(run.finish.at) && (parted || !asks_only(&ix, &run)) {
+                if !later(run.at) && (parted || !run.asks_only) {
                     stop = Some(run);
                     break;
                 }
@@ -1429,23 +1438,23 @@ pub fn streaks_after(records: &Records, after: Option<Seq>) -> Vec<Streak> {
             let mut count = 0u32;
             // default: with no such run before the place, the rows are counted from the cell's first run, in the first
             // stretch of lettings go, as the whole rows are.
-            let mut stretch = stop.map_or(0, |run| lets.partition_point(|at| *at < run.run.started.at));
+            let mut stretch = stop.map_or(0, |run| stretch_of(&run));
             for run in back {
                 // The runs that started after a letting go are counted apart from those before it, as the limit counts
                 // them.
-                let since = lets.partition_point(|at| *at < run.run.started.at);
+                let since = stretch_of(&run);
                 if since != stretch {
                     (count, stretch) = (0, since);
                 }
-                if asks_only(&ix, &run) {
+                if run.asks_only {
                     count += 1;
                     continue;
                 }
-                if count > 0 && later(run.finish.at) {
+                if count > 0 && later(run.at) {
                     found.push(Streak {
                         cell: cell.clone(),
                         runs: count,
-                        at: run.finish.at,
+                        at: run.at,
                     });
                 }
                 count = 0;
@@ -2339,14 +2348,14 @@ impl<'a> Walk<'a> {
             // The cell's runs that finished, from the latest back, those that started at or before the letting go
             // passed over: where none before a run started after it, the count stops there.
             let mut runs = 0usize;
-            for f in self.ix().finished_of(&cell.id).rev() {
+            for f in self.ix().call_steps(&cell.id) {
                 if let_go.is_some_and(|at| f.highest <= at) {
                     break;
                 }
-                if let_go.is_some_and(|at| f.run.started.at <= at) {
+                if let_go.is_some_and(|at| f.start <= at) {
                     continue;
                 }
-                if !asks_only(self.ix(), &f) {
+                if !f.asks_only {
                     break;
                 }
                 runs += 1;
@@ -2445,7 +2454,7 @@ fn asked_by<'a>(ix: &Indexed<'a>, run: RunId, finish: &'a Finished) -> impl Iter
 }
 
 /// Whether the run asked for calls and dealt with nothing, as the limit of calls counts a run.
-fn asks_only(ix: &Indexed<'_>, run: &Fin<'_>) -> bool {
+pub(crate) fn asks_only(ix: &Indexed<'_>, run: &Fin<'_>) -> bool {
     run.finish.dealt_with.as_ref().is_some_and(Vec::is_empty)
         && asked_by(ix, run.run.started.run, run.finish).next().is_some()
 }

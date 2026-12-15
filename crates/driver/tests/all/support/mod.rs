@@ -2041,9 +2041,10 @@ impl H {
                         Event::Returned { run, .. } | Event::Failed { run, .. },
                         Effect::Round { run: r, .. } | Effect::Stop { run: r },
                     ) => r == run,
-                    (Event::Done { halt: call, .. }, Effect::Halt { halt: c, .. } | Effect::Withdraw { halt: c }) => {
-                        c == call
-                    }
+                    (
+                        Event::Done { halt: call, .. } | Event::Verified { halt: call, .. },
+                        Effect::Halt { halt: c, .. } | Effect::Withdraw { halt: c },
+                    ) => c == call,
                     (Event::Released | Event::NotReleased { .. }, Effect::Release { .. }) => true,
                     (Event::Pinged { line, .. }, Effect::Ping { line: l, .. }) => l == line,
                     _ => false,

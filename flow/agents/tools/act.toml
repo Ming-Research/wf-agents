@@ -28,6 +28,7 @@ words = '''
     question in which a cell asks how its work is split always, any other while the owner has switched on that you
     answer.
   - `{"talk": "#n", "after": n, "text": "..."}`: your message in the item's talk, `after` the latest message you read.
+    Give `"wait": "reference"` if the message explains why that delivered wait needs the owner.
   - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB. With
     `"tell": "overseer"`, your words to the overseer.
   - `{"observe": "title", "text": "...", "tags": [...]}`: adds an observation of your project; `"engine": true` for a
@@ -190,6 +191,7 @@ version = { type = "integer" }
 option = { type = "integer" }
 after = { type = "integer" }
 text = { type = "string" }
+wait = { type = "string" }
 comment = { type = "string" }
 engine = { type = "boolean" }
 take_into = { type = "string" }

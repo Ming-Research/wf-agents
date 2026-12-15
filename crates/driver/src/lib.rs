@@ -170,6 +170,7 @@ pub mod versions;
 pub mod warm;
 
 pub mod watched;
+pub use watched::OwnerWaitStatus;
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
@@ -256,12 +257,13 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 15] = [
+    let sources: [(&str, Vec<String>); 16] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
         (lot::LOT, keys(&[TEXT, BETWEEN])),
         (ANSWERING, keys(&ANSWERING_WORDS)),
+        (entries::OWNER_WAITS, keys(&["entry"])),
         (SESSION, keys(&SESSION_WORDS)),
         (ASKED, keys(&[ANSWERED, UNANSWERED, BETWEEN])),
         (HANDED_IN, keys(&[TEXT])),
@@ -1833,6 +1835,8 @@ impl Driver {
             // The works the opening moves onto the flow installed or finds the records of to be no work's: how each
             // stood before is not known to what the architect of its project watches.
             let mut anew = BTreeSet::new();
+            let mut moved_items = BTreeSet::new();
+            let mut handoff = BTreeSet::new();
             // Each work is held on its version. One that has not ended on an earlier version is put on the installed one,
             // and one kept before versions were is put on one; each such move is kept before anything is looked at.
             for (head, item, installed, mut work) in loaded {
@@ -1871,6 +1875,12 @@ impl Driver {
                                 }
                             }
                             None => {
+                                if driver.architect_answers
+                                    && watched::watches_owner_waits(&installed.outline)
+                                    && !watched::watches_owner_waits(&outline)
+                                {
+                                    handoff.insert(head.number);
+                                }
                                 versions::put_on(&mut work, driver.taken_at(now), Some(&*outline), &installed);
                                 installed.on()
                             }
@@ -1893,7 +1903,11 @@ impl Driver {
                     work,
                     (driver.policy.as_ref(), Some(driver.launched.id)),
                 );
-                if (moved && held.on.installed()) || refused.is_some() {
+                if moved && held.on.installed() {
+                    moved_items.insert(held.item.number);
+                    anew.insert(number);
+                }
+                if refused.is_some() {
                     anew.insert(number);
                 }
                 driver.unreadable.extend(refused.map(|refused| (number, refused)));
@@ -1944,6 +1958,10 @@ impl Driver {
                 .map(|(number, held)| (*number, driver.wanted(held)))
                 .collect();
             for (number, write) in wanted {
+                if handoff.contains(&number) {
+                    // The handoff is taken before the first walk on the new flow.
+                    continue;
+                }
                 let events =
                     (write.into_iter().map(|event| (Source::Dependencies, event))).chain([(Source::Look, Event::Look)]);
                 for (from, event) in events {
@@ -1971,6 +1989,17 @@ impl Driver {
                     };
                     todos.extend(paused.map_err(Fault::Store)?);
                 }
+            }
+            // This also takes any dependencies written with the first handoff before the recipient is walked.
+            if !handoff.is_empty() || (driver.architect_answers && !moved_items.is_empty()) {
+                driver.notice_with(
+                    now,
+                    watched::Handoff::Installed {
+                        watchers: &handoff,
+                        moved: &moved_items,
+                    },
+                    &mut todos,
+                )?;
             }
             todos.extend(driver.give_away(now)?);
             // What the opening caused is told to the architect of each project it caused it in, kept with it; what came
@@ -2273,7 +2302,7 @@ impl Driver {
             // What the architect of the item's project watches is worked out with the item in it, which gives away no
             // slot unless it tells the architect something.
             // A root on a flow that has the block of [`ANSWERING`] is told how the switch stands at once.
-            if let Err(fault) = (self.notice(now, &mut todos)).and_then(|()| self.tell_answering(now, &mut todos)) {
+            if let Err(fault) = self.notice(now, &mut todos) {
                 return Err(self.stop(fault, true));
             }
             return Ok((item, number, todos, crowded));
@@ -3448,7 +3477,7 @@ impl Driver {
     /// Lets the architects answer the questions put to the owner from the time the caller's clock gives, or does not,
     /// and gives what is to be done. It is kept in the store and holds when the driver is opened again, and switching
     /// it as it stands changes nothing. Each project's architect is told by the block of [`ANSWERING`] of its work,
-    /// which runs the cell that watches it ([`Driver::tell_answering`]).
+    /// which runs the cell that watches it.
     pub fn set_architect_answers(&mut self, now: Time, answering: bool) -> Result<Vec<Todo>, Failed> {
         let scoped = self.open_watch_by(None)?;
         let done = self.set_architect_answers_in_scope(now, answering);
@@ -3465,52 +3494,35 @@ impl Driver {
             return Err(self.stop(Fault::Store(fault), false));
         }
         self.architect_answers = answering;
-        self.filled_after(now, Vec::new())
+        let mut todos = Vec::new();
+        let handoff = if answering {
+            watched::Handoff::Enabled
+        } else {
+            watched::Handoff::None
+        };
+        if let Err(fault) = self.notice_with(now, handoff, &mut todos) {
+            return Err(self.stop(fault, true));
+        }
+        self.filled_after(now, todos)
     }
 
-    /// Writes how the switch of the architects' answers stands into the block of [`ANSWERING`] of each going work that
-    /// has one and says otherwise, in each project, as a change of its meaning: the work of a project's root, whose
-    /// first cell to watch it is woken. A work that has no version of it yet is written only where the switch is on,
-    /// the switch standing off until it is switched on, so that no round is run to be told that. A work added, or a flow
-    /// installed, after the switch was turned is written at the next call that keeps something. Adds what is to be done
-    /// to `todos`.
-    fn tell_answering(&mut self, now: Time, todos: &mut Vec<Todo>) -> Result<(), Fault> {
+    /// The switch's next version, where the work has a datum for it and it would change.
+    fn answering_change(&self, held: &Held) -> Option<(decide::BlockId, String)> {
+        let (block, declared) =
+            (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(ANSWERING))?;
         let wanted = if self.architect_answers {
             ANSWERING_WORDS[0]
         } else {
             ANSWERING_WORDS[1]
         };
-        let mut projects = BTreeSet::new();
-        for held in self.works.values() {
-            let Some(project) = held
-                .item
-                .project
-                .as_deref()
-                .filter(|_| held.standing == Standing::Going)
-            else {
-                continue;
-            };
-            let Some((block, declared)) =
-                (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(ANSWERING))
-            else {
-                continue;
-            };
-            let current = decide::latest_version(&held.work.records, block, None)
-                .and_then(|at| held.work.contents.get(&(block.clone(), at)));
-            let due = match current {
-                Some(text) => &**text != declared.writes.must(wanted),
-                None => self.architect_answers,
-            };
-            if due {
-                projects.insert(project.to_string());
-            }
+        let text = declared.writes.must(wanted);
+        let current = decide::latest_version(&held.work.records, block, None)
+            .and_then(|at| held.work.contents.get(&(block.clone(), at)));
+        match current {
+            Some(current) if &**current != text => Some((block.clone(), text.to_string())),
+            None if self.architect_answers => Some((block.clone(), text.to_string())),
+            _ => None,
         }
-        let said = |declared: &flow::Block| declared.writes.must(wanted).to_string();
-        for project in projects {
-            self.write_outside(now, (project.as_str(), ANSWERING), Writing::Now, &said, todos)
-                .map_err(|(fault, _)| Fault::Store(fault))?;
-        }
-        Ok(())
     }
 
     /// Sets how many rounds of cells that take a slot the works of the project may have under way at once, at the time
@@ -4841,7 +4853,7 @@ impl Driver {
             if self.step_with(
                 now,
                 number,
-                (Source::Look, Event::Look, None),
+                (Source::Look, Event::Look, Vec::new(), None),
                 false,
                 &holding,
                 &mut todos,
@@ -4877,7 +4889,7 @@ impl Driver {
         todos: &mut Vec<Todo>,
     ) -> Result<(), Fault> {
         let holding = self.holding();
-        self.step_with(now, number, (from, event, acted), slot, &holding, todos)
+        self.step_with(now, number, (from, event, Vec::new(), acted), slot, &holding, todos)
             .map(|_| ())
     }
 
@@ -4888,7 +4900,7 @@ impl Driver {
         &mut self,
         now: Time,
         number: WorkNumber,
-        (from, event, acted): (Source, Event, Option<&Acted>),
+        (from, event, following, acted): (Source, Event, Vec<Event>, Option<&Acted>),
         slot: bool,
         holding: &Holding,
         todos: &mut Vec<Todo>,
@@ -4902,12 +4914,12 @@ impl Driver {
             return Ok(false);
         };
         let leave = (room, gate.clone());
-        let paused = match step(
+        let paused = match step_following(
             self.store.as_mut(),
             held,
             self.policy.as_ref(),
             now,
-            event,
+            (event, following),
             (room, gate),
             acted,
         ) {
@@ -4974,7 +4986,7 @@ impl Driver {
     /// item of that project that has not ended, where the block does not say it already, as a change of its meaning;
     /// and gives what is to be done. A work of another project's item, or of an item of none, is written nothing, nor
     /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`], [`lot::LOT`], [`SESSION`] and
-    /// [`ANSWERING`], the driver's own sources, are written by the driver alone. Fails only where the driver is
+    /// [`ANSWERING`] and [`entries::OWNER_WAITS`] are written by the driver alone. Fails only where the driver is
     /// stopped, or stops on it.
     pub fn outside(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
         let scoped = self.open_watch(None)?;
@@ -4987,7 +4999,13 @@ impl Driver {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        if source == DEPENDENCIES || source == START || source == lot::LOT || source == SESSION || source == ANSWERING {
+        if source == DEPENDENCIES
+            || source == START
+            || source == lot::LOT
+            || source == SESSION
+            || source == ANSWERING
+            || source == entries::OWNER_WAITS
+        {
             return Ok(Vec::new());
         }
         // A head said is a head read: what it could not be is over.
@@ -6683,11 +6701,10 @@ impl Driver {
     /// adding what is to be done to these todos; where that fails, the driver stops, what was asked having been kept,
     /// and the fault is given.
     fn filled(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
-        let given = (self.give_away(now).and_then(|given| {
+        let given = self.give_away(now).and_then(|given| {
             todos.extend(given);
             self.notice(now, &mut todos)
-        }))
-        .and_then(|()| self.tell_answering(now, &mut todos));
+        });
         match given {
             Ok(()) => Ok(todos),
             Err(fault) => {
@@ -7421,6 +7438,18 @@ fn step(
     (room, gate): (Room, Hold),
     acted: Option<&Acted>,
 ) -> Result<(Vec<Effect>, bool), StepFailed> {
+    step_following(store, held, policy, now, (event, Vec::new()), (room, gate), acted)
+}
+
+fn step_following(
+    store: &mut dyn Storage,
+    held: &mut Held,
+    policy: Option<&Policy>,
+    now: Time,
+    (event, mut following): (Event, Vec<Event>),
+    (room, gate): (Room, Hold),
+    acted: Option<&Acted>,
+) -> Result<(Vec<Effect>, bool), StepFailed> {
     let before = held.work.tick();
     // A work that ended on a version not installed, or on none kept, takes what no flow decides, by its end alone.
     if let Some(end) = held.on.end() {
@@ -7452,8 +7481,19 @@ fn step(
         _ => None,
     };
     let (tally, passed) = (&mut held.tally, &held.passed);
-    let mut then =
-        |flow: &Compiled, work: &Work| follows(flow, work, (&mut *tally, on, passed), number, item, policy, ended);
+    let mut then = |flow: &Compiled, work: &Work| {
+        let mut events = std::mem::take(&mut following);
+        events.extend(follows(
+            flow,
+            work,
+            (&mut *tally, on, passed),
+            number,
+            item,
+            policy,
+            ended,
+        ));
+        events
+    };
     let taken = Taken {
         at: now,
         launch: held.launch,

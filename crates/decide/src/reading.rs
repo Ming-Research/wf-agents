@@ -71,6 +71,11 @@ impl Reading {
                     block(b);
                 }
             }
+            for entry in lists.call_progress.iter_mut().filter(|e| e.at < at) {
+                if let crate::records::CallEvidence::Track { block: input, .. } = &mut entry.evidence {
+                    block(input);
+                }
+            }
             for p in lists.put_in.iter_mut().filter(|e| e.at < at) {
                 block(&mut p.block);
             }

@@ -57,6 +57,7 @@ impl Source {
             | Event::WroteForRound { run, .. } => Source::Round { run: *run },
             Event::Done { halt: call, .. }
             | Event::Brought { halt: call, .. }
+            | Event::Verified { halt: call, .. }
             | Event::Held { halt: call, .. }
             | Event::ShortOfTime { call, .. } => Source::Call { call: *call },
             Event::ForkBegan { run, round, .. } | Event::Forked { run, round, .. } => Source::Fork {

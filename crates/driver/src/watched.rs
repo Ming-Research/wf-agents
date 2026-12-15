@@ -59,15 +59,17 @@
 //! Broken, is the page's alone: the driver has no such state to compare, and tells only that a work is stuck.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Included};
 
-use decide::{End, Outsider, Pauser, RunId, Seq};
+use decide::{BlockId, End, HaltId, Outsider, Pauser, RunId, Seq};
 use engine::Event;
 use flow::agents::fill;
 use store::{ItemNumber, NewObservation, WorkNumber};
 use work::{Actor, Time};
 
-use crate::entries::HAPPENED;
+use crate::entries::{HAPPENED, OWNER_WAITS};
 use crate::nightly::Reason;
+use crate::owner::{self, Ends};
 use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention, cell_now, judged};
 
 /// The texts the engine fills for an entry of [`HAPPENED`], which its block gives in its `writes`: one for each kind of
@@ -155,6 +157,10 @@ pub struct Watched {
     /// Each item whose work waits at a limit that the owner lets it go on past, by the cell it waits at and how many
     /// times the work's cells were let go on, so that a stop after a letting go is another stop.
     pub at_limit: BTreeSet<(ItemNumber, String, usize)>,
+    owner_waits: BTreeMap<(ItemNumber, WaitKey), String>,
+    /// The waits that stand, and those that stood when their work last waited, kept while it goes on by itself: a wait
+    /// that stands again once its work's cell has run is the same occurrence, not one to tell again.
+    stood: BTreeSet<(ItemNumber, WaitKey)>,
     /// Each item whose work is stuck, and whether it is so because its records cannot be a work's.
     pub stuck: BTreeMap<ItemNumber, bool>,
     /// Each question to the owner that stands unanswered.
@@ -184,6 +190,64 @@ pub struct Question {
     pub name: String,
     pub at: Seq,
     pub split: bool,
+}
+
+/// The checked status of an exact delivered owner wait.
+pub enum OwnerWaitStatus {
+    Waiting(String),
+    Gone(decide::records::WaitDisposition),
+}
+
+/// One occurrence of a wait, as the records identify it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum WaitKey {
+    Question(Seq),
+    RunLimit(HaltId),
+    CellLimit(String, usize),
+    Paused(Seq),
+    Write(BlockId, Option<Seq>),
+}
+
+impl WaitKey {
+    /// The first line of the kept entry identifies it independently of how the item and wait are described.
+    pub(crate) fn reference(&self, item: ItemNumber) -> String {
+        let at = match self {
+            Self::Question(at) => format!("question/{}", at.0),
+            Self::RunLimit(halt) => format!("run-limit/{}", halt.0),
+            Self::CellLimit(cell, passed) => format!("cell-limit/{cell}/{passed}"),
+            Self::Paused(at) => format!("pause/{}", at.0),
+            Self::Write(block, at) => match at {
+                Some(at) => format!("write/{block}/{}", at.0),
+                None => format!("write/{block}"),
+            },
+        };
+        format!("{item}/{at}")
+    }
+}
+
+#[derive(Default)]
+struct Notices {
+    waits: Vec<(BlockId, String)>,
+    happened: Vec<Happened>,
+}
+
+pub(crate) enum Handoff<'a> {
+    None,
+    Enabled,
+    Installed {
+        watchers: &'a BTreeSet<WorkNumber>,
+        moved: &'a BTreeSet<ItemNumber>,
+    },
+}
+
+impl Handoff<'_> {
+    fn includes(&self, work: &WorkNumber) -> bool {
+        match self {
+            Self::None => false,
+            Self::Enabled => true,
+            Self::Installed { watchers, .. } => watchers.contains(work),
+        }
+    }
 }
 
 /// One thing that happened in a project, which its architect is told of as one entry of [`HAPPENED`].
@@ -356,6 +420,9 @@ pub(crate) struct OfWork {
     /// The cell at whose limit the work waits, where the owner lets it go on past that, and how many times a cell of
     /// the work was let go on.
     limited: Option<(String, usize)>,
+    owner_waits: BTreeMap<WaitKey, String>,
+    /// The keys of `owner_waits`, or, while the work goes on by itself, those that stood when it last waited.
+    stood: BTreeSet<WaitKey>,
     /// Whether the work is stuck, and whether it is so because its records cannot be a work's.
     stuck: Option<bool>,
     /// Each question of the work that stands unanswered: its name, the place of its latest version, and whether it is
@@ -424,6 +491,8 @@ impl OfWork {
             pause,
             limited: (held.limited.as_ref()).map(|cell| (cell.to_string(), records.let_go.len())),
             stuck,
+            owner_waits: BTreeMap::new(),
+            stood: BTreeSet::new(),
             questions,
             observed: held.work.observed.len(),
             depends_on: held.item.depends_on.clone(),
@@ -507,6 +576,56 @@ pub(crate) struct Beside {
     /// Each work whose end a set held, which is told, by its number, kept apart from the works the sets are worked out
     /// of ([`ToldEnd`]).
     told_ended: BTreeMap<WorkNumber, ToldEnd>,
+    /// Waits that still stand after the work ended and was put apart.
+    ended_waits: BTreeMap<WorkNumber, BTreeMap<WaitKey, String>>,
+    /// The latest unconsumed entry for each wait, by the receiving work.
+    wait_queues: BTreeMap<WorkNumber, WaitQueue>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct WaitQueue {
+    revision: Option<u64>,
+    consumed: Seq,
+    indexed: Seq,
+    latest_by_reference: BTreeMap<String, Seq>,
+}
+
+impl WaitQueue {
+    /// Index the new entries and discard those every watcher has consumed.
+    fn update(&mut self, held: &Held, block: &BlockId) {
+        if self.revision == Some(held.revision) {
+            return;
+        }
+        let consumed = wait_queue_boundary(held, block, false);
+        if consumed < self.consumed {
+            *self = Self::default();
+        }
+        let forget_through = consumed.min(self.indexed);
+        if forget_through > self.consumed {
+            for ((_, version), text) in held.work.contents.range((
+                Excluded((block.clone(), self.consumed)),
+                Included((block.clone(), forget_through)),
+            )) {
+                if let Some(reference) = text.lines().next()
+                    && self.latest_by_reference.get(reference) == Some(version)
+                {
+                    self.latest_by_reference.remove(reference);
+                }
+            }
+        }
+        self.revision = Some(held.revision);
+        self.consumed = consumed;
+        self.indexed = self.indexed.max(consumed);
+        for ((_, version), text) in held.work.contents.range((
+            Excluded((block.clone(), self.indexed)),
+            Included((block.clone(), Seq(u64::MAX))),
+        )) {
+            if let Some(reference) = text.lines().next() {
+                self.latest_by_reference.insert(reference.to_string(), *version);
+            }
+            self.indexed = *version;
+        }
+    }
 }
 
 impl Driver {
@@ -588,23 +707,59 @@ impl Driver {
     /// watched for the first time is told nothing; the project whose architect makes the call is told nothing its own
     /// acts made ([`Driver::made_by`]). Where the store fails, the fault is given.
     pub(crate) fn notice(&mut self, now: Time, todos: &mut Vec<Todo>) -> Result<(), Fault> {
-        let told = self.told_now(now);
-        let mut wrote = false;
-        for (work, found) in told {
-            for happened in found {
-                // Each work told is one that `watching` found keeping the record in this call, so the record is there.
-                let Some((block, text)) = self.entry(work, &happened) else {
-                    continue;
-                };
-                let event = Event::Wrote {
-                    block: block.clone(),
-                    by: Outsider::Outside,
-                    content: text,
-                    matters: true,
-                    value: None,
-                };
-                self.step_one(now, work, (Source::OutsideWrite { block }, event), false, todos)?;
-                wrote = true;
+        self.notice_with(now, Handoff::None, todos)
+    }
+
+    pub(crate) fn notice_with(&mut self, now: Time, handoff: Handoff<'_>, todos: &mut Vec<Todo>) -> Result<(), Fault> {
+        let mut told = self.told_now(now, &handoff);
+        let mut batch = BTreeMap::new();
+        for (&work, held) in &self.works {
+            if held.standing != Standing::Going || held.item.project.is_none() {
+                continue;
+            }
+            let starting = matches!(&handoff, Handoff::Installed { watchers, .. } if watchers.contains(&work));
+            let mut writes = Vec::new();
+            if starting {
+                writes.extend(self.wanted(held).map(|event| (Source::Dependencies, event)));
+            }
+            if let Some((block, content)) = self.answering_change(held) {
+                writes.push(outside_write(block, content));
+            }
+            if let Some(notices) = told.get_mut(&work).filter(|notices| !notices.waits.is_empty()) {
+                writes.extend(
+                    std::mem::take(&mut notices.waits)
+                        .into_iter()
+                        .map(|(block, content)| outside_write(block, content)),
+                );
+                writes.extend(notices.happened.drain(..).filter_map(|event| {
+                    self.entry(work, &event)
+                        .map(|(block, content)| outside_write(block, content))
+                }));
+            }
+            // On startup this work was left for its first walk with the handoff.
+            if writes.is_empty() && starting {
+                writes.push((Source::Look, Event::Look));
+            }
+            if !writes.is_empty() {
+                batch.insert(work, writes);
+            }
+        }
+        let mut wrote = !batch.is_empty();
+        for (work, writes) in batch {
+            let mut writes = writes.into_iter();
+            if let Some((from, event)) = writes.next() {
+                let following = writes.map(|(_, event)| event).collect();
+                let holding = self.holding();
+                self.step_with(now, work, (from, event, following, None), false, &holding, todos)?;
+                self.index_wait_queue(work);
+            }
+        }
+        for (work, notices) in told {
+            for happened in notices.happened {
+                if let Some((block, content)) = self.entry(work, &happened) {
+                    self.step_one(now, work, outside_write(block, content), false, todos)?;
+                    wrote = true;
+                }
             }
         }
         if wrote {
@@ -617,27 +772,194 @@ impl Driver {
     /// what the architect of each project watches, and gives, for each work of a project that keeps the record, each
     /// thing that happened since the set before, but what the acts of the project's architect that makes the call made;
     /// keeps the new sets, and keeps apart each work whose end they hold ([`ToldEnd`]).
-    fn told_now(&mut self, now: Time) -> Vec<(WorkNumber, Vec<Happened>)> {
+    fn told_now(&mut self, now: Time, handoff: &Handoff<'_>) -> BTreeMap<WorkNumber, Notices> {
         let watching = self.watching();
         let sets = self.watched_now(&watching, now);
-        let mut told: Vec<(WorkNumber, Vec<Happened>)> = Vec::new();
+        self.beside_watched.wait_queues.retain(|work, _| {
+            self.works
+                .get(work)
+                .is_some_and(|held| held.standing == Standing::Going)
+        });
+        for &work in watching.values().flatten() {
+            self.index_wait_queue(work);
+        }
+        let mut told = BTreeMap::new();
         for (project, set) in &sets {
-            let Some(before) = self.watched.get(project) else {
-                continue;
-            };
+            let before = self.watched.get(project);
             let works = &watching[project];
             let own = (self.acting.as_ref())
                 .filter(|by| matches!(by, Actor::Architect { work, .. } if works.contains(&WorkNumber(*work))));
-            let found: Vec<Happened> = (happened(before, set).into_iter())
+            let found: Vec<_> = before
+                .into_iter()
+                .flat_map(|before| happened(before, set))
                 .filter(|happened| own.is_none_or(|by| !self.made_by(by, happened)))
                 .collect();
-            if !found.is_empty() {
-                told.extend(works.iter().map(|work| (*work, found.clone())));
+            for &work in works {
+                let waits = self.architect_answers && self.watches_waits(work);
+                let immediate = if waits {
+                    self.wait_entries(work, set, before, handoff)
+                } else {
+                    Vec::new()
+                };
+                let happened: Vec<_> = found
+                    .iter()
+                    .filter(|event| !waits || !set.covers_wait(event))
+                    .cloned()
+                    .collect();
+                if !immediate.is_empty() || !happened.is_empty() {
+                    told.insert(
+                        work,
+                        Notices {
+                            waits: immediate,
+                            happened,
+                        },
+                    );
+                }
             }
         }
         self.watched = sets;
         self.keep_ends_apart();
         told
+    }
+
+    /// The wait entries the calling run was given and its cell has yet to acknowledge.
+    pub(crate) fn delivered_waits(
+        &self,
+        work: WorkNumber,
+        halt: HaltId,
+    ) -> BTreeMap<String, (ItemNumber, decide::records::WaitDisposition)> {
+        let Some(held) = self.works.get(&work).filter(|held| held.on.stands_at_root()) else {
+            return BTreeMap::new();
+        };
+        let records = &held.work.records;
+        let Some(run) = records.halted_of(halt).map(|call| call.run) else {
+            return BTreeMap::new();
+        };
+        let Some((block, from, through)) = records.call_progress_input(run) else {
+            return BTreeMap::new();
+        };
+        let Some(start) = records.started_of(run) else {
+            return BTreeMap::new();
+        };
+        if !record_of(&held.flow, OWNER_WAITS).is_some_and(|(declared, _)| declared == block) {
+            return BTreeMap::new();
+        }
+        let from = from
+            .max(decide::view::consumed_version(records, &start.cell, block))
+            // default: where the cell dealt with none of the block and none was given, the slice begins before the
+            // first version, which no place is before.
+            .unwrap_or_default();
+        if from >= through {
+            return BTreeMap::new();
+        }
+        held.work
+            .contents
+            .range((Excluded((block.clone(), from)), Included((block.clone(), through))))
+            .filter_map(|(_, text)| {
+                let reference = text.lines().next()?;
+                let (item, _) = reference.split_once('/')?;
+                let item = ItemNumber::from_written(item)?;
+                let source = self.held_of(item)?;
+                if source.item.project != held.item.project {
+                    return None;
+                }
+                Some((
+                    reference.to_owned(),
+                    (
+                        item,
+                        decide::records::WaitDisposition {
+                            work: source.head.number.0,
+                            reference: reference.to_owned(),
+                        },
+                    ),
+                ))
+            })
+            .collect()
+    }
+
+    /// Checks an exact delivered wait using the live decision, before the tool renders its bounded result.
+    pub fn check_owner_wait(
+        &self,
+        work: WorkNumber,
+        halt: HaltId,
+        reference: &str,
+        now: Time,
+    ) -> Option<OwnerWaitStatus> {
+        let (item, evidence) = self.delivered_waits(work, halt).remove(reference)?;
+        let held = self.held_of(item)?;
+        let (going_on, waits) = current_state(held, self.room(Some(held.head.number), true, now))?;
+        // A work whose cell runs waits for no one, so that a wait absent from its waits is not shown cleared by that.
+        if going_on {
+            return None;
+        }
+        if let Some((_, wait)) = waits.into_iter().find(|(key, _)| key.reference(item) == reference) {
+            return Some(OwnerWaitStatus::Waiting(first_words(&wait.why)));
+        }
+        Some(OwnerWaitStatus::Gone(evidence))
+    }
+
+    fn watches_waits(&self, work: WorkNumber) -> bool {
+        self.works
+            .get(&work)
+            .is_some_and(|held| held.on.outline().is_some_and(watches_owner_waits))
+    }
+
+    fn index_wait_queue(&mut self, work: WorkNumber) {
+        if let Some(held) = self.works.get(&work)
+            && let Some((block, _)) = record_of(&held.flow, OWNER_WAITS)
+        {
+            self.beside_watched
+                .wait_queues
+                .entry(work)
+                .or_default()
+                .update(held, block);
+        }
+    }
+
+    /// New blockers, or current blockers on handoff that have no copy available to the next run.
+    fn wait_entries(
+        &self,
+        work: WorkNumber,
+        current: &Watched,
+        before: Option<&Watched>,
+        handoff: &Handoff<'_>,
+    ) -> Vec<(BlockId, String)> {
+        let held = &self.works[&work];
+        let Some((block, declared)) = record_of(&held.flow, OWNER_WAITS) else {
+            return Vec::new();
+        };
+        let all = handoff.includes(&work);
+        let pending = self
+            .beside_watched
+            .wait_queues
+            .get(&work)
+            .filter(|_| !matches!(handoff, Handoff::None))
+            .map(|queue| (queue, wait_queue_boundary(held, block, true)));
+        current
+            .owner_waits
+            .iter()
+            .filter_map(|(key, notice)| {
+                let (item, wait) = key;
+                let moved = matches!(handoff, Handoff::Installed { moved, .. } if moved.contains(item));
+                if !all && !moved && before.is_none_or(|before| before.stood.contains(key)) {
+                    return None;
+                }
+                let reference = wait.reference(*item);
+                if pending.is_some_and(|(queue, boundary)| {
+                    queue
+                        .latest_by_reference
+                        .get(&reference)
+                        .is_some_and(|&version| version > boundary)
+                }) {
+                    return None;
+                }
+                let text = fill(
+                    declared.writes.must("entry"),
+                    &[("reference", &reference), ("item", &self.named(*item)), ("why", notice)],
+                );
+                Some((block.clone(), text))
+            })
+            .collect()
     }
 
     /// Works out what the architect of each project watches as the driver opens, of the works as the store kept them,
@@ -685,6 +1007,9 @@ impl Driver {
                 observed: of.observed,
                 past: of.past,
             };
+            if !of.owner_waits.is_empty() {
+                self.beside_watched.ended_waits.insert(number, of.owner_waits);
+            }
             self.beside_watched.told_ended.insert(number, told);
         }
     }
@@ -697,7 +1022,8 @@ impl Driver {
 
     /// Whether the flow of any work keeps the record of what happened, so that a project may be watched.
     pub(crate) fn watches_any(&self) -> bool {
-        (self.flows.values()).any(|installed| keeps_what_happened(&installed.flow))
+        (self.flows.values())
+            .any(|installed| keeps_what_happened(&installed.flow) || watches_owner_waits(&installed.outline))
     }
 
     /// Takes an observation the engine added, of this number, which the architect of its project is told of at the
@@ -726,7 +1052,7 @@ impl Driver {
     /// record of what happened. Where no flow installed keeps it, none is watched, and no work is read.
     fn watching(&self) -> Watching {
         let keeping: BTreeSet<&str> = (self.flows.values())
-            .filter(|installed| keeps_what_happened(&installed.flow))
+            .filter(|installed| keeps_what_happened(&installed.flow) || watches_owner_waits(&installed.outline))
             .map(|installed| installed.flow.name.as_str())
             .collect();
         let mut watching = Watching::new();
@@ -760,13 +1086,22 @@ impl Driver {
             return;
         }
         let architects: BTreeSet<WorkNumber> = watching.values().flatten().copied().collect();
+        let watch_waits: BTreeSet<&str> = watching
+            .iter()
+            .filter(|(_, works)| works.iter().any(|&work| self.watches_waits(work)))
+            .map(|(project, _)| project.as_str())
+            .collect();
+        let mut at_once = None;
         let mut of_works = std::mem::take(&mut self.of_works);
         of_works.retain(|number, _| self.works.contains_key(number) && !architects.contains(number));
         let mut told_ended = std::mem::take(&mut self.beside_watched.told_ended);
+        let mut ended_waits = std::mem::take(&mut self.beside_watched.ended_waits);
+        ended_waits.retain(|number, _| self.works.contains_key(number));
         // An architect's own work is none the sets read; an end told is kept though the driver no longer holds its
         // work, as whether its item ended is still read of it.
         for number in &architects {
             told_ended.remove(number);
+            ended_waits.remove(number);
         }
         let mut back = Vec::new();
         let mut to_judge = BTreeSet::new();
@@ -774,6 +1109,7 @@ impl Driver {
             if architects.contains(number) {
                 continue;
             }
+            let watches_wait = || held.item.project.as_deref().is_some_and(|p| watch_waits.contains(p));
             // A work whose end was told stays apart while nothing the sets read of it changed, though its records did,
             // as by words in its talk; one whose end changed, as one reopened, or whose key of main or count of rounds
             // ended did, comes back, with what was told of it put into the set the call compares with
@@ -787,17 +1123,45 @@ impl Driver {
                     && held.work.records.returned.len() == told.rounds_ended;
                 if same {
                     told.revision = held.revision;
+                    ended_waits.remove(number);
+                    if watches_wait() && decide::engine_hold(&held.work.records).is_some() {
+                        let (_, waits) = work_waits(held, decide::Room::FREE);
+                        if !waits.is_empty() {
+                            ended_waits.insert(*number, waits);
+                        }
+                    }
                     continue;
                 }
             }
             if let Some(told) = told_ended.remove(number) {
                 back.push(told);
+                ended_waits.remove(number);
             }
             let old = of_works.get(number);
             if old.is_some_and(|of| of.revision == held.revision) {
                 continue;
             }
             let mut of = OfWork::of(held);
+            if watches_wait() {
+                match held.standing {
+                    Standing::Going => {
+                        let at = at_once.get_or_insert_with(|| self.at_once());
+                        let (going_on, waits) = work_waits(held, self.room_at(*number, at));
+                        of.owner_waits = waits;
+                        // A work that goes on by itself waits for no one, though what it waited for stands: what stood
+                        // is kept until it waits again, and a wait that stands then is not told again.
+                        of.stood = match old {
+                            Some(old) if going_on => old.stood.clone(),
+                            _ => of.owner_waits.keys().cloned().collect(),
+                        };
+                    }
+                    Standing::Ended(_) if decide::engine_hold(&held.work.records).is_some() => {
+                        of.owner_waits = work_waits(held, decide::Room::FREE).1;
+                        of.stood = of.owner_waits.keys().cloned().collect();
+                    }
+                    _ => {}
+                }
+            }
             match old {
                 // No round of the work ended since: the rounds past their lines are those judged before.
                 Some(old) if old.rounds_ended == of.rounds_ended => of.past = old.past.clone(),
@@ -818,6 +1182,7 @@ impl Driver {
         }
         self.of_works = of_works;
         self.beside_watched.told_ended = told_ended;
+        self.beside_watched.ended_waits = ended_waits;
         for told in &back {
             self.told_before(told);
         }
@@ -854,6 +1219,14 @@ impl Driver {
                 .collect();
             sets.insert(project.clone(), set);
         }
+        for (number, waits) in &self.beside_watched.ended_waits {
+            let told = &self.beside_watched.told_ended[number];
+            if let Some(set) = told.project.as_ref().and_then(|project| sets.get_mut(project)) {
+                set.owner_waits
+                    .extend(waits.iter().map(|(key, why)| ((told.item, key.clone()), why.clone())));
+                set.stood.extend(waits.keys().map(|key| (told.item, key.clone())));
+            }
+        }
         self.of_works = of_works;
         sets
     }
@@ -882,6 +1255,14 @@ impl Driver {
             if one.observed > 0 {
                 watched.observed.insert(one.item, one.observed);
             }
+            watched.owner_waits.extend(
+                one.owner_waits
+                    .iter()
+                    .map(|(key, notice)| ((one.item, key.clone()), notice.clone())),
+            );
+            watched
+                .stood
+                .extend(one.stood.iter().map(|key| (one.item, key.clone())));
             (watched.past_lines)
                 .extend((one.past.iter()).map(|&(run, round, cost, time)| ((one.item, run, round), (cost, time))));
             if let Some(end) = one.end {
@@ -1060,7 +1441,7 @@ impl Driver {
     /// `not_found` stand in its place, and the entry is written all the same.
     fn entry(&self, work: WorkNumber, happened: &Happened) -> Option<(decide::BlockId, String)> {
         let held = self.works.get(&work)?;
-        let (block, declared) = record_of_what_happened(&held.flow)?;
+        let (block, declared) = record_of(&held.flow, HAPPENED)?;
         let writes = &declared.writes;
         let words = |key: &str| writes.must(key);
         let not_found = words("not_found");
@@ -1367,10 +1748,9 @@ impl Driver {
 }
 
 /// The flow's block that is the record of what happened ([`HAPPENED`]), with its definition, where it has one.
-fn record_of_what_happened(flow: &flow::Compiled) -> Option<(&decide::BlockId, &flow::Block)> {
-    (flow.blocks.iter()).find(|(block, declared)| {
-        declared.writers.outside.as_deref() == Some(HAPPENED) && flow.flow.adds_entries(block)
-    })
+fn record_of<'a>(flow: &'a flow::Compiled, source: &str) -> Option<(&'a BlockId, &'a flow::Block)> {
+    (flow.blocks.iter())
+        .find(|(block, declared)| declared.writers.outside.as_deref() == Some(source) && flow.flow.adds_entries(block))
 }
 
 /// How the item's work ended, with the project it is of, where it ended: read of what is kept of its work, `of`, or of
@@ -1391,7 +1771,145 @@ fn ended_in<'a>(
 
 /// Whether the flow keeps the record of what happened: its works are the architect of their project.
 fn keeps_what_happened(flow: &flow::Compiled) -> bool {
-    record_of_what_happened(flow).is_some()
+    record_of(flow, HAPPENED).is_some()
+}
+
+pub(crate) fn watches_owner_waits(outline: &flow::Outline) -> bool {
+    outline.cells.iter().any(|cell| {
+        cell.watches.iter().any(|watch| {
+            watch
+                .blocks
+                .iter()
+                .any(|block| outline.from.get(block).is_some_and(|source| source == OWNER_WAITS))
+        })
+    })
+}
+
+/// The earliest cursor of the watchers. For a handoff, include what their open runs could still consume.
+fn wait_queue_boundary(held: &Held, block: &BlockId, include_open: bool) -> Seq {
+    let records = &held.work.records;
+    let open = include_open.then(|| records.open_runs());
+    (held.flow.flow.cells().iter())
+        .filter(|cell| cell.runs_on.contains(block))
+        .map(|cell| {
+            let given = open
+                .iter()
+                .flatten()
+                .filter_map(|&run| {
+                    let start = records.started_of(run)?;
+                    if start.cell != cell.id {
+                        return None;
+                    }
+                    start.basis.get(block).copied().flatten()
+                })
+                .max();
+            decide::view::consumed_version(records, &cell.id, block)
+                .max(given)
+                // default: a watcher that dealt with none of the block and was given none has taken nothing, so its
+                // cursor is before the first version.
+                .unwrap_or_default()
+        })
+        .min()
+        // default: no cell of the flow watches the block, so nothing reads a copy: every queued copy counts as unread.
+        .unwrap_or_default()
+}
+
+fn outside_write(block: BlockId, content: String) -> (Source, Event) {
+    let event = Event::Wrote {
+        block: block.clone(),
+        by: Outsider::Outside,
+        content,
+        matters: true,
+        value: None,
+    };
+    (Source::OutsideWrite { block }, event)
+}
+
+/// Current waits and their exact references, as the same decision used for notices and the owner's page gives them.
+pub(crate) fn current_waits(held: &Held, room: decide::Room) -> Option<Vec<(WaitKey, owner::Waiting)>> {
+    current_state(held, room).map(|(_, waits)| waits)
+}
+
+/// The same, with whether the work goes on by itself, a cell's round due or under way: it waits for no one then, so
+/// that a wait that stands is not among its waits, and neither is it cleared.
+pub(crate) fn current_state(held: &Held, room: decide::Room) -> Option<(bool, Vec<(WaitKey, owner::Waiting)>)> {
+    let records = &held.work.records;
+    let decision = match held.standing {
+        Standing::Ended(end) => decide::Decision::Ended(end),
+        Standing::Going if held.on.installed() => decide::decide_in(&held.flow.flow, records, room),
+        Standing::Going | Standing::AtFault => return None,
+    };
+    if matches!(decision, decide::Decision::Fault(_)) {
+        return None;
+    }
+    let going_on = matches!(
+        decision,
+        decide::Decision::Run { .. }
+            | decide::Decision::Busy { .. }
+            | decide::Decision::GoOn { .. }
+            | decide::Decision::Hurry { .. }
+            | decide::Decision::Abandon { .. }
+    );
+    Some((
+        going_on,
+        owner::waits(&held.kept(), records, None, &decision, None, owner::Shared::default())
+            .into_iter()
+            .filter_map(|wait| {
+                let key = match &wait.ends {
+                    Ends::Answer { question, .. } => {
+                        let at = decide::questions::question(records, question, None)?.latest.at;
+                        WaitKey::Question(at)
+                    }
+                    Ends::GoOn { halt } => WaitKey::RunLimit(*halt),
+                    Ends::LetGo { cell } => WaitKey::CellLimit(cell.to_string(), records.let_go.len()),
+                    Ends::Resume => WaitKey::Paused(decide::engine_hold(records)?.at),
+                    Ends::Write { block, .. } => {
+                        let at = decide::latest_version(records, block, None);
+                        WaitKey::Write(block.clone(), at)
+                    }
+                    Ends::Outside { .. } => return None,
+                };
+                Some((key, wait))
+            })
+            .collect(),
+    ))
+}
+
+/// What a work waits on the owner for, and whether it goes on by itself, so that what it waited for is not known now.
+fn work_waits(held: &Held, room: decide::Room) -> (bool, BTreeMap<WaitKey, String>) {
+    // default: a work with no decision, its records at fault or its flow not installed, goes on by no cell and waits on
+    // no one here.
+    let (going_on, waits) = current_state(held, room).unwrap_or_default();
+    let waits = waits
+        .into_iter()
+        .map(|(key, wait)| {
+            let why = first_words(&wait.why);
+            let why = match wait.ends {
+                Ends::Answer { question, .. } => format!("{question}: {why}"),
+                _ => why,
+            };
+            (key, why)
+        })
+        .collect();
+    (going_on, waits)
+}
+
+impl Watched {
+    /// A work's immediate notice covers the same pause, limit or question as this ordinary entry.
+    fn covers_wait(&self, event: &Happened) -> bool {
+        let (item, matches): (ItemNumber, &dyn Fn(&WaitKey) -> bool) = match event {
+            Happened::Held { item } => (*item, &|key| matches!(key, WaitKey::Paused(_))),
+            Happened::AtLimit { item, .. } => (*item, &|key| {
+                matches!(key, WaitKey::CellLimit(..) | WaitKey::RunLimit(_))
+            }),
+            Happened::Asked(q) => return self.owner_waits.contains_key(&(q.item, WaitKey::Question(q.at))),
+            _ => return false,
+        };
+        self.owner_waits
+            .range((item, WaitKey::Question(Seq(0)))..)
+            .take_while(|((of, _), _)| *of == item)
+            .any(|((_, key), _)| matches(key))
+    }
 }
 
 /// The first words of a reason, as an entry gives them: its first line, cut at [`REASON_CHARS`] characters.

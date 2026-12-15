@@ -39,6 +39,18 @@ pub(super) fn opus() -> work::RanOn {
     }
 }
 
+/// A new directory, in memory where the system keeps files there: a store in it waits on no disk, as the driver's own
+/// tests keep theirs. A test that writes the store hundreds of times takes this in place of `tempfile::tempdir`.
+pub(super) fn in_memory_dir() -> tempfile::TempDir {
+    let in_memory = Path::new("/dev/shm");
+    let dir = if in_memory.is_dir() {
+        tempfile::tempdir_in(in_memory)
+    } else {
+        tempfile::tempdir()
+    };
+    dir.expect("a directory for the store")
+}
+
 /// A driver over a new store, with the trial flow, its card showing the request, and the flow of what only delivers.
 pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
     let dir = tempfile::tempdir().unwrap();

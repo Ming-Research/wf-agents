@@ -642,7 +642,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// items; `architects`, what the architects of other projects said to it; and `answering`, whether the architects
 /// answer the owner's questions, written as the owner turns the switch of it. `overseer` is written by the overseer, the
 /// session outside the engine, with `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
-const SOURCES: [&str; 20] = [
+const SOURCES: [&str; 21] = [
     "answer",
     "answering",
     "architects",
@@ -655,6 +655,7 @@ const SOURCES: [&str; 20] = [
     "lot",
     "main",
     "overseer",
+    "owner_waits",
     "session",
     "start",
     "fork_runs",

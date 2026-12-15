@@ -111,6 +111,13 @@ pub enum Event {
     },
     /// The halt has its result.
     Done { halt: HaltId, result: String },
+    /// A tool result with engine-verified dispositions of delivered waits.
+    Verified {
+        halt: HaltId,
+        result: String,
+        waits: Vec<decide::records::WaitDisposition>,
+        brought: bool,
+    },
     /// The halt has its result, which brought in what the engine's records do not hold, as a read of the project's
     /// host does: it is taken as [`Event::Done`] is, and its text is kept with the work's records whatever the file of
     /// its tool says of keeping its results (`Work::brought`).
@@ -235,6 +242,27 @@ pub enum Event {
     /// What the work held outside the engine could not be let go, for this reason, as whatever carried out
     /// [`Effect::Release`] says.
     NotReleased { why: String },
+}
+
+impl Event {
+    /// A tool result and any dispositions verified while making it.
+    pub fn tool_result(
+        halt: HaltId,
+        result: String,
+        waits: Vec<decide::records::WaitDisposition>,
+        brought: bool,
+    ) -> Self {
+        match (waits.is_empty(), brought) {
+            (true, false) => Self::Done { halt, result },
+            (true, true) => Self::Brought { halt, result },
+            (false, _) => Self::Verified {
+                halt,
+                result,
+                waits,
+                brought,
+            },
+        }
+    }
 }
 
 /// What came back at the end of a round: the return of the agent, or of the engine's act. A return either asks for

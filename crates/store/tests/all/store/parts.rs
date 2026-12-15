@@ -30,6 +30,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(r.merge_sent.iter().map(|e| e.at));
     places.extend(r.merge_settled.iter().map(|e| e.at));
     places.extend(r.gathered.iter().map(|e| e.at));
+    places.extend(r.call_progress.iter().map(|e| e.at));
     places.extend(r.cancels.iter().chain(&r.reopens).chain(&r.releases).copied());
     places.extend(part.contents.keys().map(|(_, at)| *at));
     places.extend(part.asked_at_finish.keys().copied());
@@ -194,6 +195,27 @@ fn every_list() -> Work {
     w.records.push_gathered(decide::Gathered {
         cell: "judge".into(),
         at: place,
+    });
+    let tracked = at(&w);
+    w.records.push_call_progress(decide::records::CallProgress {
+        at: tracked,
+        evidence: decide::records::CallEvidence::Track {
+            run,
+            block: "owner_waits".into(),
+            from: None,
+            through: tracked,
+        },
+    });
+    let disposed = at(&w);
+    w.records.push_call_progress(decide::records::CallProgress {
+        at: disposed,
+        evidence: decide::records::CallEvidence::Disposed {
+            halt: call,
+            waits: vec![decide::records::WaitDisposition {
+                work: 7,
+                reference: "#3/question/9".to_string(),
+            }],
+        },
     });
     let place = at(&w);
     w.merges.push(work::Merged {
@@ -446,6 +468,7 @@ fn put(made: &mut Work, part: Work) {
         merge_sent,
         merge_settled,
         gathered,
+        call_progress,
     } = (*records).clone();
     let r = &mut made.records;
     r.extend_started(started);
@@ -473,6 +496,7 @@ fn put(made: &mut Work, part: Work) {
     r.extend_merge_sent(merge_sent);
     r.extend_merge_settled(merge_settled);
     r.extend_gathered(gathered);
+    r.extend_call_progress(call_progress);
     made.contents.extend(contents);
     for (key, value) in given.in_order() {
         if !made.given.contains_key(key) {
@@ -556,6 +580,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         r.read_marks.len(),
         r.merge_settled.len(),
         r.gathered.len(),
+        r.call_progress.len(),
         whole.asked_at_finish.len(),
         whole.made_again.len(),
         whole.measured.len(),

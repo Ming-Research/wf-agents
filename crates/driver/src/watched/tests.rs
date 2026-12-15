@@ -41,6 +41,8 @@ fn one_of_each() -> Watched {
         held: [(item(3), Seq(5))].into(),
         at_limit: [(item(8), "write".to_string(), 0)].into(),
         stuck: [(item(4), false)].into(),
+        owner_waits: BTreeMap::new(),
+        stood: BTreeSet::new(),
         questions: [question(5, "scope", 6, false)].into(),
         observed: [(item(6), 1)].into(),
         cancelled_elsewhere: [(item(7), item(70))].into(),
@@ -864,9 +866,9 @@ fn stands(driver: &mut Driver, work: WorkNumber, standing: Standing) {
 /// What a call of the driver tells the architect of the project `one`, the work 1, as [`Driver::notice`] works it out
 /// ([`Driver::told_now`]), the entries not written, since the works are held behind the store's back.
 fn call(driver: &mut Driver, now: Time) -> Vec<Happened> {
-    (driver.told_now(now).into_iter())
+    (driver.told_now(now, &super::Handoff::None).into_iter())
         .find(|(work, _)| *work == WorkNumber(1))
-        .map(|(_, found)| found)
+        .map(|(_, found)| found.happened)
         .unwrap_or_default()
 }
 

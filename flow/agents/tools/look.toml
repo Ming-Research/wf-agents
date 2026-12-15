@@ -20,7 +20,7 @@ words = '''
   - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
     it is given; with `"oldest": true` the oldest first, and `"after": n` only those numbered above n;
     `{"observations": n}`, On whole.
-  - `{"owner": 0}`: what in your project waits on the owner.
+  - `{"owner": 0}`: what in your project waits on the owner. Add `"wait": "reference"` to check one delivered wait.
   - `{"pulls": 0}`: your project's open pull requests, each with its branch and the items that continue it, then its
     branches on the host with no pull request and no item, as the host says when you ask.
   - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
@@ -90,6 +90,10 @@ line_chars = 160
 # known, or none: `unknown` and `none`. Of an item: `named` (`{title}` its title), and `other` where it is of another
 # project than the asking work's, `{project}` its project, or `no_project`.
 [texts]
+exact_wait_open = "{wait} still waits. {why}"
+exact_wait_gone = "{wait} no longer waits on the owner."
+exact_wait_unknown = "No delivered wait could be checked for that reference."
+exact_wait_cut = "The wait's status did not fit. Ask for that wait alone."
 unreadable = "No view was given: the request is not a list of views, each an object such as `{\"item\": 721}`: {error}."
 worked_out = "Worked out at {at}."
 view = "## {view}"
@@ -469,4 +473,4 @@ nightly_not_due = "- {workflow}: not run yet, {why}{run}"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

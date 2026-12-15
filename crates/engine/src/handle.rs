@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use decide::records::{CallEvidence, CallProgress};
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
     Abandoned, Abandoning, BlockId, CellId, Cleared, Decision, Done, End, Ending, Finished, Follow, FollowCause,
@@ -93,7 +94,7 @@ pub fn handle_then(
         _ => None,
     };
     let result_of = match &event {
-        Event::Done { halt, .. } | Event::Brought { halt, .. } => Some(*halt),
+        Event::Done { halt, .. } | Event::Brought { halt, .. } | Event::Verified { halt, .. } => Some(*halt),
         _ => None,
     };
     let from = work.tick();
@@ -389,6 +390,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Resumed
         | Event::Done { .. }
         | Event::Brought { .. }
+        | Event::Verified { .. }
         | Event::Ran { .. }
         | Event::Filled { .. }
         | Event::Measured { .. }
@@ -909,6 +911,27 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let at = work.tick();
             work.records.push_done(Done { halt, at });
             work.results.insert(halt, result.into());
+        }
+        Event::Verified {
+            halt,
+            result,
+            waits,
+            brought,
+        } => {
+            if work.records.halted_of(halt).is_none() || done(work, halt).is_some() {
+                return take_kept(end, let_go, work, Event::Done { halt, result });
+            }
+            if !waits.is_empty() {
+                let at = work.tick();
+                work.records.push_call_progress(CallProgress {
+                    at,
+                    evidence: CallEvidence::Disposed { halt, waits },
+                });
+            }
+            take_kept(end, let_go, work, Event::Done { halt, result })?;
+            if brought {
+                work.brought.insert(halt, ());
+            }
         }
         // Taken as the same result would be, and marked as one whose text the work's records keep.
         Event::Brought { halt, result } => {
@@ -1463,8 +1486,16 @@ fn finish(
     };
     // `take` refuses a return that asks for a person, so each call asked for here is of a tool, which the engine makes
     // itself.
+    let asked = !asks.is_empty();
     for ask in asks {
         rest_at(work, run, None, Halt::Asked(ask), effects);
+    }
+    if asked
+        && dealt_with.is_empty()
+        && let Some(evidence) = track_calls(flow, &work.records, run)
+    {
+        let at = work.tick();
+        work.records.push_call_progress(CallProgress { at, evidence });
     }
     let at = work.tick();
     for h in handed {
@@ -1502,6 +1533,32 @@ fn finish(
     if work.records.questions.len() > asked_before {
         asked::tell(flow, work);
     }
+}
+
+/// The watched entries the cell was given and can still dispose of through its calls.
+fn track_calls(flow: &Compiled, records: &decide::Records, run: RunId) -> Option<CallEvidence> {
+    let start = records.started_of(run)?;
+    let spec = &flow.cells[flow.flow.place(&start.cell)?];
+    for given in &spec.given {
+        if !matches!(given.kind, flow::InputKind::NewEntries(_))
+            || !flow.blocks[&given.block].verifies_call_progress
+            || !spec.watches.iter().any(|watch| watch.blocks.contains(&given.block))
+        {
+            continue;
+        }
+        if let Some(through) = start.basis.get(&given.block).copied().flatten() {
+            let from = decide::view::consumed_version_before(records, &start.cell, &given.block, start.at);
+            if from.is_none_or(|from| through > from) {
+                return Some(CallEvidence::Track {
+                    run,
+                    block: given.block.clone(),
+                    from,
+                    through,
+                });
+            }
+        }
+    }
+    None
 }
 
 /// The block as the latest return of the run up to this round that wrote it handed it in: what a return sent back, and

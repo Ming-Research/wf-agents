@@ -921,23 +921,30 @@ fn a_check_that_needs_another_main_pauses_and_the_queue_goes_on() {
     assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
 }
 
+fn next_lot_begins_while_the_holder_waits_for_a_retry(stop: bool) {
+    let (mut h, added, _) = due(3, 1);
+    let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+    fails(&mut h, a);
+    pauses(&mut h, b);
+    let todos = if stop {
+        let now = h.now();
+        h.dm().ask_to_stop(now, false, OnRestart::Held).expect("stop kept")
+    } else {
+        h.pause_all()
+    };
+    assert_eq!(begun(&todos), [(c, "check")]);
+    assert_eq!(h.d().held(b), Some(Holder::Pause));
+    assert!(!h.d().may_end());
+}
+
 #[test]
-fn the_next_lot_can_begin_immediately_if_the_holder_is_waiting_for_a_retry() {
-    for stop in [false, true] {
-        let (mut h, added, _) = due(3, 1);
-        let [a, b, c] = [added[0].1, added[1].1, added[2].1];
-        fails(&mut h, a);
-        pauses(&mut h, b);
-        let todos = if stop {
-            let now = h.now();
-            h.dm().ask_to_stop(now, false, OnRestart::Held).expect("stop kept")
-        } else {
-            h.pause_all()
-        };
-        assert_eq!(begun(&todos), [(c, "check")]);
-        assert_eq!(h.d().held(b), Some(Holder::Pause));
-        assert!(!h.d().may_end());
-    }
+fn the_next_lot_can_begin_immediately_if_the_holder_is_waiting_for_a_retry_at_pause_all() {
+    next_lot_begins_while_the_holder_waits_for_a_retry(false);
+}
+
+#[test]
+fn the_next_lot_can_begin_immediately_if_the_holder_is_waiting_for_a_retry_at_a_normal_stop() {
+    next_lot_begins_while_the_holder_waits_for_a_retry(true);
 }
 
 #[test]

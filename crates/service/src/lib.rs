@@ -1063,10 +1063,11 @@ impl Service {
                 if open && let Some(views) = self.carriers.views.clone() {
                     let now = self.now()?;
                     let project = (self.driver.work(work)).and_then(|kept| kept.item.project.clone());
-                    let result = views.look(&self.driver, now, (work, project.as_deref()), &input, Some(&read));
+                    let (result, waits) =
+                        views.look_call(&self.driver, now, (work, project.as_deref()), call, &input, Some(&read));
                     // What the host said is held by no record of the engine's: the result is kept, so that a round
                     // given it after a stop is given the same, and the host is not read again for it.
-                    let todos = self.give_event(now, work, Event::Brought { halt: call, result })?;
+                    let todos = self.give_event(now, work, Event::tool_result(call, result, waits, true))?;
                     self.hand(now, todos)?;
                 }
             }
@@ -1086,7 +1087,11 @@ impl Service {
                         None => closing.made.clone(),
                     };
                     let now = self.now()?;
-                    let todos = self.give_event(now, work, Event::Done { halt: call, result })?;
+                    let todos = self.give_event(
+                        now,
+                        work,
+                        Event::tool_result(call, result, closing.progress.clone(), false),
+                    )?;
                     self.hand(now, todos)?;
                 }
             }
@@ -2386,8 +2391,8 @@ impl Service {
             });
             return None;
         }
-        let result = views.look(&self.driver, now, asking, input, None);
-        Some(Event::Done { halt: call, result })
+        let (result, waits) = views.look_call(&self.driver, now, asking, call, input, None);
+        Some(Event::tool_result(call, result, waits, false))
     }
 
     /// Makes the batch a call of the tool `act` asks for, where the todo hands one out and the carriers have the tool,

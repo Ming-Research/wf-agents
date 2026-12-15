@@ -386,6 +386,15 @@ CREATE TABLE gathered (
     PRIMARY KEY (work, at)
 );
 
+-- Whether a tool-only finish waits for verified progress and the dispositions kept with its results.
+-- Hidden from agents.
+CREATE TABLE call_progress (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    evidence TEXT NOT NULL,
+    PRIMARY KEY (work, at)
+);
+
 -- The work's item came to be followed (1) or ceased to be (0), as of this place in the work's order; the latest row
 -- says which it is, and none that it is not followed. `cause` is why it came to be followed: `added` (it was added
 -- with the follow option, which the command line sets), `asked` (someone asked for it, with `why` where they gave a
@@ -750,6 +759,7 @@ CREATE TABLE pull_closings (
     project TEXT NOT NULL,
     made TEXT NOT NULL, -- Hidden from agents.
     at INTEGER NOT NULL,
+    progress TEXT, -- Hidden from agents.
     PRIMARY KEY (work, call),
     FOREIGN KEY (work, call) REFERENCES halted (work, halt)
 );

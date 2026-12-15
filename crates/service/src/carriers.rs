@@ -811,6 +811,19 @@ pub trait Views: Send + Sync {
         host: Option<&HostRead>,
     ) -> String;
 
+    /// A call's bounded view and any delivered waits it explicitly reports gone.
+    fn look_call(
+        &self,
+        driver: &driver::Driver,
+        now: Time,
+        asking: (WorkNumber, Option<&str>),
+        _halt: HaltId,
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> (String, Vec<decide::records::WaitDisposition>) {
+        (self.look(driver, now, asking, input, host), Vec::new())
+    }
+
     /// The item of this number whole, as a call of [`LOOK`] that asks its view `item` alone gives it to the work
     /// `asking`, whose item is of the project it names, worked out from `driver` at `now`: what a round is given after
     /// a version new to its cell that names the item ([`Round::named_items`]). An item there is none of is said so, as

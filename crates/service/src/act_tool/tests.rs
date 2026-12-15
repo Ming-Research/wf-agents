@@ -230,6 +230,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
                 option: 2,
             },
             BatchAct::Talk {
+                wait: None,
                 item: item(2),
                 after: 4,
                 text: "Done.".to_string(),

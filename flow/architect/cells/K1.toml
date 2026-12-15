@@ -19,14 +19,14 @@ about. Where an item fits none of the policy's classes, or the reasoning of a cl
 `policy_change` what should change and why. Keep the notes by their rules: rewrite them as items are added, merge or
 move between the policy's classes, and hand them in whole when you change them.
 '''
-watches = ["happened", "talks", "architects", "policy", "answering"]
+watches = ["happened", "owner_waits", "talks", "architects", "policy", "answering"]
 reads = ["notes", "main"]
 outputs = ["notes", "policy_change"]
 
 # What happened and what other architects say wait to run K1 until twenty new versions of the two together have come
 # or the earliest has waited ten minutes, whichever is first, because a round costs about the same for one entry as for
-# twenty. The owner's words (`talks`), a new policy and the owner's switch are not gathered: each runs K1 at once, with
-# what was gathered. Twenty and ten minutes are values set for a start, not measured.
+# twenty. The owner's words, owner waits, a new policy and the switch run K1 at once with what was gathered.
+# Twenty and ten minutes are values set for a start, not measured.
 [gathers]
 data = ["happened", "architects"]
 wait = "10m"
@@ -38,7 +38,7 @@ happened = """Deal with each new entry as the architect's rules say for it."""
 talks = """The owner wrote in an item's talk, which comes with the item whole: read the item and the items it names, then answer in the talk, and change the items where the answer needs it."""
 architects = """Another project's architect or the overseer wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."""
 policy = """The policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."""
-answering = """The switch of your answers changed. Where it is on, go through what waits on the owner in the project (`look` `owner`) and deal with each as the rules say."""
+owner_waits = """Clear each current wait you can by the architect's rules before marking the entries dealt with."""
 
 # A record of entries is given as the entries new to the cell since it last worked from it, the earliest first, up to
 # a bound, so that none piles up unread while the cell does not run, as while the work is paused, and a work that never
@@ -52,6 +52,7 @@ notes = "latest"
 # The head of main the work's directory is at.
 main = "latest"
 happened = { new_entries = 100 }
+owner_waits = { new_entries = 20 }
 talks = { new_entries = 3 }
 architects = { new_entries = 20 }
 policy = "latest"

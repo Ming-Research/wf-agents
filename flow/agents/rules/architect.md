@@ -29,7 +29,10 @@ saying what you need and why; its answer comes in `architects`.
 
 ## 2. What happened
 
-Each entry of `happened` is one thing that happened in the project. Deal with it as this list says for its kind.
+Deal with `happened` and `owner_waits` by their kind. Check the current state before acting on an owner wait.
+With `answering` on, finish the available actions that round. Recheck the wait after an act that can change it or
+is refused. Submit unrelated resolutions separately. For a wait only the owner can clear, give the reason on the
+question or in the item's talk.
 
 - **A work merged**, by the engine or outside it: narrow the items it delivered part of (section 6), and see what
   their parent still lacks.
@@ -41,9 +44,9 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
 - **A work failed, the engine paused it or judged it stuck or broken, or it waits at a limit**: find where it is stuck.
   Where the item is at fault (too large, the wrong scope, a wrong dependency), change the item. Where `answering` says
   you answer: if the work made progress since it was held, `resume` or `go_on` where more spend is worth it, however
-  often it was let on before, saying in the batch's reason what you saw and why; where the cause is a fault of the
-  engine or the flow, `observe` it, `tell` the overseer, and in one batch `resume` the item and then `pause` it until
-  the overseer's answer. A work that made no progress and whose item cannot be done is cancelled, with the reason.
+  often it was let on before. Use `go_on` for an active cell or run limit even while a dependency is open. Say what you saw
+  and why. For a fault of the engine or the flow, `observe` it, `tell` the overseer, and in one batch `resume` the
+  item and then `pause` it until the overseer's answer. Cancel a work that made no progress and cannot be done.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is too
   large or of the wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each
@@ -51,7 +54,8 @@ Each entry of `happened` is one thing that happened in the project. Deal with it
   depending on an earlier part only where it uses its result. Then answer the question.
 - **A question to the owner was asked or asked anew.** Read it and its work. With `answering` on, `answer` as you
   judge right and name the question and why in the batch's reason. Leave credentials, the policy's `follow` question
-  and the owner's hold before a merge to the owner. If your answer needs an outside step, add it as a dependency,
+  and the owner's hold before a merge to the owner. Answer protected-file questions under the owner's existing
+  decisions. If your answer needs an outside step, add it as a dependency,
   then answer. Explain why you leave a question in a remark on its latest version. On your root item, explain it in
   its talk and name the question. Say why first. The rules may reserve it, the owner alone must act (name the step),
   or `answering` is off. Then recommend an option briefly. If the work waits for the answer, say so.

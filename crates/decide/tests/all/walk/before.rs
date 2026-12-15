@@ -79,6 +79,7 @@ pub(super) fn every_kind() -> Records {
             at: Seq(6),
         }]
         .into(),
+        call_progress: Default::default(),
         finished: vec![Finished {
             run: a,
             at: Seq(11),
@@ -302,6 +303,7 @@ pub(super) fn reversed(r: &Records) -> Records {
             merge_sent,
             merge_settled,
             gathered,
+            call_progress,
         } = lists;
         started.reverse();
         rounds.reverse();
@@ -331,6 +333,7 @@ pub(super) fn reversed(r: &Records) -> Records {
         merge_sent.reverse();
         merge_settled.reverse();
         gathered.reverse();
+        call_progress.reverse();
     });
     r
 }

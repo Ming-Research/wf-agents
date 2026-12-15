@@ -31,6 +31,7 @@ fn architect() -> Compiled {
             "answering",
             "architects",
             "happened",
+            "owner_waits",
             "main",
             "session",
             "start",
@@ -186,7 +187,7 @@ fn each_cell_runs_only_on_what_the_design_says_wakes_it() {
     assert_eq!(runs_on(&flow, "P2"), named(&["policy_draft"]));
     assert_eq!(
         runs_on(&flow, "K1"),
-        named(&["happened", "talks", "architects", "policy", "answering"])
+        named(&["happened", "owner_waits", "talks", "architects", "policy", "answering"])
     );
     let followed = TestName::from("followed");
     assert_eq!(cell(&flow, "P2").applies, [Condition::Test(followed.clone())]);
@@ -195,6 +196,17 @@ fn each_cell_runs_only_on_what_the_design_says_wakes_it() {
         (answer.question.as_str(), answer.cell.as_str(), answer.option),
         ("follow", "P1", 1)
     );
+}
+
+// A run of K1 is told of at most twenty of the owner waits new to it, the earliest, and the rest run it again. The web
+// test of the first switching on of answers takes a smaller bound to fill a run with a few waits, so that the number the
+// flow gives is held here. Fails where the flow gives K1 another bound of the owner waits.
+#[test]
+fn a_run_of_k1_is_told_of_at_most_twenty_owner_waits() {
+    let flow = architect();
+    let told = &cell(&flow, "K1").told_at_most;
+    let bound = |block: &str| told.iter().find(|(b, _)| b.as_str() == block).map(|(_, n)| n.get());
+    assert_eq!(bound("owner_waits"), Some(20));
 }
 
 // The architect's rounds take no slot of the project, K1's least of all: the slots bound the project's works, which K1

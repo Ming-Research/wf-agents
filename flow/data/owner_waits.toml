@@ -1,0 +1,12 @@
+# Per-work waits from the same list the owner's page counts. The engine writes these for the project's architect
+# while Architects answer is on, including the waits that stand when the switch is enabled or the watch first installed.
+# The first line identifies the wait when the engine checks for a queued copy.
+what = "Work in the project that waits on the owner."
+from = "owner_waits"
+records_entries = true
+verifies_call_progress = true
+
+[writes]
+entry = """
+{reference}
+{item} waits on the owner. {why}"""

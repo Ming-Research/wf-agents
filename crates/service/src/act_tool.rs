@@ -62,7 +62,7 @@ pub const ACTS: [(&str, &[&str]); 15] = [
     ("follow", &[]),
     ("remark", &["question", "version", "text"]),
     ("answer", &["question", "version", "option"]),
-    ("talk", &["after", "text"]),
+    ("talk", &["after", "text", "wait"]),
     ("tell", &["text"]),
     ("observe", &["text", "tags", "engine"]),
     ("observations", &["take_into", "delete"]),
@@ -495,7 +495,13 @@ impl Reader<'_> {
                 let after = self.number(name, "after", true, faults);
                 let text = self.required_text(name, "text", faults);
                 if let (Some(item), Some(after), Some(text)) = (item, after, text) {
-                    acts.push(BatchAct::Talk { item, after, text });
+                    let wait = self.optional_text("wait", faults);
+                    acts.push(BatchAct::Talk {
+                        item,
+                        after,
+                        text,
+                        wait,
+                    });
                 }
             }
         }

@@ -62,6 +62,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use decide::records::WaitDisposition;
 use decide::{BlockId, End, HaltId, Outsider, Pauser, Room};
 use engine::{Effect, Event, Hold, Refused};
 use flow::Compiled;
@@ -77,6 +78,7 @@ use crate::entries::ARCHITECTS;
 use crate::main_line;
 use crate::owner::{self, Ends};
 use crate::versions::{self, On};
+use crate::watched::current_waits;
 use crate::{ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo};
 
 /// The tool by which a project's architect keeps the project's items: a call of it is one batch of acts.
@@ -186,6 +188,7 @@ pub enum BatchAct {
         item: Named,
         after: u64,
         text: String,
+        wait: Option<String>,
     },
     /// Tells these words to the architect of a project, as an entry of what other projects' architects said to it, in
     /// each work of that project that keeps that record, its root's; or to the overseer, as a request the store keeps.
@@ -559,13 +562,20 @@ impl Driver {
             next,
             observations,
         };
+        let delivered = self.delivered_waits(asking, call);
+        let mut dispositions = BTreeMap::new();
         let mut copies = Copies::default();
         for (at, act) in acts.into_iter().enumerate() {
+            let candidates = on.dispositions(&copies, &act, &delivered);
             if let Err(refused) = on.act(at, act, &mut copies) {
                 batched.refused.push(Refusal {
                     at: Some(at),
                     why: refused,
                 });
+            } else {
+                dispositions.extend(candidates.into_iter().filter(|(reference, (item, explained))| {
+                    on.wait_stands(&copies, *item, reference) == Some(*explained)
+                }));
             }
         }
         // What the store judges by what the whole batch leaves is judged so here, each refusal said at its act.
@@ -590,6 +600,12 @@ impl Driver {
         }
         batched.closing = !copies.closes.is_empty();
         batched.resumed = copies.resumed.iter().copied().collect();
+        let progress = dispositions
+            .into_iter()
+            .filter_map(|(reference, (item, explained))| {
+                (on.wait_stands(&copies, item, &reference) == Some(explained)).then(|| delivered[&reference].1.clone())
+            })
+            .collect();
         let said = result(&batched);
         // The call has its result as the last thing the batch does to the work that asked, in the room the engine
         // leaves a work a thing happened to; one that closes pull requests is answered once the host has said what came
@@ -601,15 +617,13 @@ impl Driver {
                     call,
                     project,
                     made: said,
+                    progress,
                     closes: std::mem::take(&mut copies.closes),
                     at: now,
                 });
                 None
             }
-            false => Some(Event::Done {
-                halt: call,
-                result: said,
-            }),
+            false => Some(Event::tool_result(call, said, progress, false)),
         };
         let (room, gate) = (self.room(Some(asking), true, now), self.gate_of(asking));
         let policy = self.policy.as_ref();
@@ -1053,6 +1067,72 @@ fn on_copy(
 }
 
 impl OnCopies<'_> {
+    fn wait_stands(&self, copies: &Copies, item: ItemNumber, reference: &str) -> Option<bool> {
+        let held = self.held_of(copies, item)?;
+        let waits = current_waits(held, self.driver.room(Some(held.head.number), true, self.now))?;
+        Some(waits.iter().any(|(key, _)| key.reference(item) == reference))
+    }
+
+    /// The exact live waits this act can dispose of, before trying the act on the copies.
+    fn dispositions(
+        &self,
+        copies: &Copies,
+        act: &BatchAct,
+        delivered: &BTreeMap<String, (ItemNumber, WaitDisposition)>,
+    ) -> Vec<(String, (ItemNumber, bool))> {
+        if delivered.is_empty() || !self.driver.architect_answers() {
+            return Vec::new();
+        }
+        let named = match act {
+            BatchAct::Answer { item, .. }
+            | BatchAct::GoOn { item }
+            | BatchAct::Resume { item }
+            | BatchAct::Remark { item, .. }
+            | BatchAct::Talk {
+                item, wait: Some(_), ..
+            } => *item,
+            _ => return Vec::new(),
+        };
+        let Named::Item(item) = named else {
+            return Vec::new();
+        };
+        let Some(held) = self.held_of(copies, item) else {
+            return Vec::new();
+        };
+        let room = self.driver.room(Some(held.head.number), true, self.now);
+        current_waits(held, room)
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, wait)| {
+                let reference = key.reference(item);
+                let (of, proof) = delivered.get(&reference)?;
+                if *of != item || proof.work != held.head.number.0 {
+                    return None;
+                }
+                let reserved = match &wait.ends {
+                    Ends::Answer { question, .. } => held.flow.owner_only_questions.iter().any(|name| name == question),
+                    Ends::Write { .. } => true,
+                    _ => false,
+                };
+                let explained = match (act, &wait.ends) {
+                    // An act on a version that is not the question's latest, or a message that says nothing, is
+                    // refused by the engine, and a batch with a refused act is refused whole: only the wait is matched.
+                    (BatchAct::Answer { question, .. }, Ends::Answer { question: q, .. }) if question == q => false,
+                    (BatchAct::GoOn { .. }, Ends::LetGo { .. } | Ends::GoOn { .. })
+                    | (BatchAct::Resume { .. }, Ends::Resume) => false,
+                    (BatchAct::Remark { question, .. }, Ends::Answer { question: q, .. })
+                        if reserved && question == q =>
+                    {
+                        true
+                    }
+                    (BatchAct::Talk { wait: Some(link), .. }, _) if reserved && link == &reference => true,
+                    _ => return None,
+                };
+                Some((reference, (item, explained)))
+            })
+            .collect()
+    }
+
     /// Makes one act of a batch, the act at the place `at`, on the copies, as the acts before it left them, or says why
     /// it is refused, the copies then left as they were.
     fn act(&self, at: usize, act: BatchAct, copies: &mut Copies) -> Result<(), BatchRefused> {
@@ -1222,7 +1302,12 @@ impl OnCopies<'_> {
                 };
                 self.happened(item, answer, &acted, copies)
             }
-            BatchAct::Talk { item, after, text } => {
+            BatchAct::Talk {
+                item,
+                after,
+                text,
+                wait: _,
+            } => {
                 let item = self.named(copies, adds, item)?;
                 self.own(copies, item)?;
                 let talked = Event::Talked {
