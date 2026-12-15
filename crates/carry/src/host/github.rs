@@ -49,6 +49,7 @@ mod gh;
 mod log;
 mod looking;
 mod looks;
+mod lot;
 pub mod machines;
 mod merging;
 mod metrics;
@@ -647,6 +648,12 @@ impl<A: Api> GitHub<A> {
 }
 
 impl<A: Api> Host for GitHub<A> {
+    type CheckSettings = Arc<Given>;
+
+    fn check_settings(&self) -> Self::CheckSettings {
+        self.given()
+    }
+
     async fn continued(&self, what: &Continues) -> Result<String, Failed> {
         match what {
             Continues::Branch(name) => self.branch_head(name, None).await,
@@ -723,25 +730,32 @@ impl<A: Api> Host for GitHub<A> {
     async fn judge(
         &self,
         branch: &Branch<'_>,
-        commit: &str,
-        main: &str,
+        manifest: super::Manifest<'_>,
+        given: &Self::CheckSettings,
         part: &Part,
         asking: Asking,
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
+        let commit = manifest.tail();
+        let lot_input = given
+            .ci
+            .as_ref()
+            .and_then(|ci| ci.lot_input.as_deref())
+            .map(|name| lot::LotInput::new(name, manifest))
+            .transpose()?;
         let checking = check_branch(branch, asking);
         self.push_to(commit, &format!("refs/heads/{checking}"), true).await?;
-        let given = self.given();
         let request = fast::Request {
             work: branch.work,
             commit,
             asking,
             again: 0,
             runs: fast::Runs::Own,
-            given: &given,
+            given,
+            lot_input: lot_input.as_ref(),
         };
-        let verdict = self.judge_part(request, main, part, stop).await?;
+        let verdict = self.judge_part(request, manifest.base, part, stop).await?;
         if verdict.is_some() {
             // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
             let _ = self.api.delete(&checking).await;
@@ -1180,6 +1194,7 @@ impl<A: Api> GitHub<A> {
                 again: 0,
                 runs: fast::Runs::Own,
                 given: &given,
+                lot_input: None,
             };
             // The commit of main the work's commit stands on, read once for the fast workflow and each measurement: the
             // newest commit main and the work's commit have in common, so that what is measured against it is the
@@ -1193,7 +1208,7 @@ impl<A: Api> GitHub<A> {
                 self.base_read(&commit),
                 async {
                     match fast {
-                        Some(fast) => self.fast_runs(fast, request, stop).await,
+                        Some(fast) => self.fast_runs(fast, request, named, stop).await,
                         None => Ok(None),
                     }
                 },

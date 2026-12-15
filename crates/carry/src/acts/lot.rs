@@ -22,7 +22,7 @@ use tokio::sync::Notify;
 use work::Work;
 
 use crate::held::Stop;
-use crate::host::{Failed, LotVerdict, Pushed, Ready, Verdict};
+use crate::host::{Failed, LotEntry, LotVerdict, Pushed, Ready, Verdict};
 
 /// The list of the lot the work is checked and merged in, as the latest version of the flow's block of the driver's
 /// source says it, and that block; none where the flow has no such block, or none was written into the work, and the
@@ -135,8 +135,8 @@ pub(crate) struct Gather {
 pub(crate) struct State {
     /// The head of main the lot is checked against, as the first round to read it read it.
     pub(crate) main: Option<String>,
-    /// The commit each work's check made, on the one before it.
-    pub(crate) commits: BTreeMap<usize, String>,
+    /// Each work's entry, made when its check makes its commit on the one before it.
+    pub(crate) entries: BTreeMap<usize, LotEntry>,
     /// What the host found of the lot's commits.
     pub(crate) judged: Option<LotVerdict>,
     /// The landings of the lot's merges tried, the one under way last: a merge's round joins the last, or begins one

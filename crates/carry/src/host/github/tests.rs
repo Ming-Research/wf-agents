@@ -170,6 +170,7 @@ fn ci() -> flow::agents::Ci {
             first_checks: Vec::new(),
         },
         measure: std::collections::BTreeMap::new(),
+        lot_input: None,
         nightly: None,
         test_too_long: None,
     }
@@ -332,7 +333,7 @@ impl Hub {
         let mut stop = Stop::never();
         self.host.landing(&branch(&place), &main, &head, &mut stop).await?;
         (self.host)
-            .verdict(&branch(&place), commit, &main, self.round(), &Mutex::new(()), &mut stop)
+            .verdict_at(&branch(&place), commit, &main, self.round(), &Mutex::new(()), &mut stop)
             .await
     }
 
@@ -1385,7 +1386,7 @@ async fn a_stopped_wait_gives_nothing() {
     let (branch, main, repository) = (branch(&place), hub.main_on_github(), Mutex::new(()));
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&branch, &head, &main, hub.round(), &repository, &mut stop),
+            .verdict_at(&branch, &head, &main, hub.round(), &repository, &mut stop),
         stopping
     );
     assert_eq!(verdict, Ok(None));

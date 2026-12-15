@@ -1014,6 +1014,36 @@ fn a_declaration_may_name_the_inputs_of_the_budget_and_the_work_and_a_budget_of_
     assert_eq!(agents::budget_of(&fast.budget), Ok(600), "the budget every project has");
 }
 
+#[test]
+fn one_optional_lot_input_is_shared_by_the_fast_and_full_workflows() {
+    let text = declaration_text();
+    let ci = |input: &str| {
+        format!(
+            "{text}\n[ci]\n{input}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n"
+        )
+    };
+    for input in ["", "lot_input = \"Review_Manifest\""] {
+        assert_eq!(declared(&ci(input)).unwrap().lot_most(), 1);
+    }
+    for (input, faults) in [
+        ("lot_input = \"  \"", &["ci.lot_input: names a workflow input"][..]),
+        (
+            "lot_input = \"commit\"",
+            &["ci.lot_input", "ci.fast.commit_input", "ci.full.commit_input"][..],
+        ),
+        (
+            "lot_input = \"COMMIT\"",
+            &["ci.lot_input", "ci.fast.commit_input", "ci.full.commit_input"][..],
+        ),
+    ] {
+        let problem = declared(&ci(input)).unwrap_err();
+        for fault in faults {
+            assert!(problem.contains(fault), "{problem}");
+        }
+    }
+}
+
 // A project that holds the tests run before every merge to a time declares it as `test_too_long` of `[ci]`, a time in
 // milliseconds or longer such as `200ms`, `2s` or `1m`: the engine reads it as whole milliseconds, and a project that
 // declares none has none. A value that is no time, is zero, or does not fit is refused with its key. Every time of the

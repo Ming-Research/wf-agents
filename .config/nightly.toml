@@ -225,3 +225,36 @@ paths = [
   "rust-toolchain.toml",
 ]
 rust = ["binary_id(=driver::all) & test(=driver::lots::a_check_failing_in_passing_after_its_lots_verdict_pauses_its_work_at_the_ninth_failure_though_its_list_is_written_anew)"]
+
+[group.lot-retries]
+why = "The two tests that try a lot's check again after its last commit changed and its first commits did not, once with the failing test changed from `a` to `b` and once with the failing check changed from `lint` to `proof`, each three rounds on real commits (the third tries the new selection again). They catch a retry that finds the run of the earlier selection on the same prefix and judges the new failure by it, which blames the wrong work, and one that asks again for a run it has: the tests run before every merge hold one selection tried again (`a_search_tried_again_dispatches_nothing_new`) and what names a run (`the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out`), and neither has two failures on one prefix. Each judged commit pushes a branch and the fixture's repository and first commit cost about 0.07 s, so a round takes 0.04 to 0.07 s and the tests took 0.23 to 0.26 s and 0.25 to 0.28 s in the three runs the check made of each, over the limit for one test; they cannot be smaller: the wrong reuse needs a prefix of two works whose failure changes between rounds, which a lot of two works lacks, and the retry that finds its run among two needs the third round (data: `research/lot-check-runs.md`). `paths` holds the crates the carriers are made of, the flows, the store's tables, the declaration and what decides how they are built, as the group `carriers` does."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/backup/",
+  "crates/carry/",
+  "crates/carry_base/",
+  "crates/claude/",
+  "crates/context/",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/program/",
+  "crates/reading/",
+  "crates/repo_flows/",
+  "crates/service/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+  "flow/",
+  "rust-toolchain.toml",
+  "wf-agents.toml",
+]
+rust = [
+  "binary_id(=carry) & test(=host::github::tests::lots::a_search_of_the_same_prefix_uses_the_tests_that_failed_the_new_tail)",
+  "binary_id(=carry) & test(=host::github::tests::red::a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix)",
+]

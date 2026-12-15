@@ -14,7 +14,9 @@ use service::OpenPull;
 use store::Continues;
 use tokio::sync::Notify;
 
-use super::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict};
+use super::{
+    Asking, Branch, Failed, Host, Landing, LotEntry, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict,
+};
 use crate::held::Stop;
 
 /// What the fake host says of the pull requests commits of main came in by: by commit, or why it cannot say.
@@ -24,6 +26,8 @@ type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
 pub(crate) struct Fake {
     main: Mutex<String>,
     verdicts: Mutex<VecDeque<Result<Option<Verdict>, Failed>>>,
+    manifests: Mutex<Vec<(String, Vec<LotEntry>)>>,
+    squashes: bool,
     /// What lets each verdict go, where it is held until then.
     holding: Option<Arc<Notify>>,
     /// Why letting go fails, where it does.
@@ -136,6 +140,8 @@ impl Fake {
         Fake {
             main: Mutex::new(main.to_string()),
             verdicts: Mutex::new(VecDeque::new()),
+            manifests: Mutex::new(Vec::new()),
+            squashes: false,
             holding: None,
             ending: Mutex::new(None),
             unreadable: Mutex::new(None),
@@ -155,6 +161,15 @@ impl Fake {
             branches: Mutex::new(None),
             closing: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn squashing(mut self) -> Self {
+        self.squashes = true;
+        self
+    }
+
+    pub(crate) fn manifests(&self) -> Vec<(String, Vec<LotEntry>)> {
+        lock(&self.manifests).clone()
     }
 
     /// Refuses the next merge of a lot it is asked to make ready with this, before it makes one ready.
@@ -277,6 +292,10 @@ impl Fake {
 }
 
 impl Host for Fake {
+    type CheckSettings = ();
+
+    fn check_settings(&self) -> Self::CheckSettings {}
+
     async fn main(&self) -> Result<String, String> {
         lock(&self.asked).push(Asked::Main);
         match lock(&self.unreadable).clone() {
@@ -291,22 +310,24 @@ impl Host for Fake {
         lock(&self.asked).push(Asked::Landing(head.to_string()));
         Ok(Landing {
             message: branch.title.to_string(),
-            merges: true,
+            merges: !self.squashes,
         })
     }
 
     async fn judge(
         &self,
         branch: &Branch<'_>,
-        commit: &str,
-        main: &str,
+        manifest: Manifest<'_>,
+        _: &Self::CheckSettings,
         part: &Part,
         asking: Asking,
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
         self.given(branch);
-        lock(&self.told).push(Told::of(stop, stop.known_on(main)));
+        let commit = manifest.tail();
+        lock(&self.manifests).push((manifest.base.to_string(), manifest.works.to_vec()));
+        lock(&self.told).push(Told::of(stop, stop.known_on(manifest.base)));
         lock(&self.askings).push(asking);
         lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(match part {

@@ -100,7 +100,7 @@ impl Hub {
             .suites(suites);
         let (place, main) = (self.place(), self.main_on_github());
         let verdict = (self.host)
-            .verdict(&branch(&place), commit, &main, self.round(), &Mutex::new(()), &mut stop)
+            .verdict_at(&branch(&place), commit, &main, self.round(), &Mutex::new(()), &mut stop)
             .await
             .expect("the check judges")
             .expect("it was not told to stop");

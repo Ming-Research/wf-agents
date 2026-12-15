@@ -115,7 +115,7 @@ impl Hub {
     pub(super) async fn verdict_of(&self, commit: &str, round: Asking) -> Option<Verdict> {
         let (place, main) = (self.place(), self.main_on_github());
         (self.host)
-            .verdict(
+            .verdict_at(
                 &branch(&place),
                 commit,
                 &main,
@@ -132,7 +132,7 @@ impl Hub {
     async fn verdict_knowing(&self, commit: &str, known: Vec<Known>) -> Verdict {
         let (place, main) = (self.place(), self.main_on_github());
         (self.host)
-            .verdict(
+            .verdict_at(
                 &branch(&place),
                 commit,
                 &main,
@@ -234,7 +234,7 @@ async fn the_run_on_mains_head_is_read_under_the_head_the_host_reads_whole() {
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
     hub.host
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("judged");
@@ -453,6 +453,63 @@ async fn a_check_that_fails_alone_holds_the_commit_only_where_it_fails_on_mains_
     }
 }
 
+// A lot whose last commit changes from failing the check `lint` to failing the check `proof`, tried again in three rounds
+// on a prefix of two works, runs `proof` on main and on the prefix's last commit as well, and the third round asks for
+// no run. It runs in the nightly group `lot-retries` (`.config/nightly.toml`): each round pushes a branch for every
+// commit it judges, and its three rounds pass the limit for one test.
+#[tokio::test]
+async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().unwrap().fast.checks.push("proof".to_string());
+    });
+    let first = hub.committed().await;
+    let place = hub.place();
+    let second = commit(&place.dir, "one.txt", "The second work.\n");
+    let old_tail = commit(&place.dir, "old.txt", "The old tail.\n");
+    let new_tail = commit(&place.dir, "new.txt", "The new tail.\n");
+    let main = hub.main_on_github();
+    for (tail, name, other) in [(&old_tail, "lint", "proof"), (&new_tail, "proof", "lint")] {
+        hub.github().of_workflow(
+            "ci.yml",
+            tail,
+            vec![check(name, red()), passed("test")],
+            Some(("test-results", fast::junit_green())),
+        );
+        hub.github()
+            .of_workflow("fast.yml", tail, vec![check(name, red()), passed(other)], None);
+    }
+    for compared in [&main, &second] {
+        hub.github().of_workflow_in_turn(
+            "fast.yml",
+            compared,
+            vec![(vec![passed("lint")], None), (vec![passed("proof")], None)],
+        );
+    }
+    for (round, tail) in [(1, old_tail), (2, new_tail.clone()), (3, new_tail)] {
+        let lot = [first.clone(), second.clone(), tail];
+        let judged = super::lots::lot_judged(&hub, &lot, Asking::Round(RunId(1), round)).await;
+        let selected = |commit: &str| {
+            runs(&hub)
+                .into_iter()
+                .filter(|(_, on, _, _)| on == commit)
+                .map(|(_, _, tests, checks)| {
+                    assert!(tests.is_empty());
+                    checks
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = ["[\"lint\"]", "[\"proof\"]"];
+        let count = if round == 1 { 1 } else { 2 };
+        assert_eq!(selected(&main), expected[..count], "main, round {round}: {judged:?}");
+        assert_eq!(
+            selected(&second),
+            expected[..count],
+            "prefix, round {round}: {judged:?}"
+        );
+        assert_eq!(judged.red.map(|(at, _)| at), Some(2));
+    }
+}
+
 // A test and a check that fail again are run on main's head together, by one run, and the commit is held only where both
 // fail there: where the check passes on main's head, it is the change's, and the commit fails, saying it and, after it,
 // the test that fails on main as well. Well under a second alone each way; no other test holds a test and a check that
@@ -643,8 +700,8 @@ async fn the_checks_of_two_works_that_wait_on_one_head_of_main_at_once_run_what_
     let (mut first_stop, mut second_stop) = (Stop::never(), Stop::never());
     let (first, second) = tokio::join!(
         hub.host
-            .verdict(&first_branch, &head, &main, hub.round(), &repository, &mut first_stop),
-        hub.host.verdict(
+            .verdict_at(&first_branch, &head, &main, hub.round(), &repository, &mut first_stop),
+        hub.host.verdict_at(
             &other_branch,
             &head_of_other,
             &main,
@@ -681,7 +738,7 @@ async fn a_failed_test_with_no_time_and_how_each_job_ended_are_said_among_the_re
     let mut stop = Stop::never().hosting(reply.hosting());
     let (place, main) = (hub.place(), hub.main_on_github());
     hub.host
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("judged");

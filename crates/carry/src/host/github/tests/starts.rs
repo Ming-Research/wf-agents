@@ -66,7 +66,7 @@ async fn the_verdict_of_github() {
     hub.green(&checked);
     let (place, main, mut stop) = (hub.place(), hub.main_on_github(), Stop::never());
     let (branch, repository) = (branch(&place), Mutex::new(()));
-    let verdict = (hub.host).verdict(&branch, &checked, &main, hub.round(), &repository, &mut stop);
+    let verdict = (hub.host).verdict_at(&branch, &checked, &main, hub.round(), &repository, &mut stop);
     let (verdict, starts) = counted(&hub.repo, verdict).await;
     verdict.expect("the commit is judged").expect("it is not stopped");
     made(&starts, &[("git read", 2), ("git remote", 1)]);

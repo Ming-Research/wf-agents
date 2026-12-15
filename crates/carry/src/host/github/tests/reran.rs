@@ -182,7 +182,7 @@ async fn only_the_workflow_with_a_job_red_that_nothing_explains_is_run_again() {
 // both runs of the workflow are read where they stand, and the verdict is the same.
 #[tokio::test]
 async fn a_check_given_again_reads_the_run_again_it_asked_for_and_asks_for_none() {
-    let hub = Hub::new();
+    let hub = Hub::new().with(super::lots::with_manifest);
     let head = hub.committed().await;
     hub.github().of_workflow_in_turn(
         "ci.yml",
@@ -199,6 +199,7 @@ async fn a_check_given_again_reads_the_run_again_it_asked_for_and_asks_for_none(
         (&again.failed, &again.observations),
         (&first.failed, &first.observations)
     );
+    super::lots::assert_manifest_inputs(&hub, std::slice::from_ref(&head));
 }
 
 // The workflow is run again as soon as its own run has ended, not when the other workflows' have: the run again is asked
@@ -232,7 +233,7 @@ async fn the_run_again_is_asked_for_while_another_workflows_run_is_still_under_w
     let mut stop = Stop::never();
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+            .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop),
         driving
     );
     let verdict = verdict.expect("checked").expect("nothing stopped it");
@@ -380,17 +381,7 @@ async fn a_lot_whose_last_commit_is_held_by_a_workflow_red_on_main_judges_no_com
     let main = hub.main_on_github();
     docs_red(&hub, &commits[2]);
     docs_red(&hub, &main);
-    let judged = crate::host::lot_verdict(
-        &*hub.host,
-        &branch(&place),
-        &commits,
-        &main,
-        (hub.round(), &Mutex::new(())),
-        &mut Stop::never(),
-    )
-    .await
-    .expect("the lot is judged")
-    .expect("nothing stopped it");
+    let judged = super::lots::lot_judged(&hub, &commits, hub.round()).await;
     assert!(judged.last.held.is_some() && judged.last.failed.is_none(), "{judged:?}");
     assert_eq!(
         (judged.red, judged.steps),
@@ -550,7 +541,7 @@ async fn what_the_records_know_of_a_workflow_on_mains_head_is_not_run_there_agai
     };
     let place = hub.place();
     let verdict = (hub.host)
-        .verdict(
+        .verdict_at(
             &branch(&place),
             &head,
             &main,

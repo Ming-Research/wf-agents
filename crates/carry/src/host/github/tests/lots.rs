@@ -6,11 +6,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::fast::{Request, Runs};
+use super::super::fast::{Request, Runs, Selection};
+use super::super::lot::LotInput;
 use super::red::runs;
 use super::slow::{Case, SLOW, fast_in_turn, full};
 use super::*;
-use crate::host::{LotVerdict, NewTest, Part};
+use crate::host::{LotEntry, LotVerdict, Manifest, NewTest, Part};
 
 /// The second work of a lot, beside the hub's own.
 const SECOND: WorkNumber = WorkNumber(2);
@@ -60,20 +61,224 @@ async fn four(hub: &Hub) -> [String; 4] {
 }
 
 /// The verdict on the lot's commits, as the round `asking` of the lot's last work, the hub's, asks for it.
-async fn lot_judged(hub: &Hub, commits: &[String], asking: Asking) -> LotVerdict {
+pub(super) async fn lot_judged(hub: &Hub, commits: &[String], asking: Asking) -> LotVerdict {
+    judge_entries(hub, &entries_for(commits), asking)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+fn entries_for(commits: &[String]) -> Vec<LotEntry> {
+    commits
+        .iter()
+        .enumerate()
+        .map(|(at, commit)| LotEntry {
+            work: at as u64 + 1,
+            item: at as u64 + 36,
+            head: commit.clone(),
+            commit: commit.clone(),
+        })
+        .collect()
+}
+
+async fn judge_entries(hub: &Hub, entries: &[LotEntry], asking: Asking) -> Result<Option<LotVerdict>, Failed> {
     let place = hub.place();
     let main = hub.main_on_github();
     crate::host::lot_verdict(
         &*hub.host,
         &branch(&place),
-        commits,
+        entries,
         &main,
         (asking, &Mutex::new(())),
         &mut Stop::never(),
     )
     .await
-    .expect("the lot is judged")
-    .expect("nothing stopped it")
+}
+
+pub(super) fn with_manifest(config: &mut Config) {
+    config.ci.as_mut().unwrap().lot_input = Some("review_manifest".to_string());
+}
+
+/// The selected input of every dispatch, in dispatch order, beside the workflow and commit.
+pub(super) fn manifest_inputs(hub: &Hub, name: &str) -> Vec<(String, String, Option<String>)> {
+    hub.dispatched()
+        .into_iter()
+        .map(|asked| {
+            let Asked::Dispatch { workflow, inputs, .. } = asked else {
+                panic!("{asked:?}")
+            };
+            let input = |name: &str| {
+                inputs
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value.clone())
+            };
+            (workflow, input("commit").unwrap(), input(name))
+        })
+        .collect()
+}
+
+pub(super) fn assert_manifest_inputs(hub: &Hub, commits: &[String]) {
+    let main = hub.main_on_github();
+    let mut by_commit = BTreeMap::new();
+    for (workflow, commit, value) in manifest_inputs(hub, "review_manifest") {
+        if commit == main {
+            assert_eq!(value, None, "{workflow} on main");
+            continue;
+        }
+        let value = value.unwrap_or_else(|| panic!("{workflow} on {commit} has no manifest"));
+        let at = commits.iter().position(|known| *known == commit).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&value).unwrap();
+        let entries: Vec<_> = commits[..=at]
+            .iter()
+            .enumerate()
+            .map(|(at, id)| serde_json::json!({"work":at + 1,"item":at + 36,"head":id,"commit":id}))
+            .collect();
+        assert_eq!(
+            manifest["manifest"],
+            serde_json::json!({"version":1,"base":main,"works":entries,"tail":commit})
+        );
+        assert_eq!(manifest["sha256"].as_str().unwrap().len(), 64);
+        if let Some(first) = by_commit.insert(commit, value.clone()) {
+            assert_eq!(
+                value, first,
+                "all runs on this commit have the same manifest and digest"
+            );
+        }
+    }
+}
+
+#[test]
+fn lot_manifest_prefixes_match_the_independent_sha256_examples() {
+    let base = "a".repeat(40);
+    let works = [(31, 71, "b", "1"), (12, 52, "c", "2"), (23, 63, "d", "3")];
+    let entries = works.map(|(work, item, head, commit)| LotEntry {
+        work,
+        item,
+        head: head.repeat(40),
+        commit: commit.repeat(40),
+    });
+    let digests = [
+        "02423083d2caa1ef950e12c558d4a3777034c1e811723b10e747291765b06aa7",
+        "99bc03033b2e830d5d43671290c759bdaed15e2566ebaf6d831de861d81f24ed",
+        "d095542eccc90b508a3b4880afe89d2b49502b266adf322a73aab565cfca78f7",
+    ];
+    for (at, digest) in digests.into_iter().enumerate() {
+        let works: Vec<_> = works[..=at]
+            .iter()
+            .map(|(work, item, head, commit)| {
+                format!(
+                    r#"{{"work":{work},"item":{item},"head":"{}","commit":"{}"}}"#,
+                    head.repeat(40),
+                    commit.repeat(40)
+                )
+            })
+            .collect();
+        let tail = entries[at].commit.as_str();
+        let expected = format!(
+            r#"{{"manifest":{{"version":1,"base":"{base}","works":[{}],"tail":"{tail}"}},"sha256":"{digest}"}}"#,
+            works.join(",")
+        );
+        let input = LotInput::new("review_manifest", Manifest::new(&base, &entries[..=at]).unwrap()).unwrap();
+        let mut inputs = Vec::new();
+        input.add("ci.yml", &mut inputs).unwrap();
+        assert_eq!(inputs, [("review_manifest".to_string(), expected)]);
+    }
+}
+
+#[tokio::test]
+async fn an_invalid_or_oversized_lot_manifest_is_refused_before_dispatch() {
+    let hub = Hub::new().with(with_manifest);
+    let head = hub.committed().await;
+    let mut entry = entries_for(std::slice::from_ref(&head)).remove(0);
+    entry.head = "bad".to_string();
+    let invalid = judge_entries(&hub, &[entry.clone()], hub.round()).await.unwrap_err();
+    assert!(invalid.why.contains("full lowercase Git object IDs"), "{invalid:?}");
+    entry.head = head;
+    let entries: Vec<_> = (1..=600)
+        .map(|work| LotEntry {
+            work,
+            item: work + 600,
+            ..entry.clone()
+        })
+        .collect();
+    let oversized = judge_entries(&hub, &entries, hub.round()).await.unwrap_err();
+    assert!(oversized.why.contains("65,535 characters"), "{oversized:?}");
+    assert!(hub.dispatched().is_empty());
+}
+
+#[tokio::test]
+async fn a_manifest_input_cannot_shadow_a_dispatch_input_with_different_case() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().unwrap().lot_input = Some("COMMIT".to_string());
+    });
+    let head = hub.committed().await;
+    hub.green(&head);
+    let entries = entries_for(std::slice::from_ref(&head));
+    let verdict = judge_entries(&hub, &entries, hub.round()).await;
+    assert!(hub.dispatched().is_empty(), "a colliding input reached dispatch");
+    let problem = verdict.unwrap_err();
+    assert!(
+        problem.why.contains("COMMIT") && problem.why.contains("commit"),
+        "{problem:?}"
+    );
+}
+
+#[test]
+fn the_dispatch_limit_counts_the_whole_escaped_input_map() {
+    let base = "a".repeat(40);
+    let entries = entries_for(std::slice::from_ref(&base));
+    let input = LotInput::new("review_manifest", Manifest::new(&base, &entries).unwrap()).unwrap();
+    let mut initial = vec![("other".to_string(), "\"\n".to_string())];
+    input.add("ci.yml", &mut initial).unwrap();
+    let map: BTreeMap<_, _> = initial.into_iter().collect();
+    let remaining = 65_535 - serde_json::to_string(&map).unwrap().len();
+    let exact = format!("\"\n{}", "a".repeat(remaining));
+    let mut at_limit = vec![("other".to_string(), exact.clone())];
+    input.add("ci.yml", &mut at_limit).unwrap();
+    let mut above_limit = vec![("other".to_string(), format!("{exact}a"))];
+    assert!(
+        input
+            .add("ci.yml", &mut above_limit)
+            .unwrap_err()
+            .why
+            .contains("65,535")
+    );
+    let mut too_many: Vec<_> = (0..25).map(|n| (format!("input{n}"), String::new())).collect();
+    assert!(
+        input
+            .add("ci.yml", &mut too_many)
+            .unwrap_err()
+            .why
+            .contains("25 inputs")
+    );
+}
+
+// A squash can make the same commit from two original heads, which the commit alone does not tell apart: the manifest
+// names each work's original head, so a run asked for on that commit under one head is not the run for the other. The
+// commit and the two heads are given to the host as the engine gives them, so that no squash is made here: that two
+// heads squash to one commit is git's, and `acts::lots` holds the heads a squashed lot keeps.
+#[tokio::test]
+async fn the_same_commit_with_a_different_original_head_gets_a_new_run() {
+    let hub = Hub::new().with(with_manifest);
+    let commit = hub.committed().await;
+    hub.green(&commit);
+    let heads = ["a".repeat(40), "b".repeat(40)];
+    let mut entries = entries_for(std::slice::from_ref(&commit));
+    let asking = hub.round();
+    for head in [&heads[0], &heads[1], &heads[1]] {
+        entries[0].head.clone_from(head);
+        judge_entries(&hub, &entries, asking).await.unwrap().unwrap();
+    }
+    let calls = calls(&hub);
+    assert_eq!(calls.len(), 2, "the retry under the same head asks for nothing");
+    assert_ne!(calls[0].2, calls[1].2);
+    let manifests = manifest_inputs(&hub, "review_manifest");
+    for (at, head) in heads.iter().enumerate() {
+        let value: serde_json::Value = serde_json::from_str(manifests[at].2.as_ref().unwrap()).unwrap();
+        assert_eq!(value["manifest"]["works"][0]["head"], *head);
+        assert_eq!(value["manifest"]["tail"], commit);
+    }
 }
 
 /// What the check branches hold each time a run is asked for, from now on, in the order the runs are asked for.
@@ -121,7 +326,7 @@ fn counted(hub: &Hub) -> BTreeMap<(String, String), usize> {
 }
 
 /// The value a run of the hub's work is named by: of its round `asking`, on the commit, of the workflow, as `runs` says.
-fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str) -> String {
+fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str, named: Option<Named>) -> String {
     let given = hub.host.given();
     let request = Request {
         work: WORK,
@@ -130,8 +335,12 @@ fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str) 
         again: 0,
         runs,
         given: &given,
+        lot_input: None,
     };
-    hub.host.call(request, workflow)
+    match named {
+        Some(named) => hub.host.fast_call(request, workflow, &Selection::new(&named)),
+        None => hub.host.call(request, workflow),
+    }
 }
 
 // A lot of four whose last commit fails only by the lint, a check the fast workflow runs by name, which fails again there
@@ -194,7 +403,14 @@ async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check
     for ((workflow, commit, call), heads) in calls(&hub).into_iter().zip(held).skip(3) {
         assert_eq!(
             call,
-            call_of(&hub, asking, &commit, Runs::Search, &workflow),
+            call_of(
+                &hub,
+                asking,
+                &commit,
+                Runs::Search,
+                &workflow,
+                Some(fast::named(&[], &["lint"]))
+            ),
             "{commit}"
         );
         assert!(
@@ -210,7 +426,7 @@ async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check
 // not fail the last commit.
 #[tokio::test]
 async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_alone() {
-    let hub = Hub::new().with(super::again::two_full);
+    let hub = Hub::new().with(super::again::two_full).with(with_manifest);
     let commits = four(&hub).await;
     let green = || Some(("test-results", fast::junit_green()));
     for commit in &commits {
@@ -253,6 +469,18 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_
         (key("slow.yml", &commits[2]), 2),
     ]);
     assert_eq!(counted(&hub), expected);
+    assert_manifest_inputs(&hub, &commits);
+    let asked = hub.dispatched().len();
+    let next = lot_judged(&hub, &commits[..3], hub.round()).await;
+    assert_eq!(next.red.map(|(at, _)| at), Some(2));
+    let prefix: Vec<_> = manifest_inputs(&hub, "review_manifest")
+        .into_iter()
+        .skip(asked)
+        .filter(|(_, commit, _)| *commit == commits[1])
+        .collect();
+    assert_eq!(prefix.len(), 1);
+    assert_eq!(prefix[0].0, "slow.yml");
+    assert_manifest_inputs(&hub, &commits);
 }
 
 // A lot of four whose last commit fails `tools::tests::b` again, which passes on main's head: the second commit has no
@@ -351,13 +579,35 @@ async fn the_whole_check_judges_a_step_whose_run_gave(results: &str) {
         .filter(|(_, commit, _)| *commit == commits[0])
         .map(|(workflow, _, call)| (workflow, call))
         .collect();
-    let call = |runs: Runs, workflow: &str| (workflow.to_string(), call_of(&hub, asking, &commits[0], runs, workflow));
+    let call = |runs: Runs, workflow: &str, named| {
+        (
+            workflow.to_string(),
+            call_of(&hub, asking, &commits[0], runs, workflow, named),
+        )
+    };
+    // The run again of the whole check runs the test that failed beside the checks the fast workflow runs by name, which
+    // the project declares as `lint`; the step's own run names the test alone.
+    let lint = ["lint"];
     assert_eq!(
         on_first,
         [
-            call(Runs::Search, "fast.yml"),
-            call(Runs::Own, "ci.yml"),
-            call(Runs::Own, "fast.yml")
+            call(Runs::Search, "fast.yml", Some(fast::named(&["tools::tests::b"], &[]))),
+            call(Runs::Own, "ci.yml", None),
+            call(Runs::Own, "fast.yml", Some(fast::named(&["tools::tests::b"], &lint)))
+        ]
+    );
+    // What those runs were asked to run, read from the dispatches themselves and not from the call's own builder.
+    let asked: Vec<(String, String, String)> = (runs(&hub).into_iter())
+        .filter(|(_, commit, ..)| *commit == commits[0])
+        .map(|(workflow, _, tests, checks)| (workflow, tests, checks))
+        .collect();
+    let b = "tools::tests::b\n".to_string();
+    assert_eq!(
+        asked,
+        [
+            ("fast.yml".to_string(), b.clone(), String::new()),
+            ("ci.yml".to_string(), String::new(), String::new()),
+            ("fast.yml".to_string(), b, "[\"lint\"]".to_string()),
         ]
     );
 }
@@ -430,7 +680,7 @@ async fn a_too_slow_new_test_is_found_at_the_first_commit_it_runs_on() {
 // for twice.
 #[tokio::test]
 async fn a_search_tried_again_dispatches_nothing_new() {
-    let hub = Hub::new();
+    let hub = Hub::new().with(with_manifest);
     let first = hub.committed().await;
     let place = hub.place();
     let commits = [
@@ -472,6 +722,135 @@ async fn a_search_tried_again_dispatches_nothing_new() {
     assert_eq!(
         (again.red.map(|(at, red)| (at, red.failed)), again.steps),
         (first.red.map(|(at, red)| (at, red.failed)), first.steps)
+    );
+}
+
+// The same prefix can need a different test on a later round of the check. Its old result only answers the old
+// selection. The results contain exactly the test each run was set up to answer. Its third round tries the new
+// selection again, which finds its run among the two the prefix's commit now has and asks for none. It is in the nightly
+// group `lot-retries`: each judged commit pushes a branch, and its three rounds pass the limit for one test.
+#[tokio::test]
+async fn a_search_of_the_same_prefix_uses_the_tests_that_failed_the_new_tail() {
+    let hub = Hub::new().with(with_manifest);
+    let [first, second, old_tail, new_tail] = four(&hub).await;
+    let main = hub.main_on_github();
+    let a: Case = ("carry", "tools::tests::a", true, 10);
+    let b: Case = ("carry", "tools::tests::b", true, 10);
+    let red_a: Case = (a.0, a.1, false, a.3);
+    let red_b: Case = (b.0, b.1, false, b.3);
+    full(&hub, &old_tail, &[red_a]);
+    full(&hub, &new_tail, &[red_b]);
+    fast_in_turn(&hub, &old_tail, &[&[red_a]]);
+    fast_in_turn(&hub, &new_tail, &[&[red_b]]);
+    fast_in_turn(&hub, &second, &[&[a], &[red_b]]);
+    fast_in_turn(&hub, &first, &[&[b]]);
+    fast_in_turn(&hub, &main, &[&[a], &[b]]);
+
+    let run = RunId(1);
+    let old = [first.clone(), second.clone(), old_tail];
+    let new = [first, second.clone(), new_tail];
+    let judged = lot_judged(&hub, &old, Asking::Round(run, 1)).await;
+    assert_eq!(judged.red.map(|(at, _)| at), Some(2));
+    let judged = lot_judged(&hub, &new, Asking::Round(run, 2)).await;
+    let selected = |commit: &str| {
+        runs(&hub)
+            .into_iter()
+            .filter(|(_, ran, _, _)| ran == commit)
+            .map(|(_, _, tests, _)| tests)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(&second), ["tools::tests::a\n", "tools::tests::b\n"]);
+    assert_eq!(selected(&main), ["tools::tests::a\n", "tools::tests::b\n"]);
+    assert_eq!(judged.red.map(|(at, _)| at), Some(1));
+    let asked = hub.dispatched().len();
+    let judged = lot_judged(&hub, &new, Asking::Round(run, 3)).await;
+    assert_eq!(judged.red.map(|(at, _)| at), Some(1));
+    assert_eq!(hub.dispatched().len(), asked, "the same selection is reused");
+    let prefix_calls: Vec<_> = calls(&hub)
+        .into_iter()
+        .filter(|(_, commit, _)| *commit == second)
+        .collect();
+    assert_ne!(prefix_calls[0].2, prefix_calls[1].2);
+    let values: Vec<_> = manifest_inputs(&hub, "review_manifest")
+        .into_iter()
+        .filter(|(_, commit, _)| *commit == second)
+        .map(|(_, _, value)| value.unwrap())
+        .collect();
+    assert_eq!(values[0], values[1]);
+    assert!(
+        manifest_inputs(&hub, "review_manifest")
+            .into_iter()
+            .filter(|(_, commit, _)| *commit == main)
+            .all(|(_, _, value)| value.is_none())
+    );
+}
+
+// A declaration refreshed as the tail begins must not change the inputs of a whole fallback in the same lot.
+#[tokio::test]
+async fn a_lot_uses_one_declaration_even_when_a_search_falls_back_to_the_whole_check() {
+    let hub = Hub::new().with(with_manifest).with(|config| {
+        config.ci.as_mut().unwrap().full.work_input = "original_work".to_string();
+    });
+    let [first, second, tail, next] = four(&hub).await;
+    fails(&hub, &tail);
+    hub.github()
+        .of_workflow_in_turn("fast.yml", &second, vec![(vec![passed("test")], None)]);
+    let green = [("carry", "tools::tests::a", true, 10)];
+    full(&hub, &second, &green);
+    full(&hub, &next, &green);
+    let main = hub.main_on_github();
+    fast_in_turn(&hub, &main, &[&green]);
+    let cell = hub.host.given_cell();
+    hub.github().on_dispatch(move || {
+        let mut given = (*cell.get()).clone();
+        let ci = given.ci.as_mut().unwrap();
+        ci.full.work_input = "changed_work".to_string();
+        ci.lot_input = Some("next_manifest".to_string());
+        cell.set(given);
+    });
+
+    let commits = [first, second.clone(), tail.clone()];
+    let judged = lot_judged(&hub, &commits, hub.round()).await;
+    assert_eq!(judged.red.map(|(at, _)| at), Some(2));
+    assert_manifest_inputs(&hub, &commits);
+    assert!(
+        manifest_inputs(&hub, "next_manifest")
+            .iter()
+            .all(|(_, _, value)| value.is_none())
+    );
+    let second_runs: Vec<_> = calls(&hub)
+        .into_iter()
+        .filter(|(_, id, _)| *id == second)
+        .map(|(workflow, _, _)| workflow)
+        .collect();
+    assert_eq!(second_runs, ["fast.yml", "ci.yml"]);
+    assert_eq!(hub.host.given().ci.as_ref().unwrap().full.work_input, "changed_work");
+    let judged = lot_judged(&hub, std::slice::from_ref(&next), hub.round()).await;
+    assert!(judged.red.is_none());
+    let last = manifest_inputs(&hub, "next_manifest").pop().unwrap();
+    let value: serde_json::Value = serde_json::from_str(last.2.as_ref().unwrap()).unwrap();
+    assert_eq!(last.1, next);
+    assert_eq!(value["manifest"]["tail"], next);
+    assert_eq!(value["manifest"]["works"].as_array().unwrap().len(), 1);
+    let seen: Vec<_> = hub
+        .dispatched()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { workflow, inputs, .. } if workflow == "ci.yml" => {
+                let value = |want: &str| inputs.iter().find(|(name, _)| name == want).unwrap().1.clone();
+                let input = inputs.iter().find(|(name, _)| name.ends_with("_work")).unwrap();
+                Some((value("commit"), input.0.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (tail, "original_work".to_string()),
+            (second, "original_work".to_string()),
+            (next, "changed_work".to_string()),
+        ]
     );
 }
 

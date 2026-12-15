@@ -8,7 +8,9 @@ use store::Continues;
 use tokio::sync::Mutex;
 
 use crate::held::Stop;
-use crate::host::{Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict};
+use crate::host::{
+    Asking, Branch, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict,
+};
 
 /// The host as the act of one round reaches it. The first of the act's requests that the host answers without an error
 /// tells the round that the host answered it ([`Teller::answered`]), as an agent's round tells the first message of the
@@ -40,6 +42,12 @@ impl<H> Answering<H> {
 }
 
 impl<H: Host> Host for Answering<H> {
+    type CheckSettings = H::CheckSettings;
+
+    fn check_settings(&self) -> Self::CheckSettings {
+        self.host.check_settings()
+    }
+
     async fn main(&self) -> Result<String, String> {
         let main = self.host.main().await;
         self.tell(main.is_ok());
@@ -55,15 +63,15 @@ impl<H: Host> Host for Answering<H> {
     async fn judge(
         &self,
         branch: &Branch<'_>,
-        commit: &str,
-        main: &str,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
         part: &Part,
         asking: Asking,
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
         let verdict = (self.host)
-            .judge(branch, commit, main, part, asking, repository, stop)
+            .judge(branch, manifest, settings, part, asking, repository, stop)
             .await;
         self.tell(matches!(verdict, Ok(Some(_))));
         verdict

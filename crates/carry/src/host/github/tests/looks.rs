@@ -65,17 +65,18 @@ async fn a_call_withdrawn_after_the_lookup_starts_no_run() {
         again: 0,
         runs: super::super::fast::Runs::Own,
         given: &given,
+        lot_input: None,
     };
     let held: Held<u8, ()> = Held::new();
     let stop = held.hold(1, ()).expect("held");
+    let asked = named(&["tools::tests::a"], &[]);
     let runs = hub
         .host
-        .fast_runs(fast, request, &stop)
+        .fast_runs(fast, request, &asked, &stop)
         .await
         .unwrap()
         .expect("not stopped");
     held.stop(1, ());
-    let asked = named(&["tools::tests::a"], &[]);
     let said = hub
         .host
         .run_role(fast, request, &asked, None, runs, &stop)
@@ -111,9 +112,10 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
                 again: 0,
                 runs: super::super::fast::Runs::Own,
                 given: no_given(),
+                lot_input: None,
             };
             let stop = Stop::never();
-            let runs = host.fast_runs(fast, request, &stop).await?.expect("not stopped");
+            let runs = host.fast_runs(fast, request, asked, &stop).await?.expect("not stopped");
             host.run_role(fast, request, asked, None, runs, &stop).await
         }
     };

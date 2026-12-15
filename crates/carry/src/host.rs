@@ -313,6 +313,51 @@ pub struct NewTest {
 /// The whole check, as [`Host::verdict`] asks for it.
 static WHOLE: Part = Part::Whole;
 
+/// One work of a check, with the branch tip used to make its synthetic commit.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct LotEntry {
+    pub(crate) work: u64,
+    pub(crate) item: u64,
+    pub(crate) head: String,
+    pub(crate) commit: String,
+}
+
+impl LotEntry {
+    pub(crate) fn new(branch: &Branch<'_>, head: String, commit: String) -> Self {
+        Self {
+            work: branch.work.0,
+            item: branch.item.0,
+            head,
+            commit,
+        }
+    }
+}
+
+/// The ordered works through the commit being judged. The first stands on base, each later one on the commit before it.
+#[derive(Clone, Copy, Debug)]
+pub struct Manifest<'a> {
+    base: &'a str,
+    works: &'a [LotEntry],
+    tail: &'a str,
+}
+
+impl<'a> Manifest<'a> {
+    fn new(base: &'a str, works: &'a [LotEntry]) -> Result<Self, Failed> {
+        let Some(last) = works.last() else {
+            return Err(Failed::refused("a lot of no commit has nothing to judge"));
+        };
+        Ok(Self {
+            base,
+            works,
+            tail: &last.commit,
+        })
+    }
+
+    pub fn tail(self) -> &'a str {
+        self.tail
+    }
+}
+
 /// What a host found of the commits of a lot, each made on the one before it in the lot's order, the first on main
 /// ([`lot_verdict`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -382,16 +427,15 @@ impl Halving {
 pub(crate) async fn lot_verdict(
     host: &impl Host,
     branch: &Branch<'_>,
-    commits: &[String],
+    works: &[LotEntry],
     main: &str,
     (asking, repository): (Asking, &Mutex<()>),
     stop: &mut Stop,
 ) -> Result<Option<LotVerdict>, Failed> {
-    let Some(last_commit) = commits.last() else {
-        return Err(Failed::refused("a lot of no commit has nothing to judge"));
-    };
+    let manifest = Manifest::new(main, works)?;
+    let settings = host.check_settings();
     let Some(last) = host
-        .verdict(branch, last_commit, main, asking, repository, stop)
+        .verdict(branch, manifest, &settings, asking, repository, stop)
         .await?
     else {
         return Ok(None);
@@ -406,11 +450,12 @@ pub(crate) async fn lot_verdict(
     // default: a host that names no part of what failed is judged whole on the commits before, which runs everything that
     // could have failed.
     let part = last.part.clone().unwrap_or(Part::Whole);
-    let mut halving = Halving::of(commits.len());
-    let mut failing = std::collections::BTreeMap::from([(commits.len() - 1, last.clone())]);
+    let mut halving = Halving::of(works.len());
+    let mut failing = std::collections::BTreeMap::from([(works.len() - 1, last.clone())]);
     while let Some(at) = halving.next() {
+        let prefix = Manifest::new(main, &works[..=at])?;
         let Some(judged) = host
-            .judge(branch, &commits[at], main, &part, asking, repository, stop)
+            .judge(branch, prefix, &settings, &part, asking, repository, stop)
             .await?
         else {
             return Ok(None);
@@ -442,6 +487,11 @@ pub(crate) async fn lot_verdict(
 /// Where the project's repository is hosted. A failure of the host itself (it cannot be reached, it refuses, it does
 /// not answer in time) is an `Err` with its reason, which fails the act's round: it says nothing of the work's code.
 pub trait Host: Send + Sync + 'static {
+    /// A view of the host's settings shared by the tail and every search step of a lot.
+    type CheckSettings: Send + Sync;
+
+    fn check_settings(&self) -> Self::CheckSettings;
+
     /// The head of the main branch, brought into the local repository where it is kept elsewhere: what a work starts
     /// from and is checked against.
     fn main(&self) -> impl Future<Output = Result<String, String>> + Send;
@@ -458,14 +508,14 @@ pub trait Host: Send + Sync + 'static {
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Landing, Failed>> + Send;
 
-    /// The verdict on the commit, the one a merge of the work would land ([`Host::landing`]), whose first parent is the
-    /// head of main `main`, as the round of the check that asks finds it, judged on the `part` of the check named: the
+    /// The verdict on the last commit in `manifest`, the one a merge would land ([`Host::landing`]). The manifest starts
+    /// at main's head as the check found it. The host judges the `part` of the check named: the
     /// whole check, or only what failed another commit of its lot, the host judging the whole check where that part
     /// cannot be judged on this commit; none where it was told to stop. The work's branch is not changed. A failure
     /// fails it, whatever else passes, but where the host runs tests by name and only tests failed: those are run on the
     /// commit again, a test that passes there no longer failing it and being observed, and what fails again is run on
-    /// `main`, a commit whose every such test fails there too being held ([`Verdict::held`]); and where a full workflow
-    /// failed only by a job nothing of its own explains, it is run on `main` as well, a commit each of whose such
+    /// the manifest's base, a commit whose every such test fails there too being held ([`Verdict::held`]); and where a full workflow
+    /// failed only by a job nothing of its own explains, it is run on the base as well, a commit each of whose such
     /// workflows fails there, and nothing else, being held. A verdict that failed says the part that failed it
     /// ([`Verdict::part`]). Checks that could not be run fail the round, with the kind of the cause where the host tells
     /// it ([`Failed`]). `repository` is the lock the acts hold while they work in the project's repository: a host whose
@@ -474,8 +524,8 @@ pub trait Host: Send + Sync + 'static {
     fn judge(
         &self,
         branch: &Branch<'_>,
-        commit: &str,
-        main: &str,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
         part: &Part,
         asking: Asking,
         repository: &Mutex<()>,
@@ -486,13 +536,30 @@ pub trait Host: Send + Sync + 'static {
     fn verdict(
         &self,
         branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        asking: Asking,
+        repository: &Mutex<()>,
+        stop: &mut Stop,
+    ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send {
+        self.judge(branch, manifest, settings, &WHOLE, asking, repository, stop)
+    }
+
+    /// Asks the ordinary verdict with a single entry for a test of the host.
+    #[cfg(test)]
+    async fn verdict_at(
+        &self,
+        branch: &Branch<'_>,
         commit: &str,
         main: &str,
         asking: Asking,
         repository: &Mutex<()>,
         stop: &mut Stop,
-    ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send {
-        self.judge(branch, commit, main, &WHOLE, asking, repository, stop)
+    ) -> Result<Option<Verdict>, Failed> {
+        let entry = LotEntry::new(branch, commit.to_string(), commit.to_string());
+        let manifest = Manifest::new(main, std::slice::from_ref(&entry))?;
+        self.verdict(branch, manifest, &self.check_settings(), asking, repository, stop)
+            .await
     }
 
     /// Merges the work into main, and gives the commit the merge made main's head with. Where `checked` names the commit
@@ -746,6 +813,12 @@ pub(crate) fn kept_main(project: &crate::settings::Project) -> String {
 
 /// A host shared, as the acts and the tools share it.
 impl<H: Host> Host for Arc<H> {
+    type CheckSettings = H::CheckSettings;
+
+    fn check_settings(&self) -> Self::CheckSettings {
+        (**self).check_settings()
+    }
+
     async fn main(&self) -> Result<String, String> {
         (**self).main().await
     }
@@ -757,15 +830,15 @@ impl<H: Host> Host for Arc<H> {
     async fn judge(
         &self,
         branch: &Branch<'_>,
-        commit: &str,
-        main: &str,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
         part: &Part,
         asking: Asking,
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
         (**self)
-            .judge(branch, commit, main, part, asking, repository, stop)
+            .judge(branch, manifest, settings, part, asking, repository, stop)
             .await
     }
 

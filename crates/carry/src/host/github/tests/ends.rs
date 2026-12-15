@@ -117,7 +117,7 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
     let place = hub.place();
     let main = hub.main_on_github();
     (hub.host
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await)
         .expect("checked")
         .expect("nothing stopped it");
@@ -209,7 +209,7 @@ async fn the_check_fails_where_the_tests_that_passed_took_longer_than_their_mach
     let suites = driver::timed::suites(&history_of_m(20), 19);
     let mut stop = Stop::never().suites(suites);
     let verdict = (hub.host)
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("nothing stopped it");
@@ -241,7 +241,7 @@ async fn the_check_fails_where_the_tests_that_passed_took_longer_than_their_mach
         .collect();
     let mut stop = Stop::never().suites(driver::timed::suites(&steady, 19));
     let verdict = (hub.host)
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("nothing stopped it");
@@ -276,7 +276,7 @@ async fn the_check_says_which_machine_it_did_not_judge_and_how_many_tests_named_
     let main = hub.main_on_github();
     let mut stop = Stop::never().suites(driver::timed::suites(&history_of_m(10), 19));
     let verdict = (hub.host)
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("nothing stopped it");
@@ -324,7 +324,7 @@ async fn the_check_says_where_a_machines_checks_share_no_test_with_the_commit() 
         .collect();
     let mut stop = Stop::never().suites(driver::timed::suites(&history, 19));
     let verdict = (hub.host)
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("nothing stopped it");
@@ -362,7 +362,7 @@ async fn the_check_says_each_full_workflow_s_run_apart_where_the_project_has_two
     let place = hub.place();
     let main = hub.main_on_github();
     (hub.host
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await)
         .expect("checked")
         .expect("nothing stopped it");
@@ -420,7 +420,7 @@ async fn a_full_workflow_refused_leaves_the_others_read_and_the_check_failing_wi
     let mut stop = Stop::never().hosting(reply.hosting());
     let (place, main) = (hub.place(), hub.main_on_github());
     let failed = (hub.host)
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect_err("the refusal fails the check");
     assert!(failed.why.contains("ci.yml is refused"), "{}", failed.why);
@@ -466,7 +466,7 @@ async fn the_full_workflows_are_said_in_the_order_they_are_declared_though_the_s
     };
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+            .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop),
         finishing
     );
     let verdict = verdict.expect("checked").expect("nothing stopped it");
@@ -528,7 +528,7 @@ async fn the_page_is_told_the_first_full_run_not_over_and_the_next_as_it_ends() 
     };
     let (verdict, ()) = tokio::join!(
         hub.host
-            .verdict(&on_branch, &head, &main, round, &repository, &mut stop),
+            .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop),
         going
     );
     verdict.expect("checked").expect("nothing stopped it");
@@ -1011,7 +1011,7 @@ async fn the_check_names_each_machine_whose_tests_took_longer_than_its_own_histo
         .collect();
     let mut stop = Stop::never().suites(driver::timed::suites(&history, 19));
     let verdict = (hub.host)
-        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .verdict_at(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
         .await
         .expect("checked")
         .expect("nothing stopped it");

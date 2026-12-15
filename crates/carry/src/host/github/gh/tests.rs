@@ -1410,6 +1410,36 @@ esac
     )
 }
 
+#[tokio::test]
+async fn a_workflow_dispatch_sends_a_json_manifest_as_one_string_input() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gh");
+    let body = dir.path().join("body");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncat > '{}'\nprintf 'HTTP/2 204 No Content\\r\\n\\r\\n'\n",
+            body.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    );
+    let value = r#"{"manifest":{"version":1},"sha256":"example"}"#;
+    gh.dispatch("ci.yml", "main", &[("review_manifest".to_string(), value.to_string())])
+        .await
+        .unwrap();
+    let asked: Value = serde_json::from_slice(&std::fs::read(body).unwrap()).unwrap();
+    assert_eq!(asked, json!({"ref":"main","inputs":{"review_manifest":value}}));
+}
+
 /// A job of a run as GitHub lists it, that ran and passed.
 fn passed_job(id: u64) -> Value {
     json!({ "id": id, "name": format!("job {id}"), "status": "completed", "conclusion": "success",

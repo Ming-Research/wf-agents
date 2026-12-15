@@ -76,6 +76,15 @@ A project's tests meet one contract: JUnit results, one name each, fast and full
 - replaced: A declaration that names one runner for each workflow (`runner`) was on main; the owner changed it, because the engine picks among machines, so each workflow names those it may run on in order (`runners`) and takes the one picked as an input.
 - rejected: an agent proposed also reading the old `runner` key as a list of one while projects change; the owner rejected it, because it would be a second way to write the same thing, which someone must remember to remove.
 
+### decision a-project-declares-one-input-for-the-lot-manifest
+A project may declare one common input that carries the lot manifest to the fast and all full workflows checking a lot's commit, including when the lot contains one work.
+- rejected: an agent proposed opting in one workflow at a time; the architect rejected it for the owner, because a new workflow or a change of search method could leave a check without the manifest.
+- rejected: an agent proposed requiring the input for every project; the architect rejected it for the owner, because projects would have to update their workflows together even if they did not use the manifest.
+
+### decision a-lot-manifest-and-its-digest-use-one-input
+The lot manifest input is one JSON object holding the versioned manifest and its SHA-256 digest, calculated over the manifest's compact UTF-8 JSON in the specified field order.
+- rejected: an agent proposed sending the original text and its digest in two inputs; the architect rejected it for the owner, because every workflow would have to declare both inputs and check that they arrive together.
+
 ### decision agents-read-the-records-by-one-query
 An agent reads the engine's records through `query`, a read-only SQL query asked for in its return, and its cell's data by `version`; the architect also reads through `look` what the engine works out.
 - rejected: an agent proposed that the engine give each round everything it might need from the records; the owner rejected it, because SQL is needed: an agent given a query, the store and a short description gets what it wants on the first try, while what the engine gives is a guess.
