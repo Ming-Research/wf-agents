@@ -473,19 +473,30 @@ fn the_architect_may_turn_an_approach_down_for_the_owner() {
     }
 }
 
-// The architect's choice is in the form only with `for the owner`, and no one else turns an approach down for the owner.
-// Fails where `the architect rejected it, because` or another writer's line is let in.
+#[test]
+fn the_overseer_may_turn_an_approach_down_for_the_owner() {
+    let rejected = REJECTED.replace("the owner rejected it", "the overseer rejected it for the owner");
+    let replaced = REPLACED.replace("the owner changed it", "the overseer changed it for the owner");
+    assert_no_faults(&[file(
+        "decisions/extra.md",
+        &entries(&[decision("spoken-log", FIRST, &[&rejected, &replaced])]),
+    )]);
+}
+
+// Choices made by a delegate use `for the owner` and name an accepted delegate.
 #[test]
 fn a_line_that_turns_an_approach_down_for_the_owner_in_another_way_is_a_fault_at_it() {
     let approach = "one log for all works";
     let because = "because a work's log could not be read alone.";
     let lines = [
         format!("- rejected: an agent proposed {approach}; the architect rejected it, {because}"),
+        format!("- rejected: an agent proposed {approach}; the overseer rejected it, {because}"),
         format!("- rejected: an agent proposed {approach}; the assistant rejected it for the owner, {because}"),
         format!("- rejected: an agent proposed {approach}; the architect rejected it for the owner."),
         format!("- rejected: an agent proposed {approach}; the architect rejected it for the owner {because}"),
         format!("- rejected: an agent proposed {approach}; the owner rejected it for the owner, {because}"),
         format!("- replaced: {approach} was on main; the architect changed it, {because}"),
+        format!("- replaced: {approach} was on main; the overseer changed it, {because}"),
         format!("- replaced: {approach} was on main; the session architect changed it for the owner, {because}"),
         format!("- replaced: {approach} was on main; the architect changed it for the owner."),
     ];

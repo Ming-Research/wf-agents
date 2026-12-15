@@ -80,6 +80,6 @@ the one given at the time the choice was made, or the gains and costs of its que
 end it with the repository file that holds the data, as in "(data: `<path>`)". A line says only what happened when the
 choice was made. It names no work, item or date: the file's history keeps those.
 
-Write who made a choice as the input says who wrote it: the owner, as above; the architect or the session
-`architect`, `the architect rejected it for the owner` or `the architect changed it for the owner`. A choice written by
-another session, or by no one recorded, stays out: say so in `observations`.
+Use `the architect` for the architect or session `architect`. Use `the overseer` only for answer versions written by
+session `overseer` to questions put to the owner. Follow either with `rejected it for the owner` or
+`changed it for the owner`. Report all remaining choices by sessions or unknown writers only in `observations`.
