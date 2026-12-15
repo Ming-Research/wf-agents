@@ -20,6 +20,7 @@ import { FormTree } from './FormTree';
 import { type ConditionRow, type LineRow, type Matrix, canRun, kindOf, namesItself, where } from './matrix';
 import { Arrow, Attr, ListRow, Panel, PanelPart, ReadFailed, StatusLine } from './parts';
 import {
+  SIDE_WORDS,
   charactersWords,
   conditionWords,
   faultWords,
@@ -33,7 +34,7 @@ import {
   thereWhen,
   writersBesideCells,
 } from './words';
-import { toolFileUnreadable } from './works/words';
+import { PARTS_WORDS, toolFileUnreadable } from './works/words';
 
 /// What the named tests among these keys say, each as its file writes it; none where no key is a test.
 function testsSay(keys: Condition[]): string | undefined {
@@ -65,7 +66,7 @@ function EveryAgentRow(props: { cell: Cell; flow: Flow; onChoose: (c: Chosen) =>
   return (
     <ListRow>
       <Choose chosen={{ everyAgent: true }} onChoose={onChoose}>
-        <span className="mono">every_agent</span>
+        <span className="mono">{SIDE_WORDS.everyAgent}</span>
       </Choose>
       <Attr name="reads" value={names.join(', ')} />
     </ListRow>
@@ -96,13 +97,13 @@ export function Faults({ faults }: { faults: Fault[] }) {
       <thead>
         <tr>
           <th scope="col" className="label">
-            File
+            {SIDE_WORDS.faultFile}
           </th>
           <th scope="col" className="label">
-            Field
+            {SIDE_WORDS.faultField}
           </th>
           <th scope="col" className="label">
-            What is wrong
+            {SIDE_WORDS.faultWhat}
           </th>
         </tr>
       </thead>
@@ -114,7 +115,7 @@ export function Faults({ faults }: { faults: Fault[] }) {
               {fault.field ? (
                 <span className="mono">{fault.field}</span>
               ) : (
-                <span className="muted">the whole file</span>
+                <span className="muted">{SIDE_WORDS.wholeFile}</span>
               )}
             </td>
             <td>{faultWords(fault)}</td>
@@ -147,7 +148,7 @@ function Cells({
             <Choose chosen={{ cell: id }} onChoose={onChoose}>
               <span className="mono">{id}</span>
             </Choose>
-            {at === 'itself' && <span className="muted"> (itself)</span>}
+            {at === 'itself' && <span className="muted">{SIDE_WORDS.itself}</span>}
           </span>
         );
       })}
@@ -161,7 +162,7 @@ function Folded({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="opener">
       <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Hide' : 'Show'} {label}
+        {PARTS_WORDS.hideOrShow(open)} {label}
       </button>
       {open && children}
     </div>
@@ -233,7 +234,7 @@ function AgentSent({
         {part.pieces.length === 0 ? null : fold ? (
           <>
             <span className="muted">{charactersWords(sizeOf(part))}</span>
-            <Folded label="the text">
+            <Folded label={SIDE_WORDS.theText}>
               {part.what === 'form' ? (
                 <FormTree text={textOf(part.pieces)} part={part.name} />
               ) : (
@@ -283,12 +284,12 @@ function AgentSent({
   return (
     <>
       {unchecked && (
-        <PanelPart label="Not checked">
+        <PanelPart label={SIDE_WORDS.notChecked}>
           <p className="muted">{unchecked}</p>
         </PanelPart>
       )}
       {unknown.length > 0 && (
-        <PanelPart label="Unknown names" count={unknown.length}>
+        <PanelPart label={SIDE_WORDS.unknownNames} count={unknown.length}>
           <ul className="uses">
             {unknown.map((u) => (
               <ListRow key={`${u.name} ${u.source}`}>
@@ -302,7 +303,7 @@ function AgentSent({
       <PanelPart label="program" count={of('program', 'call').length}>
         <ul className="uses">{of('program', 'call').map(row)}</ul>
       </PanelPart>
-      <PanelPart label="System prompt" count={of('system').length}>
+      <PanelPart label={SIDE_WORDS.systemPrompt} count={of('system').length}>
         <ul className="uses">
           <ListRow>
             <Attr name="line" value={line} />
@@ -311,7 +312,7 @@ function AgentSent({
           {of('system').map(row)}
         </ul>
       </PanelPart>
-      <PanelPart label="Message" count={of('message').length}>
+      <PanelPart label={SIDE_WORDS.message} count={of('message').length}>
         <ul className="uses">{of('message').map(row)}</ul>
       </PanelPart>
     </>
@@ -360,7 +361,7 @@ export function CellPanel(props: {
       belongs={
         cell.kind === 'agent' ? (
           <>
-            <span className="line-name">{runBy(cell)}</span> line
+            <span className="line-name">{runBy(cell)}</span>{SIDE_WORDS.lineSuffix}
           </>
         ) : (
           'engine'
@@ -431,7 +432,7 @@ export function CellPanel(props: {
                   <ListRow key={w.name}>
                     <span
                       className="muted mono"
-                      title="Its place among what the cell watches, in the order the cell names them"
+                      title={SIDE_WORDS.watchPlace}
                     >
                       {place + 1}
                     </span>
@@ -465,7 +466,7 @@ export function CellPanel(props: {
                     <ListRow key={r.name}>
                       <span
                         className="muted mono"
-                        title="Its place among what the cell reads, in the order the cell names them"
+                        title={SIDE_WORDS.readPlace}
                       >
                         {place + 1}
                       </span>
@@ -566,7 +567,7 @@ export function CellPanel(props: {
           {cell.kind === 'agent' && (
             <PanelPart label="line" last>
               <p>
-                <Attr name="line" value={cell.line} /> <span className="muted mono">cells</span>{' '}
+                <Attr name="line" value={cell.line} /> <span className="muted mono">{SIDE_WORDS.cells}</span>{' '}
                 <Cells flow={flow} ids={[cell.id, ...sharing]} onChoose={onChoose} />
               </p>
             </PanelPart>
@@ -584,7 +585,7 @@ function WrittenBy(props: { flow: Flow; cell: Cell; block: Block; onChoose: (c: 
   const writers = block.writtenBy.cells;
   return (
     <span>
-      <span className="muted mono">written_by </span>
+      <span className="muted mono">{SIDE_WORDS.writtenByLabel}</span>
       {writers.length > 0 && <Cells flow={flow} from={cell.id} ids={writers} onChoose={onChoose} />}
       {writers.length > 0 && besides.length > 0 && ', '}
       {besides.join(', ')}
@@ -620,22 +621,22 @@ function Readers(props: { flow: Flow; from?: string; block: Block; alone?: boole
   };
   return (
     <>
-      {!alone && <span className="muted mono">read_by </span>}
+      {!alone && <span className="muted mono">{SIDE_WORDS.readByLabel}</span>}
       {cells.length > 0 && (
         <>
-          <span className="muted mono">cells </span>
+          <span className="muted mono">{SIDE_WORDS.cellsLabel}</span>
           <Cells flow={flow} from={from} ids={cells} onChoose={onChoose} />
         </>
       )}
       {conditions.length > 0 && (
         <>
-          <span className="muted mono"> conditions </span>
+          <span className="muted mono">{SIDE_WORDS.conditionsLabel}</span>
           <Cells flow={flow} from={from} ids={conditions} onChoose={onChoose} />
         </>
       )}
       {tests.length > 0 && (
         <>
-          <span className="muted mono"> tests </span>
+          <span className="muted mono">{SIDE_WORDS.testsLabel}</span>
           {tests.map((name, i) => (
             <span key={name}>
               {i > 0 && ', '}
@@ -695,13 +696,13 @@ export function BlockPanel(props: {
       }
       lines={
         <>
-          {block.what !== null && <StatusLine word={<span className="mono">what</span>}>{block.what}</StatusLine>}
-          <StatusLine word={<span className="mono">written_by</span>}>
+          {block.what !== null && <StatusLine word={<span className="mono">{SIDE_WORDS.what}</span>}>{block.what}</StatusLine>}
+          <StatusLine word={<span className="mono">{SIDE_WORDS.writtenBy}</span>}>
             {block.writtenBy.cells.length > 0 && <Cells flow={flow} ids={block.writtenBy.cells} onChoose={onChoose} />}
             {block.writtenBy.cells.length > 0 && besides.length > 0 && ', '}
             {besides.join(', ')}
           </StatusLine>
-          <StatusLine word={<span className="mono">read_by</span>}>
+          <StatusLine word={<span className="mono">{SIDE_WORDS.readBy}</span>}>
             <Readers flow={flow} block={block} alone onChoose={onChoose} />
           </StatusLine>
         </>
@@ -721,7 +722,7 @@ export function BlockPanel(props: {
           </ul>
         </PanelPart>
       )}
-      {backs.length === 0 && <p className="muted">No way back runs through it</p>}
+      {backs.length === 0 && <p className="muted">{SIDE_WORDS.noWayBack}</p>}
       {backs.length > 0 && (
         <PanelPart label="way_back" count={backs.length}>
           <ul className="uses">
@@ -729,7 +730,7 @@ export function BlockPanel(props: {
               <ListRow key={reader}>
                 <span className="mono">
                   {writers.join(', ')} <Arrow to="right" />
-                  <span className="visually-hidden">to</span> {reader}
+                  <span className="visually-hidden">{SIDE_WORDS.to}</span> {reader}
                 </span>
                 <Attr name="watches" value={listed(watched)} />
               </ListRow>
@@ -795,7 +796,7 @@ export function TestPanel(props: { row: ConditionRow; flow: Flow; onChoose: (c: 
       belongs={<span className="mono">{test.file}</span>}
       lines={
         <>
-          <StatusLine word={<span className="mono">says</span>}>{test.words}</StatusLine>
+          <StatusLine word={<span className="mono">{SIDE_WORDS.says}</span>}>{test.words}</StatusLine>
           <StatusLine word={<Attr name="kind" value={snake(test.kind)} />} />
           <StatusLine
             word={
@@ -866,7 +867,7 @@ export function ToolPanel(props: {
       ) : unreadable !== undefined ? (
         <ReadFailed>{toolFileUnreadable(unreadable)}</ReadFailed>
       ) : (
-        <p className="muted">The page was not given the tool's file</p>
+        <p className="muted">{SIDE_WORDS.noToolFile}</p>
       )}
     </Panel>
   );
@@ -890,7 +891,7 @@ export function GroupPanel(props: { name: string; flow: Flow; onChoose: (c: Chos
     return writers.length > 0 ? [{ reader: reader.id, writers }] : [];
   });
   return (
-    <Panel label={`Group ${name}`} title={<span className="mono">{name}</span>} belongs={<span className="mono">flow.toml</span>}>
+    <Panel label={SIDE_WORDS.group(name)} title={<span className="mono">{name}</span>} belongs={<span className="mono">{SIDE_WORDS.flowToml}</span>}>
       <PanelPart label="blocks" count={blocks.length}>
         <ul className="uses">
           {blocks.map((block) => (
@@ -919,7 +920,7 @@ export function GroupPanel(props: { name: string; flow: Flow; onChoose: (c: Chos
               <ListRow key={reader}>
                 <span className="mono">
                   {writers.join(', ')} <Arrow to="right" />
-                  <span className="visually-hidden">to</span> {reader}
+                  <span className="visually-hidden">{SIDE_WORDS.to}</span> {reader}
                 </span>
               </ListRow>
             ))}
@@ -978,7 +979,7 @@ export function EveryAgentPanel(props: { flow: Flow; onChoose: (c: Chosen) => vo
       </PanelPart>
     );
   return (
-    <Panel label="every_agent" title={<span className="mono">every_agent</span>} belongs={<span className="mono">flow.toml</span>}>
+    <Panel label={SIDE_WORDS.everyAgent} title={<span className="mono">{SIDE_WORDS.everyAgent}</span>} belongs={<span className="mono">{SIDE_WORDS.flowToml}</span>}>
       {list(every.reads)}
     </Panel>
   );

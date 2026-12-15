@@ -6,7 +6,7 @@
 import type { CSSProperties } from 'react';
 
 import type { BarLot } from '../works-api';
-import { failureWords, LOT_WORDS, obstacleWords, STATE } from '../works/words';
+import { LOT_WORDS, TRACK_WORDS } from '../works/words';
 
 /// What a stretch of a work's time was: a model at work, the tools running, or no round running while the work waited
 /// for the owner, was paused, waited for the items its item depends on, waited for its project's turn to check and
@@ -55,25 +55,7 @@ export const BAR_KINDS: Record<string, BarKind> = {
   '?': 'unknown',
 };
 
-/// What each kind of stretch is, said on pointing at it: where nothing ran, the state the work stood in, in the words
-/// every view names a state by.
-export const TRACK_WORDS: Record<BarKind, string> = {
-  model: 'A model ran',
-  tool: "The tools or the engine's acts ran",
-  owner: STATE.owner,
-  paused: STATE.paused,
-  items: STATE.items,
-  turn: STATE.turn,
-  slot: 'Waiting for a slot: the engine would have begun a round, and every slot was taken',
-  'usage-limit': `Waiting on the outside: ${failureWords('usageLimit')}`,
-  offline: `Waiting on the outside: ${failureWords('offline')}`,
-  unavailable: `Waiting on the outside: ${failureWords('unavailable')}`,
-  'host-limit': `Waiting on the outside: ${obstacleWords('limit')}`,
-  'host-fault': `Waiting on the outside: ${obstacleWords('fault')}`,
-  'no-runner': `Waiting on the outside: ${obstacleWords('noRunner')}`,
-  gap: 'Nothing ran',
-  unknown: 'Nothing ran; the records do not show what the work waited for',
-};
+export { TRACK_WORDS };
 
 const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
 

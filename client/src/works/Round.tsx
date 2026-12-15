@@ -9,7 +9,7 @@ import { REOPEN_MS } from '../changes';
 import { Attr, ListRow } from '../parts';
 import type { Doing, Done, Following, Missed, Spent } from '../works-api';
 import { Content, Unfold } from './marks';
-import { type Key, count, spentKeys } from './words';
+import { type Key, READ_WORDS, ROUND_WORDS, count, spentKeys } from './words';
 
 /// Keys and their values in a row, wrapping where the row is narrow.
 export function Keys({ keys }: { keys: [string, ReactNode][] }) {
@@ -81,7 +81,7 @@ function DoingRow({ doing }: { doing: Doing }) {
     case 'compacting':
       return (
         <ListRow>
-          <span className="mono">compact_boundary</span>
+          <span className="mono">{ROUND_WORDS.compactBoundary}</span>
         </ListRow>
       );
   }
@@ -176,11 +176,11 @@ export function DoneList({ underWay, follow, load, shown }: {
   const from = open ? 0 : before;
   return (
     <>
-      {done === null && failed === null && <span className="muted small">Reading</span>}
+      {done === null && failed === null && <span className="muted small">{READ_WORDS.reading}</span>}
       {done !== null && all.length === 0 && failed === null && <span className="muted mono">[]</span>}
       {before > 0 && (
         <button type="button" className="link small" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? 'Hide' : 'Show'} {before} earlier
+          {ROUND_WORDS.earlier(open, before)}
         </button>
       )}
       {all.length > 0 && (
@@ -190,12 +190,12 @@ export function DoneList({ underWay, follow, load, shown }: {
           ))}
         </ul>
       )}
-      {failed !== null && <p className="small failed">It could not be read: {failed}</p>}
+      {failed !== null && <p className="small failed">{READ_WORDS.couldNotBeRead(failed)}</p>}
     </>
   );
 }
 
 /// The line's system prompt the round's session began with, which each of its rounds is given, opened by the owner.
 export function SystemPrompt({ load }: { load: () => Promise<string> }) {
-  return <Unfold label="system prompt" load={load} show={(text) => <Content text={text} />} />;
+  return <Unfold label={ROUND_WORDS.systemPrompt} load={load} show={(text) => <Content text={text} />} />;
 }

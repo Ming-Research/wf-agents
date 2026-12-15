@@ -52,63 +52,6 @@ const MADE_UP = [
 const TEST_SUPPORT = ['client/src/system/settings/harness.tsx', 'client/src/no-unstubbed-fetch.ts'];
 const LEFT_BE = [...CATALOGUE, ...MADE_UP, ...TEST_SUPPORT];
 
-// The sources of other views that still say words of the page outside its catalogue, each view with the files its own work
-// moves. This list is the exception of decision the-words-check-reads-the-whole-page-but-the-files-not-yet-moved: a source
-// outside it, new or old, has none, and it only shrinks: the test of the list fails for a file that no longer has one, so a
-// view that is moved strikes its files out, and the list goes when the last is.
-const NOT_YET_MOVED: [string, string[]][] = [
-  [
-    'the frame of the page and the parts the views share',
-    [
-      'client/src/App.tsx',
-      'client/src/Chart.tsx',
-      'client/src/Engine.tsx',
-      'client/src/FlowsList.tsx',
-      'client/src/FormTree.tsx',
-      'client/src/Side.tsx',
-      'client/src/accent.ts',
-      'client/src/diagram.tsx',
-      'client/src/marks.tsx',
-      'client/src/parts.tsx',
-      'client/src/served.ts',
-    ],
-  ],
-  [
-    'the console',
-    [
-      'client/src/console/ItemWindow.tsx',
-      'client/src/console/diff.tsx',
-      'client/src/console/find.tsx',
-      'client/src/console/help.tsx',
-      'client/src/console/index.tsx',
-      'client/src/console/items.ts',
-      'client/src/console/projects.tsx',
-      'client/src/console/real.ts',
-      'client/src/console/snap.ts',
-      'client/src/console/track.tsx',
-    ],
-  ],
-  ['the flow chart', ['client/src/graph/FlowChart.tsx', 'client/src/graph/Viewer.tsx', 'client/src/graph/draw.tsx']],
-  [
-    'the works view',
-    [
-      'client/src/works/History.tsx',
-      'client/src/works/Round.tsx',
-      'client/src/works/StepPanel.tsx',
-      'client/src/works/Told.tsx',
-      'client/src/works/Usage.tsx',
-      'client/src/works/WorkView.tsx',
-      'client/src/works/WorksList.tsx',
-      'client/src/works/marks.tsx',
-      'client/src/works/outline.ts',
-      'client/src/works/pages.ts',
-      'client/src/works/placing.ts',
-      'client/src/works/source.ts',
-    ],
-  ],
-];
-const UNMOVED = new Set(NOT_YET_MOVED.flatMap(([, files]) => files));
-
 interface Problem {
   line: number;
   fatal: boolean;
@@ -277,6 +220,11 @@ describe('the rule of words finds a text of the page written where it is drawn',
     ['a sentence in a string of a statement', 'export const a = "Show changes";\n'],
     ['a sentence among the words of an array', 'export const a = ["Project", "In use now"];\n'],
     ['a sentence in a property of an attribute that is no list of the guard', 'export const F = () => <T label="The slots of each project" />;\n'],
+    ['a sentence with a comma', 'export const a = "Show the changes, now";\n'],
+    ['a sentence whose last part only has a generic family in it', 'export const a = "Show changes, monospace is shown";\n'],
+    ['a sentence that only starts like a CSS function call', 'export const a = "calc(1px) is shown";\n'],
+    ['a sentence with braces and no declaration', 'export const a = "Show {changes} now";\n'],
+    ['a sentence in the argument of a call that reads no CSS', 'export const a = (el: Element) => el.append("Show changes");\n'],
   ];
   for (const [title, code] of found) {
     it(`${title}`, () => {
@@ -311,6 +259,11 @@ describe('the rule of words leaves be what is no word of the page', () => {
     ['one word in a variable', 'export const a = "Project";\n'],
     ['a template of no words', 'export const a = (b: string, c: string) => `${b} ${c}`;\n'],
     ['the commands of an svg path', 'export const a = <path d="M7 7 L17 17 M17 7 L7 17" />;\n'],
+    ['the path data of an svg path, with commands that touch', 'export const a = <path d="M1 2h3Zm4 5h8Zm0 5h8Z" />;\n'],
+    ['a list of fonts that ends in a generic family', `export const a = '-apple-system, "Segoe UI", Helvetica, sans-serif';\nexport const b = 'ui-monospace, SF Mono, monospace';\n`],
+    ['a value of CSS function calls', "export const a = (x: number) => `translate(${x}px, 2px) scale(2)`;\nexport const b = 'calc(100% + var(--gap, 0px))';\n"],
+    ['the text of a CSS rule', 'export const a = (c: string) => `.line { stroke: ${c}; }`;\n'],
+    ['the argument of a call that reads CSS', "export const a = (el: Element) => [el.querySelectorAll('table.works > thead th'), el.closest('div > p span'), window.matchMedia('(prefers-color-scheme: dark)')];\n"],
     ['a string of one-letter words', 'export const a = "x y z";\n'],
     ['a template of one word beside what it shows', 'export const a = (b: string) => `${b} unsaved`;\n'],
     ['marks between the tags of an element', 'export const F = () => <p>·</p>;\n'],
@@ -338,6 +291,58 @@ describe('the rule of words leaves be what is no word of the page', () => {
     expect(wordsFound(`/* eslint-disable */\nexport const a = "Show changes";\n`)).toEqual([2]);
     expect(wordsFound(`// eslint-disable-next-line ${WORDS}\nexport const a = "Show changes";\n`)).toEqual([2]);
   });
+});
+
+// The edges of what the rule leaves be: it leaves be only what the browser reads and no one does, so a place that is only
+// shaped like one of those is still a text of the page, and a text that is one stays left be in every way CSS writes it.
+// The reference is CSS itself (a declaration needs no `;` after the last one of a block; a media query or a selector is the
+// same text in a template or after an optional call) and the header of the rule, which names each shape it leaves be.
+describe('the rule of words at the edges of what it leaves be', () => {
+  const found: [string, string][] = [
+    ['a sentence in the parentheses of one call that is no CSS function', 'export const a = "note(Show the changes now)";\n'],
+    ['a sentence before the text of a CSS rule', 'export const a = "Show the changes now { stroke: red; }";\n'],
+    ['a sentence after the text of a CSS rule', 'export const a = ".line { stroke: red; } Show the changes now";\n'],
+    ['the second argument of querySelector', "export const a = (el: Element & { querySelector(a: string, b: string): void }) => el.querySelector('a > b', 'Show changes');\n"],
+    ['a list of fonts in a title', 'export const F = () => <p title="Courier, monospace" />;\n'],
+    ['a CSS call in an aria-label', 'export const F = () => <p aria-label="calc(1px)" />;\n'],
+    ['a sentence with a colon before the text of a CSS rule', 'export const a = "Note: show the changes now { stroke: red; }";\n'],
+    ['a sentence in a call that is no CSS function, inside a CSS call', 'export const a = "calc(note(Show the changes now))";\n'],
+    ['a sentence with a comma before the text of a CSS rule', 'export const a = "Show the changes, now { stroke: red; }";\n'],
+    ['a sentence after a CSS call', 'export const a = "calc(1px) then show the changes";\n'],
+    ['a sentence with a brace that is never closed', 'export const a = "Show {the changes now";\n'],
+    ['a sentence beside a selector in a list of selectors', 'export const a = ".a, Show the changes now { stroke: red; }";\n'],
+  ];
+  for (const [title, code] of found) {
+    it(`finds ${title}`, () => {
+      expect(wordsFound(code)).toEqual([1]);
+    });
+  }
+
+  const left: [string, string][] = [
+    ['the text of a CSS rule whose last declaration has no semicolon', "export const a = '.line { stroke: red }';\n"],
+    ['the text of a CSS rule of several lines in a template', 'export const a = (c: string) => `\n  .line {\n    stroke: ${c};\n    fill: none\n  }\n`;\n'],
+    ['the text of a rule inside a media rule', "export const a = '@media (min-width: 1px) { .a { b: c; } }';\n"],
+    ['a list of fonts over two lines', 'export const a = `"Helvetica Neue", Arial,\n  sans-serif`;\n'],
+    ['a list of fonts whose generic family is written in capitals', "export const a = 'Courier New, MONOSPACE';\n"],
+    ['a CSS call with words among its arguments', "export const a = 'color-mix(in srgb, var(--a) 40%, transparent)';\n"],
+    ['a CSS call nested in CSS calls', "export const a = 'rotate(calc(var(--a) * 1deg)) translate(1px, 2px)';\n"],
+    ['the media query of a template in matchMedia', 'export const a = (n: number) => window.matchMedia(`(max-width: ${n}px) and (hover: none)`);\n'],
+    ['the selector of an optional call', "export const a = (el: Element | null) => el?.closest('div > p span');\n"],
+    ['the selector of a call in a chain', "export const a = (el: Element) => el.parentElement?.querySelectorAll('table.works > thead th');\n"],
+    ['path data written as a template', 'export const a = (x: number, y: number) => <path d={`M${x} ${y} L1 2 Z`} />;\n'],
+    ['a CSS call whose name has capitals', "export const a = 'rotate(2deg) translateX(1px)';\n"],
+    ['the text of a CSS rule whose selector has a combinator and a pseudo-class', "export const a = 'table.works > thead th:first-child { top: 0 }';\n"],
+    ['the text of two CSS rules', "export const a = '.a { b: c } .d > e { f: g; h: i }';\n"],
+    ['the text of rules of a keyframes rule', "export const a = '@keyframes spin { from { opacity: 0 } to { opacity: 1 } }';\n"],
+    ['the text of a rule with a root, a custom property and a list of selectors', "export const a = ':root { --gap: 1px; } .a:not(.b) > c::before, [data-x=\"a b\"] { top: 0 }';\n"],
+    ['a CSS call with a quoted text and a call inside a call', "export const a = 'var(--a, calc(1px + 2px)) url(\"a b c\") rgb(0 0 0 / 50%)';\n"],
+    ['the text of a rule whose selector list is of bare names', "export const a = 'h1, h2 { top: 0 }';\n"],
+  ];
+  for (const [title, code] of left) {
+    it(`leaves be ${title}`, () => {
+      expect(wordsFound(code)).toEqual([]);
+    });
+  }
 });
 
 // The paths of the project's tests that its declaration names, or why they cannot be read.
@@ -426,11 +431,10 @@ describe('the declaration and the listing the guard reads', () => {
     }
   });
 
-  it('name no file of the words rule’s lists that is not a source, or that a list names twice', () => {
+  it('name no file of the words rule’s list that is not a source, or that the list names twice', () => {
     const files = sources(ROOT).map((f) => f.slice(ROOT.length + 1));
-    const listed = [...LEFT_BE, ...NOT_YET_MOVED.flatMap(([, names]) => names)];
-    for (const name of listed) expect(files, name).toContain(name);
-    expect(new Set(listed).size, 'a file named twice').toBe(listed.length);
+    for (const name of LEFT_BE) expect(files, name).toContain(name);
+    expect(new Set(LEFT_BE).size, 'a file named twice').toBe(LEFT_BE.length);
   });
 });
 
@@ -572,15 +576,9 @@ describe('the page’s sources that are not tests', () => {
     expect(found, `${found.length} places:\n${found.join('\n')}`).toEqual([]);
   });
 
-  it('say no words of the page outside its catalogue, but the files of other views not yet moved', { timeout: 60_000 }, () => {
-    const found = pageScan().words.filter((place) => !UNMOVED.has(place.split(':')[0]));
+  it('say no words of the page outside its catalogue', { timeout: 60_000 }, () => {
+    const found = pageScan().words;
     expect(found, `${found.length} places:\n${found.join('\n')}`).toEqual([]);
-  });
-
-  it('keep in the list of files not yet moved only the files that still say words outside the catalogue', { timeout: 60_000 }, () => {
-    const saying = new Set(pageScan().words.map((place) => place.split(':')[0]));
-    const moved = [...UNMOVED].filter((file) => !saying.has(file));
-    expect(moved, `moved, to be struck out of the list:\n${moved.join('\n')}`).toEqual([]);
   });
 
   it('keep text the owner edits in draft fields or in their settings form', { timeout: 60_000 }, () => {

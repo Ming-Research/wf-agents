@@ -1,8 +1,10 @@
 // How the page writes what the interface gives as data: conditions, named tests and limits by their keys and values as
-// the flow's files write them (principle definitions-shown-as-written), and faults in a sentence each.
+// the flow's files write them (principle definitions-shown-as-written), and faults in a sentence each. It holds too the
+// flow view's own words (its chart, its side panels, its list and its frame) and the names the legends give each mark.
 
 import type { Block, Cell, Condition, Fault, Flow, Gathers, InputKind, Limits, Line, Test } from './api';
 import { type EveryRow, kindOf, namesItself } from './matrix';
+import type { SignName } from './parts';
 
 /// The title of each group of rows of the chart, in the order the matrix draws them: the flow's lines, the conditions
 /// its cells name, the engine's tools, what `[every_agent]` names, and the data. A key of the files is written as the
@@ -521,3 +523,248 @@ export function headFacts(cell: Cell): {
 export function charactersWords(n: number): string {
   return `${n.toLocaleString('en-US')} character${n === 1 ? '' : 's'}`;
 }
+
+/// The flow chart's words for its marks: what the pointer and a screen reader say of a block, a cell, a condition and a
+/// mark that holds or does not hold, and where the chart could not be drawn.
+export const FLOW_CHART_WORDS = {
+  couldNotLayOut: (why: string): string => `The chart could not be laid out: ${why}`,
+  layingOut: 'Laying the chart out',
+  outside: (sources: string): string => `outside ${sources}`,
+  forkOn: (block: string): string => `fork on ${block}`,
+  cellWhen: (cell: string, keys: string): string => `${cell} when ${keys}`,
+  cellCondition: (cell: string, requires: boolean, words: string): string => `${cell} ${requires ? 'requires' : 'when'} ${words}`,
+  condition: (requires: boolean, words: string): string => `${requires ? 'requires' : 'when'} ${words}`,
+  blockInto: (block: string | null, cell: string): string => `${block} into ${cell}`,
+  contextOf: (cell: string): string => `${cell} context`,
+  blockFromTo: (group: boolean, name: string | null, from: string | null, to: string | null): string =>
+    `${group ? 'Group' : 'Block'} ${name}, ${from} to ${to}`,
+  holds: 'holds',
+  doesNotHold: 'does not hold',
+} as const;
+
+/// What the legends call each mark of the page: the name of each entry of the table of marks, said beside the mark and on
+/// pointing at it.
+export const MARK_NAMES = {
+  line: 'line',
+  whenYes: 'when yes',
+  whenNo: 'when no',
+  requires: 'requires',
+  tools: 'tools',
+  watches: 'watches',
+  reads: 'reads',
+  latest: 'latest',
+  lastAndLatest: 'last_and_latest',
+  all: 'all',
+  outputs: 'outputs',
+  wakes: 'wakes',
+  wayBack: 'way back',
+  sentBackWay: 'way back',
+  mainPath: 'main path',
+  fromOutside: 'from outside',
+  when: 'when',
+  writer: 'writer',
+  people: 'people',
+  outside: 'outside',
+  shown: 'shown',
+  filesChanged: 'files changed',
+  cardStopped: 'you move it next',
+  cardRunning: 'the system moves it',
+  cardWaiting: 'waits its turn',
+  cardPaused: 'does not move by itself',
+  cardAbove: 'over others: the most pressing under it',
+  cardGlows: 'its own work moves: its edges lit in its colour',
+  pointedAt: 'under the pointer: lit from its ends in',
+  chosen: 'chosen: lit all round',
+  cardMerged: 'done',
+  cardCancelled: 'cancelled',
+  cardElsewhere: 'shown elsewhere',
+  followed: 'you follow it',
+  notTakenIn: 'not read or taken yet; a click on a message marks it read',
+  takenIn: 'read or taken; a click on a message marks it not read',
+  sentBack: 'sent back',
+  level: 'level',
+  lines: 'lines',
+  age: 'time its rounds took',
+  funnel: 'items under it',
+  folded: 'folded',
+  stillWay: 'way to a work paused after it began',
+  running: 'running',
+  waiting: 'a call carried out',
+  queued: 'waits its turn',
+  atRest: 'at rest',
+  failed: 'failed',
+  stopped: 'stopped',
+  handedIn: 'handed in',
+  again: 'runs again',
+  notYet: 'not yet',
+  skipped: 'skipped',
+  notRun: 'did not run',
+  trackModel: 'model ran',
+  trackTool: 'tools ran',
+  trackOwner: 'waits for the owner',
+  trackPaused: 'pause',
+  trackItems: 'waits for items',
+  trackTurn: 'waits for turn',
+  trackGap: 'nothing ran',
+  trackUnknown: 'not known',
+  forYou: 'for the owner',
+  answerAhead: 'to answer ahead',
+  unreadReplies: 'messages you have not read',
+  cells: 'cells',
+  spentLately: "a project's root: what its architect spent over the last 24 hours, and past what it usually spends",
+  guardAbandoned: "a project's root: its architect's runs abandoned for the run guard over the last 24 hours, and how many; a click opens the latest one's round",
+  ended: 'the same, once ended',
+  litWay: "way, in its item's colour; the light runs on blue",
+  map: 'map; a tick at its left is a message you have not read',
+} as const;
+
+/// The words of the samples a legend draws, and of the legend itself.
+export const MARK_SAMPLES = {
+  cancelledTitle: 'title',
+  ageShort: '12m',
+  ageMiddle: '45m',
+  ageLong: '3h',
+  ended: '2h',
+  legend: 'What the marks mean',
+} as const;
+
+/// The words of the flow view's side panels: the keys of the files as the files write them, the heads of what a panel
+/// lists, and what it says where a panel has nothing to list.
+export const SIDE_WORDS = {
+  everyAgent: 'every_agent',
+  faultFile: 'File',
+  faultField: 'Field',
+  faultWhat: 'What is wrong',
+  wholeFile: 'the whole file',
+  itself: ' (itself)',
+  theText: 'the text',
+  notChecked: 'Not checked',
+  unknownNames: 'Unknown names',
+  systemPrompt: 'System prompt',
+  lineSuffix: ' line',
+  watchPlace: 'Its place among what the cell watches, in the order the cell names them',
+  readPlace: 'Its place among what the cell reads, in the order the cell names them',
+  cells: 'cells',
+  writtenByLabel: 'written_by ',
+  readByLabel: 'read_by ',
+  cellsLabel: 'cells ',
+  conditionsLabel: ' conditions ',
+  testsLabel: ' tests ',
+  what: 'what',
+  writtenBy: 'written_by',
+  readBy: 'read_by',
+  noWayBack: 'No way back runs through it',
+  to: 'to',
+  says: 'says',
+  message: 'Message',
+  noToolFile: "The page was not given the tool's file",
+  group: (name: string): string => `Group ${name}`,
+  flowToml: 'flow.toml',
+} as const;
+
+/// The words of the page's frame: what the flow view says while it reads, where it could not be read or does not compile,
+/// and its bar and its panels.
+export const APP_WORDS = {
+  readingConsole: 'Reading the console',
+  flowAlone: 'This server gives the flow alone: it has no items and no works to show.',
+  openFlow: 'Open the flow',
+  orLook: ', or',
+  sampleData: 'look at this view with sample data',
+  readingFlow: 'Reading the flow',
+  couldNotReadFlow: (why: string): string => `The page could not read the flow: ${why}`,
+  tabs: {
+    console: 'Console',
+    works: 'Works',
+    flow: 'Flow',
+    observations: 'Observations',
+    system: 'System',
+    settings: 'Settings',
+  },
+  light: 'Light',
+  dark: 'Dark',
+  matrix: 'Matrix',
+  flowchart: 'Flowchart',
+  lightOrDark: 'Light or dark',
+  auto: 'Auto',
+  autoTitle: "The system's light or dark",
+  doesNotCompile: 'The flow does not compile',
+  everyFault: 'Every fault the compiler found, each where it is; the chart shows once it compiles',
+  directoryUnreadable: (why: string): string => `The flow's directory cannot be read: ${why}`,
+  nothingChosen: 'Nothing chosen',
+  choose: "Choose a cell's head or a row's name to see everything about it",
+  arrowsOnFlowchart: 'Arrows a write runs are drawn on the flowchart only',
+  everyArrow: 'Every arrow a write runs; else only those into and out of the cell chosen',
+  dataArrows: 'Data arrows',
+  matrixOrFlowchart: 'Matrix or flowchart',
+  readingFlowchart: 'Reading the flowchart',
+  whatIsChosen: 'What is chosen',
+  putAway: 'Put the panel away',
+  showChosen: 'Show what is chosen',
+} as const;
+
+/// What each sign a block's name carries says, on pointing at it: who writes the block, or that it is shown.
+export const SIGN_WORDS: Record<SignName, string> = {
+  people: 'people write it',
+  outside: 'the outside writes it',
+  shown: 'shown on the page',
+};
+
+/// The words of the chart of the flow's matrix: its corner, its heads and what the pointer says on them.
+export const CHART_WORDS = {
+  cellsAcross: 'Cells across',
+  cells: 'Cells',
+  dragNames: "Drag the width of the rows' names",
+  dragCell: (cell: string): string => `Drag the width of ${cell}'s column`,
+  saysOf: (cell: string): string => `What ${cell} says of each row`,
+  eachRow: 'What each row is',
+  from: (sources: string): string => `from ${sources}`,
+  group: (name: string): string => `Group ${name}`,
+  block: (name: string): string => `Block ${name}`,
+  groupTitle: (group: string): string => `group ${group}`,
+  everyAgentReads: (block: string): string => `every_agent reads ${block}`,
+} as const;
+
+/// The words of the list of the flows.
+export const FLOWS_LIST_WORDS = {
+  installedTitle: (version: string): string => `The version of the flow's files that the engine started with: ${version}`,
+  differs: "The flow's files in the directory shown differ from the ones the engine started with",
+  reading: 'Reading the flows',
+  couldNotRead: (why: string): string => `The page could not read the flows: ${why}`,
+  name: 'Flows',
+  none: 'The engine runs no flow',
+  column: { name: 'Name', version: 'Version', cells: 'Cells', lines: 'Lines', tools: 'Tools', limits: 'Limits' },
+} as const;
+
+/// The words of a form's tree, where its schema says an array of objects, and between the boxes of a choice.
+export const FORM_TREE_WORDS = {
+  arrayOfObject: 'array of object',
+  or: 'or',
+} as const;
+
+/// The refusals of the page's tokens: what a token of the look must be, as the accent reads it.
+export const ACCENT_WORDS = {
+  noBlock: (opener: string): string => `the tokens have no block ${opener}`,
+  notColour: (name: string): string => `the token --${name} is not a colour #rrggbb`,
+  blue: 'Blue',
+  violet: 'Violet',
+  magenta: 'Magenta',
+  cyan: 'Cyan',
+  notWritten: (tone: string, own: string): string => `the token --${tone} is not written as ${own} or its default`,
+  colourNotColour: (colour: string | null): string => `${colour} is not a colour #rrggbb`,
+} as const;
+
+/// What the page says where the engine did not serve the page.
+export const SERVED_FAULT = {
+  notServed: (status: number): string => `the page was not served: ${status}`,
+} as const;
+
+/// The words of a diagram a passage holds: its window, its hint and where it could not be drawn.
+export const DIAGRAM_WORDS = {
+  noDrawing: 'no drawing',
+  diagram: 'Diagram',
+  close: 'Close',
+  hint: 'Two fingers or drag: move. Pinch, or Shift with two fingers: zoom. Space: the whole diagram, and back.',
+  couldNotDraw: 'This diagram could not be drawn; its source is above.',
+  enlarge: 'Enlarge',
+  source: 'Source',
+} as const;

@@ -16,6 +16,7 @@ import { Sign, TICK } from './parts';
 import { RUN_STATES, type RunState, lookStyle, pulses } from './works/state-marks';
 import type { Held } from './works-api';
 import { NO_LEVEL, REPLY_READ, keysLine, linesAdded, linesRemoved } from './works/words';
+import { MARK_NAMES, MARK_SAMPLES } from './words';
 
 /// A mark the page draws: of the flow's definition, as its files' keys name it; of a line between cells; of who
 /// writes a datum besides the cells; of how a run ended or stands.
@@ -154,7 +155,7 @@ function LitSample({ whole }: { whole: boolean }) {
 function CancelledSample() {
   return (
     <span aria-hidden="true">
-      <span className="title-cancelled">title</span>
+      <span className="title-cancelled">{MARK_SAMPLES.cancelledTitle}</span>
     </span>
   );
 }
@@ -192,8 +193,9 @@ function JoinSample({ look, tone = 'blue' }: { look: 'funnel' | 'lit'; tone?: 'r
 function AgeSample() {
   return (
     <span className="mono" aria-hidden="true">
-      <span style={{ color: 'var(--muted)' }}>12m</span> <span style={{ color: 'var(--orange-text)' }}>45m</span>{' '}
-      <span style={{ color: 'var(--red)' }}>3h</span>
+      <span style={{ color: 'var(--muted)' }}>{MARK_SAMPLES.ageShort}</span>{' '}
+      <span style={{ color: 'var(--orange-text)' }}>{MARK_SAMPLES.ageMiddle}</span>{' '}
+      <span style={{ color: 'var(--red)' }}>{MARK_SAMPLES.ageLong}</span>
     </span>
   );
 }
@@ -232,61 +234,61 @@ const ofTrack = (kind: TrackKind, name: string): Entry => ({ name, draw: () => <
 
 /// The table: every mark, its part and its name.
 export const MARKS: Record<MarkKey, Entry> = {
-  line: { name: 'line', draw: () => <LineGlyph on /> },
-  whenYes: { name: 'when yes', draw: () => <ConditionGlyph spot={{ when: true, requires: false }} /> },
-  whenNo: { name: 'when no', draw: () => <ConditionGlyph spot={{ when: true, value: 'no', requires: false }} /> },
-  requires: { name: 'requires', draw: () => <ConditionGlyph spot={{ when: false, requires: true }} /> },
-  tools: { name: 'tools', draw: () => <ToolGlyph on /> },
-  watches: { name: 'watches', draw: () => data({ watch: true }) },
-  reads: { name: 'reads', draw: () => data({ read: true }) },
-  latest: { name: 'latest', draw: () => data({ read: true, kind: 'latest' }) },
-  lastAndLatest: { name: 'last_and_latest', draw: () => data({ read: true, kind: 'lastAndLatest' }) },
-  all: { name: 'all', draw: () => data({ read: true, kind: 'all' }) },
-  outputs: { name: 'outputs', draw: () => data({ write: true }) },
-  wakes: { name: 'wakes', draw: () => <LineSample kind="wakes" /> },
-  wayBack: { name: 'way back', draw: () => <LineSample kind="back" /> },
-  sentBackWay: { name: 'way back', draw: () => <LineSample kind="sent" /> },
-  mainPath: { name: 'main path', draw: () => <LineSample kind="main" /> },
-  fromOutside: { name: 'from outside', draw: () => <LineSample kind="outside" /> },
-  when: { name: 'when', draw: () => <NodeSample /> },
-  writer: { name: 'writer', draw: () => <NodeSample lit /> },
-  people: { name: 'people', draw: (words) => <Sign name="people" words={words} /> },
-  outside: { name: 'outside', draw: (words) => <Sign name="outside" words={words} /> },
-  shown: { name: 'shown', draw: (words) => <Sign name="shown" words={words} /> },
-  filesChanged: { name: 'files changed', draw: () => <FilesChangedMark /> },
-  running: ofRun('running', 'running'),
-  waiting: ofRun('waiting', 'a call carried out'),
-  queued: ofRun('queued', 'waits its turn'),
-  atRest: ofRun('atRest', 'at rest'),
-  failed: ofRun('failed', 'failed'),
-  stopped: ofRun('stopped', 'stopped'),
-  handedIn: ofRun('handedIn', 'handed in'),
-  again: ofRun('again', 'runs again'),
-  notYet: ofRun('notYet', 'not yet'),
-  skipped: ofRun('skipped', 'skipped'),
-  notRun: ofRun('notRun', 'did not run'),
-  trackModel: ofTrack('model', 'model ran'),
-  trackTool: ofTrack('tool', 'tools ran'),
-  trackOwner: ofTrack('owner', 'waits for the owner'),
-  trackPaused: ofTrack('paused', 'pause'),
-  trackItems: ofTrack('items', 'waits for items'),
-  trackTurn: ofTrack('turn', 'waits for turn'),
-  trackGap: ofTrack('gap', 'nothing ran'),
-  trackUnknown: ofTrack('unknown', 'not known'),
-  cardStopped: { name: 'you move it next', draw: () => <CardSample look="stopped" /> },
-  cardRunning: { name: 'the system moves it', draw: () => <CardSample look="running" /> },
-  cardWaiting: { name: 'waits its turn', draw: () => <CardSample look="waiting" /> },
-  cardPaused: { name: 'does not move by itself', draw: () => <CardSample look="paused" /> },
-  cardAbove: { name: 'over others: the most pressing under it', draw: () => <CardSample look="running" /> },
-  cardGlows: { name: 'its own work moves: its edges lit in its colour', draw: () => <CardSample look="running" glows /> },
-  pointedAt: { name: 'under the pointer: lit from its ends in', draw: () => <LitSample whole={false} /> },
-  chosen: { name: 'chosen: lit all round', draw: () => <LitSample whole /> },
-  cardMerged: { name: 'done', draw: () => <CardSample look="done" /> },
-  cardCancelled: { name: 'cancelled', draw: () => <CancelledSample /> },
-  cardElsewhere: { name: 'shown elsewhere', draw: () => <CardSample look="elsewhere" /> },
-  followed: { name: 'you follow it', draw: () => <FollowStar /> },
+  line: { name: MARK_NAMES.line, draw: () => <LineGlyph on /> },
+  whenYes: { name: MARK_NAMES.whenYes, draw: () => <ConditionGlyph spot={{ when: true, requires: false }} /> },
+  whenNo: { name: MARK_NAMES.whenNo, draw: () => <ConditionGlyph spot={{ when: true, value: 'no', requires: false }} /> },
+  requires: { name: MARK_NAMES.requires, draw: () => <ConditionGlyph spot={{ when: false, requires: true }} /> },
+  tools: { name: MARK_NAMES.tools, draw: () => <ToolGlyph on /> },
+  watches: { name: MARK_NAMES.watches, draw: () => data({ watch: true }) },
+  reads: { name: MARK_NAMES.reads, draw: () => data({ read: true }) },
+  latest: { name: MARK_NAMES.latest, draw: () => data({ read: true, kind: 'latest' }) },
+  lastAndLatest: { name: MARK_NAMES.lastAndLatest, draw: () => data({ read: true, kind: 'lastAndLatest' }) },
+  all: { name: MARK_NAMES.all, draw: () => data({ read: true, kind: 'all' }) },
+  outputs: { name: MARK_NAMES.outputs, draw: () => data({ write: true }) },
+  wakes: { name: MARK_NAMES.wakes, draw: () => <LineSample kind="wakes" /> },
+  wayBack: { name: MARK_NAMES.wayBack, draw: () => <LineSample kind="back" /> },
+  sentBackWay: { name: MARK_NAMES.sentBackWay, draw: () => <LineSample kind="sent" /> },
+  mainPath: { name: MARK_NAMES.mainPath, draw: () => <LineSample kind="main" /> },
+  fromOutside: { name: MARK_NAMES.fromOutside, draw: () => <LineSample kind="outside" /> },
+  when: { name: MARK_NAMES.when, draw: () => <NodeSample /> },
+  writer: { name: MARK_NAMES.writer, draw: () => <NodeSample lit /> },
+  people: { name: MARK_NAMES.people, draw: (words) => <Sign name="people" words={words} /> },
+  outside: { name: MARK_NAMES.outside, draw: (words) => <Sign name="outside" words={words} /> },
+  shown: { name: MARK_NAMES.shown, draw: (words) => <Sign name="shown" words={words} /> },
+  filesChanged: { name: MARK_NAMES.filesChanged, draw: () => <FilesChangedMark /> },
+  running: ofRun('running', MARK_NAMES.running),
+  waiting: ofRun('waiting', MARK_NAMES.waiting),
+  queued: ofRun('queued', MARK_NAMES.queued),
+  atRest: ofRun('atRest', MARK_NAMES.atRest),
+  failed: ofRun('failed', MARK_NAMES.failed),
+  stopped: ofRun('stopped', MARK_NAMES.stopped),
+  handedIn: ofRun('handedIn', MARK_NAMES.handedIn),
+  again: ofRun('again', MARK_NAMES.again),
+  notYet: ofRun('notYet', MARK_NAMES.notYet),
+  skipped: ofRun('skipped', MARK_NAMES.skipped),
+  notRun: ofRun('notRun', MARK_NAMES.notRun),
+  trackModel: ofTrack('model', MARK_NAMES.trackModel),
+  trackTool: ofTrack('tool', MARK_NAMES.trackTool),
+  trackOwner: ofTrack('owner', MARK_NAMES.trackOwner),
+  trackPaused: ofTrack('paused', MARK_NAMES.trackPaused),
+  trackItems: ofTrack('items', MARK_NAMES.trackItems),
+  trackTurn: ofTrack('turn', MARK_NAMES.trackTurn),
+  trackGap: ofTrack('gap', MARK_NAMES.trackGap),
+  trackUnknown: ofTrack('unknown', MARK_NAMES.trackUnknown),
+  cardStopped: { name: MARK_NAMES.cardStopped, draw: () => <CardSample look="stopped" /> },
+  cardRunning: { name: MARK_NAMES.cardRunning, draw: () => <CardSample look="running" /> },
+  cardWaiting: { name: MARK_NAMES.cardWaiting, draw: () => <CardSample look="waiting" /> },
+  cardPaused: { name: MARK_NAMES.cardPaused, draw: () => <CardSample look="paused" /> },
+  cardAbove: { name: MARK_NAMES.cardAbove, draw: () => <CardSample look="running" /> },
+  cardGlows: { name: MARK_NAMES.cardGlows, draw: () => <CardSample look="running" glows /> },
+  pointedAt: { name: MARK_NAMES.pointedAt, draw: () => <LitSample whole={false} /> },
+  chosen: { name: MARK_NAMES.chosen, draw: () => <LitSample whole /> },
+  cardMerged: { name: MARK_NAMES.cardMerged, draw: () => <CardSample look="done" /> },
+  cardCancelled: { name: MARK_NAMES.cardCancelled, draw: () => <CancelledSample /> },
+  cardElsewhere: { name: MARK_NAMES.cardElsewhere, draw: () => <CardSample look="elsewhere" /> },
+  followed: { name: MARK_NAMES.followed, draw: () => <FollowStar /> },
   forYou: {
-    name: 'for the owner',
+    name: MARK_NAMES.forYou,
     draw: () => (
       <span className="tag legend-for-you" aria-hidden="true">
         1
@@ -294,7 +296,7 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   answerAhead: {
-    name: 'to answer ahead',
+    name: MARK_NAMES.answerAhead,
     draw: () => (
       <span className="tag legend-ahead" aria-hidden="true">
         1
@@ -302,19 +304,19 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   unreadReplies: {
-    name: 'messages you have not read',
+    name: MARK_NAMES.unreadReplies,
     draw: () => (
       <span className="tag legend-unread" aria-hidden="true">
         1
       </span>
     ),
   },
-  notTakenIn: { name: 'not read or taken yet; a click on a message marks it read', draw: () => <ReceiptMark taken={false} words={REPLY_READ.unread} /> },
-  takenIn: { name: 'read or taken; a click on a message marks it not read', draw: () => <ReceiptMark taken words={REPLY_READ.read} /> },
-  sentBack: { name: 'sent back', draw: () => <SentBackMark count={2} /> },
-  level: { name: 'level', draw: () => <LevelMark level="2" raise={0} /> },
+  notTakenIn: { name: MARK_NAMES.notTakenIn, draw: () => <ReceiptMark taken={false} words={REPLY_READ.unread} /> },
+  takenIn: { name: MARK_NAMES.takenIn, draw: () => <ReceiptMark taken words={REPLY_READ.read} /> },
+  sentBack: { name: MARK_NAMES.sentBack, draw: () => <SentBackMark count={2} /> },
+  level: { name: MARK_NAMES.level, draw: () => <LevelMark level="2" raise={0} /> },
   cells: {
-    name: 'cells',
+    name: MARK_NAMES.cells,
     draw: () => (
       <span className="legend-cells" aria-hidden="true">
         <StateMark state="handedIn" />
@@ -325,10 +327,10 @@ export const MARKS: Record<MarkKey, Entry> = {
       </span>
     ),
   },
-  lines: { name: 'lines', draw: () => <LinesChanged added={210} removed={40} /> },
-  age: { name: 'time its rounds took', draw: () => <AgeSample /> },
+  lines: { name: MARK_NAMES.lines, draw: () => <LinesChanged added={210} removed={40} /> },
+  age: { name: MARK_NAMES.age, draw: () => <AgeSample /> },
   spentLately: {
-    name: "a project's root: what its architect spent over the last 24 hours, and past what it usually spends",
+    name: MARK_NAMES.spentLately,
     draw: () => (
       <span className="mono" aria-hidden="true">
         <span style={{ color: 'var(--muted)' }}>$1.20</span> <span style={{ color: 'var(--orange-text)' }}>$9.40</span>
@@ -336,7 +338,7 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   guardAbandoned: {
-    name: "a project's root: its architect's runs abandoned for the run guard over the last 24 hours, and how many; a click opens the latest one's round",
+    name: MARK_NAMES.guardAbandoned,
     draw: () => (
       <span className="mono" style={{ color: 'var(--orange-text)' }} aria-hidden="true">
         <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
@@ -347,17 +349,17 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   ended: {
-    name: 'the same, once ended',
+    name: MARK_NAMES.ended,
     draw: () => (
       <span className="mono" style={{ color: 'var(--muted)' }} aria-hidden="true">
-        2h
+        {MARK_SAMPLES.ended}
       </span>
     ),
   },
-  funnel: { name: 'items under it', draw: () => <JoinSample look="funnel" /> },
-  folded: { name: 'folded', draw: () => <span className="dot" aria-hidden="true" /> },
+  funnel: { name: MARK_NAMES.funnel, draw: () => <JoinSample look="funnel" /> },
+  folded: { name: MARK_NAMES.folded, draw: () => <span className="dot" aria-hidden="true" /> },
   litWay: {
-    name: "way, in its item's colour; the light runs on blue",
+    name: MARK_NAMES.litWay,
     draw: () => (
       <span className="legend-cells" aria-hidden="true">
         <JoinSample look="lit" tone="blue" />
@@ -366,9 +368,9 @@ export const MARKS: Record<MarkKey, Entry> = {
       </span>
     ),
   },
-  stillWay: { name: 'way to a work paused after it began', draw: () => <JoinSample look="lit" tone="grey" /> },
+  stillWay: { name: MARK_NAMES.stillWay, draw: () => <JoinSample look="lit" tone="grey" /> },
   map: {
-    name: 'map; a tick at its left is a message you have not read',
+    name: MARK_NAMES.map,
     draw: () => <span className="legend-map" aria-hidden="true" />,
   },
 };
@@ -513,7 +515,7 @@ export function LinesChanged({ added, removed, files }: { added: number; removed
 /// The legend of a view: each mark it draws, as the table draws it, with its name and, where one is given, how many
 /// of it the view has, `way back (3)`; on one line, wrapping only where the view's line has no room for it. The marks
 /// only this view draws, `own`, follow the marks it shares with others, after a divider.
-export function Legend({ marks, own = [], counts = {}, label = 'What the marks mean' }: {
+export function Legend({ marks, own = [], counts = {}, label = MARK_SAMPLES.legend }: {
   marks: MarkKey[];
   own?: MarkKey[];
   counts?: Partial<Record<MarkKey, number>>;

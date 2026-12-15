@@ -41,7 +41,9 @@ import {
   NO_LEVEL,
   ORDER_WORDS,
   STATE,
+  DRAG_WORDS,
   UNREADABLE_FIGURE,
+  WORKS_LIST_WORDS,
   clock,
   dollars,
   duration,
@@ -69,9 +71,9 @@ export function WorksList() {
 
   if (!items) {
     return failed ? (
-      <p className="message">The page could not read the works: {failed}</p>
+      <p className="message">{WORKS_LIST_WORDS.couldNotRead(failed)}</p>
     ) : (
-      <p className="message muted">Reading the works</p>
+      <p className="message muted">{WORKS_LIST_WORDS.reading}</p>
     );
   }
   // Where the projects cannot be read, or are not yet, the groups are those of the projects the items name.
@@ -97,14 +99,14 @@ interface Column {
 /// as wide as the others leave; each keeps at least the width of its head.
 const COLUMNS: Column[] = [
   { key: 'item', name: '#', by: 'item', least: 56, className: 'col-item' },
-  { key: 'title', name: 'Title', by: 'title', least: 120, className: 'col-title' },
-  { key: 'state', name: 'State', by: 'state', least: 104, className: 'col-state' },
-  { key: 'cells', name: 'Cells', least: 72, className: 'col-cells' },
-  { key: 'level', name: 'Level', by: 'level', least: 80, className: 'col-level' },
-  { key: 'cellLevel', name: 'Cell level', by: 'cellLevel', least: 120, className: 'col-cell-level' },
-  { key: 'cost', name: 'Cost', by: 'cost', least: 80, className: 'col-cost' },
-  { key: 'time', name: 'Time', by: 'time', least: 80, className: 'col-time' },
-  { key: 'last', name: 'Last', by: 'last', least: 80, className: 'col-last' },
+  { key: 'title', name: WORKS_LIST_WORDS.column.title, by: 'title', least: 120, className: 'col-title' },
+  { key: 'state', name: WORKS_LIST_WORDS.column.state, by: 'state', least: 104, className: 'col-state' },
+  { key: 'cells', name: WORKS_LIST_WORDS.column.cells, least: 72, className: 'col-cells' },
+  { key: 'level', name: WORKS_LIST_WORDS.column.level, by: 'level', least: 80, className: 'col-level' },
+  { key: 'cellLevel', name: WORKS_LIST_WORDS.column.cellLevel, by: 'cellLevel', least: 120, className: 'col-cell-level' },
+  { key: 'cost', name: WORKS_LIST_WORDS.column.cost, by: 'cost', least: 80, className: 'col-cost' },
+  { key: 'time', name: WORKS_LIST_WORDS.column.time, by: 'time', least: 80, className: 'col-time' },
+  { key: 'last', name: WORKS_LIST_WORDS.column.last, by: 'last', least: 80, className: 'col-last' },
 ];
 
 /// The least and the most a column of the list is dragged to; each keeps its own least besides.
@@ -169,7 +171,7 @@ function Head({ column, order, onOrder, onWidth }: {
   const edge = (
     <Edge
       side="right"
-      label={`Drag the width of the column ${name}`}
+      label={DRAG_WORDS.column(name)}
       // default: a drag of a column's edge starts from its least width where the head is not mounted.
       start={() => head.current?.getBoundingClientRect().width ?? least}
       onDrag={onWidth}
@@ -291,9 +293,9 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
   return (
     <>
       <div className="view-line works-list-line">
-        <span className="view-name">Works</span>
+        <span className="view-name">{WORKS_LIST_WORDS.name}</span>
         <span className="view-facts">
-          {all.length} works, {hiddenCount > 0 && `${HIDDEN_WORDS.count(hiddenCount)}, `}
+          {WORKS_LIST_WORDS.count(all.length)}, {hiddenCount > 0 && `${HIDDEN_WORDS.count(hiddenCount)}, `}
           {waitCount(waiting)}
         </span>
         <div className="view-end">
@@ -326,7 +328,7 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
       )}
       <main ref={list} className="list-view">
         {groups.length === 0 ? (
-          <p className="message muted">No item has a work yet</p>
+          <p className="message muted">{WORKS_LIST_WORDS.noItemHasWork}</p>
         ) : (
           groups.map(({ project, rows, shown }) => (
             <ProjectGroup
@@ -340,12 +342,12 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
                   : HIDDEN_WORDS.groupCount(shown.length, rows.length - shown.length)
               }
               note={dollars(spentOf(rows))}
-              noteTitle={shown.length === rows.length ? 'What its works cost' : HIDDEN_WORDS.groupCost}
+              noteTitle={shown.length === rows.length ? WORKS_LIST_WORDS.whatItsWorksCost : HIDDEN_WORDS.groupCost}
               open={!folded.has(project)}
               onToggle={() => turn(project)}
             >
               {rows.length === 0 ? (
-                <p className="message muted">No item of project {project} has a work yet</p>
+                <p className="message muted">{WORKS_LIST_WORDS.noItemOfProject(project)}</p>
               ) : shown.length === 0 ? (
                 <p className="message muted">{HIDDEN_WORDS.all(rows.length)}</p>
               ) : (
@@ -412,7 +414,7 @@ export const WorkRow = memo(function WorkRow({ item }: { item: Item }) {
         {unreadable ? UNREADABLE_FIGURE.shown : duration(work.spent.workingMs)}
       </td>
       <td className="small muted col-last" title={work.last === null ? undefined : fullTime(work.last)}>
-        {work.last === null ? 'nothing yet' : clock(work.last)}
+        {work.last === null ? WORKS_LIST_WORDS.nothingYet : clock(work.last)}
       </td>
     </tr>
   );

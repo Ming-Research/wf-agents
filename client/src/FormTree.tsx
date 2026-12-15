@@ -6,6 +6,7 @@
 import { Fragment, type ReactNode } from 'react';
 
 import { FoldMark } from './parts';
+import { FORM_TREE_WORDS } from './words';
 
 /// The part of JSON Schema the form is written in.
 interface Schema {
@@ -43,7 +44,7 @@ export function FormTree({ text, part }: { text: string; part: string }) {
 function typeOf(s: Schema): string {
   if (s.type === 'array' && s.items) {
     const items = s.items;
-    if (items.anyOf || items.type === 'object') return 'array of object';
+    if (items.anyOf || items.type === 'object') return FORM_TREE_WORDS.arrayOfObject;
     // default: `type` is an optional key of JSON Schema: a node without one has no type to write.
     return `${items.type ?? ''}[]`;
   }
@@ -68,7 +69,7 @@ function holdsAny(s: Schema): boolean {
 function oneOf(boxes: ReactNode[]) {
   return boxes.map((box, i) => (
     <Fragment key={i}>
-      {i > 0 && <div className="tree-or">or</div>}
+      {i > 0 && <div className="tree-or">{FORM_TREE_WORDS.or}</div>}
       <div className="tree-box">{box}</div>
     </Fragment>
   ));

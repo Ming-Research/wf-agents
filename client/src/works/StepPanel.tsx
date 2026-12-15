@@ -50,8 +50,10 @@ import {
   isOpen,
   isWayRound,
   plain,
+  ACT_STEP_WORDS,
   RESULT_NOT_KEPT,
   RUN_WORDS,
+  STEP_WORDS,
   runTook,
   sentence,
   sessionWords,
@@ -85,7 +87,7 @@ const versionAt = (blocks: RunPage['blocks'], block: string, at: number) =>
 /// What a run said of a change it handed in: whether it matters to the cells that read the block, its word, which the
 /// engine takes for prose and not for a choice.
 export function saidWords(handed: Handed): string {
-  return handed.matters ? 'it said this matters to the cells that read it' : 'it said this changes nothing they read';
+  return handed.matters ? STEP_WORDS.saidMatters : STEP_WORDS.saidChangesNothing;
 }
 
 /// A block handed in: its name, its value, whether the run said the change matters, its length, and its content; and,
@@ -115,7 +117,7 @@ function ResultSent({ sent, reader }: { sent: TryOf | null | undefined; reader: 
         load={async () => {
           const told = await reader.told(sent.run, sent.round, false);
           const tried = told.tries[sent.attempt - 1];
-          if (tried === undefined) throw new Error(`The round kept no try ${sent.attempt} of its message`);
+          if (tried === undefined) throw new Error(STEP_WORDS.noTry(sent.attempt));
           return tried.message;
         }}
       />
@@ -142,7 +144,7 @@ function HaltLine({ row, reader, abandoned }: { row: HaltRow; reader: Reader; ab
           label="result"
           load={async () => {
             const result = await reader.halt(row.halt);
-            if (result === null) throw new Error(`The work shows no result of halt ${row.halt}, which has ended`);
+            if (result === null) throw new Error(STEP_WORDS.noResult(row.halt));
             return result;
           }}
         />
@@ -209,11 +211,11 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
   }, [chosen, shown]);
   const when =
     round.ended === null
-      ? `began ${clock(round.began)}, under way`
+      ? STEP_WORDS.beganUnderWay(clock(round.began))
       : `${clock(round.began)} to ${clock(round.ended)}, ${duration(round.ended - round.began)}`;
   return (
     <Fold
-      title={first ? 'Details' : 'Ran again'}
+      title={first ? STEP_WORDS.details : STEP_WORDS.ranAgain}
       note={timed ? when : undefined}
       chosen={chosen === null ? undefined : CHOSEN_SECTION}
       section={section}
@@ -221,24 +223,23 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
       <dl className="pairs round">
         {!first && (given.kind === 'sentBack' || failedBefore || given.kind === 'results') && (
           <>
-            <dt>Why</dt>
+            <dt>{STEP_WORDS.why}</dt>
             <dd>
               {given.kind === 'sentBack'
-                ? 'what it handed in the time before was sent back'
+                ? STEP_WORDS.whySentBack
                 : failedBefore
-                  ? 'the time before failed'
-                  : 'the results of the calls it asked for came back'}
+                  ? STEP_WORDS.whyFailed
+                  : STEP_WORDS.whyResults}
             </dd>
           </>
         )}
-        <dt>Back</dt>
+        <dt>{STEP_WORDS.back}</dt>
         <dd>
-          {back === null && <span className="muted">{round.ended === null ? 'nothing yet' : 'nothing: the run was abandoned'}</span>}
-          {back?.kind === 'failed' && <span className="failed">nothing; it failed: {back.why}</span>}
+          {back === null && <span className="muted">{round.ended === null ? STEP_WORDS.nothingYet : STEP_WORDS.nothingAbandoned}</span>}
+          {back?.kind === 'failed' && <span className="failed">{STEP_WORDS.nothingFailed(back.why)}</span>}
           {back?.kind === 'asked' && (
             <>
-              asked the engine for{' '}
-              {back.asks.length === 0 ? 'nothing' : back.asks.length === 1 ? '1 call' : `${back.asks.length} calls`}
+              {STEP_WORDS.askedFor(back.asks.length)}
               {halts.length > 0 && (
                 <ul>
                   {halts.map((c) => (
@@ -250,7 +251,7 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
           )}
           {back?.kind === 'handedIn' && (
             <>
-              handed in {back.blocks.length === 0 ? 'nothing' : sentBack !== null ? 'this, which was sent back' : 'what is under Handed in'}
+              {STEP_WORDS.handedIn(back.blocks.length === 0, sentBack !== null)}
               {sentBack !== null && (
                 <ul>
                   {back.blocks.map((h, i) => (
@@ -259,7 +260,7 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
                       handed={h}
                       load={async () => {
                         const handed = (await reader.round(run.run, round.number, round.ended !== null)).handed[i];
-                        if (handed === undefined) throw new Error(`The work shows no content of what the round handed in`);
+                        if (handed === undefined) throw new Error(STEP_WORDS.noContent);
                         return handed.content;
                       }}
                     />
@@ -271,7 +272,7 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
         </dd>
         {sentBack !== null && (
           <>
-            <dt>Sent back</dt>
+            <dt>{STEP_WORDS.sentBack}</dt>
             <dd>
               <Reasons unmet={sentBack} />
             </dd>
@@ -279,7 +280,7 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
         )}
         {round.spent && (
           <>
-            <dt>Took</dt>
+            <dt>{STEP_WORDS.took}</dt>
             <dd>
               <TookKeys spent={round.spent} estimated={round.estimated} />
             </dd>
@@ -287,7 +288,7 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
         )}
         {round.context !== null && (
           <>
-            <dt>Context</dt>
+            <dt>{STEP_WORDS.context}</dt>
             <dd>
               <ContextKeys context={round.context} compactions={round.compactions} />
             </dd>
@@ -295,7 +296,7 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
         )}
         {round.missed && (
           <>
-            <dt>Missed</dt>
+            <dt>{STEP_WORDS.missed}</dt>
             <dd>
               <MissedKeys missed={round.missed} />
             </dd>
@@ -303,7 +304,7 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
         )}
         {session !== null && (
           <>
-            <dt>{round.ended === null ? 'Doing' : 'Did'}</dt>
+            <dt>{round.ended === null ? STEP_WORDS.doing : STEP_WORDS.did}</dt>
             <dd>
               <DoneList underWay={round.ended === null} follow={follow} load={doing} shown={shown} />
             </dd>
@@ -322,11 +323,11 @@ function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, re
 function MeaningWord({ blocks, block, at }: { blocks: RunPage['blocks']; block: string; at: number }) {
   const version = versionAt(blocks, block, at);
   if (!version) return null;
-  if (version.meaning === null) return <span className="muted">said nothing yet</span>;
+  if (version.meaning === null) return <span className="muted">{STEP_WORDS.saidNothingYet}</span>;
   return version.meaning === version.number ? (
-    <span className="changed-word">changed its meaning</span>
+    <span className="changed-word">{STEP_WORDS.changedMeaning}</span>
   ) : (
-    <span className="muted">kept the meaning of v{version.meaning}</span>
+    <span className="muted">{STEP_WORDS.keptMeaning(version.meaning)}</span>
   );
 }
 
@@ -335,13 +336,13 @@ function MeaningWord({ blocks, block, at }: { blocks: RunPage['blocks']; block: 
 /// holds it, once the pause is lifted.
 function standWords(run: Run, mark: RunState, now: Now): string {
   if (mark !== 'failed') return capital(markName(mark));
-  const why = run.rounds.at(-1)?.back?.kind === 'handedIn' ? 'its return was sent back' : 'its last round failed';
+  const why = run.rounds.at(-1)?.back?.kind === 'handedIn' ? STEP_WORDS.returnSentBack : STEP_WORDS.lastRoundFailed;
   return `${capital(markName(mark))}: ${why}, ${givenAgain(now)}`;
 }
 
 /// A new session a run began, and why: begun anew, begun again under its id, or compacted.
 function SessionLine({ step }: { step: SessionStep }) {
-  const word = step.why.kind === 'compacted' ? 'Compacted' : 'New session';
+  const word = step.why.kind === 'compacted' ? STEP_WORDS.compacted : STEP_WORDS.newSession;
   return (
     <StatusLine word={word} dot={false}>
       <span className="line-name">{step.line}</span>, {sessionWords(step.why)}
@@ -408,14 +409,14 @@ function RunStep({ run, mark, began, blocks, page, reader, shown }: {
         <span className="mono">{run.cell}</span>
         {cell !== undefined && cell.title !== null && <span>{cell.title}</span>}
       </div>
-      <StatusLine word="When" dot={false}>
-        began {clock(run.time)}, {isOpen(run) ? 'open for' : 'took'} {duration(runTook(run, now))}
+      <StatusLine word={STEP_WORDS.when} dot={false}>
+        {STEP_WORDS.runWhen(clock(run.time), isOpen(run), duration(runTook(run, now)))}
       </StatusLine>
-      <StatusLine word="Took" dot={false}>
+      <StatusLine word={STEP_WORDS.took} dot={false}>
         {spentWords(run.spent)}
       </StatusLine>
       {ranOn.length > 0 && (
-        <StatusLine word="Ran on" dot={false}>
+        <StatusLine word={STEP_WORDS.ranOn} dot={false}>
           {ranOn.map((r, i) => (
             <Fragment key={i}>
               {i > 0 && '; '}
@@ -427,7 +428,7 @@ function RunStep({ run, mark, began, blocks, page, reader, shown }: {
       {began.map((s) => (
         <SessionLine key={s.at} step={s} />
       ))}
-      <Fold title="Why it ran" count={run.because.length}>
+      <Fold title={STEP_WORDS.whyItRan} count={run.because.length}>
         <ul>
           {run.because.map((c, i) => (
             <ListRow key={i}>
@@ -439,33 +440,32 @@ function RunStep({ run, mark, began, blocks, page, reader, shown }: {
           ))}
         </ul>
       </Fold>
-      <Fold title="Inputs" count={inputs.length}>
+      <Fold title={STEP_WORDS.inputs} count={inputs.length}>
         {inputs.length === 0 ? (
-          <p className="muted">None had a version yet</p>
+          <p className="muted">{STEP_WORDS.noVersionYet}</p>
         ) : (
           <ul>
             {inputs.map((b) => (
               <ListRow key={b.block}>
                 <VersionName block={b.block} number={b.version} />
-                {changed.has(b.block) && <span className="changed-word">new to it</span>}
+                {changed.has(b.block) && <span className="changed-word">{STEP_WORDS.newToIt}</span>}
                 <Opener label="content" load={() => reader.version(b.block, b.version as number)} />
               </ListRow>
             ))}
           </ul>
         )}
       </Fold>
-      <Fold title="Handed in">
-        {end === null && <p className="muted">Nothing yet</p>}
+      <Fold title={STEP_WORDS.handedInTitle}>
+        {end === null && <p className="muted">{STEP_WORDS.nothingYetCap}</p>}
         {end?.kind === 'abandoned' && (
           <p>
-            Abandoned {clock(end.time)}; it wrote nothing{end.why != null && <>. {end.why}</>}
+            {STEP_WORDS.abandoned(clock(end.time))}{end.why != null && <>. {end.why}</>}
           </p>
         )}
         {end?.kind === 'finished' && (
           <>
             <p>
-              Finished {clock(end.time)}, and wrote{' '}
-              {end.writes.length === 0 ? 'nothing' : `${end.writes.length} block${end.writes.length === 1 ? '' : 's'}`}
+              {STEP_WORDS.finished(clock(end.time), end.writes.length)}
             </p>
             <ul>
               {end.writes.map((w) => {
@@ -477,7 +477,7 @@ function RunStep({ run, mark, began, blocks, page, reader, shown }: {
                     handed={w}
                     load={() =>
                       number === undefined
-                        ? Promise.reject(new Error(`The work shows no version of ${w.block} its run wrote`))
+                        ? Promise.reject(new Error(STEP_WORDS.noVersionWritten(w.block)))
                         : reader.version(w.block, number)
                     }
                     meaning={<MeaningWord blocks={blocks} block={w.block} at={end.at} />}
@@ -540,29 +540,29 @@ function WriteStep({ step, row, page, reader }: {
         <span className="status-word">
           <Parts parts={capitalised(row.did)} />
         </span>
-        <span className="muted">by {who}</span>
+        <span className="muted">{STEP_WORDS.by(who)}</span>
       </div>
-      <StatusLine word="Version" dot={false}>
+      <StatusLine word={STEP_WORDS.version} dot={false}>
         {/* default: a write whose version the page does not show has none, and `VersionName` says `none`. */}
         <VersionName block={step.block} number={version?.number ?? null} />
         {step.value !== null && <span className="mono"> = {step.value}</span>}
       </StatusLine>
       {version && version.meaning === null ? (
-        <StatusLine word="Said nothing yet" />
+        <StatusLine word={STEP_WORDS.saidNothingYetCap} />
       ) : (
-        <StatusLine tone={step.changed ? 'changed' : 'quiet'} word={step.changed ? 'Changed its meaning' : 'Same meaning'}>
-          {!step.changed && version && version.meaning !== null ? `as at v${version.meaning}` : undefined}
+        <StatusLine tone={step.changed ? 'changed' : 'quiet'} word={step.changed ? STEP_WORDS.changedMeaningCap : STEP_WORDS.sameMeaning}>
+          {!step.changed && version && version.meaning !== null ? STEP_WORDS.asAt(version.meaning) : undefined}
         </StatusLine>
       )}
-      <StatusLine word="When" dot={false}>
+      <StatusLine word={STEP_WORDS.when} dot={false}>
         {fullTime(step.time)}, {chars(step.chars)}
       </StatusLine>
-      <Fold title="Content">
+      <Fold title={STEP_WORDS.content}>
         <Opener
           label="content"
           load={() =>
             version === undefined
-              ? Promise.reject(new Error(`The work shows no version of ${step.block} written here`))
+              ? Promise.reject(new Error(STEP_WORDS.noVersionHere(step.block)))
               : reader.version(step.block, version.number)
           }
         />
@@ -571,53 +571,40 @@ function WriteStep({ step, row, page, reader }: {
   );
 }
 
-const ACT_WORDS = {
-  letGo: 'Let go on',
-  paused: 'Paused',
-  resumed: 'Resumed',
-  cancelled: 'Cancelled',
-  mergedOutside: 'Merged outside the engine',
-  reopened: 'Reopened',
-} as const;
-
 /// An act on the work: a let-go, a pause, a let-on, a cancel, an end as merged outside the engine or a reopening of the
 /// owner's, or a pause of the engine's.
-function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
+function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_STEP_WORDS } }) {
   // Who did the act, as the step keeps it: a person's act names the person, and an act with no maker says so.
   const maker = 'actor' in step ? step.actor : undefined;
   const what = {
     letGo:
       step.kind === 'letGo'
-        ? `${actorSaid(maker, true)} let ${step.cell} go on past its limit of send-backs, and its count started anew`
+        ? STEP_WORDS.actLetGo(actorSaid(maker, true), step.cell)
         : '',
     paused:
       step.kind === 'paused' && step.by === 'engine'
         // default: an engine that pauses with no reason says it gave none.
-        ? `Only a note to a cell is answered until the pause is lifted. ${plain(sentence(step.why ?? 'No reason was given'))}`
-        : 'Only a note to a cell is answered, and a round under way goes on.',
-    resumed: 'Its rounds begin again.',
-    cancelled: `The work's item was cancelled: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${
-      step.kind === 'cancelled' && step.why ? sentence(step.why) : ''
-    }`,
-    mergedOutside: `The work's item was ended as merged by a pull request outside the engine: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${
-      step.kind === 'mergedOutside' && step.why ? sentence(step.why) : ''
-    }`,
+        ? STEP_WORDS.actPausedByEngine(plain(sentence(step.why ?? STEP_WORDS.noReasonGiven)))
+        : STEP_WORDS.actPausedByOwner,
+    resumed: STEP_WORDS.actResumed,
+    cancelled: STEP_WORDS.actCancelled(step.kind === 'cancelled' && step.why ? sentence(step.why) : ''),
+    mergedOutside: STEP_WORDS.actMergedOutside(step.kind === 'mergedOutside' && step.why ? sentence(step.why) : ''),
     reopened:
       step.kind === 'reopened'
-        ? `The work was reopened, paused until it is let on, when it makes its place again and goes on from its records. ${sentence(step.why)}`
+        ? STEP_WORDS.actReopened(sentence(step.why))
         : '',
   }[step.kind];
   const word = step.kind === 'paused'
-    ? `Paused by ${step.by === 'engine' ? 'the engine' : actorSaid(maker)}`
+    ? STEP_WORDS.pausedBy(step.by === 'engine' ? STEP_WORDS.theEngine : actorSaid(maker))
     : step.kind === 'resumed'
-      ? `Let on by ${actorSaid(maker)}`
-      : ACT_WORDS[step.kind];
+      ? STEP_WORDS.letOnBy(actorSaid(maker))
+      : ACT_STEP_WORDS[step.kind];
   return (
     <>
       <StatusLine word={word}>
         {fullTime(step.time)}
       </StatusLine>
-      <Fold title="What was done">
+      <Fold title={STEP_WORDS.whatWasDone}>
         <p>{what.trim()}</p>
       </Fold>
     </>
@@ -700,7 +687,7 @@ export function StepTab({ page, row, run, reader, shown }: {
   shown: boolean;
 }) {
   if (run !== undefined) return <RunRead run={run} page={page} reader={reader} shown={shown} />;
-  if (row === undefined) return <p className="muted">Nothing has run yet</p>;
+  if (row === undefined) return <p className="muted">{STEP_WORDS.nothingRun}</p>;
   const step = row.step;
   switch (step.kind) {
     case 'run':

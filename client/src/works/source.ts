@@ -67,7 +67,7 @@ import type {
 import type { Source as ConsoleSource } from '../console/source';
 import { earlierRuns, joinParts, staleParts } from './history-parts';
 import { isMessage, latestPartOf, partOf, runPageOf, versionsPartOf, wordsPartOf } from './pages';
-import { workName } from './words';
+import { SOURCE_WORDS, workName } from './words';
 
 export interface Source {
   loadCopies(): Promise<Copies>;
@@ -239,8 +239,8 @@ const fixturesWithout = (projects: number | null, states: boolean): Source => ({
       stopped = true;
     };
   },
-  loadChanges: (work) => Promise.reject(new Error(`The made-up ${workName(work)} changed no files`)),
-  loadDiff: (work) => Promise.reject(new Error(`The made-up ${workName(work)} changed no files`)),
+  loadChanges: (work) => Promise.reject(new Error(SOURCE_WORDS.madeUpChangedNoFiles(workName(work)))),
+  loadDiff: (work) => Promise.reject(new Error(SOURCE_WORDS.madeUpChangedNoFiles(workName(work)))),
   loadRecord: async (work, asked) => {
     const item = states ? (await stateItems()).find((i) => i.work.number === work) : undefined;
     if (item !== undefined) {
@@ -322,17 +322,17 @@ export function readerOf(source: Source, work: number): Reader {
   return {
     run: (run) =>
       source.loadRun === undefined
-        ? Promise.reject(new Error('This source gives no runs'))
+        ? Promise.reject(new Error(SOURCE_WORDS.noRuns))
         : source.loadRun(work, run),
     version: (block, number) =>
       cached(`v:${block}/${number}`, async () => (await source.loadVersion(work, block, number)).content),
     versions: (block, before, count) =>
       source.loadVersions === undefined
-        ? Promise.reject(new Error('This source gives no pages of versions'))
+        ? Promise.reject(new Error(SOURCE_WORDS.noVersionPages))
         : source.loadVersions(work, block, before, count),
     did: (asked) =>
       source.loadDid === undefined
-        ? Promise.reject(new Error('This source gives no pages of what a work did'))
+        ? Promise.reject(new Error(SOURCE_WORDS.noDidPages))
         : source.loadDid(work, asked),
     round: (run, number, ended) =>
       ended

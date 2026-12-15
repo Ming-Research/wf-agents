@@ -10,10 +10,11 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Items } from '../works-api';
-import { DOT, STANDING_WORDS } from './ItemWindow';
+import { dotClass } from './ItemWindow';
 import { DraftInput } from './draft-fields';
 import { useDraft } from './drafts';
 import { findItems, projectOf, standingOf } from './items';
+import { FIND_SAYS, ITEM_STANDING_WORDS } from '../works/words';
 
 /// The key under which the browser keeps what was typed in the search and not picked from.
 const KEPT = 'wf-agents.console-find';
@@ -21,12 +22,7 @@ const KEPT = 'wf-agents.console-find';
 /// How many items the list shows at most.
 const MOST = 8;
 
-/// What the search says: of the field, on pointing at it and in it while it is empty; of a search that finds nothing.
-export const FIND_SAYS = {
-  title: 'Find an item by its number or a part of its title',
-  empty: 'Find an item',
-  none: 'No item has that number or title',
-} as const;
+export { FIND_SAYS };
 
 export function Find({ data, onPick, onClose, onFound }: {
   data: Items | undefined;
@@ -94,7 +90,7 @@ export function Find({ data, onPick, onClose, onFound }: {
           {found.length === 0 ? (
             <p className="console-found-none">{FIND_SAYS.none}</p>
           ) : (
-            <ul role="listbox" aria-label="The items found">
+            <ul role="listbox" aria-label={FIND_SAYS.found}>
               {found.map((item, k) => {
                 const standing = standingOf(item);
                 return (
@@ -110,8 +106,8 @@ export function Find({ data, onPick, onClose, onFound }: {
                     <span className="console-found-title">{item.title}</span>
                     {many && <span className="console-found-project">{projectOf(item)}</span>}
                     <span className="console-found-standing">
-                      <span className={DOT[standing]} aria-hidden="true" />
-                      {STANDING_WORDS[standing]}
+                      <span className={dotClass(standing)} aria-hidden="true" />
+                      {ITEM_STANDING_WORDS[standing]}
                     </span>
                   </li>
                 );

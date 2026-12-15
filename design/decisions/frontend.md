@@ -41,6 +41,6 @@ The Settings view turns off the slots box of a project the engine runs whose fil
 The Settings view adds no machine: a machine exists only in a project's list of check machines, and a new one is added by changing the file.
 - rejected: an agent proposed an Add machine control under the Projects table, a name box and a button that adds a column; the owner rejected it, because adding a machine almost never happens, and when it does an agent changes the file.
 
-### decision the-words-check-reads-the-whole-page-but-the-files-not-yet-moved
-The words check reads every source of the page but the files it leaves be, and a named list of other views' files not yet moved, which only shrinks.
+### decision the-words-check-reads-the-whole-page-but-the-files-it-leaves-be
+The words check reads every source of the page but the files it leaves be, which are named in the test, each with its reason.
 - rejected: an agent proposed that the check read only a growing list of the settings page's directories; the owner rejected it, because every new file and view outside the list would have no check, which is how this fault came.

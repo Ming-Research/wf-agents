@@ -9,6 +9,7 @@ import { useSyncExternalStore } from 'react';
 
 import { apart, contrast, hexOf, lchOf, widest } from './colour';
 import tokens from './styles/tokens.css?raw';
+import { ACCENT_WORDS } from './words';
 
 export type Theme = 'light' | 'dark';
 
@@ -60,7 +61,7 @@ export const GREY = 0.4;
 export function declared(opener: string): Record<string, string> {
   const css = tokens.replace(/\/\*[\s\S]*?\*\//g, '');
   const at = css.indexOf(opener);
-  if (at < 0) throw new Error(`the tokens have no block ${opener}`);
+  if (at < 0) throw new Error(ACCENT_WORDS.noBlock(opener));
   const from = at + opener.length;
   const body = css.slice(from, css.indexOf('}', from));
   return Object.fromEntries(
@@ -78,7 +79,7 @@ const BLOCKS: Record<Theme, Record<string, string>> = {
 function colourOf(theme: Theme, name: string): string {
   // default: the dark theme names only what it changes, and a token neither theme has throws below.
   const v = BLOCKS[theme][name] ?? BLOCKS.light[name];
-  if (v === undefined || !/^#[0-9a-f]{6}$/i.test(v)) throw new Error(`the token --${name} is not a colour #rrggbb`);
+  if (v === undefined || !/^#[0-9a-f]{6}$/i.test(v)) throw new Error(ACCENT_WORDS.notColour(name));
   return v.toLowerCase();
 }
 
@@ -90,7 +91,7 @@ function defaultOf(theme: Theme, tone: string): string {
   const own = ownName(theme, tone);
   // default: a token that is not there gives the empty text, which fits no form and throws below.
   const m = /^var\((--[a-z-]+), (#[0-9a-f]{6})\)$/i.exec(BLOCKS[theme][tone] ?? '');
-  if (m === null || m[1] !== own) throw new Error(`the token --${tone} is not written as ${own} or its default`);
+  if (m === null || m[1] !== own) throw new Error(ACCENT_WORDS.notWritten(tone, own));
   return m[2].toLowerCase();
 }
 
@@ -200,10 +201,10 @@ export function refusal(colour: string): Refusal | null {
 /// strength, none of them near a colour of a meaning (the hue of each stands more than `APART` degrees from red,
 /// orange, yellow and green, in light and in dark). A colour that is not one of them is no accent of this page.
 export const PRESETS: { name: string; colour: string }[] = [
-  { name: 'Blue', colour: DEFAULT_ACCENT },
-  { name: 'Violet', colour: '#8860db' },
-  { name: 'Magenta', colour: '#b947b3' },
-  { name: 'Cyan', colour: '#1284a6' },
+  { name: ACCENT_WORDS.blue, colour: DEFAULT_ACCENT },
+  { name: ACCENT_WORDS.violet, colour: '#8860db' },
+  { name: ACCENT_WORDS.magenta, colour: '#b947b3' },
+  { name: ACCENT_WORDS.cyan, colour: '#1284a6' },
 ];
 
 const KEY = 'wf-agents.accent';
@@ -268,7 +269,7 @@ export function startAccent(): void {
 /// leaves the accent as it is and says why.
 export function pickAccent(colour: string | null): Refusal | null {
   const c = colour === null ? null : colour.toLowerCase();
-  if (c !== null && !HEX.test(c)) throw new Error(`${colour} is not a colour #rrggbb`);
+  if (c !== null && !HEX.test(c)) throw new Error(ACCENT_WORDS.colourNotColour(colour));
   const taken = c === DEFAULT_ACCENT ? null : c;
   const why = taken === null ? null : refusal(taken);
   if (why !== null) return why;

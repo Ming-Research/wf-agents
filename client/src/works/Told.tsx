@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 import { Attr } from '../parts';
 import type { ToldPage, Try, TryBack } from '../works-api';
 import { Content, Opener, Unfold } from './marks';
-import { count } from './words';
+import { TOLD_WORDS, count } from './words';
 
 /// A length in bytes, in words: `512 bytes`, `3.2 KiB`, `1.5 MiB`.
 export function bytesWords(n: number): string {
@@ -35,7 +35,7 @@ function Tries({ told, underWay, part }: {
 }) {
   const { tries, leftOut } = told;
   if (tries.length === 0) {
-    return <p className="muted small">{underWay ? 'Nothing yet: it is under way' : 'Nothing was kept of this round'}</p>;
+    return <p className="muted small">{underWay ? TOLD_WORDS.underWay : TOLD_WORDS.nothingKept}</p>;
   }
   const last = (i: number) => i === tries.length - 1 && leftOut === 0;
   return (
@@ -44,14 +44,13 @@ function Tries({ told, underWay, part }: {
         ? part(tries[0], true)
         : tries.map((t, i) => (
             <div key={i}>
-              <p className="label">try {i + 1}</p>
+              <p className="label">{TOLD_WORDS.tryNumber(i + 1)}</p>
               {part(t, last(i))}
             </div>
           ))}
       {leftOut > 0 && (
         <p className="muted small">
-          {leftOut} later {leftOut === 1 ? 'try is' : 'tries are'} left out: the tries before {leftOut === 1 ? 'it' : 'them'}{' '}
-          are as much as is read of a round
+          {TOLD_WORDS.leftOut(leftOut)}
         </p>
       )}
     </>
@@ -64,7 +63,7 @@ function Message({ t }: { t: Try }) {
     <>
       <Content text={t.message} />
       {t.cut !== null && (
-        <p className="muted small">Cut: only its start is shown; the whole message is {bytesWords(t.cut)}</p>
+        <p className="muted small">{TOLD_WORDS.cut(bytesWords(t.cut))}</p>
       )}
     </>
   );
@@ -73,18 +72,18 @@ function Message({ t }: { t: Try }) {
 /// What came back of a try.
 function Back({ back, underWay }: { back: TryBack; underWay: boolean }) {
   if (back.kind === 'nothing') {
-    return <p className="muted small">{underWay ? 'Nothing yet: it is under way' : 'Nothing came back'}</p>;
+    return <p className="muted small">{underWay ? TOLD_WORDS.underWay : TOLD_WORDS.nothingCameBack}</p>;
   }
-  if (back.kind === 'failed') return <p className="small failed">The try failed: {back.why}</p>;
-  if (back.kind === 'unreadable') return <p className="small failed">The result could not be read: {back.why}</p>;
+  if (back.kind === 'failed') return <p className="small failed">{TOLD_WORDS.tryFailed(back.why)}</p>;
+  if (back.kind === 'unreadable') return <p className="small failed">{TOLD_WORDS.resultUnreadable(back.why)}</p>;
   const keys = returnedKeys(back);
   const { text, structured } = back;
   return (
     <>
       {text !== null && <Content text={text} />}
       {structured !== null &&
-        (text === null ? <Content text={structured} /> : <Opener label="structured return" load={async () => structured} />)}
-      {text === null && structured === null && <p className="muted small">It said no closing words</p>}
+        (text === null ? <Content text={structured} /> : <Opener label={TOLD_WORDS.structuredReturn} load={async () => structured} />)}
+      {text === null && structured === null && <p className="muted small">{TOLD_WORDS.noClosingWords}</p>}
       {keys.length > 0 && (
         <p className="keys small">
           {keys.map(([key, value]) => (
@@ -103,13 +102,13 @@ export function RoundTold({ load, ended }: { load: () => Promise<ToldPage>; ende
   return (
     <>
       <Unfold
-        label="what it was told"
+        label={TOLD_WORDS.whatItWasTold}
         load={load}
         of={ended}
         show={(told) => <Tries told={told} underWay={underWay} part={(t) => <Message t={t} />} />}
       />
       <Unfold
-        label="what it returned"
+        label={TOLD_WORDS.whatItReturned}
         load={load}
         of={ended}
         show={(told) => (

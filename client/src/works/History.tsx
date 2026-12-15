@@ -31,7 +31,7 @@ import { type HistoryRow, type Named } from './placing';
 import type { EarlierRuns } from './source';
 import { colourOf } from './state-marks';
 import { useNow } from './marks';
-import { EARLIER_RUNS_WORDS, NOT_KEPT, duration, fullTime, isOpen, partsText, ranLast, runTook } from './words';
+import { EARLIER_RUNS_WORDS, HISTORY_WORDS, NOT_KEPT, duration, fullTime, isOpen, partsText, ranLast, runTook } from './words';
 
 /// The marks the history draws, in the order its legend lists them (`Legend` in marks.tsx): the arrow from a write to
 /// the run it woke and the way back; the signs of who wrote what woke a run, and a tool's mark; how a run
@@ -60,7 +60,7 @@ const CELLS = { first: 36, min: 28 };
 const FACTS_MIN = 360;
 
 /// The heads of what the column at the right holds, in the order its rows give them.
-const FACTS = ['Took', 'Level', 'Effort', 'Model'];
+const FACTS = HISTORY_WORDS.facts;
 
 /// The width of the column of names at first, and the least and most it is dragged to.
 const NAMES = { first: 240, min: WIDTHS.namesMin, max: WIDTHS.namesMax };
@@ -72,7 +72,7 @@ const RUN_REACH = 6;
 /// What a name's mark says on pointing at it: who wrote it or acted.
 const WHO: Record<NonNullable<Named['mark']>, string | undefined> = {
   people: undefined,
-  outside: 'the outside',
+  outside: HISTORY_WORDS.theOutside,
   tools: undefined,
 };
 
@@ -167,13 +167,13 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered, more = nul
         </colgroup>
         <thead>
           <tr>
-            <th className="lead corner" scope="col" aria-label="Steps down the side, cells across" onMouseEnter={unpoint}>
+            <th className="lead corner" scope="col" aria-label={HISTORY_WORDS.cornerLabel} onMouseEnter={unpoint}>
               <span className="label corner-cells">
-                Cells <Arrow to="right" />
+                {HISTORY_WORDS.cells} <Arrow to="right" />
               </span>
               <Edge
                 side="right"
-                label="Drag the width of the names' column"
+                label={HISTORY_WORDS.dragNames}
                 start={() => leadWidth}
                 onDrag={setLead}
                 onReset={() => setLead(null)}
@@ -241,7 +241,7 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered, more = nul
           )}
         </tbody>
       </table>
-      {rows.length === 0 && <p className="message muted">Nothing has happened to the work yet</p>}
+      {rows.length === 0 && <p className="message muted">{HISTORY_WORDS.nothingYet}</p>}
     </div>
   );
 }
@@ -338,7 +338,7 @@ function StepRow(props: {
           {row.names.map((n) => (
             <span key={[n.name, n.mark, n.who].join(' ')} className="step-name">
               <span className="block-name">{n.name}</span>
-              {groups.has(n.name) && <span className="row-label">group</span>}
+              {groups.has(n.name) && <span className="row-label">{HISTORY_WORDS.group}</span>}
               {/* default: a mark that names no person is said by its own words, and the tools' none. */}
               {n.mark !== null && MARKS[n.mark].draw(n.who ?? WHO[n.mark])}
             </span>
@@ -370,7 +370,7 @@ function StepRow(props: {
             {line?.right && <span className={`seg seg-right ${kind}`} aria-hidden="true" />}
             {runHere && <span className="glyphs">{MARKS[runHere.state].draw(words)}</span>}
             {runHere && sentBack > 0 && (
-              <SentBackMark count={sentBack} says={`sent back ${sentBack} ${sentBack === 1 ? 'time' : 'times'}`} />
+              <SentBackMark count={sentBack} says={HISTORY_WORDS.sentBack(sentBack)} />
             )}
             {runHere && row.from !== null && (
               <RowArrow reach={RUN_REACH} from={row.from.column > runHere.column ? 'right' : 'left'} />
@@ -379,14 +379,14 @@ function StepRow(props: {
           </td>
         );
       })}
-      <td className="words" title={`Began ${fullTime(step.time)}`} onMouseEnter={() => onPoint(null)}>
+      <td className="words" title={HISTORY_WORDS.began(fullTime(step.time))} onMouseEnter={() => onPoint(null)}>
         <span className="run-facts">
           <span className={ms === null ? '' : `step-time ${age(ms).tone}`}>{ms !== null && duration(ms)}</span>
           <span>{ran !== null && <LevelMark level={ran.level} raise={0} />}</span>
-          <span className="muted" title={ran?.effort ? `effort ${ran.effort}` : undefined}>
+          <span className="muted" title={ran?.effort ? HISTORY_WORDS.effort(ran.effort) : undefined}>
             {ran?.effort}
           </span>
-          <span className="mono muted" title={ran ? `model ${ran.model}` : undefined}>
+          <span className="mono muted" title={ran ? HISTORY_WORDS.model(ran.model) : undefined}>
             {ran?.model}
           </span>
         </span>

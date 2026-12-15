@@ -5,13 +5,9 @@
 
 import { useState } from 'react';
 
-import { aheadCount as aheadWords, unreadCount, waitCount } from '../works/words';
+import { PROJECTS_SAYS, aheadCount as aheadWords, unreadCount, waitCount } from '../works/words';
 
-/// What the list says: of itself, and of the key before each name.
-export const PROJECTS_SAYS = {
-  list: 'The projects: a press of its key or a click shows its tree; drag a name to change the order',
-  key: (n: number) => `Press ${n} to show this project's tree`,
-} as const;
+export { PROJECTS_SAYS };
 
 export function ProjectList({
   projects,
@@ -39,7 +35,7 @@ export function ProjectList({
     onOrder(rest);
   };
   return (
-    <ol className="console-projects" aria-label="The projects" title={PROJECTS_SAYS.list}>
+    <ol className="console-projects" aria-label={PROJECTS_SAYS.name} title={PROJECTS_SAYS.list}>
       {projects.map((name, k) => (
         <li
           key={name}

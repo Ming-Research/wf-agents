@@ -14,7 +14,7 @@ import { Button, Switch } from './parts';
 import type { Engine as EngineState, EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
 import { useStillOld } from './served';
-import { ARCHITECT_ANSWERS_WORDS, PERSON_KINDS, SERVED_WORDS, clock } from './works/words';
+import { ARCHITECT_ANSWERS_WORDS, ENGINE_BAR_WORDS, PERSON_KINDS, READ_WORDS, SERVED_WORDS, clock } from './works/words';
 import { useEngine, useItems, useSource } from './works/source';
 
 /// The sum of these numbers.
@@ -23,10 +23,10 @@ const sum = (numbers: number[]) => numbers.reduce((all, n) => all + n, 0);
 /// What the slots of the bar say on pointing at them: of every project together, and each project's own, which bound
 /// its works alone.
 function slotsTitle(engine: EngineState | null): string {
-  const together = 'Rounds of agents under way / how many may go on at once, of every project together.';
+  const together = ENGINE_BAR_WORDS.slotsTogether;
   if (engine === null || engine.slots.length === 0) return together;
   const each = engine.slots.map((s) => `${s.project} ${s.taken}/${s.slots}`).join(', ');
-  return `${together} Each project has its own, and its works wait for none of another's: ${each}.`;
+  return ENGINE_BAR_WORDS.slotsEach(together, each);
 }
 
 /// The items read for the bar, and read again whenever something happened.
@@ -105,10 +105,10 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
       <div className="engine">
         <span
           className="engine-state"
-          title="The page cannot reach the engine; it reconnects by itself. What it shows is from before."
+          title={ENGINE_BAR_WORDS.cannotReach}
         >
           <span className={failed === null && !lost ? 'engine-dot engine-dot-paused' : 'engine-dot engine-dot-off'} />
-          <span className="engine-words">{failed === null && !lost ? 'Reading' : 'Offline'}</span>
+          <span className="engine-words">{failed === null && !lost ? READ_WORDS.reading : ENGINE_BAR_WORDS.offline}</span>
         </span>
         {old}
       </div>
@@ -117,26 +117,28 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   const running = items.items.filter((i) => i.work.now.kind === 'round').length;
   // A stop holds every work as a pause does, until the engine ends: it is drawn as a pause that rounds finish under.
   const stopping = !mocks && real?.stopping != null;
-  const rounds = `${running} ${running === 1 ? 'round' : 'rounds'}`;
+  const rounds = ENGINE_BAR_WORDS.rounds(running);
   // The works paused together are said after how the engine stands, and the dot is the red of the engine's own pause
   // while any work it paused as it started again stands paused, though a later batch was the owner's, as the one line
   // that waits for the owner is.
   const [dot, base] = stopping
-    ? ['pausing', running > 0 ? `Stopping: ${rounds} finishing` : 'Stopping']
-    : [byEngine > 0 ? 'held' : byOwner > 0 ? 'paused' : 'run', running === 0 ? 'Running' : `Running: ${rounds}`];
-  const words = together > 0 ? `${base}, ${together} paused together` : base;
-  const mine = byOwner > 0 ? `${byOwner} by ${PERSON_KINDS} with Pause all` : null;
-  const engines = byEngine > 0 ? `${byEngine} by the engine as it started again on works that were going on` : null;
-  const togetherTitle = `${together} ${together === 1 ? 'work stands' : 'works stand'} paused together: ${[mine, engines]
-    .filter((part) => part !== null)
-    .join(' and ')}.${since === null ? '' : ` The earliest batch was pressed at ${clock(since)}.`} None goes on by itself until you start it, all at once with Start all or one by one with its own switch.`;
+    ? ['pausing', running > 0 ? ENGINE_BAR_WORDS.stoppingRounds(rounds) : ENGINE_BAR_WORDS.stopping]
+    : [byEngine > 0 ? 'held' : byOwner > 0 ? 'paused' : 'run', running === 0 ? ENGINE_BAR_WORDS.running : ENGINE_BAR_WORDS.runningRounds(rounds)];
+  const words = together > 0 ? ENGINE_BAR_WORDS.pausedTogether(base, together) : base;
+  const mine = byOwner > 0 ? ENGINE_BAR_WORDS.byOwner(byOwner, PERSON_KINDS) : null;
+  const engines = byEngine > 0 ? ENGINE_BAR_WORDS.byEngine(byEngine) : null;
+  const togetherTitle = ENGINE_BAR_WORDS.togetherTitle(
+    together,
+    [mine, engines].filter((part) => part !== null).join(' and '),
+    since === null ? null : clock(since),
+  );
   return (
     <div className="engine">
       <span
         className="engine-state"
         title={
           stopping
-            ? 'The engine is stopping. Rounds in progress finish and queued works can still merge into main.'
+            ? ENGINE_BAR_WORDS.stoppingTitle
             : together > 0
               ? togetherTitle
               : undefined
@@ -150,37 +152,37 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
         <>
           {going > 0 && (
             <Button
-              title="Pauses all active works. Rounds in progress finish. Works already in the merge queue can still check and merge into main until they need an agent or a person."
+              title={ENGINE_BAR_WORDS.pauseAllTitle}
               onClick={() => act('pause')}
             >
-              Pause all
+              {ENGINE_BAR_WORDS.pauseAll}
             </Button>
           )}
           {together > 0 && (
             <Button
-              title="Lets on each work that stands paused together, those of an earlier batch too; a work paused or let on by itself since stays as it is."
+              title={ENGINE_BAR_WORDS.startAllTitle}
               onClick={() => act('resume')}
             >
-              Start all
+              {ENGINE_BAR_WORDS.startAll}
             </Button>
           )}
           {(mocks || real !== null) && (
             <span className="engine-warm">
-              <span className="muted">Keep warm</span>
+              <span className="muted">{ENGINE_BAR_WORDS.keepWarm}</span>
               <Switch<'on' | 'off'>
-                label="Keep warm"
+                label={ENGINE_BAR_WORDS.keepWarm}
                 value={warm ? 'on' : 'off'}
                 onChange={(v) => setWarm(v === 'on')}
                 choices={[
                   {
                     value: 'on',
-                    name: 'On',
-                    title: 'A waiting session gets a keep-warm ping before its cache runs out, so that its next round reads the cache.',
+                    name: ENGINE_BAR_WORDS.on,
+                    title: ENGINE_BAR_WORDS.warmOnTitle,
                   },
                   {
                     value: 'off',
-                    name: 'Off',
-                    title: 'No keep-warm ping goes out, and a round after an hour writes its cache again whole.',
+                    name: ENGINE_BAR_WORDS.off,
+                    title: ENGINE_BAR_WORDS.warmOffTitle,
                   },
                 ]}
               />
@@ -193,13 +195,13 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
               value={answering ? 'on' : 'off'}
               onChange={(v) => setAnswering(v === 'on')}
               choices={[
-                { value: 'on', name: 'On', title: ARCHITECT_ANSWERS_WORDS.onTitle },
-                { value: 'off', name: 'Off', title: ARCHITECT_ANSWERS_WORDS.offTitle },
+                { value: 'on', name: ENGINE_BAR_WORDS.on, title: ARCHITECT_ANSWERS_WORDS.onTitle },
+                { value: 'off', name: ENGINE_BAR_WORDS.off, title: ARCHITECT_ANSWERS_WORDS.offTitle },
               ]}
             />
           </span>
           <span className="muted" title={slotsTitle(mocks ? null : real)}>
-            Slots{' '}
+            {ENGINE_BAR_WORDS.slots}{' '}
             {mocks || real === null
               ? `${running}/${mock.slots}`
               : `${sum(real.slots.map((s) => s.taken))}/${sum(real.slots.map((s) => s.slots))}`}

@@ -17,6 +17,7 @@ import type { MermaidConfig } from 'mermaid';
 import type { Viz } from '@viz-js/viz';
 
 import { onAccent } from './accent';
+import { DIAGRAM_WORDS } from './words';
 import { DRAG_LIMIT, fitView, seenOf, Viewer, type ViewerHandle } from './graph/Viewer';
 
 export type DiagramKind = 'mermaid' | 'dot';
@@ -27,13 +28,15 @@ export function diagramKind(lang: string): DiagramKind | null {
   return l === 'mermaid' || l === 'dot' ? l : null;
 }
 
-const DARK = '(prefers-color-scheme: dark)';
+/// The system's query for a dark appearance, where the browser has queries.
+const systemDark = (): MediaQueryList | null =>
+  typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
 /// Whether the page is dark: as the bar's switch has it, or as the system is where the switch follows it (`theme.ts`).
 function isDark(): boolean {
   const theme = document.documentElement.getAttribute('data-theme');
   if (theme === 'dark' || theme === 'light') return theme === 'dark';
-  return typeof window.matchMedia === 'function' && window.matchMedia(DARK).matches;
+  return systemDark()?.matches === true;
 }
 
 /// How many times the page's colours have changed since the diagram was shown: light or dark, by the bar's switch or
@@ -42,7 +45,7 @@ function useLookChanges(): number {
   const [changes, setChanges] = useState(0);
   useEffect(() => {
     const changed = () => setChanges((n) => n + 1);
-    const media = typeof window.matchMedia === 'function' ? window.matchMedia(DARK) : null;
+    const media = systemDark();
     media?.addEventListener('change', changed);
     const root = new MutationObserver(changed);
     root.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -345,7 +348,7 @@ function atOwnSize(svg: string): Drawn {
     .split(/[\s,]+/)
     .map(Number);
   if (el == null || box === undefined || box.length !== 4 || box.some((n) => !Number.isFinite(n))) {
-    throw new Error('no drawing');
+    throw new Error(DIAGRAM_WORDS.noDrawing);
   }
   el.setAttribute('width', String(box[2]));
   el.setAttribute('height', String(box[3]));
@@ -479,7 +482,7 @@ export function DiagramWindow({ drawn, id, onClose }: { drawn: Drawn; id: string
     <dialog
       ref={box}
       className="diagram-window"
-      aria-label="Diagram"
+      aria-label={DIAGRAM_WORDS.diagram}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -489,14 +492,14 @@ export function DiagramWindow({ drawn, id, onClose }: { drawn: Drawn; id: string
       }}
     >
       <div className="diagram-window-head">
-        <span className="diagram-window-title">Diagram</span>
+        <span className="diagram-window-title">{DIAGRAM_WORDS.diagram}</span>
         <button type="button" className="link" onClick={onClose}>
-          Close
+          {DIAGRAM_WORDS.close}
         </button>
       </div>
       <Enlarged drawn={drawn} id={id} />
       <p className="diagram-window-hint">
-        Two fingers or drag: move. Pinch, or Shift with two fingers: zoom. Space: the whole diagram, and back.
+        {DIAGRAM_WORDS.hint}
       </p>
     </dialog>
   );
@@ -564,17 +567,17 @@ export function Diagram({ kind, source }: { kind: DiagramKind; source: string })
         </pre>
       )}
       {got !== null && 'failed' in got && (
-        <p className="diagram-note">This diagram could not be drawn; its source is above.</p>
+        <p className="diagram-note">{DIAGRAM_WORDS.couldNotDraw}</p>
       )}
       {drawn !== null && (
         <div className="diagram-tools">
           {scaled && !asCode && (
             <button type="button" className="link diagram-tool" onClick={() => setLarger(true)}>
-              Enlarge
+              {DIAGRAM_WORDS.enlarge}
             </button>
           )}
           <button type="button" className="link diagram-tool" aria-pressed={asCode} onClick={() => setAsCode(!asCode)}>
-            {asCode ? 'Diagram' : 'Source'}
+            {asCode ? DIAGRAM_WORDS.diagram : DIAGRAM_WORDS.source}
           </button>
         </div>
       )}

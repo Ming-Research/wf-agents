@@ -28,6 +28,7 @@ import { textsOf } from './card';
 import { bodyMock, type ItemMock, itemMock, workTierMock } from './mock';
 import type { Body, Message, Part } from './window';
 import type { WordsHeld } from './words-paged';
+import { REAL_WORDS } from '../works/words';
 
 /// Reads the content of a version of a block, by its number among the block's versions.
 export type LoadVersion = (work: number, block: string, number: number) => Promise<VersionPage>;
@@ -201,7 +202,7 @@ export async function readBody(
     if (area?.kind !== 'section' || area.read === null) return {};
     const read = versionsOf(page, block).find((v) => v.at === area.read);
     if (read === undefined) {
-      throw new Error(`${block} has no version at place ${area.read}, which the engine says is read`);
+      throw new Error(REAL_WORDS.noVersionAtPlace(block, area.read));
     }
     return { before: await contentOf(load, work, block, read.number) };
   };

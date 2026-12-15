@@ -13,7 +13,8 @@ import { Legend, MARKS, type MarkKey } from './marks';
 import { Edge } from './parts';
 import { hashOf } from './route';
 import { WIDTH_KEYS, useKeptWidths } from './sizes';
-import { NO_TOOLS, UNREADABLE, faultsCounted, flowsCounted, limitsKeys } from './words';
+import { FLOWS_LIST_WORDS, NO_TOOLS, UNREADABLE, faultsCounted, flowsCounted, limitsKeys } from './words';
+import { DRAG_WORDS } from './works/words';
 
 /// The version of the flow the engine runs, by the start of its digest; and, where the files in the directory read
 /// differ from it, the mark that says so.
@@ -22,12 +23,12 @@ export function InstalledVersion({ installed }: { installed: Installed }) {
     <span className="view-installed">
       <span
         className="mono muted"
-        title={`The version of the flow's files that the engine started with: ${installed.version}`}
+        title={FLOWS_LIST_WORDS.installedTitle(installed.version)}
       >
         {installed.version.slice(0, 8)}
       </span>
       {installed.same === false && (
-        <span title="The flow's files in the directory shown differ from the ones the engine started with">
+        <span title={FLOWS_LIST_WORDS.differs}>
           {MARKS.filesChanged.draw()} {MARKS.filesChanged.name}
         </span>
       )}
@@ -45,12 +46,12 @@ interface Column {
 }
 
 const COLUMNS: Column[] = [
-  { key: 'name', name: 'Name', least: 96, className: 'col-flow-name' },
-  { key: 'version', name: 'Version', least: 96, className: 'col-flow-version' },
-  { key: 'cells', name: 'Cells', least: 120, className: 'col-flow-cells' },
-  { key: 'lines', name: 'Lines', least: 80, className: 'col-flow-lines' },
-  { key: 'tools', name: 'Tools', least: 80, className: 'col-flow-tools' },
-  { key: 'limits', name: 'Limits', least: 160, className: 'col-flow-limits' },
+  { key: 'name', name: FLOWS_LIST_WORDS.column.name, least: 96, className: 'col-flow-name' },
+  { key: 'version', name: FLOWS_LIST_WORDS.column.version, least: 96, className: 'col-flow-version' },
+  { key: 'cells', name: FLOWS_LIST_WORDS.column.cells, least: 120, className: 'col-flow-cells' },
+  { key: 'lines', name: FLOWS_LIST_WORDS.column.lines, least: 80, className: 'col-flow-lines' },
+  { key: 'tools', name: FLOWS_LIST_WORDS.column.tools, least: 80, className: 'col-flow-tools' },
+  { key: 'limits', name: FLOWS_LIST_WORDS.column.limits, least: 160, className: 'col-flow-limits' },
 ];
 
 /// The least and the most a column of the list is dragged to; each keeps its own least besides.
@@ -65,7 +66,7 @@ function Head({ column, onWidth }: { column: Column; onWidth: (width: number | n
       {name}
       <Edge
         side="right"
-        label={`Drag the width of the column ${name}`}
+        label={DRAG_WORDS.column(name)}
         // default: a drag of a column's edge starts from its least width where the head is not mounted.
         start={() => head.current?.getBoundingClientRect().width ?? least}
         onDrag={onWidth}
@@ -137,8 +138,8 @@ export function FlowsList({ loadFlows = readFlows }: { loadFlows?: () => Promise
     loadFlows().then(setListed, (e: unknown) => setListed({ failed: e instanceof Error ? e.message : String(e) }));
   }, [loadFlows]);
   const [widths, setWidth] = useKeptWidths(WIDTH_KEYS.flowsColumns, WIDTHS.least, WIDTHS.most);
-  if (listed === null) return <p className="message muted">Reading the flows</p>;
-  if ('failed' in listed) return <p className="message">The page could not read the flows: {listed.failed}</p>;
+  if (listed === null) return <p className="message muted">{FLOWS_LIST_WORDS.reading}</p>;
+  if ('failed' in listed) return <p className="message">{FLOWS_LIST_WORDS.couldNotRead(listed.failed)}</p>;
   // The widths the owner dragged, each at least its column's least, set on the table for every row's cells.
   const style: Record<string, string> = Object.fromEntries(
     COLUMNS.flatMap((c) => {
@@ -151,7 +152,7 @@ export function FlowsList({ loadFlows = readFlows }: { loadFlows?: () => Promise
   return (
     <>
       <div className="view-line">
-        <span className="view-name">Flows</span>
+        <span className="view-name">{FLOWS_LIST_WORDS.name}</span>
         <span className="view-facts">{flowsCounted(listed.flows.length)}</span>
         {changed.length > 0 && (
           <span className="view-end">
@@ -161,7 +162,7 @@ export function FlowsList({ loadFlows = readFlows }: { loadFlows?: () => Promise
       </div>
       <main className="list-view">
         {listed.flows.length === 0 ? (
-          <p className="message muted">The engine runs no flow</p>
+          <p className="message muted">{FLOWS_LIST_WORDS.none}</p>
         ) : (
           <table className="works flows" style={style as CSSProperties}>
             <thead>

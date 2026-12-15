@@ -34,7 +34,7 @@ import { replaceHash } from '../route';
 import { WIDTH_KEYS } from '../sizes';
 import type { Items, WorkPage } from '../works-api';
 import { useItemsOf } from '../works/source';
-import { projectsUnreadable } from '../works/words';
+import { CONSOLE_SHOWS, CONSOLE_WORDS, projectsUnreadable } from '../works/words';
 import { fakeShown } from './fake';
 import { Find } from './find';
 import { ConsoleHelp } from './help';
@@ -75,8 +75,6 @@ const OVERVIEW_PAD = 24;
 /// How long the page draws the trees in turn in each frame while the overview shows every tree at once, in
 /// milliseconds: at least one tree a frame, and as many more as fit.
 const OVERVIEW_DRAWS_MS = 4;
-/// What the overview `v` opens says it is.
-const OVERVIEW_SAYS = "Every project's tree: a click or its key shows it; v or Escape goes back";
 
 /// Calls `then` once the browser has nothing else to do, or soon where it cannot say when that is.
 function idle(then: () => void) {
@@ -111,20 +109,13 @@ function listedIn(
   );
 }
 
-/// Each kind of item as its box over the tree names it, and what pointing at the box says.
-const SHOWS: Record<ItemStanding, { name: string; title: string }> = {
-  open: { name: 'Open', title: 'The items not done or cancelled: running, paused, waiting or not started' },
-  done: { name: 'Done', title: 'The items whose work merged' },
-  cancelled: { name: 'Cancelled', title: 'The items whose work was cancelled' },
-};
-
 /// What the console says where the tree of the project shown has no item to draw: that the project has none, or that
 /// the boxes hide them all, and which boxes to tick to see them.
 export function emptyWords(empty: Empty): string {
-  if (empty.kind === 'none') return 'No items in this project yet';
-  const names = empty.unticked.map((s) => SHOWS[s].name);
-  const boxes = names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
-  return `${empty.count === 1 ? 'The item is' : `All ${empty.count} items are`} hidden by the boxes: tick ${boxes}`;
+  if (empty.kind === 'none') return CONSOLE_WORDS.noItems;
+  const names = empty.unticked.map((s) => CONSOLE_SHOWS[s].name);
+  const boxes = names.length < 2 ? names.join('') : CONSOLE_WORDS.boxesOr(names.slice(0, -1).join(', '), names[names.length - 1]);
+  return CONSOLE_WORDS.hiddenByBoxes(empty.count, boxes);
 }
 
 export function ConsolePage({
@@ -1004,7 +995,7 @@ export function ConsolePage({
           <div
             className={overview ? 'console-overview' : 'console-overview closing'}
             role="dialog"
-            aria-label={OVERVIEW_SAYS}
+            aria-label={CONSOLE_WORDS.overview}
             onClick={() => setOverviewTo(false)}
           >
             {projects.map((name, k) => (
@@ -1041,20 +1032,20 @@ export function ConsolePage({
             onOrder={reorder}
           />
           <div className="console-over" style={{ left: `calc(var(--space-12) + ${mapSize.width}px + var(--space-8))` }}>
-            <div className="console-shows" role="group" aria-label="Which items the tree shows">
+            <div className="console-shows" role="group" aria-label={CONSOLE_WORDS.whichItems}>
               {STANDINGS.map((s) => (
-                <label key={s} className="view-toggle" title={SHOWS[s].title}>
+                <label key={s} className="view-toggle" title={CONSOLE_SHOWS[s].title}>
                   <input type="checkbox" checked={shows.has(s)} onChange={(e) => tick(s, e.target.checked)} />
-                  {SHOWS[s].name}
+                  {CONSOLE_SHOWS[s].name}
                 </label>
               ))}
             </div>
             {empty !== null && <p className="console-empty">{emptyWords(empty)}</p>}
-            {failed !== null && <p className="console-message">The page could not read the items: {failed}</p>}
+            {failed !== null && <p className="console-message">{CONSOLE_WORDS.couldNotRead(failed)}</p>}
             {projectsFailed !== null && (
               <p className="console-message">{projectsUnreadable(projectsFailed)}</p>
             )}
-            {undrawn !== null && <p className="console-message">The browser could not draw the tree: {undrawn}</p>}
+            {undrawn !== null && <p className="console-message">{CONSOLE_WORDS.couldNotDraw(undrawn)}</p>}
           </div>
         </div>
         <ConsoleHelp />
@@ -1063,15 +1054,15 @@ export function ConsolePage({
         open={open}
         onToggle={fold}
         panel={panel}
-        label="The item selected"
-        hide="Put the item away"
-        show="Show the item selected"
+        label={CONSOLE_WORDS.itemSelected}
+        hide={CONSOLE_WORDS.putAway}
+        show={CONSOLE_WORDS.showSelected}
         widthKey={WIDTH_KEYS.itemWindow}
         shows={active && item !== undefined ? String(item.number) : undefined}
         drawn={item !== undefined && drawn === item.number}
       >
         {item === undefined ? (
-          <p className="cw-empty">Click an item on the left to see it here.</p>
+          <p className="cw-empty">{CONSOLE_WORDS.clickAnItem}</p>
         ) : (
           <ItemPanel
             item={item}

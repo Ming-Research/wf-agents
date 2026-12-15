@@ -71,7 +71,9 @@ import { LINES_LOOKS, levelLook, levelPointed, levelWords, starPoints } from '..
 import { MARK, RUN_STATES, type RunState, cellRunState, pulses } from '../works/state-marks';
 import type { CellNow, CellState } from '../works-api';
 import {
+  FOLD_SAYS,
   NO_LEVEL,
+  foldShownElsewhere,
   guardedWords,
   itemName,
   latelyFigure,
@@ -325,9 +327,7 @@ export const UNFOLD_MS = 240;
 export const UNFOLD_EASE = [0.2, 0.8, 0.2, 1] as const;
 export const FOLD_MS = 180;
 export const FOLD_EASE = [0, 0, 0.58, 1] as const;
-/// What pointing at the funnel or the dot says a click does, with the key that does it over the card, before how many
-/// items stand under the item, by kind.
-export const FOLD_SAYS = { folded: 'Show the items under it (e)', shown: 'Fold the items under it away (e)' } as const;
+export { FOLD_SAYS };
 /// The flash of the light along the edges of the item selected, which a click on the item's title in its window asks
 /// for, so that the eye finds the card whether or not the tree moved to bring it into view: at its height the light is
 /// as strong again. It rises over this part of its time and eases back to rest over the rest, this many milliseconds in
@@ -953,7 +953,7 @@ export function turnEase(t: number, curve: readonly [number, number, number, num
 /// any with none left out: `Fold the items under it away: open 2, done 4, 1 shown elsewhere`.
 export function foldWords(fold: Fold): string {
   const counts = STANDINGS.filter((s) => fold.under[s] > 0).map((s) => `${s} ${fold.under[s]}`);
-  if (fold.under.elsewhere > 0) counts.push(`${fold.under.elsewhere} shown elsewhere`);
+  if (fold.under.elsewhere > 0) counts.push(foldShownElsewhere(fold.under.elsewhere));
   return `${FOLD_SAYS[fold.folded ? 'folded' : 'shown']}: ${counts.join(', ')}`;
 }
 

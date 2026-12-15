@@ -15,7 +15,7 @@ import { type ReactNode, useState } from 'react';
 import type { Condition, Flow } from '../api';
 import { type Chosen, ConditionGlyph, DataGlyphs } from '../Chart';
 import { CROSS, Sign, TICK } from '../parts';
-import { headFacts, keyWords } from '../words';
+import { FLOW_CHART_WORDS, headFacts, keyWords } from '../words';
 import { type DataLabel } from './data';
 import { type Box, type Laid, pathOf, type Size } from './layout';
 import { type Chart, type ChartEdge, type ChartNode, contextOf, FAILS, HOLDS, litBy, type Outside } from './model';
@@ -249,7 +249,7 @@ function Signs({ outside }: { outside: Outside | null }) {
     <>
       {outside.people && <Sign name="people" />}
       {outside.sources.length > 0 && (
-        <span className="graph-sign" title={`outside ${outside.sources.join(', ')}`}>
+        <span className="graph-sign" title={FLOW_CHART_WORDS.outside(outside.sources.join(', '))}>
           <Sign name="outside" />
         </span>
       )}
@@ -337,8 +337,8 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
             type="button"
             className="graph-row"
             aria-pressed={same(c, chosen)}
-            aria-label={`fork on ${n.name}`}
-            title={n.when.map((k) => `${n.cell} when ${keyWords(k)}`).join('\n')}
+            aria-label={FLOW_CHART_WORDS.forkOn(n.name)}
+            title={n.when.map((k) => FLOW_CHART_WORDS.cellWhen(n.cell, keyWords(k))).join('\n')}
             onClick={() => choose(c)}
           >
             <span className="graph-row-key">{n.name}</span>
@@ -356,8 +356,8 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
             type="button"
             className="graph-row"
             aria-pressed={same(c, chosen)}
-            aria-label={`${n.cell} ${requires ? 'requires' : 'when'} ${words}`}
-            title={`${requires ? 'requires' : 'when'} ${words}`}
+            aria-label={FLOW_CHART_WORDS.cellCondition(n.cell, requires, words)}
+            title={FLOW_CHART_WORDS.condition(requires, words)}
             onClick={() => choose(c)}
           >
             {requires && <ConditionGlyph spot={{ when: false, requires: true }} />}
@@ -387,7 +387,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
         style={box}
         data-node={n.id}
         aria-pressed={same(c, chosen)}
-        aria-label={`${n.name} into ${n.cell}`}
+        aria-label={FLOW_CHART_WORDS.blockInto(n.name, n.cell)}
         onClick={() => choose(c)}
       >
         <Signs outside={n.outside} />
@@ -407,7 +407,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
         className="graph-context"
         style={aside !== null ? { left: aside.x + pad, top: aside.y + pad } : { left: box.left + box.width + BESIDE, top: box.top }}
         role="group"
-        aria-label={`${chosenCell} context`}
+        aria-label={FLOW_CHART_WORDS.contextOf(chosenCell)}
       >
         {tags.map((t) => (
           <button
@@ -501,7 +501,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
                   type="button"
                   className="graph-name"
                   aria-pressed={same(chosenOf(c.name, c.group), chosen)}
-                  aria-label={`${c.group ? 'Group' : 'Block'} ${c.name}, ${of(c.name).from} to ${of(c.name).to}`}
+                  aria-label={FLOW_CHART_WORDS.blockFromTo(c.group, c.name, of(c.name).from, of(c.name).to)}
                   onClick={() => choose(chosenOf(c.name, c.group))}
                 >
                   {c.name}
@@ -526,9 +526,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
                 type="button"
                 className="graph-name"
                 aria-pressed={same(chosenOf(c.name, c.group), chosen)}
-                aria-label={`${c.group ? 'Group' : 'Block'} ${c.name}, ${l.arrows[0].from} to ${l.arrows
-                  .map((a) => a.to)
-                  .join(', ')}`}
+                aria-label={FLOW_CHART_WORDS.blockFromTo(c.group, c.name, l.arrows[0].from, l.arrows.map((a) => a.to).join(', '))}
                 onClick={() => choose(chosenOf(c.name, c.group))}
               >
                 {c.name}
@@ -556,9 +554,9 @@ function Holds({ holds }: { holds: boolean }) {
       stroke="currentColor"
       strokeWidth="2.5"
       role="img"
-      aria-label={holds ? 'holds' : 'does not hold'}
+      aria-label={holds ? FLOW_CHART_WORDS.holds : FLOW_CHART_WORDS.doesNotHold}
     >
-      <title>{holds ? 'holds' : 'does not hold'}</title>
+      <title>{holds ? FLOW_CHART_WORDS.holds : FLOW_CHART_WORDS.doesNotHold}</title>
       <path d={holds ? TICK : CROSS} />
     </svg>
   );

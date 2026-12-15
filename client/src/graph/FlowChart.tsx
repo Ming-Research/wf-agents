@@ -17,6 +17,7 @@ import { type Laid, layoutChart } from './layout';
 import { mapOf, Minimap } from './Minimap';
 import { cellNode, chartOf, shownArrows } from './model';
 import { Viewer, type ViewerHandle } from './Viewer';
+import { FLOW_CHART_WORDS } from '../words';
 
 /// The zoom the chart opens at, its cells and labels at their own size, unless its width does not fit; and the room
 /// round the layout.
@@ -132,8 +133,8 @@ export function FlowChart({ flow, dataArrows = false, chosen, onChoose, covered 
         if (on === null) onChoose(null);
       }}
     >
-      {failed !== null && <p className="message">The chart could not be laid out: {failed}</p>}
-      {current === null && failed === null && <p className="message muted">Laying the chart out</p>}
+      {failed !== null && <p className="message">{FLOW_CHART_WORDS.couldNotLayOut(failed)}</p>}
+      {current === null && failed === null && <p className="message muted">{FLOW_CHART_WORDS.layingOut}</p>}
       {current !== null && size !== null && (
         <Viewer
           ref={viewer}

@@ -12,6 +12,7 @@
 import { type ReactNode, useMemo, useState } from 'react';
 import { CodeWords, codeKinds, codeParts, grammarOf, type CodeKind, type Grammar } from '../code';
 import { ListRow } from '../parts';
+import { DIFF_WORDS } from '../works/words';
 
 /// A line of a part of a file a diff changes: kept, removed or added, and its text without its sign.
 type Line = { sign: ' ' | '-' | '+'; text: string };
@@ -37,21 +38,8 @@ const HUNK = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 /// What git says of a file beside its change that the owner does not read: its modes, its blobs, how alike it is to
 /// another. A rename's or a copy's path is said by the paths of its change.
-const GIT = new RegExp(
-  `^(?:${[
-    'index',
-    'old mode',
-    'new mode',
-    'deleted file mode',
-    'new file mode',
-    'similarity index',
-    'dissimilarity index',
-    'rename from',
-    'rename to',
-    'copy from',
-    'copy to',
-  ].join('|')}) `,
-);
+const GIT =
+  /^(?:index|old mode|new mode|deleted file mode|new file mode|similarity index|dissimilarity index|rename from|rename to|copy from|copy to) /;
 
 /// A file's path as a diff names it, without the side git puts before it; none for the side a file added or deleted
 /// does not have.
@@ -326,10 +314,10 @@ function Folded({ path, children }: { path: string | null; children: ReactNode }
           type="button"
           className={path === null ? 'cw-file' : 'mono cw-file'}
           aria-expanded={open}
-          title={open ? 'Hide its diff' : 'Show its diff'}
+          title={open ? DIFF_WORDS.hide : DIFF_WORDS.show}
         >
           {/* default: a file with no path of its own is named `The diff`, because the words above it name the file. */}
-          {path ?? 'The diff'}
+          {path ?? DIFF_WORDS.theDiff}
         </button>
         {open && <div className="opener">{children}</div>}
       </ListRow>

@@ -33,6 +33,8 @@ import {
 import { type RunState } from './state-marks';
 import {
   LISTED_STATES,
+  MERGED_OUTSIDE,
+  PLACING_WORDS,
   type Part,
   actorSaid,
   haltRowWords,
@@ -69,7 +71,7 @@ export interface HistoryRow {
   /// What woke the run, named at its left; none of a line between runs.
   names: Named[];
   /// Of a line between runs, what was done to the work there; none of a run.
-  divider: 'paused' | 'resumed' | 'cancelled' | 'merged outside' | 'reopened' | null;
+  divider: 'paused' | 'resumed' | 'cancelled' | typeof MERGED_OUTSIDE | 'reopened' | null;
   /// Of a run of a cell the flow has, its cell's column and how it ended or stands.
   run: { column: number; state: RunState; words: string } | null;
   /// Of a run woken by what a run of another cell the flow has wrote, that cell's column, where the arrow starts, and
@@ -163,7 +165,7 @@ function wakings(
       time: Math.max(-Infinity, ...made.map((c) => c.done ?? c.made)),
       at: Infinity,
       names: names.filter((n, i) => names.findIndex((m) => m.name === n.name && m.mark === n.mark && m.who === n.who) === i),
-      words: ['the results of ', made.map(haltRowWords).join(' and ') || `halts ${cause.halts.join(', ')}`],
+      words: [PLACING_WORDS.resultsOf, made.map(haltRowWords).join(' and ') || PLACING_WORDS.halts(cause.halts.join(', '))],
       by: null,
       person: false,
     });
@@ -196,7 +198,7 @@ function runRow(
   const fromAt = by === null ? undefined : column.get(by.cell);
   const why =
     woke.length > 0
-      ? ['woken by ', ...woke.flatMap((w, i): Part[] => [...(i === 0 ? [] : ['; ']), ...w.words])]
+      ? [PLACING_WORDS.wokenBy, ...woke.flatMap((w, i): Part[] => [...(i === 0 ? [] : ['; ']), ...w.words])]
       : [run.because.map((c) => causeWords(c)).join('; ')];
   return {
     names,
@@ -206,7 +208,7 @@ function runRow(
       by === null || fromAt === undefined || at === undefined || fromAt === at
         ? null
         : { column: fromAt, words: `${by.cell}: outputs ${by.version}` },
-    did: at === undefined ? [{ name: run.cell }, ', which the outline does not have · ', ...why] : why,
+    did: at === undefined ? [{ name: run.cell }, PLACING_WORDS.notInOutline, ...why] : why,
   };
 }
 
@@ -290,18 +292,18 @@ export function placeSteps(
         return divide(
           'paused',
           step.by === 'owner'
-            ? [`paused by ${actorSaid(step.actor)}`]
+            ? [PLACING_WORDS.pausedBy(actorSaid(step.actor))]
             // default: an engine that pauses with no reason says it gave none.
-            : [`the engine paused: ${plain(sentence(step.why ?? 'it gave no reason'))}`],
+            : [PLACING_WORDS.enginePaused(plain(sentence(step.why ?? PLACING_WORDS.gaveNoReason)))],
         );
       case 'resumed':
-        return divide('resumed', [`let on again by ${actorSaid(step.actor)}`]);
+        return divide('resumed', [PLACING_WORDS.letOnBy(actorSaid(step.actor))]);
       case 'cancelled':
-        return divide('cancelled', [step.why ? `cancelled: ${step.why}` : 'cancelled']);
+        return divide('cancelled', [step.why ? PLACING_WORDS.cancelledBecause(step.why) : PLACING_WORDS.cancelled]);
       case 'mergedOutside':
-        return divide('merged outside', [step.why ? `merged outside the engine: ${step.why}` : 'merged outside the engine']);
+        return divide(MERGED_OUTSIDE, [step.why ? PLACING_WORDS.mergedOutsideBecause(step.why) : PLACING_WORDS.mergedOutside]);
       case 'reopened':
-        return divide('reopened', [`reopened: ${step.why}`]);
+        return divide('reopened', [PLACING_WORDS.reopenedBecause(step.why)]);
       case 'wrote':
       case 'letGo':
       case 'session':
@@ -318,7 +320,7 @@ export function placeSteps(
     // outside the engine is the exception: it is the one record of how an item done in a session ended, as such an item
     // may never have run, and no later line takes it back.
     const first = !ranBefore && !rows.some((r) => r.divider === null);
-    if (row.divider !== null && row.divider !== 'merged outside' && first) continue;
+    if (row.divider !== null && row.divider !== MERGED_OUTSIDE && first) continue;
     rows.push({ key: `${step.kind}:${step.at}`, at: step.at, step, ...row });
   }
   return rows;

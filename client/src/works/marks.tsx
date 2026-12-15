@@ -11,6 +11,8 @@ import type { CellNow, Summary } from '../works-api';
 import { type RunState, cellRunState, stripStyle } from './state-marks';
 import {
   type Part,
+  PARTS_WORDS,
+  READ_WORDS,
   type Tone,
   callsTook,
   callsWaited,
@@ -69,7 +71,7 @@ export function CallsTook({ work }: { work: Pick<Summary, 'now' | 'cells'> }) {
 
 /// What a cell's mark says on the pointer's tip, the cell standing as `state`: `plan: handed in, 2 runs finished`.
 export function cellNowWords(c: CellNow, state: RunState): string {
-  return `${c.cell}: ${markName(state)}, ${c.finished} run${c.finished === 1 ? '' : 's'} finished`;
+  return READ_WORDS.cellNow(c.cell, markName(state), c.finished);
 }
 
 /// One mark per cell of a work's flow, in the order of the walk, each as its run stands in the work (`cellRunState`):
@@ -146,7 +148,7 @@ export function StateDot({ tone }: { tone: Tone }) {
 
 /// A content as it is, preformatted.
 export function Content({ text }: { text: string }) {
-  return <pre className="content">{text === '' ? <span className="muted">(empty)</span> : text}</pre>;
+  return <pre className="content">{text === '' ? <span className="muted">{READ_WORDS.empty}</span> : text}</pre>;
 }
 
 /// What was read: its value, or why it could not be read.
@@ -183,8 +185,8 @@ export function useWanted<T>(wanted: boolean, load: () => Promise<T>, of: unknow
 
 /// What was read, as `show` draws it; until it is, that it is being read; or why it could not be.
 export function Loaded<T>({ got, show }: { got: Got<T> | null; show: (value: T) => ReactNode }) {
-  if (got === null) return <p className="muted small">Reading</p>;
-  if ('failed' in got) return <p className="small failed">It could not be read: {got.failed}</p>;
+  if (got === null) return <p className="muted small">{READ_WORDS.reading}</p>;
+  if ('failed' in got) return <p className="small failed">{READ_WORDS.couldNotBeRead(got.failed)}</p>;
   return <>{show(got.value)}</>;
 }
 
@@ -200,7 +202,7 @@ export function Unfold<T>({ label, load, show, of = null }: {
   return (
     <div className="opener">
       <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Hide' : 'Show'} {label}
+        {PARTS_WORDS.hideOrShow(open)} {label}
       </button>
       {open && <Loaded got={got} show={show} />}
     </div>

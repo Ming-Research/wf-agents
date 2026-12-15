@@ -13,6 +13,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { SERVED_FAULT } from './words';
+
 /// The key under which the tab keeps the entry it was read again for last.
 const RELOADED_FOR = 'wf-agents.reloaded-for';
 
@@ -78,7 +80,7 @@ export function servedHere(): Served {
     running: typeof document === 'undefined' ? null : entryIn(document),
     read: async () => {
       const answer = await fetch('/', { cache: 'no-store' });
-      if (!answer.ok) throw new Error(`the page was not served: ${answer.status}`);
+      if (!answer.ok) throw new Error(SERVED_FAULT.notServed(answer.status));
       return answer.text();
     },
     reload: () => reloadWhenQuiet(() => window.location.reload()),

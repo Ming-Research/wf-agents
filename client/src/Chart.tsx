@@ -48,6 +48,7 @@ import { WIDTH_KEYS, useKeptWidth, useKeptWidths } from './sizes';
 import {
   BAND_TITLES,
   type BandKind,
+  CHART_WORDS,
   cellSays,
   everyIs,
   everyMarkWords,
@@ -335,13 +336,13 @@ export function Chart({ matrix, chosen, onChoose, hidden = false, covered = 0 }:
         </colgroup>
         <thead>
           <tr>
-            <th className="lead corner" scope="col" aria-label="Cells across" onMouseEnter={unpoint}>
+            <th className="lead corner" scope="col" aria-label={CHART_WORDS.cellsAcross} onMouseEnter={unpoint}>
               <span className="label corner-cells">
-                Cells <Arrow to="right" />
+                {CHART_WORDS.cells} <Arrow to="right" />
               </span>
               <Edge
                 side="right"
-                label="Drag the width of the rows' names"
+                label={CHART_WORDS.dragNames}
                 start={() => namesWidth}
                 onDrag={setNames}
                 onReset={() => setNames(null)}
@@ -513,7 +514,7 @@ export function CellHead(props: {
       )}
       <Edge
         side="right"
-        label={`Drag the width of ${cell.id}'s column`}
+        label={CHART_WORDS.dragCell(cell.id)}
         start={() => width}
         onDrag={onWidth}
         onReset={() => onWidth(null)}
@@ -559,7 +560,7 @@ export function WordsHead(props: { about: Cell | null; saying: Cell | null; onPo
       </span>
       <span className="label words-label">
         {/* default: `label` is an optional prop: the heading says what the row is, or of what the cell chosen says. */}
-        {label ?? (saying ? `What ${saying.id} says of each row` : 'What each row is')}
+        {label ?? (saying ? CHART_WORDS.saysOf(saying.id) : CHART_WORDS.eachRow)}
       </span>
     </th>
   );
@@ -572,7 +573,7 @@ function WriterSigns({ blocks }: { blocks: Block[] }) {
     <>
       {blocks.some((b) => b.writtenBy.people) && <Sign name="people" />}
       {sources.length > 0 && (
-        <span title={`from ${sources.join(', ')}`}>
+        <span title={CHART_WORDS.from(sources.join(', '))}>
           <Sign name="outside" />
         </span>
       )}
@@ -588,7 +589,7 @@ function BlockHead(props: { row: BlockRow; chosen: boolean; onChoose: () => void
   if (!block) {
     return (
       <th scope="row" className="lead block-head" data-key={`group:${row.name}`} onMouseEnter={onPoint}>
-        <button type="button" className="head-button" aria-pressed={chosen} aria-label={`Group ${row.name}`} onClick={onChoose}>
+        <button type="button" className="head-button" aria-pressed={chosen} aria-label={CHART_WORDS.group(row.name)} onClick={onChoose}>
           <span className="block-name" title={row.name}>
             {row.name}
           </span>
@@ -598,12 +599,12 @@ function BlockHead(props: { row: BlockRow; chosen: boolean; onChoose: () => void
   }
   return (
     <th scope="row" className="lead block-head" data-key={`block:${row.name}`} onMouseEnter={onPoint}>
-      <button type="button" className="head-button" aria-pressed={chosen} aria-label={`Block ${row.name}`} onClick={onChoose}>
+      <button type="button" className="head-button" aria-pressed={chosen} aria-label={CHART_WORDS.block(row.name)} onClick={onChoose}>
         <span className="block-name" title={row.name}>
           {row.name}
         </span>
         {row.of.map((group) => (
-          <span key={group} className="row-label" title={`group ${group}`}>
+          <span key={group} className="row-label" title={CHART_WORDS.groupTitle(group)}>
             {group}
           </span>
         ))}
@@ -866,7 +867,7 @@ function EveryLine(props: BandProps & { row: EveryRow; chosen: boolean; onChoose
     <tr className={`row every-row ${chosen ? 'chosen' : ''}`} data-blocks={row.blocks.join(' ')}>
       <BandHead
         name={row.name}
-        aria={`every_agent reads ${row.name}`}
+        aria={CHART_WORDS.everyAgentReads(row.name)}
         chosen={chosen}
         onChoose={onChoose}
         onPoint={onPoint}

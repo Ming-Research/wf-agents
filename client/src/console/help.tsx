@@ -5,7 +5,7 @@
 
 import { HoverPanel, Label } from '../parts';
 import { Legend, type MarkKey, TRACK_MARKS } from '../marks';
-import { MESSAGE_BOX } from '../works/words';
+import { CONSOLE_KEYS, HELP_SAYS } from '../works/words';
 import { TRACK_KINDS } from './track';
 
 /// The marks the console draws, in the order its legend lists them: a card by how its work stands, then a card's tags
@@ -43,32 +43,11 @@ export const CONSOLE_MARKS: MarkKey[] = [
   ...TRACK_KINDS.map((kind) => TRACK_MARKS[kind]),
 ];
 
-/// The keys the console takes, each with what it does.
-export const CONSOLE_KEYS: [string, string][] = [
-  ['/', 'search'],
-  ['e', 'fold or unfold the card under the pointer'],
-  ['o', 'fold every card with no work under way and nothing you follow under it'],
-  ['O', 'unfold every card'],
-  ['n / N', 'next / previous question'],
-  ['m / M', 'next / previous message you have not read'],
-  ['f', 'follow the item open in the window, or stop following it'],
-  ['hold f', 'with no item selected, light the items you follow and dim the rest'],
-  [MESSAGE_BOX.key, MESSAGE_BOX.keyDoes],
-  ['1 – 9', 'the tree of the project of that place in the list'],
-  ['Space', 'the whole tree on the screen, and back'],
-  ['Shift + scroll', 'larger or smaller, as a pinch does'],
-  ['v', "every project's tree at once"],
-  ['Esc', 'close'],
-];
-
-/// What the mark says it shows, on pointing at it and to a reader of the screen.
-export const HELP_SAYS = "What the console's marks and keys mean";
-
 export function ConsoleHelp() {
   return (
     <HoverPanel
       className="console-help"
-      label={HELP_SAYS}
+      label={HELP_SAYS.name}
       role="note"
       mark={(
         <svg
@@ -86,10 +65,10 @@ export function ConsoleHelp() {
         </svg>
       )}
     >
-      <Label>Marks</Label>
-      <Legend marks={CONSOLE_MARKS} label="The console's marks" />
-      <Label>Keys</Label>
-      <ul className="legend" aria-label="The console's keys">
+      <Label>{HELP_SAYS.marks}</Label>
+      <Legend marks={CONSOLE_MARKS} label={HELP_SAYS.marksLabel} />
+      <Label>{HELP_SAYS.keys}</Label>
+      <ul className="legend" aria-label={HELP_SAYS.keysLabel}>
         {CONSOLE_KEYS.map(([key, does]) => (
           <li key={key}>
             <span className="mono console-help-key">{key}</span> {does}

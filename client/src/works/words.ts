@@ -2,8 +2,10 @@
 // for, why a run ran, what a call is, who wrote a version, and what was taken), the console's and the System view's
 // too, the sentences of a read that failed again (the works, work, observations and settings pages) and of a flow file
 // that could not be read (the flow page's two sites), and the pieces a line of words is made of. Each is worded here
-// once, and every part of the page that shows one takes its words from here; the names of the marks are the table's
-// (`marks.tsx`).
+// once, and every part of the page that shows one takes its words from here. It also holds the words of the pages and
+// parts that say them from the page's frame and from the console, the flow chart and the works page: what each view says
+// beside what it draws, and what the pointer says on it. What writes a flow's definition as its files write it, the
+// names of the marks and the flow view's own words are in `../words.ts`.
 
 import { byAPerson } from '../works-api';
 import type {
@@ -35,6 +37,8 @@ import type {
   Waited,
   Writer,
 } from '../works-api';
+import type { BarKind } from '../console/track';
+import type { ItemStanding } from '../console/items';
 import type { OrderBy, Way } from './placing';
 import type { Period } from '../route';
 import { waitsOf } from './waiting';
@@ -1107,6 +1111,25 @@ export const USAGE_WORDS = {
     'and its totals above cover its whole life',
   context: 'Context after each round',
   contextOf: (days: number): string => `Context after each round of the latest ${days} days`,
+  underWay: 'under way',
+  notRunningBetween: (keys: string): string => `Not running: ${keys}`,
+  models: 'Models',
+  toolsAndEngine: "Tools and the engine's steps",
+  notRunning: 'Not running',
+  legend: "What the bar's colours mean",
+  lineFirst: "the line's first",
+  noContext: 'No round recorded its context',
+  contextChart: 'The context after each round',
+  noRound: 'No round has begun',
+  agentRounds: "rounds of agents' cells",
+  firstToLast: "first round's begin to last round's end",
+  pings: 'keep-warm pings',
+  whereTime: 'Where the time went',
+  notRecorded: 'not recorded',
+  whereCost: 'Where the cost went',
+  shareOfCost: 'share of the cost',
+  sessions: 'Sessions',
+  tools: 'Tools',
 } as const;
 
 /// What the item's window says of its record of changes while a page of it is read, and where one could not be.
@@ -2648,3 +2671,425 @@ export const SETTINGS_OTHERS_WORDS = {
   accentOther: (name: string): string => `Draw the page's accent in ${name.toLowerCase()}, kept in this browser`,
   lookNote: 'Kept in this browser; takes effect at once.',
 };
+
+/// What the made-up source of the works page refuses with, where it has no data for a read.
+export const SOURCE_WORDS = {
+  madeUpChangedNoFiles: (work: string): string => `The made-up ${work} changed no files`,
+  noRuns: 'This source gives no runs',
+  noVersionPages: 'This source gives no pages of versions',
+  noDidPages: 'This source gives no pages of what a work did',
+} as const;
+
+/// What a cell the outline does not have is called.
+export const OUTLINE_WORDS = {
+  notInVersion: 'not in this version',
+  versionNotKept: 'of a version not kept',
+} as const;
+
+/// What the page reads of a work says where it has no run of the number asked.
+export const PAGES_WORDS = {
+  workHasNoRun: (run: number): string => `The work has no run ${run}`,
+} as const;
+
+/// The words of a line between two runs of the history that says the work's item was ended as merged outside the
+/// engine: its key, and what it says shown as words.
+export const MERGED_OUTSIDE = 'merged outside';
+
+/// The words of the history's rows: what woke a run, and the lines between runs where the work was paused, let on again
+/// or ended outside the engine.
+export const PLACING_WORDS = {
+  resultsOf: 'the results of ',
+  halts: (halts: string): string => `halts ${halts}`,
+  wokenBy: 'woken by ',
+  notInOutline: ', which the outline does not have · ',
+  pausedBy: (who: string): string => `paused by ${who}`,
+  enginePaused: (why: string): string => `the engine paused: ${why}`,
+  gaveNoReason: 'it gave no reason',
+  letOnBy: (who: string): string => `let on again by ${who}`,
+  cancelled: 'cancelled',
+  cancelledBecause: (why: string): string => `cancelled: ${why}`,
+  reopenedBecause: (why: string): string => `reopened: ${why}`,
+  mergedOutside: 'merged outside the engine',
+  mergedOutsideBecause: (why: string): string => `merged outside the engine: ${why}`,
+} as const;
+
+/// What a part of the works page says while it reads, and where a read failed, wherever it is drawn.
+export const READ_WORDS = {
+  reading: 'Reading',
+  empty: '(empty)',
+  couldNotBeRead: (why: string): string => `It could not be read: ${why}`,
+  /// A cell's mark on the pointer's tip: the cell, what its mark says, and how many of its runs finished.
+  cellNow: (cell: string, mark: string, finished: number): string =>
+    `${cell}: ${mark}, ${finished} run${finished === 1 ? '' : 's'} finished`,
+} as const;
+
+/// A round's rows: the engine's name for a compaction as it writes it, the fold of earlier steps and the system prompt.
+export const ROUND_WORDS = {
+  compactBoundary: 'compact_boundary',
+  earlier: (open: boolean, before: number): string => `${open ? 'Hide' : 'Show'} ${before} earlier`,
+  systemPrompt: 'system prompt',
+} as const;
+
+/// The words of the history's table: its corner, its rows and what the pointer says on its marks.
+export const HISTORY_WORDS = {
+  theOutside: 'the outside',
+  facts: ['Took', 'Level', 'Effort', 'Model'],
+  cornerLabel: 'Steps down the side, cells across',
+  cells: 'Cells',
+  dragNames: "Drag the width of the names' column",
+  nothingYet: 'Nothing has happened to the work yet',
+  group: 'group',
+  sentBack: (times: number): string => `sent back ${times} ${times === 1 ? 'time' : 'times'}`,
+  began: (when: string): string => `Began ${when}`,
+  effort: (effort: string): string => `effort ${effort}`,
+  model: (model: string): string => `model ${model}`,
+} as const;
+
+/// The words of a work's page: where it could not be read, and the window of its item.
+export const WORK_VIEW_WORDS = {
+  couldNotRead: (work: string, why: string): string => `The page could not read ${work}: ${why}`,
+  reading: (work: string): string => `Reading ${work}`,
+  item: "The work's item",
+  putAway: 'Put the item away',
+  showItem: "Show the work's item",
+  itemUnreadable: (why: string): string => `The page could not read the work's item: ${why}`,
+  readingItem: 'Reading the item',
+  noItem: (work: string): string => `No item the page read has ${work} for its work`,
+} as const;
+
+/// The link back to where the owner came from, on a page that was opened from another.
+export const BACK = '← Back';
+
+/// The works list: its name, its columns and what it says where it holds nothing.
+export const WORKS_LIST_WORDS = {
+  name: 'Works',
+  couldNotRead: (why: string): string => `The page could not read the works: ${why}`,
+  reading: 'Reading the works',
+  column: {
+    title: 'Title',
+    state: 'State',
+    cells: 'Cells',
+    level: 'Level',
+    cellLevel: 'Cell level',
+    cost: 'Cost',
+    time: 'Time',
+    last: 'Last',
+  },
+  count: (works: number): string => `${works} works`,
+  noItemHasWork: 'No item has a work yet',
+  whatItsWorksCost: 'What its works cost',
+  noItemOfProject: (project: string | null): string => `No item of project ${project} has a work yet`,
+  nothingYet: 'nothing yet',
+} as const;
+
+/// What a round's tries say: what was told, what came back and what was left out.
+export const TOLD_WORDS = {
+  underWay: 'Nothing yet: it is under way',
+  nothingKept: 'Nothing was kept of this round',
+  nothingCameBack: 'Nothing came back',
+  tryNumber: (n: number): string => `try ${n}`,
+  leftOut: (n: number): string =>
+    `${n} later ${n === 1 ? 'try is' : 'tries are'} left out: the tries before ${n === 1 ? 'it' : 'them'} are as much as is read of a round`,
+  cut: (size: string): string => `Cut: only its start is shown; the whole message is ${size}`,
+  tryFailed: (why: string): string => `The try failed: ${why}`,
+  resultUnreadable: (why: string): string => `The result could not be read: ${why}`,
+  structuredReturn: 'structured return',
+  noClosingWords: 'It said no closing words',
+  whatItWasTold: 'what it was told',
+  whatItReturned: 'what it returned',
+} as const;
+
+/// The words an act on a work is headed by in its step: one for each kind of act.
+export const ACT_STEP_WORDS = {
+  letGo: 'Let go on',
+  paused: 'Paused',
+  resumed: 'Resumed',
+  cancelled: 'Cancelled',
+  mergedOutside: 'Merged outside the engine',
+  reopened: 'Reopened',
+} as const;
+
+/// The words of a step's panel: a run's rounds, what it handed in, and the acts on a work.
+export const STEP_WORDS = {
+  saidMatters: 'it said this matters to the cells that read it',
+  saidChangesNothing: 'it said this changes nothing they read',
+  noTry: (attempt: number): string => `The round kept no try ${attempt} of its message`,
+  noResult: (halt: number): string => `The work shows no result of halt ${halt}, which has ended`,
+  beganUnderWay: (when: string): string => `began ${when}, under way`,
+  details: 'Details',
+  ranAgain: 'Ran again',
+  why: 'Why',
+  whySentBack: 'what it handed in the time before was sent back',
+  whyFailed: 'the time before failed',
+  whyResults: 'the results of the calls it asked for came back',
+  back: 'Back',
+  nothingYet: 'nothing yet',
+  nothingAbandoned: 'nothing: the run was abandoned',
+  nothingFailed: (why: string): string => `nothing; it failed: ${why}`,
+  askedFor: (calls: number): string => `asked the engine for ${calls === 0 ? 'nothing' : calls === 1 ? '1 call' : `${calls} calls`}`,
+  handedIn: (nothing: boolean, sentBack: boolean): string =>
+    `handed in ${nothing ? 'nothing' : sentBack ? 'this, which was sent back' : 'what is under Handed in'}`,
+  noContent: 'The work shows no content of what the round handed in',
+  sentBack: 'Sent back',
+  took: 'Took',
+  doing: 'Doing',
+  did: 'Did',
+  when: 'When',
+  version: 'Version',
+  context: 'Context',
+  missed: 'Missed',
+  saidNothingYet: 'said nothing yet',
+  changedMeaning: 'changed its meaning',
+  keptMeaning: (version: number): string => `kept the meaning of v${version}`,
+  returnSentBack: 'its return was sent back',
+  lastRoundFailed: 'its last round failed',
+  compacted: 'Compacted',
+  newSession: 'New session',
+  runWhen: (began: string, open: boolean, took: string): string => `began ${began}, ${open ? 'open for' : 'took'} ${took}`,
+  ranOn: 'Ran on',
+  whyItRan: 'Why it ran',
+  inputs: 'Inputs',
+  noVersionYet: 'None had a version yet',
+  newToIt: 'new to it',
+  handedInTitle: 'Handed in',
+  nothingYetCap: 'Nothing yet',
+  abandoned: (when: string): string => `Abandoned ${when}; it wrote nothing`,
+  finished: (when: string, blocks: number): string =>
+    `Finished ${when}, and wrote ${blocks === 0 ? 'nothing' : `${blocks} block${blocks === 1 ? '' : 's'}`}`,
+  noVersionWritten: (block: string): string => `The work shows no version of ${block} its run wrote`,
+  by: (who: string): string => `by ${who}`,
+  saidNothingYetCap: 'Said nothing yet',
+  changedMeaningCap: 'Changed its meaning',
+  sameMeaning: 'Same meaning',
+  asAt: (version: number): string => `as at v${version}`,
+  content: 'Content',
+  noVersionHere: (block: string): string => `The work shows no version of ${block} written here`,
+  whatWasDone: 'What was done',
+  nothingRun: 'Nothing has run yet',
+  actLetGo: (who: string, cell: string): string => `${who} let ${cell} go on past its limit of send-backs, and its count started anew`,
+  actPausedByEngine: (why: string): string => `Only a note to a cell is answered until the pause is lifted. ${why}`,
+  noReasonGiven: 'No reason was given',
+  actPausedByOwner: 'Only a note to a cell is answered, and a round under way goes on.',
+  actResumed: 'Its rounds begin again.',
+  actCancelled: (why: string): string =>
+    `The work's item was cancelled: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${why}`,
+  actMergedOutside: (why: string): string =>
+    `The work's item was ended as merged by a pull request outside the engine: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${why}`,
+  actReopened: (why: string): string =>
+    `The work was reopened, paused until it is let on, when it makes its place again and goes on from its records. ${why}`,
+  pausedBy: (who: string): string => `Paused by ${who}`,
+  theEngine: 'the engine',
+  letOnBy: (who: string): string => `Let on by ${who}`,
+} as const;
+
+/// What the console's search says: of the field, on pointing at it and in it while it is empty; of a search that finds
+/// nothing.
+export const FIND_SAYS = {
+  title: 'Find an item by its number or a part of its title',
+  empty: 'Find an item',
+  none: 'No item has that number or title',
+  found: 'The items found',
+} as const;
+
+/// What the console's list of projects says: of itself, and of the key before each name.
+export const PROJECTS_SAYS = {
+  name: 'The projects',
+  list: 'The projects: a press of its key or a click shows its tree; drag a name to change the order',
+  key: (n: number): string => `Press ${n} to show this project's tree`,
+} as const;
+
+/// The name the console gives the project of an item added before items had projects.
+export const NO_PROJECT_NAME = 'No project';
+
+/// What the console says where the engine's page of a work does not match what it said was read.
+export const REAL_WORDS = {
+  noVersionAtPlace: (block: string, place: number): string =>
+    `${block} has no version at place ${place}, which the engine says is read`,
+} as const;
+
+/// What pointing at the funnel or the dot says a click does, with the key that does it over the card, before how many
+/// items stand under the item, by kind.
+export const FOLD_SAYS = { folded: 'Show the items under it (e)', shown: 'Fold the items under it away (e)' } as const;
+
+/// How many items under a folded item stand elsewhere, as the tip of the funnel says it.
+export const foldShownElsewhere = (n: number): string => `${n} shown elsewhere`;
+
+/// What each kind of stretch of a track is, said on pointing at it: where nothing ran, the state the work stood in, in the
+/// words every view names a state by.
+export const TRACK_WORDS: Record<BarKind, string> = {
+  model: 'A model ran',
+  tool: "The tools or the engine's acts ran",
+  owner: STATE.owner,
+  paused: STATE.paused,
+  items: STATE.items,
+  turn: STATE.turn,
+  slot: 'Waiting for a slot: the engine would have begun a round, and every slot was taken',
+  'usage-limit': `Waiting on the outside: ${failureWords('usageLimit')}`,
+  offline: `Waiting on the outside: ${failureWords('offline')}`,
+  unavailable: `Waiting on the outside: ${failureWords('unavailable')}`,
+  'host-limit': `Waiting on the outside: ${obstacleWords('limit')}`,
+  'host-fault': `Waiting on the outside: ${obstacleWords('fault')}`,
+  'no-runner': `Waiting on the outside: ${obstacleWords('noRunner')}`,
+  gap: 'Nothing ran',
+  unknown: 'Nothing ran; the records do not show what the work waited for',
+};
+
+/// What the console's list of changed files says of a file's diff, and what it names a diff that names no file.
+export const DIFF_WORDS = {
+  hide: 'Hide its diff',
+  show: 'Show its diff',
+  theDiff: 'The diff',
+} as const;
+
+/// The keys the console takes, each with what it does.
+export const CONSOLE_KEYS: [string, string][] = [
+  ['/', 'search'],
+  ['e', 'fold or unfold the card under the pointer'],
+  ['o', 'fold every card with no work under way and nothing you follow under it'],
+  ['O', 'unfold every card'],
+  ['n / N', 'next / previous question'],
+  ['m / M', 'next / previous message you have not read'],
+  ['f', 'follow the item open in the window, or stop following it'],
+  ['hold f', 'with no item selected, light the items you follow and dim the rest'],
+  [MESSAGE_BOX.key, MESSAGE_BOX.keyDoes],
+  ['1 – 9', 'the tree of the project of that place in the list'],
+  ['Space', 'the whole tree on the screen, and back'],
+  ['Shift + scroll', 'larger or smaller, as a pinch does'],
+  ['v', "every project's tree at once"],
+  ['Esc', 'close'],
+];
+
+/// What the console's help says: what the mark says it shows, on pointing at it and to a reader of the screen, and the
+/// heads of its two lists.
+export const HELP_SAYS = {
+  name: "What the console's marks and keys mean",
+  marks: 'Marks',
+  marksLabel: "The console's marks",
+  keys: 'Keys',
+  keysLabel: "The console's keys",
+} as const;
+
+/// Each kind of item as the boxes over the console's tree name it, and what pointing at the box says.
+export const CONSOLE_SHOWS: Record<ItemStanding, { name: string; title: string }> = {
+  open: { name: 'Open', title: 'The items not done or cancelled: running, paused, waiting or not started' },
+  done: { name: 'Done', title: 'The items whose work merged' },
+  cancelled: { name: 'Cancelled', title: 'The items whose work was cancelled' },
+};
+
+/// What the console's page says: of the overview, of a tree with no item to draw, of what it could not read or draw, and
+/// of the window of the item selected.
+export const CONSOLE_WORDS = {
+  overview: "Every project's tree: a click or its key shows it; v or Escape goes back",
+  noItems: 'No items in this project yet',
+  boxesOr: (first: string, last: string): string => `${first} or ${last}`,
+  hiddenByBoxes: (count: number, boxes: string): string =>
+    `${count === 1 ? 'The item is' : `All ${count} items are`} hidden by the boxes: tick ${boxes}`,
+  whichItems: 'Which items the tree shows',
+  couldNotRead: (why: string): string => `The page could not read the items: ${why}`,
+  couldNotDraw: (why: string): string => `The browser could not draw the tree: ${why}`,
+  itemSelected: 'The item selected',
+  putAway: 'Put the item away',
+  showSelected: 'Show the item selected',
+  clickAnItem: 'Click an item on the left to see it here.',
+} as const;
+
+/// The words of an item's window: what it says of its work, its question, its message boxes and the figures of its work.
+export const ITEM_WINDOW_WORDS = {
+  couldNotReadWork: (why: string): string => `The page could not read the work: ${why}`,
+  couldNotReadItem: (why: string): string => `The page could not read the item: ${why}`,
+  readingWork: 'Reading the work',
+  nextQuestion: 'Go to the next question of this work',
+  noOtherQuestion: 'It has no other question',
+  next: 'Next',
+  sendAll: 'Send every answer picked',
+  nothingWritten: 'Nothing is written yet',
+  openInConsole: 'Open it in the console',
+  showInTree: 'Show it in the tree',
+  account: 'Every round of its work runs under this account',
+  holdsTitle: "Its work waits for the owner's yes before the check that precedes the merge",
+  holds: 'Holds before merge',
+  windowShows: 'What the window shows',
+  quote: 'Quote',
+  discuss: 'Discuss',
+  tier: (tier: string): string => `Tier ${tier}`,
+  added: (when: string): string => `Added ${when} ago`,
+  ago: (when: string): string => `${when} ago`,
+  open: (work: string): string => `Open ${work}`,
+  pullNumber: (pull: number): string => `PR${pull}`,
+  openPull: (pull: number): string => `Open pull request ${pull} on the host of the work's repository`,
+  recommended: 'Recommended',
+  takenBy: (to: string): string => `Taken by ${to}`,
+  notTakenYet: (to: string): string => `Not taken yet: ${to} takes it as it next runs`,
+  messagesAbout: (n: number): string => (n === 1 ? '1 message about it' : `${n} messages about it`),
+  noCellTakes: "No cell of this flow takes the owner's words",
+  whom: 'Whom the message goes to',
+  to: (to: string): string => `to ${to}`,
+  whatToSay: (to: string): string => `What to say to ${to}`,
+  goesTo: (to: string): string => `Goes to ${to}`,
+  gitUnreadable: (why: string): string => `git's account of this work cannot be read: ${why}`,
+  filesChanged: 'Files changed',
+  none: 'None',
+  binary: 'binary',
+  cutShort: (bytes: string): string => `Cut short of its whole ${bytes} bytes`,
+  rounds: 'Rounds',
+  cost: 'Cost',
+  started: 'Started',
+  notYet: 'Not yet',
+  tierName: 'Tier',
+  sentBack: 'Sent back',
+  flow: 'Flow',
+} as const;
+
+/// The words of the engine's part of the bar: how the engine stands, the works paused together, what its two buttons and
+/// its keep-warm switch do, and the slots.
+export const ENGINE_BAR_WORDS = {
+  slotsTogether: 'Rounds of agents under way / how many may go on at once, of every project together.',
+  slotsEach: (together: string, each: string): string =>
+    `${together} Each project has its own, and its works wait for none of another's: ${each}.`,
+  cannotReach: 'The page cannot reach the engine; it reconnects by itself. What it shows is from before.',
+  offline: 'Offline',
+  rounds: (n: number): string => `${n} ${n === 1 ? 'round' : 'rounds'}`,
+  stoppingRounds: (rounds: string): string => `Stopping: ${rounds} finishing`,
+  stopping: 'Stopping',
+  running: 'Running',
+  runningRounds: (rounds: string): string => `Running: ${rounds}`,
+  pausedTogether: (base: string, together: number): string => `${base}, ${together} paused together`,
+  byOwner: (n: number, who: string): string => `${n} by ${who} with Pause all`,
+  byEngine: (n: number): string => `${n} by the engine as it started again on works that were going on`,
+  togetherTitle: (together: number, parts: string, earliest: string | null): string =>
+    `${together} ${together === 1 ? 'work stands' : 'works stand'} paused together: ${parts}.${earliest === null ? '' : ` The earliest batch was pressed at ${earliest}.`} None goes on by itself until you start it, all at once with Start all or one by one with its own switch.`,
+  stoppingTitle: 'The engine is stopping. Rounds in progress finish and queued works can still merge into main.',
+  pauseAllTitle:
+    'Pauses all active works. Rounds in progress finish. Works already in the merge queue can still check and merge into main until they need an agent or a person.',
+  pauseAll: 'Pause all',
+  startAllTitle:
+    'Lets on each work that stands paused together, those of an earlier batch too; a work paused or let on by itself since stays as it is.',
+  startAll: 'Start all',
+  on: 'On',
+  off: 'Off',
+  keepWarm: 'Keep warm',
+  warmOnTitle: 'A waiting session gets a keep-warm ping before its cache runs out, so that its next round reads the cache.',
+  warmOffTitle: 'No keep-warm ping goes out, and a round after an hour writes its cache again whole.',
+  slots: 'Slots',
+} as const;
+
+/// What the pointer says on an edge that is dragged to change the width of a column, in any list.
+export const DRAG_WORDS = {
+  column: (name: string): string => `Drag the width of the column ${name}`,
+} as const;
+
+/// What the page's shared parts say: the views' tabs, the edges, a link to a round, and what folds a project's group.
+export const PARTS_WORDS = {
+  views: 'Views',
+  doubleClick: (label: string): string => `${label}; a double click sets it back`,
+  dragWidth: 'Drag to change the width',
+  hideOrShow: (open: boolean): string => (open ? 'Hide' : 'Show'),
+  openRound: 'Open the work with this round chosen',
+  fold: (open: boolean, what: string, of: string): string => `${open ? 'Fold' : 'Unfold'} the ${what} of ${of}`,
+} as const;
+
+/// What an item's window and the console's search call where an item stands.
+export const ITEM_STANDING_WORDS: Record<ItemStanding, string> = { open: 'Open', done: 'Done', cancelled: 'Cancelled' };
+
+/// The tabs of an item's window.
+export const ITEM_TAB_NAMES = { item: 'Item', work: 'Work', step: 'Step', usage: 'Usage' } as const;

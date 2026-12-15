@@ -118,6 +118,11 @@ import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waitin
 import {
   ANSWERED_WORD,
   BAR_WORDS,
+  DIFF_WORDS,
+  ITEM_STANDING_WORDS,
+  ITEM_TAB_NAMES,
+  ITEM_WINDOW_WORDS,
+  READ_WORDS,
   CANCEL_DOES,
   CANCEL_WHY,
   CANCEL_WORK,
@@ -210,8 +215,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const spanWords = (span: { since: number; until: number }): string =>
   BAR_WORDS.span(Math.round((span.until - span.since) / DAY_MS), ago(span.since), ago(span.until));
 
-export const STANDING_WORDS: Record<ItemStanding, string> = { open: 'Open', done: 'Done', cancelled: 'Cancelled' };
-
 /// Whether a work has ended: merged or cancelled.
 const ended = (s: Summary) => s.now.kind === 'merged' || s.now.kind === 'cancelled';
 
@@ -224,14 +227,12 @@ const pageIn = (p: PageState): WorkPage | null => (p !== null && 'page' in p ? p
 export const WINDOW_TABS = ['item', 'work', 'step', 'usage'] as const;
 export type WindowTab = (typeof WINDOW_TABS)[number];
 
-const TAB_NAMES: Record<WindowTab, string> = { item: 'Item', work: 'Work', step: 'Step', usage: 'Usage' };
-
 /// What a tab that draws the work's page says until it is read, or where it could not be.
 function WorkNotRead({ page }: { page: PageState }) {
   return page !== null && 'failed' in page ? (
-    <p className="failed small">The page could not read the work: {page.failed}</p>
+    <p className="failed small">{ITEM_WINDOW_WORDS.couldNotReadWork(page.failed)}</p>
   ) : (
-    <p className="muted">Reading the work</p>
+    <p className="muted">{ITEM_WINDOW_WORDS.readingWork}</p>
   );
 }
 
@@ -284,7 +285,7 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
 
 /// Where a text that may hold a question stands, as `heldAt` names it: a passage of a section, by the section's title
 /// and its place there, or a message, by its key (`messageKeys`).
-const partKey = (section: string, at: number) => `part ${at} of ${section}`;
+const partKey = (section: string, at: number) => `${at}:${section}`;
 
 /// The key of each message the window draws, by its place among them, which names it as a text that may hold a
 /// question and as an element: a message read from a version of a cell's words by the block and the number of the
@@ -344,15 +345,19 @@ type Tone = ItemStanding | WorkTone;
 /// The dot of each tone, as the look's status line colours it: red for a stop, a work that waits for the owner or one
 /// the engine stopped, as its card is; the yellow of a call for one that waits for the calls of tools; grey for one that
 /// waits for anything else.
-export const DOT: Record<Tone, string> = {
-  open: 'dot dot-running',
-  running: 'dot dot-running',
-  calling: 'dot dot-calling',
-  done: 'dot dot-added',
-  owner: 'dot dot-removed',
-  failed: 'dot dot-removed',
-  quiet: 'dot',
-  cancelled: 'dot',
+const DOT_TONES: Partial<Record<Tone, string>> = {
+  open: 'dot-running',
+  running: 'dot-running',
+  calling: 'dot-calling',
+  done: 'dot-added',
+  owner: 'dot-removed',
+  failed: 'dot-removed',
+};
+
+/// The classes of the dot of a tone: the dot, and its colour where the tone has one.
+export const dotClass = (tone: Tone): string => {
+  const colour = DOT_TONES[tone];
+  return colour === undefined ? 'dot' : `dot ${colour}`;
 };
 
 /// A status line of the panel, the look's (`StatusLine`), but with the tones of a work, and room at its right end for
@@ -360,7 +365,7 @@ export const DOT: Record<Tone, string> = {
 function Line({ tone, word, children }: { tone: Tone; word: ReactNode; children?: ReactNode }) {
   return (
     <div className="status-line">
-      <span className={DOT[tone]} aria-hidden="true" />
+      <span className={dotClass(tone)} aria-hidden="true" />
       <span className="status-word">{word}</span>
       {children}
     </div>
@@ -609,11 +614,11 @@ function NextStop({ at, beside = false }: { at: string | undefined; beside?: boo
   if (k < 0 || (!beside && keys.length < 2)) return null;
   const button = (
     <Button
-      title={keys.length > 1 ? 'Go to the next question of this work' : 'It has no other question'}
+      title={keys.length > 1 ? ITEM_WINDOW_WORDS.nextQuestion : ITEM_WINDOW_WORDS.noOtherQuestion}
       disabled={keys.length < 2}
       onClick={() => next(k)}
     >
-      Next
+      {ITEM_WINDOW_WORDS.next}
     </Button>
   );
   // On a question's last row it stands before Send and Discuss; on a card with no such row, on a row of its own.
@@ -627,7 +632,7 @@ function SendAnswers({ at }: { at: string }) {
   if (answers === null) return null;
   return (
     <Button
-      title="Send every answer picked"
+      title={ITEM_WINDOW_WORDS.sendAll}
       disabled={answers.waiting || answers.picked === 0}
       onClick={() => answers.send(at)}
     >
@@ -1559,7 +1564,7 @@ function ItemView({
   // default: a section the card does not name, as one of the made-up body, stands.
   const shownSections = sections.filter((s) => data.find((d) => d.block === s.title)?.stands ?? true);
   // What a section with nothing in it says.
-  const nothingYet = bodyRead ? 'Nothing is written yet' : 'Reading';
+  const nothingYet = bodyRead ? ITEM_WINDOW_WORDS.nothingWritten : READ_WORDS.reading;
   // The questions put to the owner that stand, once the texts that may point to them are read, or could not be; each
   // not yet answered with the option picked, by the version it answers.
   const [answers, setAnswers] = useState<Record<string, number | null>>({});
@@ -2182,24 +2187,24 @@ function ItemView({
           <span className="drawer-id">{itemName(item.number)}</span>
           <h2 className="drawer-title">
             {titleHref !== undefined ? (
-              <a className="cw-title-link" href={titleHref} title="Open it in the console">
+              <a className="cw-title-link" href={titleHref} title={ITEM_WINDOW_WORDS.openInConsole}>
                 <ItemTitle item={item} />
               </a>
             ) : (
-              <button type="button" className="cw-title-link" title="Show it in the tree" onClick={onTitle}>
+              <button type="button" className="cw-title-link" title={ITEM_WINDOW_WORDS.showInTree} onClick={onTitle}>
                 <ItemTitle item={item} />
               </button>
             )}
           </h2>
           {item.project !== null && <span className="drawer-belongs mono">{item.project}</span>}
           {item.account != null && (
-            <span className="drawer-belongs mono" title="Every round of its work runs under this account">
+            <span className="drawer-belongs mono" title={ITEM_WINDOW_WORDS.account}>
               {`${item.account.account} (${item.account.program})`}
             </span>
           )}
           {item.holdsBeforeMerge === true && (
-            <span className="drawer-belongs" title="Its work waits for the owner's yes before the check that precedes the merge">
-              Holds before merge
+            <span className="drawer-belongs" title={ITEM_WINDOW_WORDS.holdsTitle}>
+              {ITEM_WINDOW_WORDS.holds}
             </span>
           )}
         </header>
@@ -2230,8 +2235,8 @@ function ItemView({
         <div className="drawer-body">
           <div className="cw-tabs">
             <Tabs
-              label="What the window shows"
-              choices={WINDOW_TABS.map((value) => ({ value, name: TAB_NAMES[value] }))}
+              label={ITEM_WINDOW_WORDS.windowShows}
+              choices={WINDOW_TABS.map((value) => ({ value, name: ITEM_TAB_NAMES[value] }))}
               value={tab}
               onChange={setTab}
             />
@@ -2265,7 +2270,7 @@ function ItemView({
                 <>
                   <div className="cw-body" onMouseUp={selected}>
                     {bodyFailed !== null && (
-                      <p className="failed small">The page could not read the item: {bodyFailed}</p>
+                      <p className="failed small">{ITEM_WINDOW_WORDS.couldNotReadItem(bodyFailed)}</p>
                     )}
                     {beforeTalk.map(drawEntry)}
                     {afterTalk.length === 0 && bodyEnd}
@@ -2280,7 +2285,7 @@ function ItemView({
                 </>
               ) : (
                 <div className="cw-body" onMouseUp={selected}>
-                  {bodyFailed !== null && <p className="failed small">The page could not read the item: {bodyFailed}</p>}
+                  {bodyFailed !== null && <p className="failed small">{ITEM_WINDOW_WORDS.couldNotReadItem(bodyFailed)}</p>}
                   {shownSections.slice(0, -1).map((s) => sectionOf(s))}
                   {lastSectionOf(true)}
                 </div>
@@ -2299,7 +2304,7 @@ function ItemView({
                   }}
                 >
                   <QuoteSign />
-                  Quote
+                  {ITEM_WINDOW_WORDS.quote}
                 </button>
               ) : null}
               {!talkNamed && talkPart}
@@ -2400,10 +2405,10 @@ function ItemLine({
 }) {
   const standing = standingOf(item);
   return (
-    <Line tone={standing} word={STANDING_WORDS[standing]}>
+    <Line tone={standing} word={ITEM_STANDING_WORDS[standing]}>
       {level}
-      {tier !== null ? <span className="muted">Tier {tier}</span> : null}
-      <span className="muted">Added {ago(item.added)} ago</span>
+      {tier !== null ? <span className="muted">{ITEM_WINDOW_WORDS.tier(tier)}</span> : null}
+      <span className="muted">{ITEM_WINDOW_WORDS.added(ago(item.added))}</span>
       {children}
     </Line>
   );
@@ -2471,7 +2476,7 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
             <Coded text={cancel.why} />
           </span>
         ))}
-      <a href={`#/works/${w.number}`} className="link mono" title={`Open ${workName(w.number)}`}>
+      <a href={`#/works/${w.number}`} className="link mono" title={ITEM_WINDOW_WORDS.open(workName(w.number))}>
         {workName(w.number)}
       </a>
       {w.pull != null && (
@@ -2480,9 +2485,9 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
           className="link mono"
           target="_blank"
           rel="noreferrer"
-          title={`Open pull request ${w.pull.number} on the host of the work's repository`}
+          title={ITEM_WINDOW_WORDS.openPull(w.pull.number)}
         >
-          PR{w.pull.number}
+          {ITEM_WINDOW_WORDS.pullNumber(w.pull.number)}
         </a>
       )}
       {lines !== null && (
@@ -2821,7 +2826,7 @@ function Options({ options, chosen, recommended = null, pick, code = false }: {
           <span className="cw-option-text">
             <span className="cw-option-label">
               {code ? <code>{o.label}</code> : o.label}
-              {recommended === i ? <span className="tag cw-tag">Recommended</span> : null}
+              {recommended === i ? <span className="tag cw-tag">{ITEM_WINDOW_WORDS.recommended}</span> : null}
             </span>
             {o.detail !== '' && <span className="cw-option-detail">{o.detail}</span>}
           </span>
@@ -2850,7 +2855,7 @@ function Settled({ options, chosen, recommended, actor }: {
           <span className="cw-option-text">
             <span className="cw-option-label">
               {linkItemNumbers(o.label, titles)}
-              {recommended === i ? <span className="tag cw-tag">Recommended</span> : null}
+              {recommended === i ? <span className="tag cw-tag">{ITEM_WINDOW_WORDS.recommended}</span> : null}
             </span>
             {o.detail !== '' && <span className="cw-option-detail">{linkItemNumbers(o.detail, titles)}</span>}
           </span>
@@ -2864,7 +2869,7 @@ function Settled({ options, chosen, recommended, actor }: {
 /// in its round, then the page's tick; what it means said on pointing at it.
 function TakenMark({ taken, to }: { taken: boolean; to: string }) {
   return (
-    <ReceiptMark taken={taken} words={taken ? `Taken by ${to}` : `Not taken yet: ${to} takes it as it next runs`} />
+    <ReceiptMark taken={taken} words={taken ? ITEM_WINDOW_WORDS.takenBy(to) : ITEM_WINDOW_WORDS.notTakenYet(to)} />
   );
 }
 
@@ -2982,7 +2987,7 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
         <div className="cw-choice-foot">
           {messages.length > 0 ? (
             <button type="button" className="link muted small" onClick={() => jump?.(messages[0])}>
-              {messages.length === 1 ? '1 message about it' : `${messages.length} messages about it`}
+              {ITEM_WINDOW_WORDS.messagesAbout(messages.length)}
             </button>
           ) : (
             <span />
@@ -2991,7 +2996,7 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
           {stopKey !== undefined && p.asks !== undefined ? <SendAnswers at={stopKey} /> : null}
           {discuss !== undefined ? (
             <Button title={discussTitle} onClick={discuss}>
-              Discuss
+              {ITEM_WINDOW_WORDS.discuss}
             </Button>
           ) : null}
         </div>
@@ -3012,7 +3017,7 @@ function AnswerReason({ answer }: { answer: NonNullable<Choice['answer']> }) {
       <div className="status-line">
         <span className="status-word">{actorSaid(answer.actor)}</span>
         <span className="muted">{ANSWERED_WORD}</span>
-        {answer.time !== undefined && <span className="mono muted">{ago(answer.time)} ago</span>}
+        {answer.time !== undefined && <span className="mono muted">{ITEM_WINDOW_WORDS.ago(ago(answer.time))}</span>}
       </div>
       {answer.why !== null && <Markdown text={answer.why} />}
     </div>
@@ -3027,7 +3032,7 @@ function Remark({ remark, asks }: { remark: NonNullable<Choice['remark']>; asks:
       <div className="status-line">
         <span className="status-word">{actorSaid(remark.actor)}</span>
         {before && <span className="muted">{REMARK_WORDS.before}</span>}
-        <span className="mono muted">{ago(remark.at)} ago</span>
+        <span className="mono muted">{ITEM_WINDOW_WORDS.ago(ago(remark.at))}</span>
       </div>
       <Markdown text={remark.text} />
     </div>
@@ -3181,12 +3186,12 @@ function Agents({ work, page, messages, keys, elsewhere, aim, earlier = 0, above
       )}
       {/* Agents is drawn once the work's page is read or could not be (`agentsDrawn`). */}
       {page === null ? null : 'failed' in page ? (
-        <p className="failed small">The page could not read the work: {page.failed}</p>
+        <p className="failed small">{ITEM_WINDOW_WORDS.couldNotReadWork(page.failed)}</p>
       ) : targets.length === 0 ? (
-        <p className="muted">No cell of this flow takes the owner's words</p>
+        <p className="muted">{ITEM_WINDOW_WORDS.noCellTakes}</p>
       ) : (
         <div className="write-box cw-compose">
-          <div className="cw-to switch" role="radiogroup" aria-label="Whom the message goes to">
+          <div className="cw-to switch" role="radiogroup" aria-label={ITEM_WINDOW_WORDS.whom}>
             <SwitchTaken value={target?.line} />
             {targets.map((t) => {
               const refused = refusedOn(t);
@@ -3275,8 +3280,8 @@ function MessageRow({ name, work, page, message, at, unread, followed, mark, poi
       <div className="status-line">
         <span className="status-word">{m.author === undefined ? writerOf(m.who, page) : writerWords(m.author)}</span>
         {unread && <NewMark word={UNREAD_WORD} />}
-        <span className="muted">to {to}</span>
-        <span className="mono muted">{ago(m.at)} ago</span>
+        <span className="muted">{ITEM_WINDOW_WORDS.to(to)}</span>
+        <span className="mono muted">{ITEM_WINDOW_WORDS.ago(ago(m.at))}</span>
         {m.taken !== undefined && <TakenMark taken={m.taken} to={to} />}
       </div>
       {m.quote !== null ? <blockquote className="cw-quote">{m.quote}</blockquote> : null}
@@ -3619,12 +3624,12 @@ function Compose({ work, draft, to, reaches, title, quote, unquote, box, act, se
         draft={message}
         ref={box}
         rows={3}
-        aria-label={`What to say to ${title(reaches)}`}
+        aria-label={ITEM_WINDOW_WORDS.whatToSay(title(reaches))}
         placeholder={MESSAGE_BOX.empty}
         onKeyDown={sendsOnKey(submit)}
       />
       <div className="write-line">
-        <span className="muted small write-readers">Goes to {title(reaches)}</span>
+        <span className="muted small write-readers">{ITEM_WINDOW_WORDS.goesTo(title(reaches))}</span>
         <Button disabled={waiting || text.trim() === ''} title={waiting ? MESSAGE_BOX.waiting : SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
@@ -3706,7 +3711,7 @@ function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, read
             <div className="status-line">
               <span className="status-word">{actorSaid(m.actor)}</span>
               {unreadNow && <NewMark word={UNREAD_WORD} />}
-              <span className="mono muted">{ago(m.at)} ago</span>
+              <span className="mono muted">{ITEM_WINDOW_WORDS.ago(ago(m.at))}</span>
               {m.from === 'owner' && (
                 <ReceiptMark taken={m.answered} words={m.answered ? TALK_WORDS.answered : TALK_WORDS.waiting} />
               )}
@@ -3795,17 +3800,17 @@ function Changes({ w, reader }: { w: Summary; reader: Reader }) {
     };
   }, [reader, of]);
   if (w.lookFailed != null) {
-    return <p className="failed small">{`git's account of this work cannot be read: ${w.lookFailed}`}</p>;
+    return <p className="failed small">{ITEM_WINDOW_WORDS.gitUnreadable(w.lookFailed)}</p>;
   }
   if (changed === null) return null;
   return (
-    <Fold title="Files changed" count={changed.files}>
+    <Fold title={ITEM_WINDOW_WORDS.filesChanged} count={changed.files}>
       <Loaded
         // default: nothing read yet shows nothing.
         got={read?.got ?? null}
         show={(page) =>
           page.files.length === 0 ? (
-            <p className="muted">None</p>
+            <p className="muted">{ITEM_WINDOW_WORDS.none}</p>
           ) : (
             <ul>
               {page.files.map((f) => (
@@ -3831,12 +3836,12 @@ function FileRow({ file, reader, of }: { file: FileChange; reader: Reader; of: s
         type="button"
         className="mono cw-file"
         aria-expanded={open}
-        title={open ? 'Hide its diff' : 'Show its diff'}
+        title={open ? DIFF_WORDS.hide : DIFF_WORDS.show}
         onClick={() => setOpen(!open)}
       >
         {file.path}
       </button>
-      {file.binary ? <span className="muted">binary</span> : <LinesChanged added={file.added} removed={file.removed} />}
+      {file.binary ? <span className="muted">{ITEM_WINDOW_WORDS.binary}</span> : <LinesChanged added={file.added} removed={file.removed} />}
       {open && (
         <div className="opener">
           <Loaded got={got} show={(d) => <FileDiff page={d} />} />
@@ -3851,7 +3856,7 @@ function FileDiff({ page }: { page: DiffPage }) {
   return (
     <>
       <Diff text={page.diff} path={page.path} />
-      {page.cut !== null && <p className="muted small">Cut short of its whole {count(page.cut)} bytes</p>}
+      {page.cut !== null && <p className="muted small">{ITEM_WINDOW_WORDS.cutShort(count(page.cut))}</p>}
     </>
   );
 }
@@ -3865,14 +3870,14 @@ function WorkFacts({ w, verdicts, reader }: {
   const tier = workTierOf();
   const unreadable = w.unreadable === true;
   const rows: [string, ReactNode][] = [
-    ['Rounds', unreadable ? UNREADABLE_FIGURE.shown : String(w.spent.rounds)],
-    ['Cost', unreadable ? UNREADABLE_FIGURE.shown : dollars(w.spent.usdMicros)],
+    [ITEM_WINDOW_WORDS.rounds, unreadable ? UNREADABLE_FIGURE.shown : String(w.spent.rounds)],
+    [ITEM_WINDOW_WORDS.cost, unreadable ? UNREADABLE_FIGURE.shown : dollars(w.spent.usdMicros)],
     // default: a work with no first run began when it was added.
-    ['Started', unreadable ? UNREADABLE_FIGURE.shown : w.from === null ? 'Not yet' : `${ago(w.from ?? w.added)} ago`],
-    ...(tier === null ? [] : [['Tier', tier] as [string, ReactNode]]),
+    [ITEM_WINDOW_WORDS.started, unreadable ? UNREADABLE_FIGURE.shown : w.from === null ? ITEM_WINDOW_WORDS.notYet : ITEM_WINDOW_WORDS.ago(ago(w.from ?? w.added))],
+    ...(tier === null ? [] : [[ITEM_WINDOW_WORDS.tierName, tier] as [string, ReactNode]]),
     // default: made-up data that gives no count of the rounds sent back says none is known; the engine always gives one.
-    ['Sent back', unreadable || w.sentBack === undefined ? UNREADABLE_FIGURE.shown : String(w.sentBack)],
-    ['Flow', w.flow],
+    [ITEM_WINDOW_WORDS.sentBack, unreadable || w.sentBack === undefined ? UNREADABLE_FIGURE.shown : String(w.sentBack)],
+    [ITEM_WINDOW_WORDS.flow, w.flow],
     ...verdicts,
   ];
   return (

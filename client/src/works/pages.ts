@@ -19,6 +19,7 @@ import {
 } from '../works-api';
 import { PART_RUNS } from './history-parts';
 import type { SessionStep } from './placing';
+import { PAGES_WORDS } from './words';
 
 /// How many versions holding something a page of a block's earlier versions holds, as the engine gives them.
 export const VERSIONS = 10;
@@ -83,7 +84,7 @@ export function sessionsBegun(steps: Step[]): Map<number, SessionStep[]> {
 /// began, and each block it wrote with the versions of it the run wrote.
 export function runPageOf(page: WorkPage, run: number): RunPage {
   const step = page.steps.find((s): s is Step & { kind: 'run' } => s.kind === 'run' && s.run === run);
-  if (step === undefined) throw new Error(`The work has no run ${run}`);
+  if (step === undefined) throw new Error(PAGES_WORDS.workHasNoRun(run));
   const blocks = page.blocks
     .map((b) => ({ name: b.name, versions: b.versions.filter((v) => v.by.kind === 'run' && v.by.run === run) }))
     .filter((b) => b.versions.length > 0);

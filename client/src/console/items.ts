@@ -13,7 +13,7 @@
 import type { Actor, CellNow, Held, Item, Items, Lately, Now, Pauser, Region, StateOf, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
-import { stateOf } from '../works/words';
+import { NO_PROJECT_NAME, stateOf } from '../works/words';
 import { itemOf } from './real';
 
 /// What the item is to deliver: not yet, delivered, or given up.
@@ -167,7 +167,7 @@ const drawn = (w: Summary) => {
 };
 
 /// The name the console gives the project of an item added before items had projects.
-export const NO_PROJECT = 'No project';
+export const NO_PROJECT = NO_PROJECT_NAME;
 
 /// The project an item is of, as the console names it.
 // default: an item with no project is of `NO_PROJECT`, the name the console gives them.

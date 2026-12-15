@@ -19,7 +19,8 @@ import {
 
 import { useKeptPlace } from './place';
 import { hashOf } from './route';
-import { NEW_WORD, NO_PROJECT, workName } from './works/words';
+import { SIGN_WORDS } from './words';
+import { NEW_WORD, NO_PROJECT, PARTS_WORDS, workName } from './works/words';
 
 /// The bar: the page's name, the views as text tabs (the one shown marked), and at its right what belongs to the page
 /// as a whole.
@@ -44,7 +45,7 @@ export function Bar({ name, views, current, end }: {
   return (
     <header className="bar">
       <span className="bar-name">{name}</span>
-      <nav className="bar-tabs" aria-label="Views">
+      <nav className="bar-tabs" aria-label={PARTS_WORDS.views}>
         {views.map((v) => (
           <a key={v.href} className="bar-tab" href={v.href} aria-current={v.href === current ? 'page' : undefined}>
             {v.name}
@@ -412,7 +413,7 @@ export function Edge({ side, label, start, onDrag, onReset }: {
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
-      title={`${label}; a double click sets it back`}
+      title={PARTS_WORDS.doubleClick(label)}
       onPointerDown={press}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -591,7 +592,7 @@ export function Drawer({
       >
         {open ? '›' : '‹'}
       </button>
-      <div className="cw-edge" title="Drag to change the width" onPointerDown={drag} />
+      <div className="cw-edge" title={PARTS_WORDS.dragWidth} onPointerDown={drag} />
       <div ref={inner} className="cw-inner" aria-hidden={!open} inert={!open}>
         {children}
       </div>
@@ -658,7 +659,7 @@ export function RoundLink({ work, run, round }: { work: number; run: number; rou
     <a
       href={hashOf({ view: 'work', work, run, round })}
       className="link mono"
-      title="Open the work with this round chosen"
+      title={PARTS_WORDS.openRound}
     >{workName(work)}</a>
   );
 }
@@ -778,7 +779,7 @@ export function ProjectHead({ id, project, what, count, countTitle, note, noteTi
         className="project-fold"
         aria-expanded={open}
         aria-controls={controls}
-        title={`${open ? 'Fold' : 'Unfold'} the ${what} of ${of}`}
+        title={PARTS_WORDS.fold(open, what, of)}
         onClick={onToggle}
       >
         <span className="project-fold-sign" aria-hidden="true">
@@ -821,12 +822,6 @@ export function ProjectGroup({ open, children, ...head }: Omit<Parameters<typeof
 /// The signs a block's name carries: people write it, the outside writes it, it is shown. Drawn by the page, 12px, in
 /// the colour of the text round them.
 export type SignName = 'people' | 'outside' | 'shown';
-
-export const SIGN_WORDS: Record<SignName, string> = {
-  people: 'people write it',
-  outside: 'the outside writes it',
-  shown: 'shown on the page',
-};
 
 /// A sign: `words` say what it stands for where it stands for more than who writes a block, as in a work's history.
 export function Sign({ name, className, words = SIGN_WORDS[name] }: { name: SignName; className?: string; words?: string }) {

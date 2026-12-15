@@ -29,7 +29,7 @@ import { ChosenRound } from './chosen-round';
 import { HISTORY_MARKS, HistoryChart } from './History';
 import { placeSteps } from './placing';
 import { type EarlierRuns, useChanges, useItems, useSource, useWorkParts } from './source';
-import { itemName, readAgainWords, workName } from './words';
+import { BACK, WORK_VIEW_WORDS, itemName, readAgainWords, workName } from './words';
 
 export function WorkView({ work, run, round, active = true }: {
   work: number;
@@ -46,9 +46,9 @@ export function WorkView({ work, run, round, active = true }: {
   }, read);
   if (!page) {
     return failed ? (
-      <p className="message">The page could not read {workName(work)}: {failed}</p>
+      <p className="message">{WORK_VIEW_WORDS.couldNotRead(workName(work), failed)}</p>
     ) : (
-      <p className="message muted">Reading {workName(work)}</p>
+      <p className="message muted">{WORK_VIEW_WORDS.reading(workName(work))}</p>
     );
   }
   return (
@@ -212,7 +212,7 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
               goBack('#/works');
             }}
           >
-            ← Back
+            {BACK}
           </a>
           <span className="mono muted">
             {workName(summary.number)} {itemName(summary.item)}
@@ -239,18 +239,18 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
           open={win.open}
           onToggle={fold}
           panel={panel}
-          label="The work's item"
-          hide="Put the item away"
-          show="Show the work's item"
+          label={WORK_VIEW_WORDS.item}
+          hide={WORK_VIEW_WORDS.putAway}
+          show={WORK_VIEW_WORDS.showItem}
           widthKey={WIDTH_KEYS.itemWindow}
         >
           {item === undefined ? (
             <p className="cw-empty">
               {items.failed !== null
-                ? `The page could not read the work's item: ${items.failed}`
+                ? WORK_VIEW_WORDS.itemUnreadable(items.failed)
                 : items.value === null
-                  ? 'Reading the item'
-                  : `No item the page read has ${workName(work)} for its work`}
+                  ? WORK_VIEW_WORDS.readingItem
+                  : WORK_VIEW_WORDS.noItem(workName(work))}
             </p>
           ) : (
             <ChosenRound.Provider value={named}>

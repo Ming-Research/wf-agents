@@ -14,7 +14,7 @@ import { type BarItems, Engine, useBarItems } from './Engine';
 import { FlowsList, InstalledVersion } from './FlowsList';
 import { ItemTitlesProvider } from './itemNumbers';
 import { aheadCount, installationWaits, unreadTotal, waitingCount } from './works/waiting';
-import { aheadCount as aheadWords, agentSentUnreadable, unreadCount, waitCount } from './works/words';
+import { BACK, READ_WORDS, aheadCount as aheadWords, agentSentUnreadable, unreadCount, waitCount } from './works/words';
 import { LazyFlowChart } from './graph/lazy';
 import { FLOWCHART_OWN, chartOf } from './graph/model';
 import { Legend, type MarkKey } from './marks';
@@ -33,7 +33,7 @@ import { SystemView } from './system/SystemView';
 import { type Theme, useTheme } from './theme';
 import { WorkView } from './works/WorkView';
 import { WorksList } from './works/WorksList';
-import { limitsKeys } from './words';
+import { APP_WORDS, SIDE_WORDS, limitsKeys } from './words';
 
 export function App() {
   const named = useRoute();
@@ -95,13 +95,13 @@ export function Views({
     <>
       {route.view !== 'flow' && serves !== 'all' && (
         <div className="view">
-          {serves === null ? <p className="message muted">Reading</p> : <FlowAlone route={route} />}
+          {serves === null ? <p className="message muted">{READ_WORDS.reading}</p> : <FlowAlone route={route} />}
         </div>
       )}
       {kept('console') && (
         <div className="view" hidden={route.view !== 'console'}>
           {/* The console's drawing library is large: it is read only once the console is first shown. */}
-          <Suspense fallback={<p className="message muted">Reading the console</p>}>
+          <Suspense fallback={<p className="message muted">{APP_WORDS.readingConsole}</p>}>
             <LazyConsolePage
               active={route.view === 'console'}
               named={'item' in route ? route.item : undefined}
@@ -159,13 +159,13 @@ export function Views({
 function FlowAlone({ route }: { route: Route }) {
   return (
     <p className="message">
-      This server gives the flow alone: it has no items and no works to show.{' '}
+      {APP_WORDS.flowAlone}{' '}
       <a className="link" href="#/flow">
-        Open the flow
+        {APP_WORDS.openFlow}
       </a>
-      , or{' '}
+      {APP_WORDS.orLook}{' '}
       <a className="link" href={`?fixtures${hashOf(route)}`}>
-        look at this view with sample data
+        {APP_WORDS.sampleData}
       </a>
       .
     </p>
@@ -183,7 +183,7 @@ function Back() {
         goBack('#/flow');
       }}
     >
-      ← Back
+      {BACK}
     </a>
   );
 }
@@ -200,7 +200,7 @@ function OneFlow({ name, active, loadFlow }: {
     // default: a failed read is kept as `failed` and drawn.
     loadFlow(name).then(setLoaded, (e: unknown) => setLoaded({ failed: e instanceof Error ? e.message : String(e) }));
   }, [name, loadFlow]);
-  if (!loaded) return <p className="message muted">Reading the flow</p>;
+  if (!loaded) return <p className="message muted">{APP_WORDS.readingFlow}</p>;
   if ('failed' in loaded) {
     return (
       <>
@@ -210,7 +210,7 @@ function OneFlow({ name, active, loadFlow }: {
             <span className="view-name mono">{name}</span>
           </span>
         </div>
-        <p className="message">The page could not read the flow: {loaded.failed}</p>
+        <p className="message">{APP_WORDS.couldNotReadFlow(loaded.failed)}</p>
       </>
     );
   }
@@ -219,12 +219,12 @@ function OneFlow({ name, active, loadFlow }: {
 
 /// The views, as the bar's tabs: the console first, which the page is centred on.
 export const TABS = [
-  { name: 'Console', href: '#/console' },
-  { name: 'Works', href: '#/works' },
-  { name: 'Flow', href: '#/flow' },
-  { name: 'Observations', href: '#/observations' },
-  { name: 'System', href: '#/system' },
-  { name: 'Settings', href: '#/settings' },
+  { name: APP_WORDS.tabs.console, href: '#/console' },
+  { name: APP_WORDS.tabs.works, href: '#/works' },
+  { name: APP_WORDS.tabs.flow, href: '#/flow' },
+  { name: APP_WORDS.tabs.observations, href: '#/observations' },
+  { name: APP_WORDS.tabs.system, href: '#/system' },
+  { name: APP_WORDS.tabs.settings, href: '#/settings' },
 ];
 
 /// The page round a view: the bar with the views as tabs, the one shown marked and the console saying how many things
@@ -280,13 +280,13 @@ export function Shell({ route, serves = 'all', children }: {
           <>
             {serves === 'all' && <BarEngine onRead={setBar} />}
             <Switch<Theme>
-            label="Light or dark"
+            label={APP_WORDS.lightOrDark}
             value={theme}
             onChange={setTheme}
             choices={[
-              { value: 'auto', name: 'Auto', title: "The system's light or dark" },
-              { value: 'light', name: 'Light' },
-              { value: 'dark', name: 'Dark' },
+              { value: 'auto', name: APP_WORDS.auto, title: APP_WORDS.autoTitle },
+              { value: 'light', name: APP_WORDS.light },
+              { value: 'dark', name: APP_WORDS.dark },
             ]}
             />
           </>
@@ -398,18 +398,18 @@ export function FlowPage({ definition, given, active = true, back = false }: {
         <div className="view-line">
           <span className="view-title">
             {back && <Back />}
-            <span className="view-name">The flow does not compile</span>
+            <span className="view-name">{APP_WORDS.doesNotCompile}</span>
           </span>
           {definition.installed && <InstalledVersion installed={definition.installed} />}
         </div>
         <main className="faults-view">
           {definition.state === 'faults' && (
             <>
-              <p className="muted">Every fault the compiler found, each where it is; the chart shows once it compiles</p>
+              <p className="muted">{APP_WORDS.everyFault}</p>
               <Faults faults={definition.faults} />
             </>
           )}
-          {definition.state === 'unreadable' && <p>The flow's directory cannot be read: {definition.reason}</p>}
+          {definition.state === 'unreadable' && <p>{APP_WORDS.directoryUnreadable(definition.reason)}</p>}
         </main>
       </>
     );
@@ -426,8 +426,8 @@ export function FlowPage({ definition, given, active = true, back = false }: {
   const everyAgent = chosen !== null && 'everyAgent' in chosen;
 
   let shown = (
-    <Panel label="Nothing chosen">
-      <p className="muted">Choose a cell's head or a row's name to see everything about it</p>
+    <Panel label={APP_WORDS.nothingChosen}>
+      <p className="muted">{APP_WORDS.choose}</p>
     </Panel>
   );
   if (cell) {
@@ -474,7 +474,7 @@ export function FlowPage({ definition, given, active = true, back = false }: {
             <span className="view-name">{flow.name}</span>
           </span>
           {definition.installed && <InstalledVersion installed={definition.installed} />}
-          <span className="view-facts" title="flow.toml">
+          <span className="view-facts" title={SIDE_WORDS.flowToml}>
             {limitsWords(flow)}
             {/* The same on both charts: the tools and what every agent's cell is given alike are named here as
                 `flow.toml` writes them, each opening its panel; the matrix also draws them as bands of rows
@@ -506,7 +506,7 @@ export function FlowPage({ definition, given, active = true, back = false }: {
                   aria-pressed={everyAgent}
                   onClick={() => choose(everyAgent ? null : { everyAgent: true })}
                 >
-                  every_agent
+                  {SIDE_WORDS.everyAgent}
                 </button>
                 {everyAgentWords(flow)}
               </>
@@ -518,8 +518,8 @@ export function FlowPage({ definition, given, active = true, back = false }: {
               className={`view-toggle ${chartView === 'matrix' ? 'off' : ''}`}
               title={
                 chartView === 'matrix'
-                  ? 'Arrows a write runs are drawn on the flowchart only'
-                  : 'Every arrow a write runs; else only those into and out of the cell chosen'
+                  ? APP_WORDS.arrowsOnFlowchart
+                  : APP_WORDS.everyArrow
               }
             >
               <input
@@ -528,15 +528,15 @@ export function FlowPage({ definition, given, active = true, back = false }: {
                 disabled={chartView === 'matrix'}
                 onChange={(e) => setDataArrows(e.target.checked)}
               />
-              Data arrows
+              {APP_WORDS.dataArrows}
             </label>
             <Switch<ChartView>
-              label="Matrix or flowchart"
+              label={APP_WORDS.matrixOrFlowchart}
               value={chartView}
               onChange={setChartView}
               choices={[
-                { value: 'matrix', name: 'Matrix' },
-                { value: 'flowchart', name: 'Flowchart' },
+                { value: 'matrix', name: APP_WORDS.matrix },
+                { value: 'flowchart', name: APP_WORDS.flowchart },
               ]}
             />
           </span>
@@ -562,7 +562,7 @@ export function FlowPage({ definition, given, active = true, back = false }: {
         />
         {graphShown && (
           <div className="graph-place" hidden={chartView !== 'flowchart'}>
-            <Suspense fallback={<p className="message muted">Reading the flowchart</p>}>
+            <Suspense fallback={<p className="message muted">{APP_WORDS.readingFlowchart}</p>}>
               <LazyFlowChart
                 flow={flow}
                 dataArrows={dataArrows}
@@ -577,9 +577,9 @@ export function FlowPage({ definition, given, active = true, back = false }: {
           open={win.open}
           onToggle={fold}
           panel={panel}
-          label="What is chosen"
-          hide="Put the panel away"
-          show="Show what is chosen"
+          label={APP_WORDS.whatIsChosen}
+          hide={APP_WORDS.putAway}
+          show={APP_WORDS.showChosen}
           widthKey={WIDTH_KEYS.flowWindow}
         >
           {shown}

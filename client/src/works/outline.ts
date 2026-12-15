@@ -5,6 +5,7 @@
 
 import type { Cell, Flow } from '../api';
 import type { OutlineCell, WorkPage } from '../works-api';
+import { OUTLINE_WORDS } from './words';
 
 /// The limits of a cell or a flow the outline does not keep.
 const NO_LIMITS = { runs: 0, returns: 0, calls: 0 };
@@ -21,7 +22,7 @@ function cellOf(c: OutlineCell, page: Pick<WorkPage, 'outline' | 'steps'>): Cell
   return {
     id: c.id,
     // default: a cell the version does not have says so in words: `not in this version`, or `of a version not kept`.
-    title: c.title ?? (page.outline.kept ? 'not in this version' : 'of a version not kept'),
+    title: c.title ?? (page.outline.kept ? OUTLINE_WORDS.notInVersion : OUTLINE_WORDS.versionNotKept),
     kind: agent ? 'agent' : 'engine',
     // default: a cell with no session in a try has no line.
     line: known ? c.line : (tried?.session?.line ?? null),

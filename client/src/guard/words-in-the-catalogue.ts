@@ -9,7 +9,12 @@
 // two letters or more), in the
 // words of the page whether it is shown at once or passed on. What it leaves be: the source of an import or an export, a
 // property's name, the operand of a comparison, a `case`, a directive, a type's literal, and the value of an attribute
-// that is no text (`className`, `key`, `role`, `type`, `name`, `id`, `kind`, `htmlFor`, `rel`, `target`, `data-*`).
+// that is no text (`className`, `key`, `role`, `type`, `name`, `id`, `kind`, `htmlFor`, `rel`, `target`, `d`, `data-*`),
+// and a text that the browser reads and no one does: a list of fonts that ends in a generic family; a value made only of
+// calls of the functions CSS defines (`calc(100% + var(--gap))`; a call of any other name is a word); a text made only of
+// CSS rules (`.line { stroke: red; }`: selectors and blocks of declarations with nothing else round them, and a chain of bare
+// names before a block is read as a sentence); and the argument of a call that reads CSS (`querySelector`,
+// `querySelectorAll`, `closest`, `matches`, `matchMedia`).
 //
 // What it cannot find: a single word that is passed on through a variable, an array or an object and shown elsewhere.
 // Such a word is moved by hand to the catalogue where it is read.
@@ -31,6 +36,9 @@ interface Node {
   source?: Node;
   test?: Node;
   directive?: string;
+  // Of a call: the function called, and its arguments.
+  callee?: { type: string; property?: { type: string; name?: string } };
+  arguments?: Node[];
   quasis?: { value: { cooked?: string | null; raw: string } }[];
   // The name of a JSX attribute: an identifier, or a namespace and a name.
   name?: { type: string; name?: string | { name: string }; namespace?: { name: string } };
@@ -45,7 +53,44 @@ interface Context {
 const TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'placeholder', 'alt']);
 
 /// The attributes whose text is no words of the page: names and lists of tokens the browser or the code reads.
-const OTHER_ATTRIBUTES = new Set(['classname', 'key', 'role', 'type', 'name', 'id', 'kind', 'htmlfor', 'rel', 'target']);
+const OTHER_ATTRIBUTES = new Set(['classname', 'key', 'role', 'type', 'name', 'id', 'kind', 'htmlfor', 'rel', 'target', 'd']);
+
+/// The generic families a list of fonts ends in.
+const GENERIC_FAMILIES = new Set([
+  'serif',
+  'sans-serif',
+  'monospace',
+  'cursive',
+  'fantasy',
+  'system-ui',
+  'ui-serif',
+  'ui-sans-serif',
+  'ui-monospace',
+  'ui-rounded',
+]);
+
+/// The functions CSS defines, by their names in lower case (CSS reads a name in any case): a text of calls of these and of no
+/// other name is CSS, which the browser reads and no one does.
+const CSS_FUNCTIONS = new Set([
+  // Maths, and a value read from elsewhere.
+  'calc', 'min', 'max', 'clamp', 'round', 'mod', 'rem', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'pow', 'sqrt',
+  'hypot', 'log', 'exp', 'abs', 'sign', 'var', 'env', 'attr', 'url', 'src', 'image-set', 'counter', 'counters',
+  // Colours and gradients.
+  'rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color', 'color-mix', 'light-dark',
+  'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient',
+  'repeating-conic-gradient',
+  // Transforms.
+  'translate', 'translatex', 'translatey', 'translatez', 'translate3d', 'scale', 'scalex', 'scaley', 'scalez', 'scale3d',
+  'rotate', 'rotatex', 'rotatey', 'rotatez', 'rotate3d', 'skew', 'skewx', 'skewy', 'matrix', 'matrix3d', 'perspective',
+  // Filters and shapes.
+  'blur', 'brightness', 'contrast', 'drop-shadow', 'grayscale', 'hue-rotate', 'invert', 'opacity', 'saturate', 'sepia',
+  'circle', 'ellipse', 'inset', 'polygon', 'path', 'rect', 'xywh',
+  // Timing and layout.
+  'cubic-bezier', 'steps', 'linear', 'minmax', 'repeat', 'fit-content',
+]);
+
+/// The methods whose first argument is CSS: a selector, or a media query.
+const CSS_CALLS = new Set(['querySelector', 'querySelectorAll', 'closest', 'matches', 'matchMedia']);
 
 const COMPARISONS = new Set(['===', '!==', '==', '!=', 'in', 'instanceof']);
 
@@ -54,6 +99,92 @@ const hasLetter = (text: string): boolean => /\p{L}/u.test(text);
 /// Whether a text says two or more words: separated by white space, each of two letters or more, so that the commands of an
 /// SVG path (`M7 7 L17 17`) and a sum of one-letter names are none.
 const saysWords = (text: string): boolean => text.split(/\s+/).filter((word) => /\p{L}{2}/u.test(word)).length >= 2;
+
+/// Whether a text is a list of fonts, as `font-family` takes it: two or more items, the last a generic family.
+const isFontList = (text: string): boolean => {
+  const items = text.split(',');
+  const last = items.at(-1);
+  return items.length >= 2 && last !== undefined && GENERIC_FAMILIES.has(last.trim().toLowerCase());
+};
+
+/// Whether a text is made only of calls of CSS functions, as `calc(100% + var(--gap))` and `translate(1px, 2px) scale(2)`:
+/// every name called in it, however deep, is one that CSS defines.
+function isCssCalls(text: string): boolean {
+  let rest = text.trim();
+  if (rest === '') return false;
+  while (rest !== '') {
+    const call = /^[a-z][a-z0-9-]*\(/i.exec(rest);
+    if (call === null) return false;
+    let depth = 1;
+    let end = call[0].length;
+    for (; end < rest.length && depth > 0; end++) {
+      if (rest[end] === '(') depth++;
+      else if (rest[end] === ')') depth--;
+    }
+    if (depth !== 0) return false;
+    rest = rest.slice(end).trim();
+  }
+  return [...text.matchAll(/([a-z][a-z0-9-]*)\(/gi)].every((call) => CSS_FUNCTIONS.has(call[1].toLowerCase()));
+}
+
+/// A compound selector with each part in brackets or parentheses shown as `_`: a name or `*`, then classes, ids, pseudo-classes
+/// and `&`.
+const COMPOUND_SELECTOR = /^(?:[a-z*][\w-]*)?(?:(?:[.#]|::?)[\w-]+|_|&)*$/i;
+
+/// Whether a text is one selector and no sentence: compound selectors, with combinators between them or white space. A chain
+/// of bare names (`Show the changes now`) is read as a sentence, as a selector has a class, a combinator or a pseudo-class
+/// somewhere in it.
+function isSelector(selector: string): boolean {
+  const tokens = selector
+    .replace(/\s*([>+~])\s*/g, ' $1 ')
+    .split(/\s+/)
+    .filter((token) => token !== '');
+  if (tokens.length === 0) return false;
+  if (!tokens.every((token) => /^[>+~]$/.test(token) || COMPOUND_SELECTOR.test(token))) return false;
+  return tokens.length === 1 || !tokens.every((token) => /^[a-z][\w-]*$/i.test(token));
+}
+
+/// Whether the text before a block is what a CSS rule has there and no sentence: the name of an at-rule and what follows it
+/// as written, or a list of selectors, each of which is judged alone.
+function isRulePrelude(prelude: string): boolean {
+  const text = prelude.trim();
+  if (text === '') return false;
+  if (text.startsWith('@')) return /^@[a-z][\w-]*(?:[\s(]|$)/i.test(text);
+  return text
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, '_')
+    .split(',')
+    .every(isSelector);
+}
+
+/// Whether the inside of a block is rules (of a media rule), or declarations, the last of which needs no `;`.
+function isRuleBlock(body: string): boolean {
+  if (body.includes('{')) return isCssRules(body);
+  const declarations = body
+    .split(';')
+    .map((declaration) => declaration.trim())
+    .filter((declaration) => declaration !== '');
+  return declarations.length > 0 && declarations.every((declaration) => /^-{0,2}[a-z][\w-]*\s*:/i.test(declaration));
+}
+
+/// Whether a text is made only of CSS rules, as `.line { stroke: red; }`: nothing stands before a rule's selector or after
+/// its block that is not CSS.
+function isCssRules(text: string): boolean {
+  let rest = text.trim();
+  if (rest === '') return false;
+  while (rest !== '') {
+    const open = rest.indexOf('{');
+    if (open < 0 || !isRulePrelude(rest.slice(0, open))) return false;
+    let depth = 1;
+    let end = open + 1;
+    for (; end < rest.length && depth > 0; end++) {
+      if (rest[end] === '{') depth++;
+      else if (rest[end] === '}') depth--;
+    }
+    if (depth !== 0 || !isRuleBlock(rest.slice(open + 1, end - 1))) return false;
+    rest = rest.slice(end).trim();
+  }
+  return true;
+}
 
 /// The name of a JSX attribute as written, with a namespace before it.
 function attributeName(attribute: Node): string {
@@ -87,6 +218,13 @@ function nowhereToRead(node: Node, parent: Node | undefined): boolean {
       return parent.operator !== undefined && COMPARISONS.has(parent.operator);
     case 'ExpressionStatement':
       return parent.directive !== undefined;
+    case 'CallExpression':
+      return (
+        parent.arguments?.[0] === node &&
+        parent.callee?.type === 'MemberExpression' &&
+        parent.callee.property?.name !== undefined &&
+        CSS_CALLS.has(parent.callee.property.name)
+      );
     case 'Property':
     case 'PropertyDefinition':
     case 'MethodDefinition':
@@ -117,7 +255,7 @@ export const wordsInTheCatalogue = {
         if (hasLetter(said)) say(node);
       } else if (OTHER_ATTRIBUTES.has(name) || name.startsWith('data-')) {
         // An attribute that is no text of the page.
-      } else if (saysWords(said)) {
+      } else if (saysWords(said) && !isFontList(said) && !isCssCalls(said) && !isCssRules(said)) {
         say(node);
       }
     };

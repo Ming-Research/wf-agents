@@ -166,14 +166,16 @@ of each part.
    `placeholder` or `alt` that has a letter, however short, and a string or a template anywhere else that says two or
    more words (a word has two letters or more, so an SVG path is none). It leaves be an import's or an export's source, a
    property's name, the operand of a comparison, a `case`, a directive, a type's literal and the value of `className`,
-   `key`, `role`, `type`, `name`, `id`, `kind`, `htmlFor`, `rel`, `target` and `data-*`. It cannot find one word passed
-   on in a variable or an array: that is moved to the catalogue by hand. The sources the rule is not run on are
-   `client/src/guard/`, the two catalogue files, the made-up data of the console (`mock.ts`, `fake.ts`,
-   `architect.fixtures.ts`, `replies.fixtures.ts`) and the support of tests (`harness.tsx`, `no-unstubbed-fetch.ts`),
-   each named in the test with its reason. Besides these, the test names the files of other views that still say words
-   outside the catalogue, view by view; the list is only to shrink (decision
-   the-words-check-reads-the-whole-page-but-the-files-not-yet-moved): a source outside it that says one fails, and so
-   does a listed file that says none, so that a view moved is struck out and the list goes with the last.
+   `key`, `role`, `type`, `name`, `id`, `kind`, `htmlFor`, `rel`, `target`, `d` and `data-*`; and the text that the
+   browser reads and no one does: a list of fonts that ends in a generic family, a value made only of calls of the
+   functions CSS defines (`calc(100% + var(--gap))`; a call of another name is a word), a text made only of CSS rules
+   (`.line { stroke: red; }`, nothing else round them), and the argument of `querySelector`, `querySelectorAll`,
+   `closest`, `matches` and `matchMedia`. It cannot find one word passed on in a variable or an array: that is moved to
+   the catalogue by hand. The sources the rule is not run on are `client/src/guard/`, the two catalogue files, the
+   made-up data of the console (`mock.ts`, `fake.ts`, `architect.fixtures.ts`, `replies.fixtures.ts`) and the support of
+   tests (`harness.tsx`, `no-unstubbed-fetch.ts`), each named in the test with its reason (decision
+   the-words-check-reads-the-whole-page-but-the-files-it-leaves-be). A file outside them that says words of the page
+   fails the test, whatever view it belongs to.
 
    The same pass checks that native text inputs, textareas and editable elements use a draft control, including in
    shared parts. It allows the specific Settings fields whose edits their form or field keeps, and secret inputs,

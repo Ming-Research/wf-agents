@@ -42,7 +42,7 @@ import {
 const pct = (part: number, whole: number) => (whole > 0 ? (100 * part) / whole : 0);
 
 /// How long rounds were under way together, said plainly.
-const UNDER_WAY = 'under way';
+const UNDER_WAY = USAGE_WORDS.underWay;
 
 /// A round by its key: its cell, the time beside it saying which of the cell's it was.
 const roundKeys = (r: UsedRound): Key[] => [['cell', r.cell]];
@@ -63,7 +63,7 @@ function spanTip(s: UsedStretch): string {
   if (s.call) {
     return keysLine([['call', String(s.call.halt)], ['tool', s.call.tool], ...whenKeys(s)]);
   }
-  return `Not running: ${keysLine([['from', clock(s.start)], ['to', clock(s.end)], ['for', duration(s.end - s.start)]])}`;
+  return USAGE_WORDS.notRunningBetween(keysLine([['from', clock(s.start)], ['to', clock(s.end)], ['for', duration(s.end - s.start)]]));
 }
 
 /// The work's time over the span, a block for each stretch.
@@ -93,9 +93,9 @@ function Timeline({ spans, start, end }: { spans: UsedStretch[]; start: number; 
 /// tools and the engine's acts in one colour, as the line of time and the console's track draw them.
 function TimeBar({ time }: { time: UsedRecent['time'] }) {
   const parts = [
-    { kind: 'model', name: 'Models', ms: time.model },
-    { kind: 'tool', name: "Tools and the engine's steps", ms: time.tool + time.engine },
-    { kind: 'gap', name: 'Not running', ms: time.notRunning },
+    { kind: 'model', name: USAGE_WORDS.models, ms: time.model },
+    { kind: 'tool', name: USAGE_WORDS.toolsAndEngine, ms: time.tool + time.engine },
+    { kind: 'gap', name: USAGE_WORDS.notRunning, ms: time.notRunning },
   ].filter((p) => p.ms > 0);
   const whole = parts.reduce((n, p) => n + p.ms, 0);
   return (
@@ -110,7 +110,7 @@ function TimeBar({ time }: { time: UsedRecent['time'] }) {
           />
         ))}
       </div>
-      <ul className="legend" aria-label="What the bar's colours mean">
+      <ul className="legend" aria-label={USAGE_WORDS.legend}>
         {parts.map((p) => (
           <li key={p.name}>
             <span className={`usage-swatch us-${p.kind}`} aria-hidden="true" /> {p.name} {duration(p.ms)}
@@ -141,7 +141,7 @@ function Bars({ rows }: { rows: { key: string; name: ReactNode; value: number; t
 
 /// Why a session began, by the kind the records name and the values it carries; the line's first began with it.
 function WhyKeys({ why }: { why: SessionWhy | null }) {
-  if (why === null) return <span className="muted">the line's first</span>;
+  if (why === null) return <span className="muted">{USAGE_WORDS.lineFirst}</span>;
   const keys: Key[] = [['why', why.kind]];
   if (why.kind === 'limit') keys.push(['context', count(why.context)], ['limit', count(why.limit)]);
   if (why.kind === 'model') keys.push(['was', why.was]);
@@ -186,7 +186,7 @@ function ContextChart({ sessions, rounds, lines }: {
     return () => watch.disconnect();
   }, []);
   const points = sessions.flatMap((s) => s.points);
-  if (points.length === 0) return <p className="muted small">No round recorded its context</p>;
+  if (points.length === 0) return <p className="muted small">{USAGE_WORDS.noContext}</p>;
   // What a character and a line of the chart's words take, and the dash before a name.
   const [H, top, bottom, char, line, dash, gap] = [120, 6, 6, 6.6, 13, 12, 6];
   const most = Math.max(...points.map((p) => p.context));
@@ -208,7 +208,7 @@ function ContextChart({ sessions, rounds, lines }: {
   }
   const height = Math.max(H, ...placed.map((p) => p.y + bottom));
   return (
-    <svg ref={box} className="usage-chart" viewBox={`0 0 ${W} ${height}`} role="img" aria-label="The context after each round">
+    <svg ref={box} className="usage-chart" viewBox={`0 0 ${W} ${height}`} role="img" aria-label={USAGE_WORDS.contextChart}>
       <line className="usage-grid" x1={left} x2={W - right} y1={y(most)} y2={y(most)} />
       <line className="usage-grid" x1={left} x2={W - right} y1={y(0)} y2={y(0)} />
       <text className="usage-chart-text" x={left - gap} y={y(most) + 4} textAnchor="end">
@@ -335,16 +335,16 @@ export function UsageTab({ page }: { page: WorkPage }) {
     return (
       <>
         {failedLine}
-        <p className="muted">No round has begun</p>
+        <p className="muted">{USAGE_WORDS.noRound}</p>
       </>
     );
   }
   const whole: Key[] = [
     ['rounds', String(u.rounds)],
-    ["rounds of agents' cells", String(u.agentRounds)],
+    [USAGE_WORDS.agentRounds, String(u.agentRounds)],
     ['sent_back', String(u.sentBack)],
     ['compactions', String(u.compactions)],
-    ["first round's begin to last round's end", duration(u.end - u.start)],
+    [USAGE_WORDS.firstToLast, duration(u.end - u.start)],
     [UNDER_WAY, duration(u.underWay)],
   ];
   const since = u.recent.since;
@@ -356,23 +356,23 @@ export function UsageTab({ page }: { page: WorkPage }) {
       <div className="usage-totals">
         <Keys keys={spentKeys(u.spent)} />
         <Keys keys={whole} />
-        {u.pinged.rounds > 0 && <Keys keys={[['keep-warm pings', String(u.pinged.rounds)], ...spentKeys(u.pinged)]} />}
+        {u.pinged.rounds > 0 && <Keys keys={[[USAGE_WORDS.pings, String(u.pinged.rounds)], ...spentKeys(u.pinged)]} />}
         {u.forked.rounds > 0 && <Keys keys={[['forks', String(u.forked.rounds)], ...spentKeys(u.forked)]} />}
       </div>
-      <Fold title="Where the time went">
+      <Fold title={USAGE_WORDS.whereTime}>
         {since !== null && days !== null && (
           <p className="muted small">{USAGE_WORDS.span(days, clock(since), clock(u.recent.end))}</p>
         )}
         <TimeBar time={u.recent.time} />
         <Timeline spans={u.recent.stretches} start={u.recent.start} end={u.recent.end} />
       </Fold>
-      <Fold title="Models" count={u.models.length}>
+      <Fold title={USAGE_WORDS.models} count={u.models.length}>
         <ul>
           {u.models.map((m) => (
             // default: a model with no effort has none in the key of its row.
             <ListRow key={m.ran === null ? '' : `${m.ran.model} ${m.ran.level} ${m.ran.effort ?? ''}`}>
               {m.ran === null ? (
-                <span className="muted">not recorded</span>
+                <span className="muted">{USAGE_WORDS.notRecorded}</span>
               ) : (
                 <>
                   <Attr name="model" value={m.ran.model} />
@@ -393,7 +393,7 @@ export function UsageTab({ page }: { page: WorkPage }) {
           ))}
         </ul>
       </Fold>
-      <Fold title="Where the cost went" count={u.cells.length}>
+      <Fold title={USAGE_WORDS.whereCost} count={u.cells.length}>
         <Bars
           rows={u.cells.map((c) => {
             // default: a cell the outline lacks has no title.
@@ -411,14 +411,14 @@ export function UsageTab({ page }: { page: WorkPage }) {
               tip: keysLine([
                 ['cell', c.cell],
                 [DOLLARS, dollars(c.usdMicros)],
-                ['share of the cost', share(c.usdMicros, u.spent.usdMicros)],
+                [USAGE_WORDS.shareOfCost, share(c.usdMicros, u.spent.usdMicros)],
                 ['rounds', String(c.rounds)],
               ]),
             };
           })}
         />
       </Fold>
-      <Fold title="Sessions" count={u.sessionCount}>
+      <Fold title={USAGE_WORDS.sessions} count={u.sessionCount}>
         <ul>
           {held.sessions.map((s) => (
             <ListRow key={sessionName(s)}>
@@ -456,7 +456,7 @@ export function UsageTab({ page }: { page: WorkPage }) {
         />
       </Fold>
       {u.tools.length > 0 && (
-        <Fold title="Tools" count={u.tools.length}>
+        <Fold title={USAGE_WORDS.tools} count={u.tools.length}>
           <Bars
             rows={u.tools.map((t) => ({
               key: t.name,
