@@ -46,12 +46,9 @@ pub(super) fn timed() -> Compiled {
              covers = \"Covers only what ran.\"\n\
              new_title = \"New:\"\n\
              all_title = \"All:\"\n\
-             test_new = \"- {name} {millis} ms, slower than {share} %\"\n\
-             test_plain = \"- {name} ({unit}): {millis} ms in {readings}.\"\n\
+             test = \"- {name} ({unit}): {millis} ms in {readings}.\"\n\
              more = \"More {left}.\"\n\
-             sum = \"Sum {millis}.\"\n\
-             sum_alone = \"Alone {millis}.\"\n\
-             merges = \"Merges {merges}.\"\n",
+             sum = \"Sum {millis}.\"\n",
         ),
     ];
     let write = r#"
@@ -167,7 +164,7 @@ fn the_datum_is_written_as_a_call_of_the_tests_ends_and_again_only_where_it_says
         },
     );
     runs_tests(&mut h, work);
-    let first = "Basis 0.\nNot compared: 0 of 0.\nCovers only what ran.\nAll:\n- a (carry): 120 ms in 1.\nAlone 120.";
+    let first = "Basis 0.\nNot compared: 0 of 0.\nCovers only what ran.\nAll:\n- a (carry): 120 ms in 1.\nSum 120.";
     assert_eq!(versions(&h, work), [first]);
     // The same run read again, as after the engine started again, is kept once and says nothing new.
     h.on(

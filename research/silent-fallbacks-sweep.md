@@ -1206,10 +1206,9 @@ share a line. A line says the function, a class, and why.
 - crates/driver/src/timed.rs:series — default is right: the first merge has no earlier check, so it lists no added tests; the rest compare with their predecessor.
 - crates/driver/src/timed.rs:growth — default is right: a series shorter than 2n is not judged (documented), and the median of the last n values is of a non-empty list since n is above 0.
 - crates/driver/src/timed.rs:fast_medians — not a fallback: `or_default` starts per-test sums, and `filter_map` drops only tests with no readings, which have no median.
-- crates/driver/src/timed.rs:facts — default is right: medians are of non-empty lists, and with no comparison the share and the added-merges figures are left out, or shown with their count of zero beside them.
+- crates/driver/src/timed.rs:facts — default is right: a test is in the map of readings only with a reading, so its list is never empty and has a median.
 - crates/driver/src/timed.rs:render — fixed here: `texts.must` stops naming the missing text instead of writing it empty, and the compiler refuses such a flow; test: a_test_time_report_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_holds_them
 - crates/driver/src/timed.rs:runs — default is right: the engine writes a call's `done` and its result in one step (`Event::Done`), and a result may be empty, which is a result; the missing words of the report are refused by `texts.must`.
-- crates/driver/src/timed.rs:test_slots — default is right: empty `share`, `before` and `line` slots go only to texts that do not use them (`test_plain`, `test_new`, `test_slowed` each use their own).
 - crates/driver/src/turn.rs:Turned::update — default is right: the last moment has no next, so the records as they are decide it; a work no flow decides holds and wants nothing (documented).
 - crates/driver/src/unread.rs:replies — default is right: a words block the owner never spoke into has no replies, a real empty list.
 - crates/driver/src/unread.rs:words_of — not a fallback: `filter_map` keeps the cells that have a words block; a cell without one has none.

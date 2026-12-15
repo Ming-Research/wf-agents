@@ -2993,7 +2993,7 @@
           "tests": []
         },
         "values": null,
-        "what": "How long the tests the work's runs reported took, as the project's CI measured them, with where they stand among the project's tests and what the latest merges added. A test's time differs a great deal from run to run, so read each against its history, never alone.",
+        "what": "How long the tests the work's fast runs ran took, as the project's CI measured them. A test's time differs a great deal from run to run, so read each with its number of readings, never alone.",
         "writes": [
           [
             "no_times",
@@ -3009,7 +3009,7 @@
             [
               {
                 "piece": "text",
-                "text": "No run of this work has reported a test's time yet."
+                "text": "No fast run of this work has reported a test's time yet."
               }
             ]
           ],
@@ -3018,7 +3018,7 @@
             [
               {
                 "piece": "text",
-                "text": "Worked out from "
+                "text": "Which tests are new is told from "
               },
               {
                 "name": "checks",
@@ -3043,7 +3043,7 @@
               },
               {
                 "piece": "text",
-                "text": " merged checks and a comparison needs "
+                "text": " merged checks and telling which tests are new needs "
               },
               {
                 "name": "needed",
@@ -3051,7 +3051,7 @@
               },
               {
                 "piece": "text",
-                "text": ", so none is made here."
+                "text": ", so every test is listed here."
               }
             ]
           ],
@@ -3060,7 +3060,7 @@
             [
               {
                 "piece": "text",
-                "text": "Where a comparison is made, a test a merged check has is not listed: the check before the merge judges its time. A fast run runs only the tests asked for, so its readings are longer than a run of the whole suite gives."
+                "text": "Where that is told, a test a merged check has is not listed: the check before the merge judges its time. A fast run runs only the tests asked for, so its readings are longer than a run of the whole suite gives, and no time of the merged checks is set beside them."
               }
             ]
           ],
@@ -3069,7 +3069,7 @@
             [
               {
                 "piece": "text",
-                "text": "Tests in no merged check, each with the median of its readings in this work's runs:"
+                "text": "Tests in no merged check, each with the median of its readings in this work's fast runs:"
               }
             ]
           ],
@@ -3078,61 +3078,12 @@
             [
               {
                 "piece": "text",
-                "text": "Tests this work's runs reported, each with the median of its readings (which of them are new cannot be told yet):"
+                "text": "Tests this work's fast runs reported, each with the median of its readings (which of them are new cannot be told yet):"
               }
             ]
           ],
           [
-            "test_new",
-            [
-              {
-                "piece": "text",
-                "text": "- "
-              },
-              {
-                "name": "name",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ("
-              },
-              {
-                "name": "unit",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": "): "
-              },
-              {
-                "name": "millis",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms in "
-              },
-              {
-                "name": "readings",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " readings; slower than "
-              },
-              {
-                "name": "share",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " % of the project's tests."
-              }
-            ]
-          ],
-          [
-            "test_plain",
+            "test",
             [
               {
                 "piece": "text",
@@ -3202,39 +3153,6 @@
             [
               {
                 "piece": "text",
-                "text": "Together the tests in no merged check take "
-              },
-              {
-                "name": "millis",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms, "
-              },
-              {
-                "name": "share",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " % of the "
-              },
-              {
-                "name": "suite",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms the project's tests typically take in a merged check."
-              }
-            ]
-          ],
-          [
-            "sum_alone",
-            [
-              {
-                "piece": "text",
                 "text": "Together these tests take "
               },
               {
@@ -3244,39 +3162,6 @@
               {
                 "piece": "text",
                 "text": " ms."
-              }
-            ]
-          ],
-          [
-            "merges",
-            [
-              {
-                "piece": "text",
-                "text": "The latest "
-              },
-              {
-                "name": "merges",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " merges added "
-              },
-              {
-                "name": "median",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms of tests at the median, and "
-              },
-              {
-                "name": "largest",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms at the most."
               }
             ]
           ]
