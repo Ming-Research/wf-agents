@@ -979,15 +979,46 @@ async fn a_wait_for_what_never_happens_fails_saying_what_it_waited_for() {
     until_within("a thing that never happens", Duration::from_millis(50), || false).await;
 }
 
-/// Stops the runtime's clock once GitHub has been asked for this many runs in all. From then on the clock moves on only
-/// when nothing else is to be done, straight to the next time anything waits for: the time a run may take, a window and
-/// the host's looks pass at once, and the same in each run of the test, however busy the machine. What the host does
-/// once it has asked talks only to the fake of GitHub, in memory, so no program runs that the clock could cut short;
-/// the test starts the clock again (`tokio::time::resume`) once the host has given what it was asked, before the host
-/// runs git again.
+/// Stops the runtime's clock once GitHub has been asked for this many runs in all: the fake stops it in the dispatch that
+/// makes the count, not this test after it sees the count, so that how late the test is on a busy machine changes
+/// nothing the host does before the stop. From then on the clock moves on only when nothing else is to be done,
+/// straight to the next time anything waits for: the time a run may take, a window and the host's looks pass at once,
+/// and the same in each run of the test, however busy the machine. What the host does once it has asked talks only to
+/// the fake of GitHub, in memory, so no program runs that the clock could cut short; the test starts the clock again
+/// (`tokio::time::resume`) once the host has given what it was asked, before the host runs git again.
 async fn stopped_once_asked(hub: &Hub, runs: usize) {
-    again::asked_for(hub, runs).await;
-    tokio::time::pause();
+    hub.github().stops_clock_once_asked(runs);
+    while hub.dispatched().len() < runs {
+        hub.github().dispatch_notified().await;
+    }
+}
+
+// The clock stops in the dispatch that asks for the run, not when the test notices that it was asked: a test that is
+// late on a busy machine leaves the host the same steps before the stop. The hook runs inside the dispatch and takes
+// real time there; a clock already stopped does not move in it. Fails where the clock still runs in the hook.
+#[tokio::test]
+async fn the_clock_stops_in_the_dispatch_that_asks_for_the_run_not_when_the_test_notices() {
+    let hub = queued::on_14900k(Hub::new());
+    let head = hub.committed().await;
+    hub.github().queue_runs();
+    let in_the_hook = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = in_the_hook.clone();
+    hub.github().on_dispatch(move || {
+        let before = tokio::time::Instant::now();
+        std::thread::sleep(Duration::from_millis(20));
+        kept.lock().unwrap().push((before, tokio::time::Instant::now()));
+    });
+    let (failed, ()) = tokio::join!(hub.failing(&head), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    failed.expect_err("the round fails: no runner takes the run");
+    let seen = in_the_hook.lock().unwrap().clone();
+    let [(before, after)] = seen[..] else {
+        panic!("the hook ran once: {seen:?}")
+    };
+    assert_eq!(
+        before, after,
+        "the clock ran on in the dispatch that was the run's asking"
+    );
 }
 
 // A wait for what happens ends once it has, asking after it only as often as it takes.

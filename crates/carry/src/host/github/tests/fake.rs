@@ -24,6 +24,9 @@ pub(crate) struct Fake {
     /// The repository on GitHub.
     pub(crate) bare: PathBuf,
     state: Mutex<Kept>,
+    /// Signalled by each run by hand that is asked for, after the clock was stopped where [`Fake::stops_clock_once_asked`]
+    /// says.
+    dispatched: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -75,6 +78,8 @@ struct Kept {
     /// What is done each time a run by hand is asked for, as a refresh of the project's declaration is while a request
     /// of the host runs.
     on_dispatch: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    /// The number of runs by hand asked for at which the runtime's clock is stopped, in the dispatch that makes it.
+    stops_at: Option<usize>,
     /// Why a run by hand of each workflow named here is refused, where it is.
     refuses_workflow: BTreeMap<String, String>,
     /// Why reading what a run uploaded is refused, where it is.
@@ -165,6 +170,13 @@ type ByHand = (Vec<Check>, Option<(String, Vec<File>)>);
 pub(crate) type Turn<'a> = (Vec<Check>, Option<(&'a str, Vec<File>)>);
 
 impl Kept {
+    /// How many runs by hand were asked for.
+    fn dispatches(&self) -> usize {
+        (self.asked.iter())
+            .filter(|asked| matches!(asked, Asked::Dispatch { .. }))
+            .count()
+    }
+
     /// What the run by hand gives: what its workflow on its commit is given, or else what its commit is.
     fn given(&self, run: &Dispatched) -> Option<&ByHand> {
         let key = (run.workflow.clone(), run.commit.clone());
@@ -285,6 +297,7 @@ impl Fake {
         Fake {
             bare,
             state: Mutex::new(Kept::default()),
+            dispatched: tokio::sync::Notify::new(),
         }
     }
 
@@ -295,6 +308,23 @@ impl Fake {
     /// Has this done each time a run by hand is asked for, after the ask is accepted and before it is answered.
     pub(crate) fn on_dispatch(&self, hook: impl Fn() + Send + Sync + 'static) {
         self.kept().on_dispatch = Some(std::sync::Arc::new(hook));
+    }
+
+    /// Stops the runtime's clock in the dispatch that makes the number of runs by hand asked for this many, before the
+    /// dispatch is answered or its hook runs; at once where that many were asked for already. The test then goes on from
+    /// the same step of the host on a slow machine as on a fast one.
+    pub(crate) fn stops_clock_once_asked(&self, runs: usize) {
+        let asked = self.kept().dispatches();
+        if asked >= runs {
+            tokio::time::pause();
+        } else {
+            self.kept().stops_at = Some(runs);
+        }
+    }
+
+    /// Waits until a run by hand is asked for. A run asked for before is not lost: its signal is kept for one wait.
+    pub(crate) fn dispatch_notified(&self) -> impl std::future::Future<Output = ()> + '_ {
+        self.dispatched.notified()
     }
 
     /// Gives a run by hand on the commit these jobs, and this artifact where one is given.
@@ -1193,6 +1223,16 @@ impl Api for Fake {
             branch: branch.to_string(),
             inputs: inputs.to_vec(),
         });
+        let stops = kept.stops_at.filter(|runs| kept.dispatches() >= *runs);
+        if stops.is_some() {
+            kept.stops_at = None;
+        }
+        drop(kept);
+        if stops.is_some() {
+            tokio::time::pause();
+        }
+        self.dispatched.notify_one();
+        let kept = self.kept();
         if let Some(why) = kept
             .refuses_dispatch
             .as_ref()
