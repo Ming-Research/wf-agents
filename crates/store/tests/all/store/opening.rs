@@ -1305,11 +1305,28 @@ fn kept_with_what_names_the_observations(minute: &str) -> (Db, Db) {
 // one its return holds. The file's tables of what names an observation, and SQLite's own `PRAGMA foreign_key_check`,
 // are the oracle for the rows that name one. Fails where a run's row is migrated without its text, where a row of a
 // table that names the observations is lost or names another number, where a key names nothing, or where the index or
-// the trigger of the table is lost or made twice.
+// the trigger of the table is lost or made twice. A copy of the file whose run's observation names a place its return
+// has no text at, made so by hand, stops the migration and is left as it was: no row is given a null text or left out;
+// it fails where that migration goes through, leaves the copy changed, or stops for another reason than the missing
+// text. The copy is made from the file the other part migrates, so that the file is made once.
 #[test]
 fn a_file_before_the_text_of_a_runs_observation_was_kept_in_its_row_is_migrated_with_the_text_and_the_rows_that_name_it()
  {
     let (old, _new) = kept_with_what_names_the_observations("202612151200");
+    let broken = Db::new();
+    std::fs::copy(&old.path, &broken.path).expect("the file is copied");
+    let file = Connection::open(&broken.path).expect("the database opens");
+    file.pragma_update(None, "foreign_keys", "OFF")
+        .expect("the foreign keys are let be");
+    file.execute("UPDATE observations SET n = 9 WHERE number = 2", [])
+        .expect("the row is changed by hand");
+    drop(file);
+    let kept_as_it_was = dump(&broken.path);
+    let fault = Store::open(&broken.path).err().expect("the migration went through");
+    assert!(format!("{fault:?}").contains("observations.text"), "{fault:?}");
+    assert_eq!(dump(&broken.path), kept_as_it_was, "the file was changed");
+    assert_eq!(done(&broken.path), done_before("202612151200"));
+
     let named = [
         "observation_tagged",
         "observation_changes",
@@ -1399,24 +1416,6 @@ fn a_file_before_the_text_of_a_runs_observation_was_kept_in_its_row_is_migrated_
         )
         .expect("the rows are counted");
     assert_eq!((rows, indexed), (4, 4));
-}
-
-// A run's observation whose return holds no text for it stops the migration, which leaves the file as it was: no row is
-// given a null text and none is left out. The row is made to disagree with its return by hand. Fails where the migration
-// goes through, or leaves the file changed.
-#[test]
-fn a_run_s_observation_whose_return_holds_no_text_for_it_stops_the_migration_and_leaves_the_file_as_it_was() {
-    let (old, _new) = kept_with_what_names_the_observations("202612151200");
-    let file = Connection::open(&old.path).expect("the database opens");
-    file.pragma_update(None, "foreign_keys", "OFF")
-        .expect("the foreign keys are let be");
-    file.execute("UPDATE observations SET n = 9 WHERE number = 2", [])
-        .expect("the row is changed by hand");
-    drop(file);
-    let before = dump(&old.path);
-    assert!(Store::open(&old.path).is_err(), "the migration went through");
-    assert_eq!(dump(&old.path), before, "the file was changed");
-    assert_eq!(done(&old.path), done_before("202612151200"));
 }
 
 /// A work as one kept before a write said whether a version holds anything holds it, in which a version is empty where `empty` says so and holds words
