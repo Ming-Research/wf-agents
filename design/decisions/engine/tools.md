@@ -48,7 +48,7 @@ A fork tool result with no answer gives what it knows: start, stage, recognized 
 - rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.
 
 ### decision tests-run-where-the-host-checks
-`run_tests` runs the tests an agent names, on the commit named or else the branch's last: on GitHub by the fast workflow, on a branch of its own; on a local host by the check command, on a checkout.
+`run_tests` runs named tests and says other failures, on the commit named, else the branch's last: on GitHub by the fast workflow on a branch of its own; locally by the check command on a checkout.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
 - rejected: an agent proposed that agents build and test on a machine of their own; the owner rejected it, because a run in CI and a local one differ in nothing essential, and tests run locally fight the owner for the processor.
 - rejected: an agent proposed running a work's named tests directly on the owner's build machine over SSH; the owner rejected it, because his computer is not always on the local network.

@@ -5,10 +5,14 @@ what became of each test as JUnit XML, and says where its time went. It carries 
 `docs/fast-checks.md` for the page, as `ci/fast_rust_tests.py` does for the Rust tests. It names nothing of the
 project it runs in: it reads Vitest's own conventions, and Vitest's configuration decides the rest.
 
-    fast_page_tests.py --results DIR [--tests FILE] [--root DIR] [NAME ...]
+    fast_page_tests.py --results DIR [--tests FILE] [--also FILE] [--root DIR] [NAME ...]
     fast_page_tests.py --list [--against FILE] [--root DIR]
 
     --tests FILE      the names of the tests, one a line; `-` reads them from the standard input
+    --also FILE       a file of names, one a line, of tests the project runs beside any request that names a page
+                      test: they are run, and reported, where at least one name given is a test of the page, and not
+                      otherwise; a name given that is also here runs once. A name here that no page test has is a
+                      fault of the file and stops the tool
     --results DIR     the directory the JUnit file `page.xml` is written to; it is made where missing, and must not
                       hold a `page.xml` already
     --root DIR        the directory Vitest runs in, which holds its configuration and `node_modules/vitest`; by
@@ -804,8 +808,21 @@ def vitest_root(start: Path) -> Path:
     raise Failure(f"no node_modules/vitest is in {start} or a directory above it: the page's dependencies are needed")
 
 
-def answer(root: Path, names: list, results: Path, logs: Path) -> int:
-    request = Request(names, every_test(root))
+def answer(root: Path, names: list, results: Path, logs: Path, added: list = (), where: str = "") -> int:
+    tests = every_test(root)
+    request = Request(names, tests)
+    # The tests the project runs beside any request that names a page test, which nobody named: they run once, and a
+    # name that no test has is a fault of the project's list, not of the request.
+    extra = []
+    if request.files:
+        beside = Request([name for name in added if name not in names], tests)
+        if beside.unheld:
+            raise Failure(
+                f"{where}, the names to run beside a request, holds names no page test has: " + ", ".join(beside.unheld)
+            )
+        request.files.update(beside.files)
+        request.built.update(beside.built)
+        extra = list(beside.files)
     for name in request.unheld:
         print(f"No page test has this name: {name}")
     for name, files in request.files.items():
@@ -856,7 +873,7 @@ def answer(root: Path, names: list, results: Path, logs: Path) -> int:
 
     found = outcomes(page) if files else {}
     print("\nWhat became of each name:")
-    for name in names:
+    for name in names + extra:
         if name in request.unheld:
             said = "no page test has it"
         elif name in found:
@@ -921,6 +938,7 @@ def main(argv=None) -> int:
     )
     parser.add_argument("names", nargs="*", help="the names of the tests")
     parser.add_argument("--tests", help="a file of names, one a line; - for the standard input")
+    parser.add_argument("--also", help="a file of names of tests run beside a request that names a page test")
     parser.add_argument("--results", help="the directory the JUnit file is written to")
     parser.add_argument("--root", help="the directory Vitest runs in")
     parser.add_argument("--list", action="store_true", help="print every test the sources hold")
@@ -943,8 +961,14 @@ def main(argv=None) -> int:
                 lines += Path(options.tests).read_text(encoding="utf-8").splitlines()
             except (OSError, UnicodeDecodeError) as why:
                 raise Failure(f"the names cannot be read from {options.tests}: {why}")
+        added = []
+        if options.also:
+            try:
+                added = read_names(Path(options.also).read_text(encoding="utf-8").splitlines())
+            except (OSError, UnicodeDecodeError) as why:
+                raise Failure(f"the names to run beside a request cannot be read from {options.also}: {why}")
         with tempfile.TemporaryDirectory(prefix="fast-page-tests-") as logs:
-            return answer(root, read_names(lines), results, Path(logs))
+            return answer(root, read_names(lines), results, Path(logs), added, options.also or "")
     except Failure as why:
         print(f"fast_page_tests.py: {why}", file=sys.stderr)
         return 2

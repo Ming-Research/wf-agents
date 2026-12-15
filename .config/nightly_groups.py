@@ -12,6 +12,8 @@ touches what they read. The full workflow (`.github/workflows/ci.yml`) runs it; 
     nightly_groups.py matched                  the tests `cargo nextest list --message-format json` (read from the
                                                standard input) says its filterset matches, a line each: the test
                                                binary's id, a tab and the test's name
+    nightly_groups.py requests rust|page       the names of the tests that the groups list to run beside a fast
+                                               request that names a test of that kind, a line each
 
 `--root DIR` names the repository's root, which is the directory above this file where it is not given.
 
@@ -29,6 +31,13 @@ beside the JUnit of the run, so that the check before a merge, which reads them,
 project that is of a group not as it judges any other (`crates/carry/src/host/github/results.rs`). A test is told there
 as the unit the JUnit names it in, here the binary's id for a Rust test and the file for a page test, and its name; a
 page file is a unit alone, since all its tests are in the group.
+
+`requests` is a group's own list of tests, a part of the group, that a fast request (`.github/workflows/fast.yml`) also
+runs where it names a test of the same kind: `requests = { rust = [...], page = [...] }`, each a name as `run_tests`
+names a test. A Rust name is a test the group's `rust` holds by an exact `test(=NAME)`; a page name is a test of one of
+the group's `page` files. The workflow gives the names to `ci/fast_rust_tests.py` and `ci/fast_page_tests.py`, which run
+them beside the request and stop where a name is no test, so that a test renamed shows at the change that renames it
+(the tests of this file check the repository's own names against the tools' reading of the sources).
 """
 
 import argparse
@@ -42,7 +51,9 @@ except ImportError as why:
     sys.exit(f"nightly_groups.py: this python has no tomllib, which reads .config/nightly.toml: {why}")
 
 FILE = ".config/nightly.toml"
-KEYS = {"why", "paths", "rust", "page"}
+KEYS = {"why", "paths", "rust", "page", "requests"}
+# The kinds of test a group lists to run beside a fast request, the keys of `requests`.
+KINDS = ("rust", "page")
 GOVERNING = (".config/", ".github/workflows/")
 # The most files GitHub lists for a change.
 LISTED_AT_MOST = 300
@@ -99,6 +110,32 @@ def form(name: str, group) -> None:
     for file in page:
         if file.startswith("/") or ".." in Path(file).parts:
             raise Fault(f"{FILE}: group {name}: the page file {file} is not a path from `client/`")
+    requests(name, group)
+
+
+def requests(name: str, group: dict) -> dict:
+    """The tests a group lists to run beside a fast request, by kind, each name once; a `Fault` where the key is wrong in
+    form or names a test the group does not hold."""
+    value = group.get("requests", {})
+    if not isinstance(value, dict):
+        raise Fault(f"{FILE}: group {name}: `requests` is no table of `rust` and `page`")
+    extra = sorted(set(value) - set(KINDS))
+    if extra:
+        raise Fault(f"{FILE}: group {name}: `requests` has no key {', '.join(extra)}, only {', '.join(KINDS)}")
+    names = {kind: strings(name, f"requests.{kind}", value.get(kind, [])) for kind in KINDS}
+    for kind, listed in names.items():
+        if len(set(listed)) != len(listed):
+            raise Fault(f"{FILE}: group {name}: `requests.{kind}` names a test twice")
+    held = group.get("rust", [])
+    for test in names["rust"]:
+        if not any(f"test(={test})" in filterset for filterset in held):
+            raise Fault(
+                f"{FILE}: group {name}: the test {test} of `requests.rust` is not one a filterset of `rust` holds "
+                "by `test(=...)`"
+            )
+    if names["page"] and not group.get("page"):
+        raise Fault(f"{FILE}: group {name}: `requests.page` names a test, and the group has no page file that holds it")
+    return names
 
 
 def check(root: Path) -> None:
@@ -112,6 +149,16 @@ def check(root: Path) -> None:
         for file in group.get("page", []):
             if not (root / "client" / file).is_file():
                 raise Fault(f"{FILE}: group {name}: the page file {file} is not in client/")
+
+
+def requested(groups: dict, kind: str) -> list:
+    """The tests of this kind the groups list to run beside a fast request, in the file's order, each once."""
+    found = []
+    for name, group in groups.items():
+        for test in requests(name, group)[kind]:
+            if test not in found:
+                found.append(test)
+    return found
 
 
 def changed(compare: Path):
@@ -163,6 +210,7 @@ def main(argv: list) -> int:
     commands.add_parser("selectors")
     commands.add_parser("page-files")
     commands.add_parser("matched")
+    commands.add_parser("requests").add_argument("kind", choices=KINDS)
     skip = commands.add_parser("skip")
     where = skip.add_mutually_exclusive_group(required=True)
     where.add_argument("--compare", type=Path)
@@ -179,6 +227,9 @@ def main(argv: list) -> int:
             for group in load(args.root).values():
                 for file in group.get("page", []):
                     print(file)
+        elif args.command == "requests":
+            for test in requested(load(args.root), args.kind):
+                print(test)
         elif args.command == "matched":
             try:
                 lines = matched(json.load(sys.stdin))

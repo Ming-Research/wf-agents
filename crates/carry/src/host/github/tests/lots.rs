@@ -529,6 +529,45 @@ async fn a_failing_test_a_commit_does_not_have_does_not_fail_it() {
     assert_eq!(judged.steps, 2);
 }
 
+// A lot of two whose last commit fails `tools::tests::b` again and whose first passes it while a test the fast workflow
+// ran beside it fails: the other test is no part of the step's verdict, which finds the first commit not failing and the
+// last failing, as it does with nothing beside the test. Fails where a test nobody named judges a commit.
+#[tokio::test]
+async fn a_test_that_failed_beside_the_one_a_step_names_does_not_fail_the_commit() {
+    let hub = Hub::new();
+    let first = hub.committed().await;
+    let commits = [first, commit(&hub.place().dir, "two.txt", "Two.\n")];
+    let red_by_b = || vec![passed("lint"), check("test", red())];
+    hub.github()
+        .of_workflow("ci.yml", &commits[1], red_by_b(), Some(("test-results", fast::junit())));
+    hub.github().of_workflow(
+        "fast.yml",
+        &commits[1],
+        red_by_b(),
+        Some(("test-results", fast::junit())),
+    );
+    let beside = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b" time="0.3"/></testsuite><testsuite name="repo_rules"><testcase name="silent::tests::beside" time="1"><failure message="boom">boom</failure></testcase></testsuite></testsuites>"#;
+    hub.github().of_workflow(
+        "fast.yml",
+        &commits[0],
+        vec![passed("lint"), check("test", red())],
+        Some((
+            "test-results",
+            vec![("junit.xml".to_string(), beside.as_bytes().to_vec())],
+        )),
+    );
+    let main = hub.main_on_github();
+    hub.github().of_workflow(
+        "fast.yml",
+        &main,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", b_passed())),
+    );
+    let judged = lot_judged(&hub, &commits, hub.round()).await;
+    assert_eq!(judged.red.as_ref().map(|(at, _)| *at), Some(1), "{judged:?}");
+    assert_eq!(judged.steps, 1, "{judged:?}");
+}
+
 /// A lot of two whose last commit fails `tools::tests::b` again, which passes on main's head, and whose first commit's
 /// run of the search gives these results of the test: the step cannot judge it there, so the host judges that commit by
 /// the whole check, within the one step. The full workflows run on it, under the round's own call and not the search's,

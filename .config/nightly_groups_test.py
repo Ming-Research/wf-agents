@@ -205,6 +205,112 @@ class Listed(unittest.TestCase):
             self.assertIn("is not the JSON listing it is read as", err, answer)
 
 
+REQUESTS = """
+[group.sources]
+why = "Guards that read every source."
+paths = ["crates/"]
+rust = ["binary_id(=r) & test(=silent::tests::defaults)", "binary_id(=r) & test(=names::tests::numbers)"]
+requests = { rust = ["silent::tests::defaults"] }
+
+[group.page-sources]
+why = "The page's guards."
+paths = ["client/"]
+page = ["src/guard/page-sources.test.ts"]
+requests = { page = ["the page > takes no default"] }
+
+[group.other]
+why = "Another group."
+paths = ["crates/"]
+rust = ["test(=silent::tests::defaults)", "test(=other::slow)"]
+requests = { rust = ["silent::tests::defaults", "other::slow"] }
+"""
+
+REQUEST_FILES = ["crates/a.rs", "client/src/guard/page-sources.test.ts"]
+
+
+class Requests(unittest.TestCase):
+    """The tests a group lists to run beside a fast request."""
+
+    def requested(self, kind: str, groups: str = REQUESTS):
+        with tempfile.TemporaryDirectory() as tmp:
+            return run(repository(Path(tmp), groups, REQUEST_FILES), "requests", kind)
+
+    def test_the_names_of_a_kind_are_each_a_line_once_in_the_file_s_order(self):
+        self.assertEqual(self.requested("rust"), (0, "silent::tests::defaults\nother::slow\n", ""))
+        self.assertEqual(self.requested("page"), (0, "the page > takes no default\n", ""))
+
+    def test_a_file_that_lists_none_of_a_kind_prints_nothing_for_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(run(repository(Path(tmp)), "requests", "rust"), (0, "", ""))
+
+    def test_a_kind_that_is_none_is_refused_by_the_command_line(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.requested("python")
+
+    def test_the_key_is_checked_for_its_form_and_for_naming_a_test_its_group_holds(self):
+        base = 'why = "a"\npaths = []\nrust = ["binary_id(=r) & test(=a::b)"]\npage = ["src/a.test.ts"]\n'
+        cases = {
+            "a key that is no table": ('requests = "a::b"\n', "`requests` is no table"),
+            "a kind that is none": ('requests = { python = ["a"] }\n', "`requests` has no key python"),
+            "a list that is none": ('requests = { rust = "a::b" }\n', "`requests.rust` is no list"),
+            "an empty name": ('requests = { rust = [""] }\n', "`requests.rust` is no list"),
+            "a name twice": ('requests = { rust = ["a::b", "a::b"] }\n', "`requests.rust` names a test twice"),
+            "a Rust test the group does not hold": ('requests = { rust = ["a::c"] }\n', "the test a::c of `requests.rust`"),
+            "a Rust test held only by a part of a name": ('requests = { rust = ["a"] }\n', "the test a of `requests.rust`"),
+        }
+        for case, (key, said) in cases.items():
+            groups = f"[group.g]\n{base}{key}"
+            with tempfile.TemporaryDirectory() as tmp:
+                code, out, err = run(repository(Path(tmp), groups, ["src/a.test.ts"]), "check")
+            self.assertEqual((code, out), (1, ""), case)
+            self.assertIn(said, err, case)
+        with tempfile.TemporaryDirectory() as tmp:
+            groups = '[group.g]\nwhy = "a"\npaths = []\nrust = ["test(=a)"]\nrequests = { page = ["a > b"] }\n'
+            code, _, err = run(repository(Path(tmp), groups, []), "check")
+        self.assertEqual(code, 1)
+        self.assertIn("`requests.page` names a test, and the group has no page file", err)
+
+    def test_a_key_that_holds_what_its_group_holds_passes_the_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(run(repository(Path(tmp), REQUESTS, REQUEST_FILES), "check")[::2], (0, ""))
+
+
+def tool(name: str):
+    """A script of `ci/`, read as a module."""
+    path = Path(__file__).resolve().parent.parent / "ci" / f"{name}.py"
+    found = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(found)
+    found.loader.exec_module(module)
+    return module
+
+
+class Repository(unittest.TestCase):
+    """The repository's own file: each test it lists to run beside a request is a test the tools find in the sources,
+    which they stop on where it is not (a test renamed would then stop every request)."""
+
+    root = Path(__file__).resolve().parent.parent
+
+    def test_each_rust_test_the_groups_list_is_a_test_of_the_workspace(self):
+        listed = script.requested(script.load(self.root), "rust")
+        self.assertTrue(listed, "the file lists no Rust test to run beside a request")
+        rust = tool("fast_rust_tests")
+        request = rust.Request(listed, rust.workspace_programs(self.root), rust.Reader())
+        self.assertEqual((request.unheld, request.not_rust), ([], []))
+        self.assertEqual(sorted(request.held), sorted(listed))
+
+    def test_each_page_test_the_groups_list_is_a_test_of_a_page_file_of_its_group(self):
+        page = tool("fast_page_tests")
+        for name, group in script.load(self.root).items():
+            listed = script.requests(name, group)["page"]
+            tests = []
+            for file in group.get("page", []):
+                text = (self.root / "client" / file).read_text(encoding="utf-8")
+                tests += page.tests_of(text, file)
+            request = page.Request(listed, tests)
+            self.assertEqual(request.unheld, [], name)
+        self.assertTrue(script.requested(script.load(self.root), "page"), "the file lists no page test to run")
+
+
 class Check(unittest.TestCase):
     def fault(self, groups: str, files=FILES):
         """What `check` says of a repository with these groups, as (exit code, what it said)."""

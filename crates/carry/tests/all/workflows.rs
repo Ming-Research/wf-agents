@@ -1000,6 +1000,44 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
         );
         assert_eq!(called, "", "{wrong}: no test runs");
     }
+
+    // The workflow of main runs older commits too. Where the commit's runner and its script of groups have what runs
+    // the tests the groups list beside a request, the step asks the script for the Rust ones and gives them to the
+    // runner; where either lacks it, the request is as it was.
+    let runner = dir.path().join("ci/fast_rust_tests.py");
+    let groups = dir.path().join(".config/nightly_groups.py");
+    std::fs::create_dir_all(runner.parent().unwrap()).expect("a directory");
+    std::fs::create_dir_all(groups.parent().unwrap()).expect("a directory");
+    let beside = format!("-I .config/nightly_groups.py requests rust\n{asked} --also {t}/names/rust-also");
+    for (runner_text, groups_text, said_beside) in [
+        ("\"--also\"", "\"requests\"", true),
+        ("--also", "no such command", false),
+        ("no such option", "\"requests\"", false),
+    ] {
+        std::fs::write(&runner, runner_text).expect("a file");
+        std::fs::write(&groups, groups_text).expect("a file");
+        let (ok, said, called, _) = run("12", "", "0");
+        assert!(ok, "{said}");
+        let expected = if said_beside {
+            format!("{beside} --test-stop 12\n")
+        } else {
+            format!("{asked} --test-stop 12\n")
+        };
+        assert_eq!(called, expected, "{runner_text:?} {groups_text:?}");
+    }
+
+    // The repository's own runner and script of groups have what the step looks for: with a name of the option or of the
+    // command changed in either, the step would be as it was before and every test green, and no guard run beside a
+    // request.
+    std::fs::copy(root().join("ci/fast_rust_tests.py"), &runner).expect("the runner");
+    std::fs::copy(root().join(".config/nightly_groups.py"), &groups).expect("the script of groups");
+    let (ok, said, called, _) = run("12", "", "0");
+    assert!(ok, "{said}");
+    assert_eq!(
+        called,
+        format!("{beside} --test-stop 12\n"),
+        "the repository's own files"
+    );
 }
 
 // The page's tests named are run by `ci/fast_page_tests.py` (which has tests of its own), given the names the command of
@@ -1043,9 +1081,44 @@ fn the_page_step_runs_the_page_command_on_the_names_the_rust_command_left() {
     ];
     run_script(&script, dir.path(), &env);
     let t = temp.display();
+    let asked =
+        format!("-I ci/fast_page_tests.py --tests {t}/names/others --results {t}/test-results/test --root client");
+    assert_eq!(read(&calls), format!("{asked}\n"));
+
+    // Where the commit's runner of the page's tests and its script of groups have what runs the tests the groups list
+    // beside a request, the step asks the script for the page's and gives them to the runner; where either lacks it,
+    // the request is as it was.
+    std::fs::create_dir_all(temp.join("names")).expect("a directory");
+    let runner = dir.path().join("ci/fast_page_tests.py");
+    let groups = dir.path().join(".config/nightly_groups.py");
+    std::fs::create_dir_all(runner.parent().unwrap()).expect("a directory");
+    std::fs::create_dir_all(groups.parent().unwrap()).expect("a directory");
+    for (runner_text, groups_text, said_beside) in [
+        ("\"--also\"", "\"requests\"", true),
+        ("--also", "no such command", false),
+        ("no such option", "\"requests\"", false),
+    ] {
+        std::fs::write(&runner, runner_text).expect("a file");
+        std::fs::write(&groups, groups_text).expect("a file");
+        std::fs::write(&calls, "").expect("the calls");
+        run_script(&script, dir.path(), &env);
+        let expected = if said_beside {
+            format!("-I .config/nightly_groups.py requests page\n{asked} --also {t}/names/page-also\n")
+        } else {
+            format!("{asked}\n")
+        };
+        assert_eq!(read(&calls), expected, "{runner_text:?} {groups_text:?}");
+    }
+
+    // The repository's own runner and script of groups have what the step looks for, as for the Rust tests.
+    std::fs::copy(root().join("ci/fast_page_tests.py"), &runner).expect("the runner");
+    std::fs::copy(root().join(".config/nightly_groups.py"), &groups).expect("the script of groups");
+    std::fs::write(&calls, "").expect("the calls");
+    run_script(&script, dir.path(), &env);
     assert_eq!(
         read(&calls),
-        format!("-I ci/fast_page_tests.py --tests {t}/names/others --results {t}/test-results/test --root client\n")
+        format!("-I .config/nightly_groups.py requests page\n{asked} --also {t}/names/page-also\n"),
+        "the repository's own files"
     );
 }
 
@@ -2562,7 +2635,9 @@ fn check_names_the_jobs_that_did_not_pass_whether_or_not_the_callers_name_stands
 }
 
 // The script that reads the groups has its own cases, run here: where a group is kept or left out for a change, the
-// nightly run, a change GitHub cannot say, the selectors, and each way the file can be wrong. About a tenth of a second.
+// nightly run, a change GitHub cannot say, the selectors, the tests listed to run beside a fast request and that the
+// repository's own are tests the two runners find, and each way the file can be wrong. About half a second, most of it
+// the runners' reading of the sources.
 #[test]
 fn the_groups_script_keeps_its_cases() {
     let done = Command::new("python3")

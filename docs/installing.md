@@ -285,12 +285,13 @@ under the last work. Green, every work passes, and one push lands them all: main
 each pull request's branch to its own commit. Red on main too, every work waits for main: the tests and checks that
 failed are run on main's head, and so is a full workflow that failed twice on the last commit with no failed test of
 its own to explain it. Otherwise the commits before the last are judged one at a time, halving, until the first that
-fails is found, each running only what failed on the last commit: the tests and checks the fast workflow runs by name,
-or the full workflows that failed, and the whole check only where that cannot tell, as for a test skipped there. Only
-the work of the first commit that fails is sent back, and the others are checked again in a new list. A work whose
-branch merges into main but not onto the works before it leaves the lot and waits for a list of its own. The works of a
-lot are checked together: where one work's check is to run again while another work of the lot is past its own, the
-engine writes the same list into each work again, which checks every work of the lot again.
+fails is found, each running what failed on the last commit: the tests and checks the fast workflow runs by name (with
+the guards of defaults it runs beside a test it names), or the full workflows that failed, and the whole check only
+where that cannot tell, as for a test skipped there. Only the work of the first commit that fails is sent back, and the
+others are checked again in a new list. A work whose branch merges into main but not onto the works before it leaves the
+lot and waits for a list of its own. The works of a lot are checked together: where one work's check is to run again
+while another work of the lot is past its own, the engine writes the same list into each work again, which checks every
+work of the lot again.
 
 A normal stop and Pause all let works already in line finish their checks and merge into main. A work that needs
 an agent or a person gives way. No check or approval is skipped. A work paused on its own or at restart releases its

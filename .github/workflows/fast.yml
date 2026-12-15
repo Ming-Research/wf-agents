@@ -2,10 +2,13 @@ name: fast
 
 # The project's fast workflow (`ci.fast` of wf-agents.toml): what an agent's `run_tests` waits for while the code is
 # being written, when it names tests or checks. It runs only when the engine asks, by hand, on the commit it gives, and
-# runs only what it is asked for: it compiles and runs the tests named, and runs the lint only when it is named, as
-# while what the full CI's lint found is being fixed. Every other check, the whole set of tests among them, is the
-# full workflow's (ci.yml), which the check before a merge runs. It has no job named as a check the merge counts
-# (`page`, `check`): a head that only this workflow has run is not one that may merge.
+# runs only what it is asked for and what the project lists to run beside it: it compiles and runs the tests named, and
+# runs the lint only when it is named, as while what the full CI's lint found is being fixed. What it runs beside the
+# tests named are the tests the groups of `.config/nightly.toml` list under `requests`, the guards that read every
+# source: a Rust one where a Rust test is named, a page one where a page test is named, so that what a work breaks in
+# them is found while it is written and not at the check before a merge. Every other check, the whole set of tests
+# among them, is the full workflow's (ci.yml), which the check before a merge runs. It has no job named as a check the
+# merge counts (`page`, `check`): a head that only this workflow has run is not one that may merge.
 #
 # A test is named by the name its JUnit result gives it: a Rust test by its name as nextest gives it, `tests::a_row`,
 # and a page test by its describes and its title joined by ` > `, as vitest lists it. The workflow takes each name as
@@ -14,8 +17,11 @@ name: fast
 # named. Each name it says is no Rust test's, or that no test program holds, goes to `ci/fast_page_tests.py`, which
 # finds the page's test file of each in the sources and runs only those tests. A name that a Rust test has is not looked
 # for among the page's tests, so a request whose names are all Rust tests' runs nothing of the page. A name that no test
-# has runs nothing, and the engine says so, since it reads the results. The lint, when named, is `ci/fast_lint.py`,
-# which checks only what the change needs.
+# has runs nothing, and the engine says so, since it reads the results. The tests listed to run beside a request are
+# given to the two commands by their option `--also`, and only where the commit has the option and the script of the
+# groups the command that lists them (the workflow of main runs older commits too); the engine says of such a test, as
+# of any test the run reports that no name names, what did not pass. The lint, when named, is `ci/fast_lint.py`, which
+# checks only what the change needs.
 #
 # The tests job uploads what became of each test it ran as JUnit XML, in the artifact `test-results`, which the engine
 # reads (crates/carry/src/host/github/results.rs): each test with its name, its outcome, its time and what a failed one
@@ -170,10 +176,18 @@ jobs:
           fi
           names="$RUNNER_TEMP/names"
           rm -f "$names/others"
+          # The tests the groups of `.config/nightly.toml` list to run beside a request (`requests`) run with it where it
+          # names a test of the kind. The workflow of main runs older commits too: where a commit's files do not have
+          # them, the request is as it was.
+          also=()
+          if grep -q -- '--also' ci/fast_rust_tests.py && grep -q '"requests"' .config/nightly_groups.py; then
+            python3 -I .config/nightly_groups.py requests rust > "$names/rust-also"
+            also=(--also "$names/rust-also")
+          fi
           code=0
           python3 -I ci/fast_rust_tests.py --tests "$names/given" --results "$RUNNER_TEMP/test-results/test" \
             --others "$names/others" --cargo-profile ci --profile ci --prepare "python3 -I ci/fast_lint.py --page-for" \
-            "${stop[@]}" || code=$?
+            "${also[@]}" "${stop[@]}" || code=$?
           others=false
           if [ -s "$names/others" ]; then others=true; fi
           echo "others=$others" >> "$GITHUB_OUTPUT"
@@ -190,8 +204,13 @@ jobs:
       - name: Test the page
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: |
+          also=()
+          if grep -q -- '--also' ci/fast_page_tests.py && grep -q '"requests"' .config/nightly_groups.py; then
+            python3 -I .config/nightly_groups.py requests page > "$RUNNER_TEMP/names/page-also"
+            also=(--also "$RUNNER_TEMP/names/page-also")
+          fi
           python3 -I ci/fast_page_tests.py --tests "$RUNNER_TEMP/names/others" \
-            --results "$RUNNER_TEMP/test-results/test" --root client
+            --results "$RUNNER_TEMP/test-results/test" --root client "${also[@]}"
       # What became of the tests, for the engine to read, whatever became of the steps before.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

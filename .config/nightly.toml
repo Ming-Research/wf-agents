@@ -19,6 +19,12 @@
 #   rust  nextest filtersets, each of which matches at least one test; a test that one matches is in the group. Each is
 #         checked by the full workflow's test job, so that a renamed test shows at the merge that renames it.
 #   page  files of the page's tests, from `client/`, all of whose tests are in the group.
+#   requests  the tests of the group that a fast request (`.github/workflows/fast.yml`) also runs, beside what it names,
+#         where it names a test of the same kind: `requests = { rust = [...], page = [...] }`, each a name as
+#         `run_tests` names a test, held by the group's `rust` (an exact `test(=NAME)`) or in its `page` files. It is
+#         for a test whose red a work finds only at the check before the merge and that is cheap enough to run beside
+#         every request that names a test of its kind: say what that costs and saves in the group's `why`. A name that
+#         is no test stops the request, so a test renamed shows at the change that renames it. Optional.
 
 [group.console]
 why = "The console's browser tests draw the page in a real Chromium, each taking seconds, and catch what a page in Node does not: layout, the pointer and the keys. They read all of the page's sources and styles, so `paths` is `client/` whole."
@@ -85,7 +91,7 @@ paths = [
 rust = ["package(driver) and test(/^driver::stops::/)"]
 
 [group.sources]
-why = "The three guards that read every source of the workspace and of the page to hold a rule of the sources: no default taken for a failed or missing value without its reason, no name of a flow's cell, line, group or block in a source, and no number of a work or an item written into a sentence by a place holder. Each reads and parses some 200 to 280 files, 0.08 to 0.8 s of one core in the fast run of 11 December 2026, and nothing smaller holds a rule of every source. `paths` holds what they read: the crates, the page's sources, the flows and the two manifests the rules take their lists from; a merge that changes none of them cannot break a rule."
+why = "The three guards that read every source of the workspace and of the page to hold a rule of the sources: no default taken for a failed or missing value without its reason, no name of a flow's cell, line, group or block in a source, and no number of a work or an item written into a sentence by a place holder. Each reads and parses some 200 to 280 files, 0.08 to 0.8 s of one core in the fast run of 11 December 2026, and nothing smaller holds a rule of every source. `paths` holds what they read: the crates, the page's sources, the flows and the two manifests the rules take their lists from; a merge that changes none of them cannot break a rule. The guard of defaults also runs beside a fast request that names a Rust test (`requests`): it was red at the check before the merge in 29 of 103 works that ran it, it takes 1.2 s on average in a fast run, and a fast job takes 44 s (the engine's records of 15 December 2026); the other two were red in 5 of 173 works or fewer, and are left to the merge."
 paths = [
   "Cargo.toml",
   "client/src/",
@@ -93,6 +99,7 @@ paths = [
   "flow/",
   "wf-agents.toml",
 ]
+requests = { rust = ["silent::tests::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why"] }
 rust = [
   "binary_id(=repo_rules) & test(=silent::tests::no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why)",
   "binary_id(=wf-agents::bin/wf-agents) & test(=names::no_source_names_a_cell_line_group_or_block_of_a_flow)",
@@ -100,11 +107,12 @@ rust = [
 ]
 
 [group.page-sources]
-why = "Three rules share one listing and one parse of each source in ESLint's Linter. The checks hold the page to naming the reason for a default, drawing its words from the catalogue and keeping edits to text fields. A source that does not parse also fails. The scan with the first two rules took 3.9 s, 1.6 s and 1.4 s in the three readings before a merge on 11 December 2026, and 1.4 s on main. The group's paths cover the page, the build and lint scripts the defaults rule reads and the declaration that says which paths are tests. The same test file holds the small rule examples."
+why = "Three rules share one listing and one parse of each source in ESLint's Linter. The checks hold the page to naming the reason for a default, drawing its words from the catalogue and keeping edits to text fields. A source that does not parse also fails. The scan with the first two rules took 3.9 s, 1.6 s and 1.4 s in the three readings before a merge on 11 December 2026, and 1.4 s on main. The group's paths cover the page, the build and lint scripts the defaults rule reads and the declaration that says which paths are tests. The same test file holds the small rule examples. The test of defaults also runs beside a fast request that names a page test (`requests`): the file was red at the check before the merge in 5 of 18 works that ran it, and the test takes 1.6 s on average in a fast run, in a run of the page's tests that the request pays for already."
 paths = [
   "client/",
   "wf-agents.toml",
 ]
+requests = { page = ["the page’s sources that are not tests > take no missing value or failure for another without saying why beside the code"] }
 page = ["src/guard/page-sources.test.ts"]
 
 [group.carriers]

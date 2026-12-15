@@ -360,6 +360,50 @@ class Request(unittest.TestCase):
             self.assertEqual((results / "page.xml").read_text(), "<testsuites/>\n")
             self.assertIn("tests::a_rust_test: no page test has it", out)
 
+    def test_names_to_run_beside_a_request_run_once_and_only_where_the_request_names_a_page_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "client", Path(tmp) / "results"
+            self.tree(root)
+            given = Path(tmp) / "given.json"
+            also = Path(tmp) / "also"
+            also.write_text("b > per light\n\na > one\n")
+            os.environ.update(FAST_PAGE_TESTS_STAND_IN=str(given), FAST_PAGE_TESTS_PYTHON=sys.executable)
+            try:
+                code, out = self.run_main(["--root", str(root), "--results", str(results), "--also", str(also),
+                                           "a > one", "tests::a_rust_test"])
+            finally:
+                del os.environ["FAST_PAGE_TESTS_STAND_IN"], os.environ["FAST_PAGE_TESTS_PYTHON"]
+            args = json.loads(given.read_text())
+            self.assertEqual([a for a in args if not a.startswith("-")], ["src/a.test.ts", "src/b.test.ts"])
+            self.assertIn("--testNamePattern=^(?:a one|b per light)$", args)
+            self.assertEqual(code, 0)
+            self.assertIn("  b > per light: passed in src/b.test.ts", out)
+            self.assertEqual(out.count("  a > one: passed in src/a.test.ts"), 1)
+            # A request that names no page test runs and reports nothing beside it.
+            other = Path(tmp) / "other"
+            code, out = self.run_main(["--root", str(root), "--results", str(other), "--also", str(also),
+                                       "tests::a_rust_test"])
+            self.assertEqual(code, 0)
+            self.assertEqual((other / "page.xml").read_text(), "<testsuites/>\n")
+            self.assertNotIn("b > per light", out)
+
+    def test_a_name_to_run_beside_a_request_that_no_page_test_has_stops_the_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "client"
+            self.tree(root)
+            also = Path(tmp) / "also"
+            also.write_text("a > one\nrenamed > away\n")
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = fp.main(["--root", str(root), "--results", str(Path(tmp) / "r"), "--also", str(also), "a > two"])
+            self.assertEqual(code, 2)
+            self.assertIn("renamed > away", err.getvalue())
+            self.assertNotIn("a > one", err.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = fp.main(["--root", str(root), "--results", str(Path(tmp) / "s"), "--also", str(Path(tmp) / "none"),
+                                "a > two"])
+            self.assertEqual(code, 2)
+
     def test_the_list_against_vitests_own_says_what_the_reading_misses(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "client"

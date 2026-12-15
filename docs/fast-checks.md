@@ -96,7 +96,8 @@ These facts of Rust and Cargo decide the cost:
    named test needs that part. The lint of a request looks only at what differs from a commit whose whole lint
    passed: a finding in a file the change did not touch was there at that commit too. What a change can break in a
    file it did not touch is left to the check before the merge, where the record of past requests shows that to be
-   rare.
+   rare; where the record shows a guard that reads every source red often at that check and cheap to run, the project
+   may list it to run beside each request that names a test of its kind.
 2. **Each piece of work has its own build directory.** The directory is kept between the requests of the work and
    begins as a copy of the finished build of the main branch. A request then compiles only what the work changed.
    What rustc and Cargo keep of a build is good only at the path it was made at, so every directory is seen at one

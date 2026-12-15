@@ -416,10 +416,10 @@ async fn a_check_that_failed_and_is_red_on_main_is_said_to_have_failed_there_too
     assert_eq!(said.matches(also).count(), 1, "{said}");
 }
 
-// A run whose results hold more tests than the call named: the result lists each test named once with its time, and
-// none of the others, passed or failed.
+// A run whose results hold more tests than the call named: the result counts and lists each test named once with its
+// time, and says of the others only those that did not pass, with what they said; the passed and skipped are left out.
 #[tokio::test]
-async fn a_result_lists_only_the_tests_named_though_the_run_holds_many_more() {
+async fn a_result_counts_and_lists_the_tests_named_and_says_of_the_others_the_run_holds_only_those_that_did_not_pass() {
     let hub = Hub::new();
     let head = hub.committed().await;
     let xml = r#"<testsuites><testsuite name="carry">
@@ -427,6 +427,7 @@ async fn a_result_lists_only_the_tests_named_though_the_run_holds_many_more() {
   <testcase name="tools::tests::b" time="0.3"/>
   <testcase name="tools::tests::c" time="0.4"><failure message="assertion failed">boom</failure></testcase>
   <testcase name="tools::tests::d" time="0.5"/>
+  <testcase name="tools::tests::e" time="0.6"><skipped/></testcase>
 </testsuite></testsuites>"#;
     let results = vec![("test.xml".to_string(), xml.as_bytes().to_vec())];
     hub.github().fast(&head, vec![], Some(("test-results", results)));
@@ -435,11 +436,58 @@ async fn a_result_lists_only_the_tests_named_though_the_run_holds_many_more() {
         .await
         .unwrap()
         .expect("nothing stopped it");
+    // The test the request did not name is not counted, and is said where it did not pass, with what it said.
     assert!(said.contains(": 1 of the 1 tests passed."), "{said}");
     assert_eq!(said.matches("tools::tests::a: passed in 0.12 s").count(), 1, "{said}");
-    for other in ["tools::tests::b", "tools::tests::c", "tools::tests::d", "boom"] {
-        assert!(!said.contains(other), "{other} was not named\n\n{said}");
+    assert!(
+        said.contains(
+            "The tests that did not pass:\n- tools::tests::c: failed in 0.4 s\n  What it said:\n```\nboom\n```"
+        ),
+        "{said}"
+    );
+    for other in ["tools::tests::b", "tools::tests::d", "tools::tests::e"] {
+        assert!(
+            !said.contains(other),
+            "{other} was not named and did not fail\n\n{said}"
+        );
     }
+}
+
+// A test the run reported that the request did not name, and that the fast run's budget stopped or did not start, is said
+// apart from those that did not pass, as a named one is, and a test of the same name as one named is said once.
+#[tokio::test]
+async fn a_test_the_request_did_not_name_that_the_budget_stopped_or_did_not_start_is_said_apart() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let xml = format!(
+        r#"<testsuites><testsuite name="carry">
+  <testcase name="tools::tests::a" time="0.12"/>
+  <testcase name="tools::tests::b" time="9"><error message="{}">too long</error></testcase>
+  <testcase name="tools::tests::c"><skipped message="{}"/></testcase>
+</testsuite></testsuites>"#,
+        crate::host::github::results::STOPPED,
+        crate::host::github::results::NOT_STARTED
+    );
+    hub.github().fast(
+        &head,
+        vec![],
+        Some(("test-results", vec![("test.xml".to_string(), xml.into_bytes())])),
+    );
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &[]))
+        .await
+        .unwrap()
+        .expect("nothing stopped it");
+    let (above, below) = said
+        .split_once("The tests the fast check's time did not let finish:")
+        .expect("the tests the budget kept are said");
+    assert!(below.contains("- tools::tests::b: stopped"), "{said}");
+    assert!(below.contains("- tools::tests::c: not run"), "{said}");
+    assert!(
+        !above.contains("The tests that did not pass:"),
+        "none of them failed\n\n{said}"
+    );
+    assert!(said.contains(": 1 of the 1 tests passed."), "{said}");
 }
 
 #[tokio::test]
@@ -559,6 +607,67 @@ async fn a_failed_job_with_a_unit_of_its_own_not_built_is_said_with_the_end_of_i
     assert_eq!(hub.github().logs_asked(), [5]);
     assert!(said.contains("The end of what its failed step printed"), "{said}");
     assert!(said.contains("- tools::tests::b: failed in 0.3 s"), "{said}");
+}
+
+// A unit the run could not build, beside a request that names a test of another program, is said with the first line of
+// the compiler's error among the tests that did not pass, though no test it names is in it, and so is a test of that
+// run that failed and was not named.
+#[tokio::test]
+async fn a_unit_not_built_is_said_beside_a_request_that_names_a_test_of_another_program() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let jobs = vec![job("test", Outcome::Failed("failure".into()), 5)];
+    hub.github().fast(
+        &head,
+        jobs,
+        Some(("test-results", junit_in_the_directory_of_the_job(true))),
+    );
+    hub.github().logged(5, &clippy_log());
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &[]))
+        .await
+        .unwrap()
+        .expect("run");
+    // `tools::tests::b` failed in the run beside the one named, and the unit `soak` was not built: both are said.
+    assert!(
+        said.contains("The tests that did not pass:\n- tools::tests::b: failed in 0.3 s"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- soak: not built: soak: error[E0432]: unresolved import"),
+        "{said}"
+    );
+    assert!(said.contains("- tools::tests::a: passed in 0.12 s"), "{said}");
+    assert!(said.contains(": 1 of the 1 tests passed."), "{said}");
+}
+
+// Where a test the request names has no result and a unit was not built, the unit is said once, in that test's own line,
+// and not again among the tests that did not pass.
+#[tokio::test]
+async fn a_unit_not_built_that_a_named_test_has_no_result_for_is_said_once() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let jobs = vec![job("test", Outcome::Failed("failure".into()), 5)];
+    hub.github().fast(
+        &head,
+        jobs,
+        Some(("test-results", junit_in_the_directory_of_the_job(true))),
+    );
+    hub.github().logged(5, &clippy_log());
+    let said = hub
+        .named_check(&named(&["in_the_soak"], &[]))
+        .await
+        .unwrap()
+        .expect("run");
+    assert!(
+        said.contains("in_the_soak: not built: no test in the run has this name, but these units were not built"),
+        "{said}"
+    );
+    assert_eq!(
+        said.matches("soak: error[E0432]").count(),
+        1,
+        "the unit is said once\n\n{said}"
+    );
 }
 
 #[tokio::test]

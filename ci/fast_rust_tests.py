@@ -4,11 +4,16 @@ the test programs that hold them, runs only those tests with cargo-nextest, writ
 and says where its time went. It carries out principles 1 and 8 of `docs/fast-checks.md`. It names nothing of the
 project it runs in, so another Rust workspace arranged as that document says can copy it unchanged.
 
-    fast_rust_tests.py --results DIR [--tests FILE] [--others FILE] [--prepare COMMAND] [--json FILE] [NAME ...]
+    fast_rust_tests.py --results DIR [--tests FILE] [--also FILE] [--others FILE] [--prepare COMMAND] [--json FILE]
+                       [NAME ...]
     fast_rust_tests.py --list
 
     --tests FILE          the names of the tests, one a line; `-` reads them from the standard input
     --results DIR         the directory the JUnit files are written to; it is made where missing and must hold no file
+    --also FILE           a file of names, one a line, of tests the project runs beside any request that names a Rust
+                          test: they are run, and reported, where at least one name given is a test of the workspace,
+                          and not otherwise; a name given that is also here runs once. A name here that no program
+                          holds is a fault of the file and stops the tool
     --others FILE         the file the names that are no Rust test's, or that no test program holds, are written to, one
                           a line, before anything is built, for whatever runs the tests of another language
     --prepare COMMAND     a command run once before anything is built, with the names of the packages whose test
@@ -1063,9 +1068,23 @@ class Answer:
             (self.results / "rust.xml").write_text("<testsuites/>\n", encoding="utf-8")
 
 
-def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
+def answer(options, root: Path, names: list, results: Path, logs: Path, added: list = ()) -> int:
     reader = Reader()
-    request = Request(names, workspace_programs(root), reader)
+    programs = workspace_programs(root)
+    request = Request(names, programs, reader)
+    # The tests the project runs beside any request that names a Rust test, which nobody named: they run once, and a
+    # name that no program holds is a fault of the project's list, not of the request.
+    extra = []
+    if request.held:
+        beside = Request([name for name in added if name not in names], programs, reader)
+        gone = beside.not_rust + beside.unheld
+        if gone:
+            raise Failure(
+                f"{options.also}, the names to run beside a request, holds names no Rust test of this workspace has: "
+                + ", ".join(gone)
+            )
+        request.held.update(beside.held)
+        extra = list(beside.held)
     if options.others:
         try:
             Path(options.others).write_text("".join(f"{name}\n" for name in request.others), encoding="utf-8")
@@ -1114,7 +1133,7 @@ def answer(options, root: Path, names: list, results: Path, logs: Path) -> int:
     found = outcomes([p for p in done.written if p.name.startswith("rust-") and p.name != "rust-unbuilt.xml"])
     unbuilt, lost = dict(done.unbuilt), dict(done.lost)
     print("\nWhat became of each name:")
-    for name in names:
+    for name in names + extra:
         if name in request.not_rust:
             said = "not a Rust test's name"
         elif name in request.unheld:
@@ -1163,6 +1182,7 @@ def main(argv=None) -> int:
     parser.add_argument("names", nargs="*", help="the names of the tests")
     parser.add_argument("--tests", help="a file of names, one a line; - for the standard input")
     parser.add_argument("--results", help="the directory the JUnit files are written to")
+    parser.add_argument("--also", help="a file of names of tests run beside a request that names a Rust test")
     parser.add_argument("--others", help="the file the names that no Rust test has are written to")
     parser.add_argument("--prepare", help="a command run before anything is built, given the packages built")
     parser.add_argument("--test-stop", type=int, help="the seconds after which a test is stopped")
@@ -1192,7 +1212,13 @@ def main(argv=None) -> int:
                     lines += Path(options.tests).read_text(encoding="utf-8").splitlines()
                 except (OSError, UnicodeDecodeError) as why:
                     raise Failure(f"the names cannot be read from {options.tests}: {why}")
-            return answer(options, root, read_names(lines), results, Path(logs))
+            added = []
+            if options.also:
+                try:
+                    added = read_names(Path(options.also).read_text(encoding="utf-8").splitlines())
+                except (OSError, UnicodeDecodeError) as why:
+                    raise Failure(f"the names to run beside a request cannot be read from {options.also}: {why}")
+            return answer(options, root, read_names(lines), results, Path(logs), added)
     except Failure as why:
         print(f"fast_rust_tests.py: {why}", file=sys.stderr)
         return 2

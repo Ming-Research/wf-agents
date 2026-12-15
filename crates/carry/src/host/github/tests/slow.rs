@@ -167,6 +167,31 @@ async fn a_new_test_over_the_line_that_takes_the_line_or_less_when_run_again_pas
     );
 }
 
+// A test the fast workflow ran beside the one named, which failed, is no part of the verdict: the test named and run
+// again passes the commit as it does with nothing beside it, and nothing is held or failed by the other.
+#[tokio::test]
+async fn a_test_that_failed_beside_the_one_run_again_does_not_change_the_verdict() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    full(
+        &hub,
+        &head,
+        &[("carry", SLOW, true, 300), ("carry", "tools::tests::a", true, 10)],
+    );
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[
+            ("carry", SLOW, true, 200),
+            ("repo_rules", "silent::tests::beside", false, 1000),
+        ]],
+    );
+    let (verdict, readings) = hub.judged_with(&head, &[]).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert!(verdict.observations.is_empty(), "{verdict:?}");
+    assert_eq!(fast_on(&readings, &head).len(), 1, "{readings:?}");
+}
+
 /// Runs the check of a test new to the project that took this many milliseconds in the full workflows and 100 in the run
 /// again, which passes the commit, and gives the runs GitHub was asked for.
 async fn after_a_reading_of(millis: u64) -> usize {

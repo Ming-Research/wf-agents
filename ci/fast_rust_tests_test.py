@@ -303,6 +303,59 @@ class Requests(unittest.TestCase):
             self.assertFalse(log.exists())
 
 
+    def test_names_to_run_beside_a_request_run_once_and_only_where_the_request_names_a_rust_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "w"
+            workspace(root)
+            log = Path(tmp) / "prepared"
+            script = Path(tmp) / "prepare.py"
+            script.write_text("import sys\nopen(sys.argv[1], 'a').write(' '.join(sys.argv[2:]) + '\\n')\nsys.exit(3)\n")
+            prepare = f"{sys.executable} {script} {log}"
+            also = Path(tmp) / "also"
+            also.write_text("in_the_binary\n\ntests::own\n")
+
+            def run(name, *names):
+                results = Path(tmp) / name
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = fr.main(["--root", str(root), "--results", str(results), "--prepare", prepare,
+                                    "--also", str(also), *names])
+                return code, results, out.getvalue()
+
+            # A request that names a test of `upper` also runs the binary's test, and `tests::own` once.
+            code, results, said = run("beside", "tests::own")
+            self.assertEqual(code, 1)
+            self.assertEqual(log.read_text(), "tool upper\n")
+            unbuilt = ET.parse(results / "rust-unbuilt.xml").getroot()
+            self.assertEqual(sorted(s.get("name") for s in unbuilt.iter("testsuite")), ["tool::bin/tool", "upper"])
+            self.assertIn("in_the_binary: in tool::bin/tool", said)
+            self.assertEqual(said.count("tests::own: in upper"), 1)
+            # A request that names no Rust test runs and reports nothing beside it.
+            log.unlink()
+            code, results, said = run("alone", "a page > shows a row", "no::such")
+            self.assertEqual(code, 0)
+            self.assertFalse(log.exists())
+            self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
+            self.assertNotIn("in_the_binary", said)
+
+    def test_a_name_to_run_beside_a_request_that_no_program_holds_stops_the_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "w", Path(tmp) / "results"
+            workspace(root)
+            also = Path(tmp) / "also"
+            also.write_text("tests::own\nrenamed::away\na page > shows a row\n")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = fr.main(["--root", str(root), "--results", str(results), "--also", str(also), "tests::shared_name"])
+            self.assertEqual(code, 2)
+            self.assertIn("renamed::away", err.getvalue())
+            self.assertIn("a page > shows a row", err.getvalue())
+            self.assertNotIn("tests::own,", err.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = fr.main(["--root", str(root), "--results", str(results), "--also", str(Path(tmp) / "none"), "x"])
+            self.assertEqual(code, 2)
+
+
 class NextestSettings(unittest.TestCase):
     def test_the_stop_and_a_junit_path_go_to_the_tool_configuration_unless_the_project_sets_them(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -15,9 +15,11 @@
 //! not found is not a run not made, and none is asked for again. The run a request has just asked for is looked for in
 //! the latest runs alone.
 //!
-//! - fast: runs only the tests and checks a request names, and builds only what they need; every `run_tests` that names
-//!   a test or a check is run by it, and so is what the check before a merge runs again of what failed and of the tests
-//!   new to the project that took longer in the full workflows than the project's limit for one test.
+//! - fast: runs the tests and checks a request names, and builds only what they need, besides the tests the project's
+//!   workflow runs beside a request; every `run_tests` that names a test or a check is run by it, and so is what the
+//!   check before a merge runs again of what failed and of the tests new to the project that took longer in the full
+//!   workflows than the project's limit for one test. Its result counts and says each test named, and says of the other
+//!   tests of the run only those that did not pass, and each unit not built that no named test says.
 //! - a measurement: the workflow a measurement the project declares names (`ci.measure.<name>`), run for each
 //!   measurement a request names, on the commit, with the commit the work's change began from among its inputs where
 //!   the declaration puts it there. It is run in slices, each a run of 6, 6, 12, 24, ... rounds of the pieces still
@@ -4858,16 +4860,22 @@ fn said_lines(
         };
         match role {
             Role::Fast => {
-                for row in results::rows(&named.tests, run) {
+                let rows = results::rows(&named.tests, run);
+                for row in &rows {
                     total += 1;
                     passed += usize::from(row.became == Became::Passed);
-                    let lines = test_lines(words, &row, run, on_main, limit);
+                    let lines = test_lines(words, row, run, on_main, limit);
                     match row.became {
                         Became::Passed => green.extend(lines),
                         Became::Stopped | Became::NotStarted => short.extend(lines),
                         _ => tests.extend(lines),
                     }
                 }
+                // What the run reported besides, which the workflow ran beside the request, is not counted, and is said
+                // where it did not pass.
+                let (red, kept) = unnamed_lines(words, run, &rows, on_main, limit);
+                tests.extend(red);
+                short.extend(kept);
             }
             Role::Full => {
                 for case in &run.cases {
@@ -4878,17 +4886,7 @@ fn said_lines(
                         tests.extend(case_lines(words, case, None, None));
                     }
                 }
-                tests.extend(run.unbuilt.iter().map(|u| {
-                    let why = fill(&words.unit_not_built, &[("unit", &u.unit), ("why", &u.why)]);
-                    fill(
-                        &words.test,
-                        &[
-                            ("name", &u.unit),
-                            ("became", &fill(&words.not_built, &[("why", &why)])),
-                            ("time", ""),
-                        ],
-                    )
-                }));
+                tests.extend(run.unbuilt.iter().map(|u| unbuilt_line(words, u)));
             }
         }
     }
@@ -5502,6 +5500,53 @@ fn case_lines(words: &ResultWords, case: &Case, also: Option<String>, limit: Opt
         lines.push(fill(&words.output, &[("said", &said)]));
     }
     lines
+}
+
+/// A unit a run could not build, as the line of a test that did not pass.
+fn unbuilt_line(words: &ResultWords, unit: &results::Unbuilt) -> String {
+    let why = fill(&words.unit_not_built, &[("unit", &unit.unit), ("why", &unit.why)]);
+    fill(
+        &words.test,
+        &[
+            ("name", &unit.unit),
+            ("became", &fill(&words.not_built, &[("why", &why)])),
+            ("time", ""),
+        ],
+    )
+}
+
+/// What a run of the fast workflow reported that the request did not name, as the lines of what did not pass and of what
+/// the budget kept from passing or failing: each test of another name that failed, was stopped or was not started, and
+/// each unit the run could not build that no named test already says (a named test the run has no result for says every
+/// unit it did not build). A test that passed or was skipped is left out, and so is a test a name names, which
+/// `test_lines` says.
+fn unnamed_lines(
+    words: &ResultWords,
+    run: &results::Run,
+    rows: &[results::Row<'_>],
+    on_main: Option<&OnMain<'_>>,
+    limit: Option<u64>,
+) -> (Vec<String>, Vec<String>) {
+    let named: BTreeSet<&str> = rows.iter().map(|row| row.named.trim()).collect();
+    let (mut red, mut kept) = (Vec::new(), Vec::new());
+    for case in run.cases.iter().filter(|case| !named.contains(case.test.name.as_str())) {
+        match case.outcome {
+            results::Outcome::Passed | results::Outcome::Skipped => {}
+            results::Outcome::Failed => red.extend(case_lines(
+                words,
+                case,
+                on_main.and_then(|red| red.said(words, case)),
+                limit,
+            )),
+            results::Outcome::Stopped | results::Outcome::NotStarted => {
+                kept.extend(case_lines(words, case, None, limit))
+            }
+        }
+    }
+    if !rows.iter().any(|row| row.became == Became::NotBuilt) {
+        red.extend(run.unbuilt.iter().map(|unit| unbuilt_line(words, unit)));
+    }
+    (red, kept)
 }
 
 /// A test an agent named, as the lines of the tests of the run it names, or of why none is.

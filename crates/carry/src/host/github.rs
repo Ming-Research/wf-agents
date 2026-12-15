@@ -7,9 +7,9 @@
 //! first), and judged by the JUnit they upload and by their jobs' conclusions, never by the pull request's checks or a
 //! log, where only tests failed the fast workflow running them again, on the commit and on main's head, and where a
 //! workflow failed again with nothing of its own to explain it that workflow running on main's head; a step of the
-//! search for the first commit of a lot that fails runs on its commit only what failed the lot's last, by the fast
-//! workflow or by those full workflows; and the merge pushes that very commit to main itself (`merging`). A work that
-//! has ended has, where it did not merge, its pull request closed.
+//! search for the first commit of a lot that fails runs on its commit what failed the lot's last, by the fast workflow
+//! (with the guards of defaults it runs beside a test it names) or by those full workflows; and the merge pushes that
+//! very commit to main itself (`merging`). A work that has ended has, where it did not merge, its pull request closed.
 //!
 //! What it does is found again on GitHub, never by what the engine kept: the pull request by the work's branch, and a
 //! run of a workflow by the value its name holds, worked out from what asked for it. A check given again after the

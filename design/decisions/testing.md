@@ -1,11 +1,16 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, when the full workflow runs for a pull request, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, and how a test's instructions are counted.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every night, which of them run beside a fast request, when the full workflow runs for a pull request, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, and how a test's instructions are counted.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every night on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
 - replaced: Running every test before every merge was on main; the owner changed it, because the tests' time grew too fast with nothing before the merge to stop a slow test being added, and a test that is slow and needed all the same can run at night.
 - rejected: an agent proposed marking each test itself (`#[ignore]`, a vitest tag) with a second table from group to paths; the owner rejected it, because nextest's filtersets cannot see why a test is ignored, so the table must be kept in step, and an ignored test is not run when named.
+
+### decision the-guards-of-defaults-run-beside-a-fast-request-that-names-a-test-of-their-kind
+A fast request that names a Rust or a page test also runs the guard of defaults of its kind, listed under `requests` in `.config/nightly.toml`; the engine says each unnamed test that failed.
+- replaced: A fast request running only the tests and checks it names was on main; the architect changed it for the owner, because the mistake is found during the work, so the extra round at the merge check goes away, at about 1.2 or 1.5 seconds a request (up to about 17 seconds a work).
+- rejected: an agent proposed a separate check the engineer names, like lint; the architect rejected it for the owner, because a request runs only what it names, but only whoever names it gets it (about 47% of works run lint), so most extra rounds stay, and a separate job costs 40 seconds or more.
 
 ### decision a-new-test-over-the-line-in-three-readings-fails-the-merge-check
 The check before a merge runs again by name, twice, each test new to the project that took longer than the declared limit in the full workflows, and fails the work where all three readings are over.

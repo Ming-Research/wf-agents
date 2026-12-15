@@ -47,7 +47,13 @@ of each part.
    A fast run does only what the request needs (`docs/fast-checks.md`). The command `ci/fast_rust_tests.py` builds only
    the programs holding named Rust tests. The workflow installs Chromium only for names passed on to
    `ci/fast_page_tests.py`. The command `ci/fast_lint.py` checks changes against the restored whole lint's commit
-   where git can read it, or checks everything when it cannot.
+   where git can read it, or checks everything when it cannot. Beside the tests a request names, the workflow runs the
+   tests the groups of `.config/nightly.toml` list under `requests`: the guard of defaults of the Rust sources where a
+   Rust test is named, and that of the page where a page test is named, each given to its command by the option
+   `--also` and only where the commit has the option and the script of the groups has the command that lists them
+   (decision the-guards-of-defaults-run-beside-a-fast-request-that-names-a-test-of-their-kind). A test the run
+   reports that the request did not name is not counted, and the engine says it where it did not pass, as it says each
+   unit not built that no named test says.
 
    The suite is in two parts. The tests of the groups in `.config/nightly.toml` run every night on main (the workflow
    `nightly.yml`, which calls the full workflow with every group), and before a merge only where the change touches
@@ -104,7 +110,8 @@ of each part.
    and test programs) are the non-test code of the crate `repo_rules`, which no test path names, so a change that
    only tests may make cannot change a guard; its `tests.rs` files run each check on the repository and on small
    samples, and the engine's own test `names` gives the guard of names what the engine declares. The silent test,
-   `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why`, checks the default reasons. Its
+   `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why`, checks the default reasons, and runs
+   beside a fast request that names a Rust test. Its
    sibling `every_test_module_is_a_declared_test_path` checks that each test module the crates declare by
    `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every tracked file
    under it) is named `tests.rs` or lies under a `tests/` directory; any other fails it. A test module declared with a
@@ -172,7 +179,8 @@ of each part.
    shared parts. It allows the specific Settings fields whose edits their form or field keeps, and secret inputs,
    which keep nothing. Each rule has edge tests and a test on the page's sources. The test file is the page file of the
    nightly group
-   `page-sources`: it runs every night and, before a merge, where the change touches `client/` or `wf-agents.toml`.
+   `page-sources`: it runs every night and, before a merge, where the change touches `client/` or `wf-agents.toml`; its
+   test of defaults also runs beside a fast request that names a page test.
 
    Where the engine starts programs is held by the compiler, not by a guard that reads the sources. A start of a
    program costs milliseconds, and a command of git that a repository's configuration can make run a program (a
