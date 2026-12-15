@@ -1148,6 +1148,8 @@ struct Held {
     /// Whether its check left the lot of that list and waits for a list of its own ([`decide::waits_anew`]). Worked out
     /// again each time the work grows.
     anew: bool,
+    /// Whether this work in the queue can go on without a person or an agent.
+    can_drain: bool,
     /// How it stands as to its lot's check, where a list was written into it ([`lot::checking`]). Worked out again each
     /// time the work grows.
     checking: Option<lot::Checking>,
@@ -3177,6 +3179,7 @@ impl Driver {
         let mut todos = Vec::new();
         let batches = self.batches.len();
         match self.pause_going(now, now, Pauser::Person, Some(&Acted::by(by.clone())), &mut todos) {
+            Ok(()) if !self.queued_pauses.is_empty() => self.filled_after(now, todos),
             Ok(()) => Ok(todos),
             // The batch is the first thing kept: before it nothing is.
             Err(fault) => Err(self.stop(fault, self.batches.len() != batches)),
@@ -3258,7 +3261,7 @@ impl Driver {
         // Only the owner's live request drains. On restart every selected work pauses at once.
         let drain = acted.filter(|_| !self.gate().holds_acts());
         for number in numbers {
-            if let Some(actor) = drain.filter(|_| self.works[&number].can_drain()) {
+            if let Some(actor) = drain.filter(|_| self.works[&number].can_drain) {
                 self.queued_pauses.insert(number, (batch, actor.clone()));
             } else {
                 self.pause_in_batch(now, number, by, batch, acted, todos)?;
@@ -3309,12 +3312,12 @@ impl Driver {
     /// chose for the works going on when the engine starts again: the latest request's choice is the one that holds.
     /// Asked again while a stop stands changes nothing, but a stop at once while one waits for what is under way stands
     /// from then, and a request never makes a stop that stands weaker: what the stop does is the stronger of the two.
-    pub fn ask_to_stop(&mut self, now: Time, at_once: bool, works: OnRestart) -> Result<(), Failed> {
+    pub fn ask_to_stop(&mut self, now: Time, at_once: bool, works: OnRestart) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         let standing = self.stopping();
         let at_once = at_once || standing.is_some_and(|stop| stop.at_once);
         if standing.is_some_and(|stop| stop.at_once == at_once && stop.works == works) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let record = StopRecord {
             what: if at_once { StopAct::Now } else { StopAct::Asked },
@@ -3330,13 +3333,18 @@ impl Driver {
             self.stop_queue = self
                 .works
                 .iter()
-                .filter_map(|(number, held)| held.can_drain().then_some(*number))
+                .filter_map(|(number, held)| held.can_drain.then_some(*number))
                 .collect();
         }
         let changed = take_stop(&mut self.stop_spans, &record);
         self.every.get_mut().changed.every_at(changed);
         self.stops.push(record);
-        Ok(())
+        // The previous holder may be waiting for a retry. Give the turn to a ready work now,
+        // before the service decides whether there is anything left to wait for.
+        if !self.stop_queue.is_empty() && standing.is_none() {
+            return self.filled_after(now, Vec::new());
+        }
+        Ok(Vec::new())
     }
 
     /// The stop of the engine, while one stands: since it was first asked for, and whether at once.
@@ -6603,14 +6611,15 @@ impl Driver {
             .unwrap_or(1);
         let works: Vec<lot::Stands> = (self.works.values())
             .filter(|held| held.item.project.as_deref() == project)
-            .map(Held::stands)
-            // A round outside the queue may finish after a stop. Never add its work to a lot
-            // that would then be waiting for a check the stop will not let it begin.
-            .filter(|work| {
+            // Keep a round already under way and the commits that landed. A work awaiting help
+            // or arriving after the stop must not hold a lot that the engine can still finish.
+            .filter(|held| {
                 self.stopping().is_none()
-                    || self.stop_queue.contains(&work.number)
-                    || !matches!(work.stood, Some(turn::Stood::Wants { .. }))
+                    || self.stop_queue.contains(&held.head.number)
+                    || held.standing == Standing::Ended(End::Merged)
+                    || held.work.records.rounds.len() > held.work.records.returned.len()
             })
+            .map(Held::stands)
             .collect();
         lot::choose(&works, most)
     }
@@ -6732,6 +6741,15 @@ impl Driver {
                 continue;
             }
             let next = (self.turns().into_values()).find_map(|lot| {
+                // While all members are paused there is no new list to check. In particular,
+                // acknowledgements of stopped rounds can come one at a time on restart.
+                if !lot.iter().any(|n| {
+                    self.works
+                        .get(n)
+                        .is_some_and(|held| held.standing == Standing::Going && !decide::paused(&held.work.records))
+                }) {
+                    return None;
+                }
                 lot.iter().find_map(|number| {
                     let held = (self.works.get(number))
                         .filter(|held| held.standing == Standing::Going && !looked.contains(number))?;
@@ -7017,6 +7035,7 @@ impl Held {
             lot: None,
             lot_at: None,
             anew: false,
+            can_drain: false,
             checking: None,
             turn_kept: None,
             turn_changed: Cell::new(None),
@@ -7246,6 +7265,21 @@ impl Held {
         // Only a work that wants the turn can wait for a list of its own, so the walk is asked only of one.
         self.anew = matches!(self.turned.now(), Some(turn::Stood::Wants { .. }))
             && decide::waits_anew(&self.flow.flow, &self.work.records);
+        self.can_drain = self.turned.now().is_some()
+            && self.standing == Standing::Going
+            && self.on.installed()
+            && !decide::paused(&self.work.records)
+            && decide::stopping(&self.work.records).is_none()
+            && decision.as_ref().is_some_and(|decision| match decision {
+                Decision::Busy { .. } => true,
+                Decision::Run { cell, .. } | Decision::GoOn { cell, .. } => self
+                    .flow
+                    .cells
+                    .iter()
+                    .any(|spec| spec.id == *cell && spec.kind == flow::Kind::Engine),
+                Decision::Wait { .. } => self.anew,
+                _ => false,
+            });
         self.turn_up();
         self.warm_again(policy);
         self.actors_up();

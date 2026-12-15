@@ -257,7 +257,7 @@ fn a_work_paused_in_a_batch_is_drawn_paused_from_the_time_its_next_round_was_hel
 }
 
 // Start all under a stop of the engine lets the works on and begins no round, as the stop holds every work (the
-// comment of the table `stops` in db/schema.sql: while a stop stands no round of any work begins). The work let on
+// comment of the table `stops` in db/schema.sql: while a stop stands no new agent round begins). The work let on
 // before the stop is asked for begins its round, which shows that these works would begin theirs but for the stop.
 #[test]
 fn start_all_under_a_stop_of_the_engine_lets_the_works_on_and_begins_no_round() {

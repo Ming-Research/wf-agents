@@ -1016,7 +1016,7 @@ pub enum Waited {
     Slot {},
     /// The wait every work shares: the cell's agent's round does not begin until it is over.
     Agents { outage: Outage },
-    /// The engine was asked to stop at this time, and no round of any work begins until it has started again.
+    /// The engine was asked to stop at this time, and no new agent round begins until it has started again.
     Stopping { since: u64 },
     /// The owner's answer to the latest version of this question, which the cell asked and waits for.
     Answer { question: String },
@@ -2976,7 +2976,7 @@ pub struct Engine {
     /// off until they switch it on.
     #[serde(default)]
     pub architect_answers: bool,
-    /// The stop the engine was asked for, while it stands: no round of any work begins, and the engine ends once what
+    /// The stop the engine was asked for, while it stands: no new agent round begins, and the engine ends once what
     /// is under way has, or at once.
     #[serde(default)]
     pub stopping: Option<Stopping>,
@@ -3069,7 +3069,7 @@ pub enum EngineAct {
     KeepWarm { on: bool },
     /// Lets the architects answer the questions put to the owner, as their rules say, or does not, as `on` says.
     ArchitectAnswers { on: bool },
-    /// Stops the engine: no round of any work begins from then, and it ends once what is under way has ended, or, where
+    /// Stops the engine: no new agent round begins from then, and it ends once what is under way has ended, or, where
     /// `now`, at once, cutting that off.
     Stop { now: bool },
 }

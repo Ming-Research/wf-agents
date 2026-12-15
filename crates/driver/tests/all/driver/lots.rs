@@ -576,11 +576,7 @@ fn a_cancel_is_refused_while_the_merge_waits_for_the_lot_and_taken_once_a_new_li
 // writes the list anew, the same works in the same order, into each work, which stops both rounds instead of giving them
 // again: the first's check would wait for the verdict the second's check asked for, which no round under way gives
 // again, and the second's merge for the first's. Once both are stopped and let on, both are checked again, their rounds
-// under way together. The list is written once: the works paused as the driver opened are looked at again, and let on
-// one after the other, the one let on first waiting for the turn, the other named, until the other is let on too.
-// Reference: the work's plan 4(e), second part (a lot checks together), and acceptance 36 and 41. Fails where a round of
-// the lot is given again as the driver opens, the list is written into a work other than once, or a check begins while
-// the other's pause holds it.
+// under way together. Starting the whole batch keeps the original list.
 fn opened_again_between_the_hand_ins(main_moves: bool) {
     let (mut h, added, _) = due(2, 2);
     let (a, b) = (added[0].1, added[1].1);
@@ -605,7 +601,8 @@ fn opened_again_between_the_hand_ins(main_moves: bool) {
     assert_eq!(begun(&h.stops(a)), Vec::<(WorkNumber, &str)>::new());
     assert_eq!(begun(&h.stops(b)), Vec::<(WorkNumber, &str)>::new());
     assert_eq!(h.d().held(a), Some(Holder::Pause));
-    // Let on together, the works can check the same list.
+    // The project declaration is read again on restart. Let on together, the works can check the same list.
+    declare(&mut h, 2);
     assert_eq!(begun_sorted(&h.start_all()), [(a, "check"), (b, "check")]);
     for work in [a, b] {
         assert_eq!(lists(&h, work), twice, "written once: {work}");
@@ -919,8 +916,45 @@ fn a_check_that_needs_another_main_pauses_and_the_queue_goes_on() {
     let (a, b) = (added[0].1, added[1].1);
     h.pause_all();
     assert_eq!(begun(&checked(&mut h, a, "held", Some("main"))), [(b, "check")]);
-    assert_eq!(h.d().held(a), Some(Holder::Pause));
+    assert_eq!(h.d().paused_together().by_owner, 1);
+    assert!(waits_for_main(&h, a));
     assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
+}
+
+#[test]
+fn the_next_lot_can_begin_immediately_if_the_holder_is_waiting_for_a_retry() {
+    for stop in [false, true] {
+        let (mut h, added, _) = due(3, 1);
+        let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+        fails(&mut h, a);
+        pauses(&mut h, b);
+        let todos = if stop {
+            let now = h.now();
+            h.dm().ask_to_stop(now, false, OnRestart::Held).expect("stop kept")
+        } else {
+            h.pause_all()
+        };
+        assert_eq!(begun(&todos), [(c, "check")]);
+        assert_eq!(h.d().held(b), Some(Holder::Pause));
+        assert!(!h.d().may_end());
+    }
+}
+
+#[test]
+fn a_normal_stop_never_takes_a_later_arrival_into_the_next_lot() {
+    let (mut h, added, _) = due(3, 1);
+    let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+    pauses(&mut h, b);
+    let now = h.now();
+    let todos = h.dm().ask_to_stop(now, false, OnRestart::Held).expect("stop kept");
+    assert_eq!(begun(&todos), []);
+    assert_eq!(begun(&h.let_on(b)), []);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    assert_eq!(begun(&h.hands_in(a, &[("merged", None)])), [(c, "check")]);
+    assert_eq!(begun(&checked(&mut h, c, "yes", None)), [(c, "land")]);
+    assert_eq!(begun(&h.hands_in(c, &[("merged", None)])), []);
+    assert!(h.d().may_end());
+    assert_eq!(lists(&h, b), Vec::<String>::new());
 }
 
 // A lot of two whose verdict held both works, checked again on the list they were held on once main moved, with no new

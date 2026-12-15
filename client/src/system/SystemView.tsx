@@ -305,7 +305,7 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
     ...(stopping === null ? [] : [NOW_WORDS.heads.toGo]),
     ...NOW_WORDS.calls,
   ];
-  // When the engine is expected to end: once the last of the rounds under way has.
+  // The estimate covers current rounds. More checks or merges can still follow.
   // default: no stop is none.
   const last = system?.stopping?.rest ?? null;
   const ends =
