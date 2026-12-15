@@ -3052,11 +3052,12 @@ pub struct ResultWords {
     pub not_run: String,
     /// A name asked for, no test of the run has it, and a unit was not built: `{why}`.
     pub not_built: String,
-    /// What a test that failed said, as the results hold it, whole: `{said}`.
+    /// What a test that failed said, as the results hold it, whole, or what the step that failed a job with no failed
+    /// test of its own printed, as the job's log holds it, whole: `{said}`.
     pub output: String,
-    /// The most bytes of what a test that failed said that a round is given of a result ([`ResultWords::given`]): its
-    /// beginning and its end, where it is longer, and between them `output_cut`, in which `{lines}` is how many whole
-    /// lines and `{bytes}` how many bytes were left out.
+    /// The most bytes of one such text, of a test or of a step, that a round is given of a result
+    /// ([`ResultWords::given`]): its beginning and its end, where it is longer, and between them `output_cut`, in
+    /// which `{lines}` is how many whole lines and `{bytes}` how many bytes were left out.
     pub output_bytes: usize,
     pub output_cut: String,
     /// Said beneath the line of a test that failed and is red on the main of the project as well, as the engine knows
@@ -3089,9 +3090,8 @@ pub struct ResultWords {
     pub job_untimed: String,
     /// A check named that the run has no job of.
     pub job_missing: String,
-    /// What is said beneath a job that failed with no failed test of its own to say why: `{said}` the end of what the
-    /// step that failed it printed, as its log holds it; or, where its log could not be read, `{why}`.
-    pub step_end: String,
+    /// What is said beneath a job that failed with no failed test of its own to say why, where its log could not be
+    /// read: `{why}`. Where it was read, what the step that failed it printed is said as `output` says what a test said.
     pub log_unreadable: String,
     /// The run uploaded no JUnit it can read, so no test's result is known: `{why}`.
     pub no_junit: String,
@@ -3133,10 +3133,11 @@ pub struct ResultWords {
 }
 
 impl ResultWords {
-    /// A text made as a result is, as a round is given it: what each test that failed said, which `output` puts in a
-    /// fence after its first words, is given in at most `output_bytes`, its beginning and its end, with `output_cut`
-    /// between them where it is longer; the rest of the text, and what said no more than that, as it is. The records
-    /// keep the text whole, and one test cannot take the room of the others.
+    /// A text made as a result is, as a round is given it: what each test that failed said and what each step that
+    /// failed a job printed, which `output` puts in a fence after its first words, is given in at most `output_bytes`,
+    /// its beginning and its end, with `output_cut` between them where it is longer; the rest of the text, and what
+    /// said no more than that, as it is. The records keep the text whole, and one test or step cannot take the room of
+    /// the others.
     pub fn given(&self, text: &str) -> String {
         self.given_marked(text).0
     }

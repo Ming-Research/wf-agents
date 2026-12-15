@@ -91,7 +91,7 @@ pub(super) fn clippy_log() -> String {
     format!("\u{feff}{stamped}")
 }
 
-/// The end of the failed step of [`clippy_log`], as a reader of what a job said is given it: clippy's step, from its
+/// The failed step of [`clippy_log`], as a reader of what a job said is given it: clippy's step, from its
 /// command to the error that ended it, without its colours and times.
 pub(super) const CLIPPY_STEP: &str = "##[group]Run cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -402,7 +402,7 @@ async fn a_check_that_failed_and_is_red_on_main_is_said_to_have_failed_there_too
     let also = "  This check also failed on main, at its head 9f8e7d6c5b4a.";
     assert!(
         said.contains(&format!(
-            "- lint: failed (failure) in 60 s https://github.example/checks/lint\n{also}\n  The end of what its failed step printed:"
+            "- lint: failed (failure) in 60 s https://github.example/checks/lint\n{also}\n  What it said:\n```\n##[group]Run cargo clippy"
         )),
         "{said}"
     );
@@ -508,12 +508,12 @@ async fn a_name_is_the_name_its_results_give_and_no_part_of_it_names_a_test() {
     );
 }
 
-// A check that reports no test, as the lint, failed with nothing in the results to say why: it is said with the end of
-// what the step that failed it printed, read from its log, without the colours and the times GitHub's log holds, and
+// A check that reports no test, as the lint, failed with nothing in the results to say why: it is said with what the
+// step that failed it printed, read from its log, without the colours and the times GitHub's log holds, and
 // without the steps before it and the clean-up after it. Well under a second alone, a repository on disk and GitHub in
 // memory; the one test of a job's log on `run_tests`.
 #[tokio::test]
-async fn a_check_named_runs_beside_the_tests_and_a_red_one_is_said_with_the_end_of_its_failed_step() {
+async fn a_check_named_runs_beside_the_tests_and_a_red_one_is_said_with_what_its_failed_step_printed() {
     let hub = Hub::new();
     let head = hub.committed().await;
     let lint = job("lint", Outcome::Failed("failure".into()), 9);
@@ -522,8 +522,7 @@ async fn a_check_named_runs_beside_the_tests_and_a_red_one_is_said_with_the_end_
     let said = hub.named_check(&named(&[], &["lint"])).await.unwrap().expect("run");
     assert!(said.contains("): 0 of the 1 checks passed."), "{said}");
     let lint = format!(
-        "The jobs:\n- lint: failed (failure) in 60 s https://github.example/checks/lint\n  The end of what its failed \
-         step printed:\n```\n{CLIPPY_STEP}\n```"
+        "The jobs:\n- lint: failed (failure) in 60 s https://github.example/checks/lint\n  What it said:\n```\n{CLIPPY_STEP}\n```"
     );
     assert!(said.ends_with(&lint), "{said}");
     assert!(
@@ -536,6 +535,52 @@ async fn a_check_named_runs_beside_the_tests_and_a_red_one_is_said_with_the_end_
         other => panic!("{other:?}"),
     };
     assert_eq!(asked, inputs(&head, "", Some("[\"lint\"]")));
+}
+
+/// The log of a job whose one step printed far more than a result gives of it, an error in its middle: the step begins
+/// with its command, prints `lines` lines, and is ended by the error GitHub writes for a step that failed.
+pub(super) fn long_step_log(lines: usize) -> String {
+    let stamp = "2026-11-21T09:48:00.0000000Z";
+    let printed: String = (0..lines)
+        .map(|n| match n == lines / 2 {
+            true => format!("{stamp} error: Proof.lean:12:3: the error in the middle of the step\n"),
+            false => format!("{stamp} Building stage {n:05}\n"),
+        })
+        .collect();
+    format!(
+        "{stamp} ##[group]Run ./prove.sh\n{stamp} ./prove.sh\n{stamp} ##[endgroup]\n{printed}{stamp} ##[error]Process completed with exit code 1.\n"
+    )
+}
+
+// What the step that failed a job with no test of its own printed is kept whole in the result, as what a test said is,
+// however long: an error in the middle of a step longer than the end `process::TAIL` keeps is in it, and nothing says it
+// was left out. Well under a second alone, a repository on disk and GitHub in memory; the one test of a long step.
+#[tokio::test]
+async fn what_a_failed_step_printed_is_kept_whole() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let lint = job("lint", Outcome::Failed("failure".into()), 9);
+    hub.github().fast(&head, vec![lint], None);
+    hub.github().logged(9, &long_step_log(1_000));
+    let said = hub.named_check(&named(&[], &["lint"])).await.unwrap().expect("run");
+    assert!(said.len() > 3 * crate::process::TAIL, "{}", said.len());
+    assert!(
+        said.contains("\n  What it said:\n```\n##[group]Run ./prove.sh\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("\nerror: Proof.lean:12:3: the error in the middle of the step\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Building stage 00000\n") && said.contains("Building stage 00999\n"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("##[error]Process completed with exit code 1.\n```"),
+        "{said}"
+    );
+    assert!(!said.contains("left out"), "{said}");
 }
 
 /// The JUnit of the job `test` as the fast workflow uploads it: in a directory of the job's name, a file of a Rust test
@@ -579,10 +624,15 @@ async fn a_failed_job_whose_results_are_in_a_directory_of_its_name_is_said_by_it
     assert_eq!(hub.github().logs_asked(), [9], "only the log of the lint is read");
     let (above, below) = said.split_once("- lint:").expect("the lint is said");
     assert!(
-        !above.contains("The end of what its failed step printed"),
+        !above.contains("What it said"),
         "the job `test` has its failed test to say why: {said}"
     );
-    assert!(below.contains("The end of what its failed step printed"), "{said}");
+    assert!(
+        below.contains(&format!(
+            "https://github.example/checks/lint\n  What it said:\n```\n{CLIPPY_STEP}\n```"
+        )),
+        "{said}"
+    );
     assert!(said.contains("- tools::tests::b: failed in 0.3 s"), "{said}");
 }
 
@@ -605,7 +655,10 @@ async fn a_failed_job_with_a_unit_of_its_own_not_built_is_said_with_the_end_of_i
         .unwrap()
         .expect("run");
     assert_eq!(hub.github().logs_asked(), [5]);
-    assert!(said.contains("The end of what its failed step printed"), "{said}");
+    assert!(
+        said.contains(&format!("\n  What it said:\n```\n{CLIPPY_STEP}\n```")),
+        "{said}"
+    );
     assert!(said.contains("- tools::tests::b: failed in 0.3 s"), "{said}");
 }
 
@@ -2146,7 +2199,7 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     );
 }
 
-// A measurement whose job failed is said so, with the end of what its failed step printed, and what it measured all
+// A measurement whose job failed is said so, with what its failed step printed, and what it measured all
 // the same where its file can be read, though a slice that failed judges nothing; one whose file is not as its
 // declaration says is said with why, and none of it is given. Milliseconds alone; the one test of a failed
 // measurement and of a file refused.
@@ -2168,7 +2221,10 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
         "{said}"
     );
     assert!(said.contains("- bench: failed (failure)"), "{said}");
-    assert!(said.contains("The end of what its failed step printed:"), "{said}");
+    assert!(
+        said.contains(&format!("\n  What it said:\n```\n{CLIPPY_STEP}\n```")),
+        "{said}"
+    );
     assert!(said.contains("Slice 1, 18 rows:"), "{said}");
     assert!(
         !said.contains("The comparisons"),

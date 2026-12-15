@@ -600,8 +600,8 @@ impl Reader for Metrics<'_> {
     }
 }
 
-/// What the log of a job says of the step that failed it: the end of what the step printed ([`log::failed_step`]), or
-/// why the log could not be read.
+/// What the log of a job says of the step that failed it: what the step printed, whole ([`log::failed_step`]), or why
+/// the log could not be read.
 pub(super) struct StepEnd {
     pub(super) job: u64,
     pub(super) said: Result<String, String>,
@@ -5224,7 +5224,7 @@ fn comparison_said(
 /// What became of a measurement, in words for the agent: a line of its slices and rounds, saying whether every job of
 /// them passed; what it held of its machine and why it stopped; the resolution each deciding metric is judged by, and
 /// who set it; a line for each comparison and each twin's; how many comparisons ended as changed and how many chance
-/// gives; each slice's jobs, with how each ended, and beneath one that failed the end of what its failed step printed;
+/// gives; each slice's jobs, with how each ended, and beneath one that failed what its failed step printed;
 /// and last, what each slice measured, its file's lines as the file holds them, so that the bound of a result cuts them
 /// first.
 fn measured(
@@ -5383,7 +5383,8 @@ fn state_word<'a>(words: &'a ResultWords, outcome: &Outcome) -> &'a str {
 }
 
 /// A job's line ([`job_line`]), beneath it `also` where it is said to be red on main as well, and beneath a job whose
-/// log was read, the end of what the step that failed it printed, or why its log could not be read, in one line.
+/// log was read, what the step that failed it printed, whole, said as what a failed test said is, or why its log could
+/// not be read, in one line.
 fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd], also: Option<String>) -> String {
     let line = match also {
         Some(also) => format!("{}\n{also}", job_line(words, job)),
@@ -5393,7 +5394,7 @@ fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd], also: Option<St
         return line;
     };
     let below = match &end.said {
-        Ok(said) => fill(&words.step_end, &[("said", &output::fenced(said))]),
+        Ok(said) => fill(&words.output, &[("said", &output::fenced(&output::plain(said)))]),
         Err(why) => {
             let why: Vec<&str> = why.split_whitespace().collect();
             fill(&words.log_unreadable, &[("why", &why.join(" "))])

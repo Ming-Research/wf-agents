@@ -13,7 +13,7 @@ use work::Time;
 use super::super::api::Past;
 use super::super::nightly::{Due, Seen, Verdict, classify, settle};
 use super::super::schedule::utc_minute;
-use super::fast::{CLIPPY_STEP, clippy_log, job, junit};
+use super::fast::{CLIPPY_STEP, clippy_log, job, junit, long_step_log};
 use super::*;
 use crate::git::tests::history;
 
@@ -617,6 +617,34 @@ async fn the_log_of_a_failed_job_that_a_fault_kept_from_being_read_is_said_so_an
         .find(|job| job.name == "lint")
         .expect("the job that failed");
     assert_eq!(lint.tail.as_deref(), Some(CLIPPY_STEP));
+    running.abort();
+}
+
+// The step a failed job printed is given whole by a request, but the reading is kept for as long as the history is: it
+// holds the last `process::TAIL` bytes of the step, the error that ended it last, and not the whole.
+#[tokio::test(start_paused = true)]
+async fn the_reading_of_a_failed_job_keeps_only_the_end_of_its_long_step() {
+    let hub = Hub::new().with(declaring(&["nightly.yml"]));
+    hub.github().logged(12, &long_step_log(1_000));
+    hub.github().scheduled(
+        "nightly.yml",
+        "main",
+        nightly_run(2, "failure", 1),
+        failed_jobs(),
+        Some(("test-results", junit())),
+    );
+    let (running, mut readings) = watching(&hub);
+    let read = readings.recv().await.unwrap();
+    let lint = (read.found.as_ref().unwrap().jobs.iter())
+        .find(|job| job.name == "lint")
+        .expect("the job that failed");
+    let tail = lint.tail.as_deref().expect("its log was read");
+    assert!(tail.len() <= crate::process::TAIL, "{}", tail.len());
+    assert!(
+        tail.ends_with("Building stage 00999\n##[error]Process completed with exit code 1."),
+        "{tail}"
+    );
+    assert!(!tail.contains("##[group]Run ./prove.sh"), "{tail}");
     running.abort();
 }
 

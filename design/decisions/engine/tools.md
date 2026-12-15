@@ -131,6 +131,10 @@ A result is kept whole only where its tool brings in what the store lacks; a rou
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
 
+### decision a-failed-step-is-kept-whole-and-given-as-a-tests-output-is
+The engine keeps the whole of the step that failed a job with no failed test of its own in the result, and a round is given it cut as a failed test's output is, the whole in the result's file.
+- replaced: Keeping only the last 4000 bytes of that step was on main; the architect changed it for the owner, because a proof check with many long errors could not be read whole, and two extra runs were spent reading them in parts.
+
 ### decision a-cut-results-file-is-for-the-round-it-is-given-to
 The file that holds a result whole is written, from what the work and the store hold, as a round given that result is made ready, and is kept for that round alone.
 - replaced: Writing at every round the file of every cut result the work had, so that each stays as young as the work's last round, was on main; the owner changed it, because what comes back is used at once by the next round, and once that round has run it is of no use.

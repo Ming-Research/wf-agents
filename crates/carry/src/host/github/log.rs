@@ -4,19 +4,17 @@
 //! completed with exit code 101.`; after the steps come the clean-up of the actions and of the runner. Only that form,
 //! which is GitHub's own, is read here: what the project's tools print is given as they printed it.
 
-use crate::process;
-
 /// How GitHub begins the line that begins a step.
 const STEP: &str = "##[group]Run ";
 
 /// How GitHub begins the line of an error, such as the one that ends a step that failed.
 const ERROR: &str = "##[error]";
 
-/// The end of what the step that failed the job printed, as its log holds it: the lines from the one that begins the
-/// step to the last error, which ended it, each without the time before it and without its control characters but
-/// tabs, so that neither the escapes that colour it nor what moves a terminal's cursor reaches the reader; and of them
-/// the end, as much as [`process::tail`] keeps of what a check said. With no error, the lines run to the log's end;
-/// with no step begun before them, from its start.
+/// What the step that failed the job printed, as its log holds it, whole: the lines from the one that begins the step
+/// to the last error, which ended it, each without the time before it and without its control characters but tabs, so
+/// that neither the escapes that colour it nor what moves a terminal's cursor reaches the reader. With no error, the
+/// lines run to the log's end; with no step begun before them, from its start. How much of it a round is given is
+/// decided where it is given, as for what a test said.
 pub(super) fn failed_step(log: &str) -> String {
     let lines: Vec<String> = log.lines().map(line).collect();
     let end = (lines.iter())
@@ -27,7 +25,7 @@ pub(super) fn failed_step(log: &str) -> String {
     // default: a log with no error line runs to its end and one with no step line from its start, as the doc says, and
     // the text is still shown.
     let begin = (lines[..end].iter()).rposition(|l| l.starts_with(STEP)).unwrap_or(0);
-    process::tail(lines[begin..end].join("\n").as_bytes())
+    lines[begin..end].join("\n")
 }
 
 /// A line of a log as a reader wants it: without the mark of UTF-8 that may begin the log, without the time GitHub
@@ -65,10 +63,11 @@ mod tests {
     use super::*;
 
     // With no error in it, a log's last step runs to its end; with no step begun, what failed is the log from its
-    // start, the runner's own error ending it. A step longer than the end given is given its end, the error that ended
-    // it last. Microseconds; the test of the host holds a whole log of a job, and this one the edges of it.
+    // start, the runner's own error ending it. A long step is given whole, an error in its middle included, and the
+    // error that ended it last. Microseconds; the test of the host holds a whole log of a job, and this one the edges
+    // of it.
     #[test]
-    fn a_log_with_no_error_gives_its_last_step_one_with_no_step_its_start_and_a_long_step_its_end() {
+    fn a_log_with_no_error_gives_its_last_step_one_with_no_step_its_start_and_a_long_step_whole() {
         let log = "2026-11-21T09:00:00.1Z ##[group]Run first\n2026-11-21T09:00:01Z one\n\
                    2026-11-21T09:00:02.0000000Z ##[group]Run second\n2026-11-21T09:00:03.0000000Z\n\
                    2026-11-21T09:00:03.0000000Z two\n";
@@ -81,11 +80,18 @@ mod tests {
             "Current runner version: '2.329.0'\n##[error]The runner could not download the action."
         );
         let lines: String = (0..1000)
-            .map(|n| format!("2026-11-21T09:00:00.0000000Z line {n:04}\n"))
+            .map(|n| match n {
+                500 => "2026-11-21T09:00:00.0000000Z error: Whole.lean:5:1: the middle one\n".to_string(),
+                n => format!("2026-11-21T09:00:00.0000000Z line {n:04}\n"),
+            })
             .collect();
-        let log = format!("{lines}2026-11-21T09:00:01.0000000Z ##[error]Process completed with exit code 1.\n");
+        let log = format!(
+            "2026-11-21T09:00:00.0000000Z ##[group]Run first\n{lines}2026-11-21T09:00:01.0000000Z ##[error]Process completed with exit code 1.\n"
+        );
         let given = failed_step(&log);
-        assert!(given.len() <= process::TAIL, "{}", given.len());
+        assert!(given.len() > 4000, "{}", given.len());
+        assert!(given.starts_with("##[group]Run first\nline 0000\n"), "{given}");
+        assert!(given.contains("\nerror: Whole.lean:5:1: the middle one\n"), "{given}");
         assert!(
             given.ends_with("line 0999\n##[error]Process completed with exit code 1."),
             "{given}"

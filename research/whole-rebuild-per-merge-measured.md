@@ -30,7 +30,7 @@ as it was at commit 92eca52b9.
 The build machine has no measurement gate installed: a first run on 3 December (run 47065293937) did its prepare phase
 and failed at the step that times, which needs the gate, and kept none of its numbers. So everything is measured in the
 prepare phase, without the gate, and the script prints a summary and ends with 1: the workflow keeps only what a
-failed step printed, and the engine gives its last 4,000 bytes. The repeats under the gate are not made.
+failed step printed, and the engine then gave its last 4,000 bytes. The repeats under the gate are not made.
 
 - Replay, in the prepare phase, with the machine's other jobs running: a checkout and a build directory of their own
   are made at an older commit of main, built from nothing with the tool's wrappers, and measured; then the checkout is

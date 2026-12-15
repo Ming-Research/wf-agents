@@ -962,6 +962,67 @@ pub(crate) mod tests {
         assert_eq!(wholes[0].1, many);
     }
 
+    // What the step that failed a job printed is said as what a test said is, so it is given in the bytes the tool's
+    // words allow too, an error in its middle left out of the message, and the file the words name holds the whole of
+    // it, that error included. The records hold it whole.
+    #[tokio::test]
+    async fn a_failed_step_longer_than_the_words_allow_is_given_cut_as_a_test_s_output_is_and_its_file_holds_it_whole()
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = files_dir(temp.path(), TAG, WORK);
+        let mut tools = bounded();
+        tools
+            .get_mut(RUN_TESTS)
+            .and_then(|tool| tool.given.as_mut())
+            .expect("run_tests is given cut")
+            .bound = 20_000;
+        let tool = tools[RUN_TESTS].clone();
+        let words = tool.result.clone().expect("run_tests says a result");
+        let step: String = (0..3_000)
+            .map(|n| match n {
+                1_500 => "error: Proof.lean:12:3: the error in the middle of the step\n".to_string(),
+                n => format!("Building stage {n:05}\n"),
+            })
+            .collect();
+        assert!(step.len() > 10 * words.output_bytes && step.len() < 20_000 * 10);
+        let job = fill(
+            &words.job,
+            &[
+                ("name", "proof"),
+                ("how", "failed (failure)"),
+                ("time", ""),
+                ("link", ""),
+            ],
+        );
+        let said = format!(
+            "{job}\n{}",
+            fill(&words.output, &[("said", &flow::system::fenced(step.trim_end()))])
+        );
+        let work = work_with(&said, "{}");
+        let shown = given(&work, &tools, &results_words(), &dir, work.halts.keys().copied());
+        let text = &shown[&HaltId(1)].full;
+        assert!(
+            text.starts_with(&format!("{job}\n  What it said:\n```\nBuilding stage 00000\n")),
+            "{text}"
+        );
+        assert!(
+            text.contains("lines,") && text.contains("bytes of what it said are left out]"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("the error in the middle of the step") && text.len() < 2 * words.output_bytes,
+            "{} bytes",
+            text.len()
+        );
+        assert!(text.contains("is in the file"), "{text}");
+        keep_wholes(&work, &tools, &dir, work.halts.keys().copied())
+            .await
+            .unwrap();
+        let file = std::fs::read_to_string(dir.join("1.txt")).unwrap();
+        assert!(file.contains("error: Proof.lean:12:3: the error in the middle of the step\n"));
+        assert_eq!(*work.results[&HaltId(1)], *said);
+    }
+
     /// A work that asked `run_tests` and `query` once each, with these results.
     fn work_with(tests: &str, query: &str) -> work::Work {
         let ask = |name: &str, input: &str| {

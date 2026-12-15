@@ -1260,7 +1260,9 @@ impl<A: Api> GitHub<A> {
                 name: job.name.clone(),
                 url: job.url.clone(),
                 tail: (ends.iter().find(|end| end.job == job.id)).map(|end| match &end.said {
-                    Ok(said) => said.clone(),
+                    // The reading is kept for as long as the history is, so it holds the end of the step, not the
+                    // whole of it, which a round is given by the result of a request.
+                    Ok(said) => crate::process::tail(said.as_bytes()),
                     Err(why) => format!("its log could not be read: {}", one_line(why)),
                 }),
             })

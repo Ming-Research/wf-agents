@@ -10,8 +10,8 @@ whole rebuild (`ci/whole_rebuild.py --lowest`), then measures it again up to 45 
 a summary of what it measured, at most 45 lines, and ends with 1. The first measurement, at commit 92eca52b9, replayed
 main's latest first parents in the same directory before its repeats, and its summary was of that.
 The workflow's step that times cannot run on the build machine, which has no measurement gate installed, and the
-workflow keeps nothing a measurement prints unless it fails: the engine gives the end of what a failed step printed,
-4,000 bytes, and that is how the summary is read.
+workflow keeps nothing a measurement prints unless it fails: the engine then gave the end of what a failed step
+printed, 4,000 bytes, and that is how the summary was read.
 """
 
 import json

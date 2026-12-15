@@ -76,11 +76,11 @@ skipped = "skipped"
 not_run = "not run: {why}"
 not_built = "not built: {why}"
 output = "  What it said:\n{said}"
-# What a round is given of what a test that failed said is at most `output_bytes`: one that said more is given as its
-# beginning and its end, with `output_cut` between them, in which `{lines}` is how many whole lines and `{bytes}` how
-# many bytes are left out. The engine keeps what each test said whole in its records, and cuts it only where a round is
-# given it, in a result of this tool and in a block whose file says it holds test results, so that one test cannot take
-# the room of the others.
+# What a round is given of what a test that failed said, or of what a step that failed a job printed, is at most
+# `output_bytes`: one that said more is given as its beginning and its end, with `output_cut` between them, in which
+# `{lines}` is how many whole lines and `{bytes}` how many bytes are left out. The engine keeps what each test and step
+# said whole in its records, and cuts it only where a round is given it, in a result of this tool and in a block whose
+# file says it holds test results, so that one test or step cannot take the room of the others.
 output_bytes = 4000
 output_cut = "[{lines} lines, {bytes} bytes of what it said are left out]"
 also_on_main = "  This test also failed on {main}, at its head {head}."
@@ -103,10 +103,9 @@ state_queued = "waiting for a runner"
 job_skipped = "did not run"
 job_untimed = " (GitHub gives no time for it)"
 job_missing = "the run has no job of that name"
-# Beneath a job that failed with no failed test of its own to say why, as a lint: `{said}` the end of what the step that
-# failed it printed, as the job's log on GitHub holds it, without its colours and times; or `{why}` its log could not be
-# read.
-step_end = "  The end of what its failed step printed:\n{said}"
+# Beneath a job that failed with no failed test of its own to say why, as a lint, where its log could not be read: `{why}`.
+# Where it was read, what the step that failed it printed, as the job's log on GitHub holds it, without its colours and
+# times, is said as `output` says what a test said, and is cut as that is.
 log_unreadable = "  Its log could not be read: {why}"
 no_junit = "The run uploaded no JUnit results the engine can read, so no test's result is known, and the engine reads no log to guess one: {why}."
 verdict_by = "the full workflows of the commit ({urls})"

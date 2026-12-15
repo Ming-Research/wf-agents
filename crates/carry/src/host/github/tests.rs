@@ -859,11 +859,11 @@ async fn a_red_test_and_a_red_job_hold_the_work_and_are_said_with_what_the_test_
 }
 
 // Beside a job whose own failed test says why, the check says a job that failed with nothing in the results to say why
-// by the end of what the step that failed it printed, as its log holds it without colours and times, and a job whose
+// by what the step that failed it printed, as its log holds it without colours and times, and a job whose
 // log cannot be read in one line; the first job's log is not read. Well under a second alone, a repository on disk and
 // GitHub in memory; the one test of a job's log on the check before a merge.
 #[tokio::test]
-async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_the_end_of_its_failed_step() {
+async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_what_its_failed_step_printed() {
     let hub = Hub::new();
     let head = hub.committed().await;
     let red = || Outcome::Failed("failure".into());
@@ -881,7 +881,7 @@ async fn the_check_says_a_job_that_failed_with_no_failed_test_of_its_own_by_the_
     );
     let jobs = format!(
         "The jobs:\n- test: failed (failure) in 60 s https://github.example/checks/test\n- lint: failed (failure) in \
-         60 s https://github.example/checks/lint\n  The end of what its failed step printed:\n```\n{}\n```\n- docs: \
+         60 s https://github.example/checks/lint\n  What it said:\n```\n{}\n```\n- docs: \
          failed (failure) in 60 s https://github.example/checks/docs\n  Its log could not be read: HTTP 404: Not Found",
         fast::CLIPPY_STEP
     );
