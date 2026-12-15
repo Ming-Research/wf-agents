@@ -399,7 +399,26 @@ fn every_list() -> Work {
         text: "Why?".to_string(),
     });
     // What came back of the first round of the first run, which its observation belongs to.
-    w.back.insert((run, 1), work::Back::HandedIn(Vec::new()).into());
+    w.back.insert(
+        (run, 1),
+        work::Back::Returned {
+            dealt_with: Vec::new(),
+            handed: Vec::new(),
+            asks: Vec::new(),
+            found: Vec::new(),
+            said: Box::new(work::Said {
+                observations: vec!["An observation of the first round.".to_string()],
+                ..work::Said::default()
+            }),
+            engine: Vec::new(),
+            waits_for: None,
+            read: Vec::new(),
+            seen: Vec::new(),
+            protected: Default::default(),
+            expected: Default::default(),
+        }
+        .into(),
+    );
     w.waited.insert((run, 1), 1_234);
     w.observed.push(work::Observed { run, round: 1, n: 1 });
     w

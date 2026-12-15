@@ -535,6 +535,43 @@ fn a_block_version_over_the_bound_is_read_by_its_row_id_on_the_real_store_with_t
     );
 }
 
+// The case of an observation a run kept, on the real store: its text is read by a query from its own row, and what came
+// back of its round, which holds the text too, is not read. Fails where the real schema keeps no text in the row of such
+// an observation, or opens the return to agents.
+#[test]
+fn the_text_of_an_observation_a_run_kept_is_read_from_its_row_and_the_return_it_came_in_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(store::FILE);
+    let _store = store::Store::open(&file).unwrap();
+    let db = Connection::open(&file).unwrap();
+    // The round stands alone: the run it names is not made, which the store's foreign keys would refuse.
+    db.pragma_update(None, "foreign_keys", false).unwrap();
+    db.execute(
+        "INSERT INTO back (work, run, round, back) VALUES (1240, 7, 1, ?1)",
+        [r#"{"Returned":{"said":{"observations":["First.","What the observation says."]}}}"#],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO observations (number, work, run, round, n, text) VALUES (4302, 1240, 7, 1, 2, 'What the observation says.')",
+        [],
+    )
+    .unwrap();
+    let real = real_tool();
+    let querying = Querying::new(on(), Some(&real), dir.path(), store::SCHEMA);
+    assert_eq!(
+        rows(&ask(
+            &querying,
+            "SELECT text, title FROM observations WHERE number = 4302"
+        )),
+        [json!({"text": "What the observation says.", "title": null})]
+    );
+    let said = ask(&querying, "SELECT back FROM back");
+    assert!(
+        said.starts_with("The query failed: ") && !said.contains("First."),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_query_that_runs_too_long_is_stopped() {
     let kept = kept(
