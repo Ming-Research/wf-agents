@@ -2813,7 +2813,8 @@ pub struct SentBackFaults {
     /// where the work could not go on with the return taken.
     pub would_stall: String,
     /// `{block}` a block of waits named as dealt with by a return while the wait of its entry `{reference}`, given to
-    /// the run, still stands and no act among the calls made since the cell last dealt with the block cleared it or explained why only the owner can.
+    /// the run, still stands and no act among the calls made since the cell last dealt with the block cleared it or
+    /// said why it is left to the owner.
     pub wait_stands: String,
 }
 

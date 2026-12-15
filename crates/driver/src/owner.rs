@@ -94,6 +94,30 @@ pub fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, ends: &Ends) -> Opt
     can_end.then_some(project)
 }
 
+/// What a return that names a block of the architect's waits as dealt with owes for one wait that stands, read once for
+/// the batch that disposes of it and the check that sends the return back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Owed {
+    /// An act of the architect clears it, and saying why it stays is no disposition: a question the architect may answer.
+    Act,
+    /// An act of the architect clears it, or a remark or a talk that gives its reference says why it is left to the
+    /// owner: a question the owner reserved, a block people write, a pause, a limit.
+    ActOrReason,
+    /// No act of the architect touches it, so that nothing is owed: a stop after a provider's safety refusal, the
+    /// agents' program that cannot run.
+    Nothing,
+}
+
+/// What a return owes for a wait that ends this way, on this flow.
+pub(crate) fn owed(owner_only_questions: &[String], ends: &Ends) -> Owed {
+    match ends {
+        Ends::Answer { question, .. } if owner_only_questions.iter().any(|name| name == question) => Owed::ActOrReason,
+        Ends::Answer { .. } => Owed::Act,
+        Ends::Write { .. } | Ends::Resume | Ends::GoOn { .. } | Ends::LetGo { .. } => Owed::ActOrReason,
+        Ends::Cancel | Ends::Outside { .. } => Owed::Nothing,
+    }
+}
+
 /// Why the project's architect cannot answer this question. The flow names both exceptions to the switch.
 pub(crate) enum AnswerRefusal {
     SwitchOff,
@@ -1131,5 +1155,40 @@ mod tests {
         let waits = installation_waits(together(1, 93, Some(4000)), words);
         assert_eq!(waits.len(), 1);
         assert_eq!(waits[0].since, Time(4000));
+    }
+
+    // What a return owes for a wait is told by how it ends and, for a question, by whether the owner reserved it. Fails
+    // where a kind owes what another does: a safety stop that is asked about, a pause that cannot be left to the owner,
+    // or a question the architect may answer that can be explained away.
+    #[test]
+    fn what_a_return_owes_for_a_wait_is_told_by_how_it_ends() {
+        let reserved = ["scope".to_string()];
+        let answer = |question: &str| Ends::Answer {
+            question: question.to_string(),
+            version: Some(1),
+        };
+        let owed = |ends: Ends| owed(&reserved, &ends);
+        assert_eq!(owed(answer("other")), Owed::Act);
+        assert_eq!(owed(answer("scope")), Owed::ActOrReason);
+        let write = Ends::Write {
+            block: decide::BlockId::from("verdict"),
+            value: None,
+        };
+        assert_eq!(owed(write), Owed::ActOrReason);
+        assert_eq!(owed(Ends::Resume), Owed::ActOrReason);
+        assert_eq!(owed(Ends::GoOn { halt: HaltId(1) }), Owed::ActOrReason);
+        assert_eq!(
+            owed(Ends::LetGo {
+                cell: CellId::from("write")
+            }),
+            Owed::ActOrReason
+        );
+        assert_eq!(owed(Ends::Cancel), Owed::Nothing);
+        assert_eq!(
+            owed(Ends::Outside {
+                what: "mend it".to_string()
+            }),
+            Owed::Nothing
+        );
     }
 }

@@ -1251,23 +1251,18 @@ impl OnCopies<'_> {
                 if *of != item || proof.work != held.head.number.0 {
                     return None;
                 }
-                let reserved = match &wait.ends {
-                    Ends::Answer { question, .. } => held.flow.owner_only_questions.iter().any(|name| name == question),
-                    Ends::Write { .. } => true,
-                    _ => false,
-                };
+                // Whether the architect may leave the wait to the owner, saying why, as a disposition of it.
+                let left = owner::owed(&held.flow.owner_only_questions, &wait.ends) == owner::Owed::ActOrReason;
                 let explained = match (act, &wait.ends) {
                     // An act on a version that is not the question's latest, or a message that says nothing, is
                     // refused by the engine, and a batch with a refused act is refused whole: only the wait is matched.
                     (BatchAct::Answer { question, .. }, Ends::Answer { question: q, .. }) if question == q => false,
                     (BatchAct::GoOn { .. }, Ends::LetGo { .. } | Ends::GoOn { .. })
                     | (BatchAct::Resume { .. }, Ends::Resume) => false,
-                    (BatchAct::Remark { question, .. }, Ends::Answer { question: q, .. })
-                        if reserved && question == q =>
-                    {
+                    (BatchAct::Remark { question, .. }, Ends::Answer { question: q, .. }) if left && question == q => {
                         true
                     }
-                    (BatchAct::Talk { wait: Some(link), .. }, _) if reserved && link == &reference => true,
+                    (BatchAct::Talk { wait: Some(link), .. }, _) if left && link == &reference => true,
                     _ => return None,
                 };
                 Some((reference, (item, explained)))

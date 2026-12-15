@@ -925,20 +925,24 @@ impl Driver {
         waits
             .into_iter()
             .filter(|(_, (_, proof))| !disposed.contains(proof))
-            .filter(|(reference, (item, _))| self.wait_stands(*item, reference, now) == Some(true))
+            .filter(|(reference, (item, _))| self.wait_owed(*item, reference, now) == Some(true))
             .map(|(reference, _)| (named.clone(), reference))
             .collect()
     }
 
-    /// Whether the wait of this reference stands now, as the live decision of its item's work says it: none where the
-    /// work's cell is running, which waits for no one, or the decision cannot be read.
-    fn wait_stands(&self, item: ItemNumber, reference: &str, now: Time) -> Option<bool> {
+    /// Whether the wait of this reference stands now and a return that names its block as dealt with owes something for
+    /// it ([`owner::owed`]), as the live decision of its item's work says it: none where the work's cell is running,
+    /// which waits for no one, or the decision cannot be read.
+    fn wait_owed(&self, item: ItemNumber, reference: &str, now: Time) -> Option<bool> {
         let held = self.held_of(item)?;
         let (going_on, waits) = current_state(held, self.room(Some(held.head.number), true, now))?;
         if going_on {
             return None;
         }
-        Some(waits.iter().any(|(key, _)| key.reference(item) == reference))
+        Some(waits.iter().any(|(key, wait)| {
+            key.reference(item) == reference
+                && owner::owed(&held.flow.owner_only_questions, &wait.ends) != owner::Owed::Nothing
+        }))
     }
 
     /// Checks an exact delivered wait using the live decision, before the tool renders its bounded result.

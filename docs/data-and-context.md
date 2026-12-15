@@ -162,7 +162,7 @@ new session lacks it.
       (`{ latest_entries = 20 }`), or every one where there are fewer: so that a work that never ends is not given
       more each round. Which data are records of entries their files say (`records_entries`). Of a record of waits the
       owner is to clear, its file also says that what a cell does about each entry is verified (`verifies_dispositions`):
-      an act that clears a wait or explains why only the owner can breaks a streak of calls, and a return that names the
+      an act that clears a wait or says why it is left to the owner breaks a streak of calls, and a return that names the
       datum as dealt with while an entry its run was given still stands, with no such act among the calls made since the cell last dealt with it, is sent
       back, where the architects answer.
     - **The new entries.** Of a record of entries the cell watches, each version later than the one the cell last
