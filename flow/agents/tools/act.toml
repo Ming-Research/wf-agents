@@ -78,6 +78,11 @@ words = '''
 # The most requests of it one return holds: the form of a return holds its list to as many, and the engine sends back a
 # return that asks it more often. One batch makes every act of a return, so a return holds one.
 requests = 1
+# A request of it that its cell had not asked since it last handed something in is progress toward the limit of calls: a
+# run that dealt with nothing and asked it one is not counted as a run that only asked for calls, since what it asks is
+# new to the cell (`research/calls-limit-stops-read.md`). The same request asked again is counted; a request the tool
+# refuses is new, since the engine judges as it takes the return.
+new_request_is_progress = true
 # The most bytes of the words of one `tell`: another project's architect is given twenty such entries in a round at
 # most, so 80 KB, less than one request of `look` gives.
 tell_bytes = 4096

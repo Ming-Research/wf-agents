@@ -31,6 +31,8 @@ words = '''
 # return that asks it more often. Above the 1 the most of any return asked
 # (`research/requests-per-return-measured.md`).
 requests = 4
+# Not `new_request_is_progress`: each fork costs, so a cell that only asks for forks is counted toward the limit of calls
+# (`research/calls-limit-stops-read.md`).
 
 [texts]
 unreadable = "No fork was asked: the request is not `{\"work\": n, \"run\": n, \"round\": n, \"into\": \"block\", \"question\": \"...\"}`, `round` left out or a number: {error}."

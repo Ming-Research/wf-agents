@@ -1088,9 +1088,69 @@ pub enum Ask {
     Person { who: Who, question: String },
 }
 
+impl Ask {
+    /// Whether the two are the same request of a tool: the same tool, and a request that is the same text or that reads
+    /// as the same JSON, whatever the order of its keys and its white space. A request of a tool that cannot be read as
+    /// JSON is the same only as the same text.
+    pub fn same_request(&self, other: &Ask) -> bool {
+        let (
+            Ask::Tool { name, input },
+            Ask::Tool {
+                name: other_name,
+                input: other_input,
+            },
+        ) = (self, other)
+        else {
+            return false;
+        };
+        if name != other_name {
+            return false;
+        }
+        if input == other_input {
+            return true;
+        }
+        match (
+            serde_json::from_str::<serde_json::Value>(input),
+            serde_json::from_str::<serde_json::Value>(other_input),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            // default: a request that is not JSON is the same request only as the same text, which was tried above.
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(name: &str, input: &str) -> Ask {
+        Ask::Tool {
+            name: name.to_string(),
+            input: input.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_request_is_the_same_where_its_text_or_its_json_is_the_same_and_its_tool_is() {
+        let query = request("query", r#"{"sql": "select 1", "rows": 3}"#);
+        assert!(query.same_request(&request("query", r#"{"sql": "select 1", "rows": 3}"#)));
+        assert!(query.same_request(&request("query", r#"{"rows":3,"sql":"select 1"}"#)));
+        assert!(!query.same_request(&request("query", r#"{"sql": "select 1", "rows": 4}"#)));
+        assert!(!query.same_request(&request("version", r#"{"sql": "select 1", "rows": 3}"#)));
+        assert!(!query.same_request(&Ask::Person {
+            who: Who::Owner,
+            question: "select 1".to_string(),
+        }));
+    }
+
+    #[test]
+    fn a_request_that_is_not_json_is_the_same_only_as_the_same_text() {
+        let text = request("look", "the items");
+        assert!(text.same_request(&request("look", "the items")));
+        assert!(!text.same_request(&request("look", "the  items")));
+        assert!(!request("look", "{").same_request(&request("look", "{ ")));
+    }
 
     fn took(usd_micros: u64) -> Took {
         Took {

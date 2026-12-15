@@ -5,7 +5,7 @@
 use flow::FaultKind::*;
 use flow::{FLOW_FILE, Has};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, valid};
+use crate::support::{at, compiled, edit, faults, faults_with, has, names, valid};
 
 const JUDGE_INPUTS: &str = r#"watches = ["plan"]"#;
 
@@ -29,6 +29,21 @@ fn the_tools_a_cell_may_ask_for_are_compiled_in_the_order_written_and_a_cell_tha
     let compiled = compiled(&judge_tools(r#"["run_tests", "query"]"#));
     assert_eq!(tools(&compiled, "judge"), ["run_tests", "query"]);
     assert_eq!(tools(&compiled, "plan"), Vec::<String>::new());
+}
+
+#[test]
+fn the_tools_the_engine_says_a_new_request_of_is_progress_are_carried_by_the_compiled_flow() {
+    let source = judge_tools(r#"["run_tests", "query"]"#);
+    assert_eq!(
+        flow::compile(&source, &has()).expect("compiles").progress_tools,
+        names(&[])
+    );
+    let progress = Has {
+        progress_tools: names(&["query", "version"]),
+        ..has()
+    };
+    let compiled = flow::compile(&source, &progress).expect("compiles");
+    assert_eq!(compiled.progress_tools, names(&["query", "version"]));
 }
 
 #[test]

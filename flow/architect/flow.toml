@@ -58,8 +58,8 @@ reads = ["{each}_questions", "{each}_words"]
 # P1 for a change of the policy; three of K1's runs in a row that each ask for one, with no run of P1 for the owner's
 # answer or words between, show that the two do not agree, and the owner decides. `returns`, as in the other flows: a
 # return sent back three times in one run is a fault the agent does not see. `calls` stands only where too few rows of a
-# cell's runs asking for calls with no verified progress are history to draw a line from: the line of those rows, of
-# the cell's own or of the flow's, is its limit otherwise. Chosen, not measured.
+# cell's runs asking for calls with no verified progress and no request new to their row are history to draw a line
+# from: the line of those rows, of the cell's own or of the flow's, is its limit otherwise. Chosen, not measured.
 [limits]
 runs = 3
 returns = 3

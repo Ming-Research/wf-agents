@@ -203,8 +203,9 @@ pub enum Waited {
     /// A cell after this one has sent it back, this many times in a row, and so would the next run be: the owner
     /// lets it go on or cancels the work. `by` is the sender whose row reached the limit.
     Limit { runs: u32, by: CellId },
-    /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, and it would be entered
-    /// again for their results: the owner lets it go on or cancels the work.
+    /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, no call among them a
+    /// request that was new, nor a verified disposition made, and it would be entered again for their results: the
+    /// owner lets it go on or cancels the work.
     Calls { runs: u32 },
     /// A free slot: the cell takes one, and as many rounds that take one are under way as the engine has slots. The
     /// engine gives it the first that comes free, in its order.
@@ -2467,10 +2468,34 @@ fn asked_by<'a>(ix: &Indexed<'a>, run: RunId, finish: &'a Finished) -> impl Iter
         .filter(move |c| ended.is_none_or(|e| c.at > e) && c.at < finish.at)
 }
 
-/// Whether the run asked for calls and dealt with nothing, as the limit of calls counts a run.
+/// Whether the run asked for calls and dealt with nothing, and no request it asked was new to its cell's row of calls
+/// ([`crate::records::CallEvidence::NewRequests`]), as the limit of calls counts a run.
 pub(crate) fn asks_only(ix: &Indexed<'_>, run: &Fin<'_>) -> bool {
     run.finish.dealt_with.as_ref().is_some_and(Vec::is_empty)
+        && !ix.asked_anew(run.run.started.run)
         && asked_by(ix, run.run.started.run, run.finish).next().is_some()
+}
+
+/// The calls the cell's runs asked for in its row of calls: its runs that finished, from the latest back, while each
+/// dealt with nothing and asked for calls, however they were counted by the limit of calls, the latest run's calls
+/// first. The row a run whose return is being taken is in, which that run is not yet in. The calls are read from the
+/// runs of the row alone, so that what it reads grows with the row, not with the work's history.
+pub fn asked_in_call_row(records: &Records, cell: &CellId) -> Vec<HaltId> {
+    records.with_index(|index, _, _| {
+        let ix = Indexed::new(records, index);
+        let mut asked = Vec::new();
+        for fin in ix.finished_of(cell).rev() {
+            let before = asked.len();
+            if fin.finish.dealt_with.as_ref().is_none_or(|dealt| !dealt.is_empty()) {
+                break;
+            }
+            asked.extend(asked_by(&ix, fin.run.started.run, fin.finish).map(|call| call.halt));
+            if asked.len() == before {
+                break;
+            }
+        }
+        asked
+    })
 }
 
 /// Whether a run for these reasons is a way round: something new runs it, and every new version was written by a cell

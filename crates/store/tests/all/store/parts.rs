@@ -217,6 +217,11 @@ fn every_list() -> Work {
             }],
         },
     });
+    let anew = at(&w);
+    w.records.push_call_progress(decide::records::CallProgress {
+        at: anew,
+        evidence: decide::records::CallEvidence::NewRequests { run, halts: vec![call] },
+    });
     let place = at(&w);
     w.merges.push(work::Merged {
         at: place,

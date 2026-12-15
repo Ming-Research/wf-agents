@@ -1487,15 +1487,25 @@ fn finish(
     // `take` refuses a return that asks for a person, so each call asked for here is of a tool, which the engine makes
     // itself.
     let asked = !asks.is_empty();
-    for ask in asks {
-        rest_at(work, run, None, Halt::Asked(ask), effects);
-    }
-    if asked
-        && dealt_with.is_empty()
-        && let Some(evidence) = track_calls(flow, &work.records, run)
-    {
-        let at = work.tick();
-        work.records.push_call_progress(CallProgress { at, evidence });
+    // The row of calls the cell's runs asked in is read before this run's calls are rested at, so that none of them is
+    // in it.
+    let row = if asked && dealt_with.is_empty() && !flow.progress_tools.is_empty() {
+        row_of_calls(work, run)
+    } else {
+        Vec::new()
+    };
+    let halts: Vec<HaltId> = asks
+        .into_iter()
+        .map(|ask| rest_at(work, run, None, Halt::Asked(ask), effects))
+        .collect();
+    if asked && dealt_with.is_empty() {
+        let evidence = track_calls(flow, &work.records, run)
+            .into_iter()
+            .chain(new_requests(flow, work, run, &row, &halts));
+        for evidence in evidence.collect::<Vec<_>>() {
+            let at = work.tick();
+            work.records.push_call_progress(CallProgress { at, evidence });
+        }
     }
     let at = work.tick();
     for h in handed {
@@ -1533,6 +1543,46 @@ fn finish(
     if work.records.questions.len() > asked_before {
         asked::tell(flow, work);
     }
+}
+
+/// What the cell's runs before this one asked in its row of calls, as asks: of each call, its tool and request.
+fn row_of_calls(work: &Work, run: RunId) -> Vec<Ask> {
+    let Some(started) = work.records.started_of(run) else {
+        return Vec::new();
+    };
+    (decide::asked_in_call_row(&work.records, &started.cell).iter())
+        .filter_map(|halt| match work.halts.get(halt)? {
+            Halt::Asked(ask) => Some(ask.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The evidence of what the run asked, as its return was taken, that no earlier run of its cell's row of calls asked:
+/// of the tools that say a new request is progress, each request that is not the same as one asked before in the row
+/// or earlier in this return. It is judged here, with the request in hand, and kept as it was judged: the deciding code
+/// reads no request, and a flow of a later day must not judge the past again. A request the tool will refuse counts as
+/// new, since no result exists as the return is taken. None where the run dealt with something, which ends the row, or
+/// where no request is new.
+fn new_requests(flow: &Compiled, work: &Work, run: RunId, row: &[Ask], halts: &[HaltId]) -> Option<CallEvidence> {
+    if flow.progress_tools.is_empty() {
+        return None;
+    }
+    let mut seen: Vec<&Ask> = row.iter().collect();
+    let mut anew = Vec::new();
+    for halt in halts {
+        // default: a halt that is not of a tool, which no return that asks a person gets so far as to rest at, is not a
+        // request of a tool that says a new one is progress.
+        let Some(Halt::Asked(ask @ Ask::Tool { name, .. })) = work.halts.get(halt) else {
+            continue;
+        };
+        if !flow.progress_tools.contains(name) || seen.iter().any(|before| before.same_request(ask)) {
+            continue;
+        }
+        seen.push(ask);
+        anew.push(*halt);
+    }
+    (!anew.is_empty()).then_some(CallEvidence::NewRequests { run, halts: anew })
 }
 
 /// The watched entries the cell was given and can still dispose of through its calls: of the first block its run was

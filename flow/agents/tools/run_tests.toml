@@ -26,6 +26,8 @@ could_not_check = "The check could not be run: {why}"
 # return that asks it more often. Above the 36 the most of any return asked
 # (`research/requests-per-return-measured.md`).
 requests = 40
+# Not `new_request_is_progress`: the same request runs again on new code, which a request does not show, and each run
+# costs, so a cell that only asks for runs is counted toward the limit of calls (`research/calls-limit-stops-read.md`).
 
 [request]
 type = "object"

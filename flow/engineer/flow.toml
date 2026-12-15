@@ -49,8 +49,8 @@ change = ["code", "title", "evidence", "tests", "head"]
 # 256 recorded works with a send, this count stops 38, where the old count (5 sends back from all cells together)
 # stopped 58; 29 of those 58 do not stop at 3, and work 401, sent back five times by five different cells, runs on
 # (`research/send-back-per-judge-measured.md`). `returns` is chosen, not measured. `calls` stands only where too few
-# rows of a cell's runs asking for calls with no verified progress are history to draw a line from: the line of those
-# rows, of the cell's own or of the flow's, is its limit otherwise.
+# rows of a cell's runs asking for calls with no verified progress and no request new to their row are history to draw a
+# line from: the line of those rows, of the cell's own or of the flow's, is its limit otherwise.
 [limits]
 runs = 3
 returns = 3

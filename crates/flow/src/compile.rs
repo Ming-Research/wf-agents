@@ -45,6 +45,10 @@ pub struct Compiled {
     /// The engine's tools every agent cell of the flow may ask for, in the order `flow.toml` names them; none where it
     /// names none, and each agent cell names its own.
     pub tools: Vec<String>,
+    /// The tools of the engine whose request new to its cell's row of calls is progress toward the limit of calls: what
+    /// the engine that compiled the flow had of them ([`Has::progress_tools`]), the flow's own files beside which the
+    /// tools' files are read saying so.
+    pub progress_tools: BTreeSet<String>,
     /// The groups of the flow's blocks, by name, each with its blocks as `flow.toml` names them.
     pub groups: BTreeMap<String, Vec<String>>,
     /// The limits of the flow as a whole.
@@ -320,6 +324,9 @@ pub struct Has {
     pub acts: BTreeSet<String>,
     /// The tools an agent may ask the engine for in its return.
     pub tools: BTreeSet<String>,
+    /// Of those, the tools whose request that its cell had not asked since the cell last handed something in is
+    /// progress toward the limit of calls (`new_request_is_progress` of the tool's file).
+    pub progress_tools: BTreeSet<String>,
     /// The parts that the engine places in the system prompt of every line's session itself. A line names none of
     /// them, and no set of the flow's rules has the name of one.
     pub system: BTreeSet<String>,
@@ -1047,6 +1054,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
             })
             .collect(),
         tools: parsed.tools.clone(),
+        progress_tools: has.progress_tools.clone(),
         groups: flow_file.groups.clone(),
         limits,
         waits: parsed.waits.clone(),

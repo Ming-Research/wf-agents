@@ -2449,9 +2449,10 @@ pub fn act_line(history: &[&ActRound], cell: &CellId, least: usize) -> Option<f6
     judged(&own, &[], least, Scope::Cell, Scope::Flow).map(|line| line.value)
 }
 
-/// The most runs in a row of the cell, each asking for calls and dealing with nothing, that the history of such rows
-/// holds as usual: the whole number the line of the cell's own rows reaches where at least `least` of them are
-/// history, else that of every row of the flow, at least one; none where fewer than `least` of those are.
+/// The most runs in a row of the cell, each dealing with nothing and asking for calls with no request new to its row
+/// among them, that the history of such rows holds as usual: the whole number the line of the cell's own rows reaches
+/// where at least `least` of them are history, else that of every row of the flow, at least one; none where fewer than
+/// `least` of those are.
 pub fn calls_line(history: &[&Streaked], cell: &CellId, least: usize) -> Option<decide::CallsLine> {
     let own: Vec<f64> = (history.iter())
         .filter(|s| s.cell.as_ref() == Some(cell))

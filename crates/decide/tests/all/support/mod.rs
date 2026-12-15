@@ -485,6 +485,28 @@ impl World {
         call
     }
 
+    /// The cell's run asks for a call of the engine's as `asks` does, and the return asked a request new to the cell's
+    /// row of calls, as the engine's evidence says ([`decide::records::CallEvidence::NewRequests`]).
+    pub fn asks_anew(&mut self, cell: &str) -> HaltId {
+        let run = self.open(cell);
+        self.returns(cell);
+        let call = HaltId(self.id());
+        let at = self.tick();
+        self.records.push_halted(Halted {
+            halt: call,
+            run,
+            on: None,
+            at,
+        });
+        let at = self.tick();
+        self.records.push_call_progress(decide::records::CallProgress {
+            at,
+            evidence: decide::records::CallEvidence::NewRequests { run, halts: vec![call] },
+        });
+        self.finish_dealing(cell, &[], &[]);
+        call
+    }
+
     /// Starts and finishes the cell, what it wrote waiting for a new version of this block, which a source outside the
     /// work writes, as the engine's own check says where what fails also fails on main.
     pub fn run_waiting_for(&mut self, cell: &str, writes: &[(&str, Says)], block: &str) -> Seq {

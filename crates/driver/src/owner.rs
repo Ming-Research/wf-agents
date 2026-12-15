@@ -898,12 +898,12 @@ mod tests {
         let wait = at("write", vec![Waited::Calls { runs: 5 }]);
         assert_eq!(
             of(&kept_with(false), &wait)[0].why,
-            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is past its limit: the \
+            "The cell ran 5 times in a row dealing with nothing and asking for calls with nothing new among them, which is past its limit: the \
              line of its own 30 such rows of runs allows 5 at most."
         );
         assert_eq!(
             of(&kept_with(true), &wait)[0].why,
-            "The cell ran 5 times in a row asking for calls and dealing with nothing, which is past its limit: the \
+            "The cell ran 5 times in a row dealing with nothing and asking for calls with nothing new among them, which is past its limit: the \
              line of 30 such rows of runs of every cell of the flow allows 5 at most, the cell's own being too few."
         );
     }

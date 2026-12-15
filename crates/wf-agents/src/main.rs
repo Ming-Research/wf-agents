@@ -31,6 +31,9 @@ mod installing;
 #[path = "tests/names.rs"]
 mod names;
 mod processor;
+#[cfg(test)]
+#[path = "tests/progress_tools.rs"]
+mod progress_tools;
 mod reference;
 mod running;
 mod situations;
@@ -725,6 +728,9 @@ fn has(beside: Option<&flow::agents::Agents>) -> Has {
         values: driver::values(),
         acts: names(&ACTS),
         tools: names(&TOOLS),
+        // default: where the files beside the flows cannot be read no tool is known to say so, and what would read them
+        // says why, as for the reserved names of the system prompt.
+        progress_tools: beside.map(flow::agents::Agents::progress_tools).unwrap_or_default(),
         system: system.into_iter().flatten().collect(),
     }
 }

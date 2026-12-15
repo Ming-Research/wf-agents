@@ -1025,8 +1025,8 @@ pub enum Waited {
     /// A cell after this one, `by`, has sent it back this many times in a row, and so would the next run be: the owner
     /// lets it go on or cancels the work.
     Limit { runs: u32, by: String },
-    /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, and it would be entered
-    /// again for their results: the owner lets it go on or cancels the work.
+    /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, no request among them new
+    /// to its row, and it would be entered again for their results: the owner lets it go on or cancels the work.
     Calls { runs: u32 },
     /// A free slot of its project: as many rounds of agents of the project's works are under way as the project has
     /// slots, and the engine gives it the first that comes free, in its order.

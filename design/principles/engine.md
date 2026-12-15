@@ -7,8 +7,8 @@ A function of a work's flow, configuration and records alone decides its next st
 Why: A pure function can be tested on every case and rerun on any history: a new rule was tried on 23 recorded works, no agent run. Both defects a review confirmed were in next-step code reading and writing the database; scripted trials missed both. A wait naming nobody gets no answer. (Articles 2 and 7)
 
 ### principle state-from-records
-A work's state is what its records and pushed commits say: each run, what it handed in and the versions it was built on, kept whole and only added to. What can be worked out from them, such as where a work stands or what it waits for, is not stored beside them unless measured too slow to work out.
-Why: A stored position, a cell and its callers, had to be read rightly by every rule: one reading the cell alone sent a work back forever once its cell asked for a tool. Worked out from records, a position has one reading, and append-only records show any past moment, to trace a fault or test a rule.
+A work's state is what its records and pushed commits say: each run, what it handed in and what it was built on, kept whole and only added to. What can be worked out from them, as where a work stands, is not stored unless too slow to work out or judged from what the deciding code does not read.
+Why: A stored position had to be read by every rule alike: one reading the cell alone sent a work back forever. Worked out from records, a state reads the same at any past moment. A judgment from what the deciding code does not read, as a request being new, is kept as made, so the past reads by its rule.
 
 ### principle outside-behind-interfaces
 Everything the engine reaches outside itself (running an agent, a tool, the clock, a notice to a person, storage) is reached through an interface with a real implementation and one for tests.

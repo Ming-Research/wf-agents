@@ -7,6 +7,8 @@ use crate::records::{CallEvidence, HaltId, Records, RunId, Seq, WaitDisposition}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Progress {
     tracked: SharedMap<RunId, usize>,
+    /// The runs whose return asked a request new to their cell's row of calls.
+    anew: SharedMap<RunId, ()>,
     evidence: SharedMap<HaltId, usize>,
     credited: SharedMap<(u64, String), ()>,
     settled: SharedMap<CellId, SharedVec<CallStep>>,
@@ -30,6 +32,7 @@ impl Index {
             match &entry.evidence {
                 CallEvidence::Track { run, .. } => self.progress.tracked.insert(*run, n),
                 CallEvidence::Disposed { halt, .. } => self.progress.evidence.insert(*halt, n),
+                CallEvidence::NewRequests { run, .. } => self.progress.anew.insert(*run, ()),
             };
         }
         let later = |at: Seq| self.latest.is_none_or(|previous| at > previous);
@@ -104,13 +107,18 @@ impl Index {
             at: known,
             start: start.at,
             highest: start.at,
-            asks_only: !results.is_empty(),
+            asks_only: !results.is_empty() && !self.progress.anew.contains_key(&run),
         };
         Some((&start.cell, step, results))
     }
 }
 
 impl<'a> Indexed<'a> {
+    /// Whether the run's return asked a request new to its cell's row of calls ([`CallEvidence::NewRequests`]).
+    pub(crate) fn asked_anew(&self, run: RunId) -> bool {
+        self.index.progress.anew.contains_key(&run)
+    }
+
     pub(crate) fn tracks_calls(&self, run: RunId) -> bool {
         self.index.progress.tracked.contains_key(&run)
     }
@@ -175,7 +183,7 @@ impl Records {
             .take_while(|progress| progress.at > since)
             .filter_map(|progress| match &progress.evidence {
                 CallEvidence::Disposed { waits, .. } => Some(waits),
-                CallEvidence::Track { .. } => None,
+                CallEvidence::Track { .. } | CallEvidence::NewRequests { .. } => None,
             })
             .flatten()
             .cloned()

@@ -193,6 +193,17 @@ against the limit of returns sent back like any other thing wrong with a return.
 (the waits are the owner's then, and no act could clear one), for a wait of a work whose cell is running (whether it
 stands is not known), or for a return that does not say what it dealt with. It does not read what K1 says in a talk.
 
+Every cell's streak of calls without progress is also broken by a request new to the cell's row of calls. The row is the
+cell's runs in a row that dealt with nothing and asked for calls, up to the run whose return is being taken. As the
+engine takes that return it compares each request of a tool whose file says `new_request_is_progress` (`query`,
+`version`, `look`, `act`) with the requests asked in the row and earlier in the return: the same tool and the same JSON,
+whatever the order of its keys. If any is new, it keeps one `NewRequests` entry in the call evidence, before the run's
+finish, and the walk and the history of the limit read only that entry, so a flow of a later day does not judge past
+runs again. `run_tests` and `fork` are not such tools. A request the tool will refuse counts as new, since no result
+exists as the return is taken. Where every request of a run was asked before, the run counts toward the limit as before.
+Investigation, fetching earlier records and reporting a blocker ask new requests, and are not counted; a cell asking the
+same request again and again is stopped at the line of its history.
+
 The owner's words in an item's talk reach K1 with the item whole, given by the engine with the entry, so that K1 reads
 the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
 item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
@@ -714,7 +725,8 @@ is given are in the data's table above; the page's are in part 2.
   after, and why this way was taken.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 - The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times
-  in a run, a cell's runs in a row that only ask for calls with no verified progress, and three of K1's runs in a row
+  in a run, a cell's runs in a row that only ask for calls with no verified progress and no request new to their row,
+  and three of K1's runs in a row
   that each ask P1 for a change of the policy with no run of P1 for the owner's answer or words between, the flow's one
   way round.
 

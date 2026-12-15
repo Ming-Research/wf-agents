@@ -702,6 +702,11 @@ pub enum CallEvidence {
     },
     /// Verified dispositions kept with the result that reports them.
     Disposed { halt: HaltId, waits: Vec<WaitDisposition> },
+    /// The run asked, as its return was taken, for these calls, each of a tool whose request new to its cell's row of
+    /// calls is progress, and none of them as one that cell's earlier runs in that row asked: the run is not one that
+    /// only asked for calls. Judged once, as the return is taken, and read so, never worked out again by the flow of
+    /// a later day (principle the-past-as-it-ran).
+    NewRequests { run: RunId, halts: Vec<HaltId> },
 }
 
 /// A halt has its result.

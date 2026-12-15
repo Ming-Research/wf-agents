@@ -1125,6 +1125,15 @@ impl Agents {
         format!("{root}/{path}")
     }
 
+    /// The names of the tools whose files say a request of them that is new to its cell's row of calls is progress
+    /// ([`Tool::new_request_is_progress`]).
+    pub fn progress_tools(&self) -> BTreeSet<String> {
+        (self.tools.iter())
+            .filter(|(_, tool)| tool.new_request_is_progress)
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// The names of the tools whose files say their results are not kept ([`Tool::kept`]).
     pub fn results_not_kept(&self) -> BTreeSet<String> {
         (self.tools.iter())
@@ -2841,6 +2850,12 @@ pub struct Tool {
     /// file that says nothing keeps it.
     #[serde(default = "kept")]
     pub kept: bool,
+    /// Whether a request of it that its cell had not asked since the cell last handed something in is progress toward
+    /// the limit of calls: a run that dealt with nothing and asked it such a request is not counted as one that only
+    /// asked for calls. A tool whose same request can bring something new, as a run of the tests on new code, or that
+    /// costs each time, says nothing and is not.
+    #[serde(default)]
+    pub new_request_is_progress: bool,
     /// The shape of a request of it.
     pub request: toml::Value,
     /// The most requests of it one return holds (at least one): the form of a return holds the tool's list to as many,

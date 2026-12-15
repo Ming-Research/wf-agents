@@ -29,15 +29,17 @@ A choice or list changes meaning when its value changes; prose when its writer s
 - rejected: an agent proposed that the engine not record such an empty write as a version when it takes the return; the owner rejected it, because the record would no longer show that the cell wrote it, and a later reader could not replay it by the rule of that time.
 
 ### decision every-way-round-has-a-limit
-A work waits for a person at three limits: consecutive send-backs by one sender, rejected returns in one run, and consecutive runs that ask only for calls without verified progress.
+A work waits for a person at three limits: consecutive send-backs by one sender, rejected returns in one run, and consecutive runs that only ask for calls and bring nothing new.
 - replaced: Recording and reporting counts of a work's loops, with nothing limited, was on main; the owner changed it, because a loop that spends nothing but keeps going round still needs a limit or a count.
 - replaced: Counting all of a cell's ways round together, whoever sent it back, was on main; the owner changed it, because a work stopped at five send-backs from three different reviews, each mended in one round (data: `research/send-back-per-judge-measured.md`).
 
 ### decision the-limit-of-calls-is-the-line-of-the-cells-history
-A cell's consecutive runs that only ask for calls without verified progress are limited by its own or the flow's history, recorded with each return, or by the flow's limit until then.
+A cell's consecutive runs that only ask for calls, with no verified progress or new request, are limited by its own or the flow's history, recorded with each return, or by the flow's limit until then.
 - replaced: Counting every run that only asked for calls toward the limit was on main; the architect changed it for the owner, because successful actions exhausted the limit while more of the same batch still blocked work.
 - replaced: A limit of calls written in the flow, the same for every cell, was on main; the owner changed it, because the number was chosen and not measured, and each cell's own history says what is usual for it (data: `research/line-past-extremes-measured.md`).
 - rejected: an agent proposed no limit of calls where the history is too short to draw a line; the owner rejected it, because the loop of a new project would then have no limit.
+- replaced: Counting every run that only asked for calls and cleared no owner wait as no progress was on main; the architect changed it for the owner, because investigation, fetching records and reporting a blocker counted as idle and stopped two works (data: `research/calls-limit-stops-read.md`).
+- rejected: the owner proposed no stop of the architect by its count of calls, only a warning; the architect rejected it for the owner, because an architect looping for real would have no stop, and the engine would treat one cell apart.
 
 ### decision dependencies-reach-the-walk-as-a-datum
 The walk learns whether the items a work depends on have merged or been cancelled only from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.

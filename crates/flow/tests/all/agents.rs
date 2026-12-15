@@ -227,6 +227,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         assert_eq!(tool.given_bytes.map(|b| b as i64), bytes, "{name}");
         let kept = file.get("kept").map(|v| v.as_bool().unwrap());
         assert_eq!(tool.kept, kept != Some(false), "{name}");
+        let progress = file.get("new_request_is_progress").map(|v| v.as_bool().unwrap());
+        assert_eq!(tool.new_request_is_progress, progress == Some(true), "{name}");
         assert_eq!(tool.request, file["request"], "{name}");
         assert_eq!(
             tool.unreadable.as_deref(),
@@ -361,6 +363,34 @@ fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_kee
     assert!(read.tools["query"].kept);
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
     assert_eq!(not_kept, ["look", "version"]);
+}
+
+// A tool says in its own file whether a request of it that its cell had not asked in its row of calls is progress toward
+// the limit of calls, so that the engine names no tool: the reads of the engine's records and views, `query`, `version`
+// and `look`, and `act`, say so; `run_tests` and `fork`, whose same request can bring something new on new code or cost
+// each time, say nothing and are not. A file that says nothing is not, and one that says it in other than a yes or a no
+// is refused. Fails where the engine counts a request new by a tool's name, where a file that says nothing is progress,
+// or where a value that is no boolean is taken.
+#[test]
+fn a_tool_s_file_says_whether_a_new_request_of_it_is_progress_and_one_that_says_nothing_is_not() {
+    let read = read_beside();
+    let progress: Vec<String> = read.progress_tools().into_iter().collect();
+    assert_eq!(progress, ["act", "look", "query", "version"]);
+    assert!(!read.tools["run_tests"].new_request_is_progress && !read.tools["fork"].new_request_is_progress);
+    let dir = copy("progress-tools");
+    change(&dir, "agents/tools/query.toml", "new_request_is_progress = true\n", "");
+    let read = agents::read(&dir).unwrap();
+    assert!(!read.tools["query"].new_request_is_progress);
+    let progress: Vec<String> = read.progress_tools().into_iter().collect();
+    assert_eq!(progress, ["act", "look", "version"]);
+    change(
+        &dir,
+        "agents/tools/look.toml",
+        "new_request_is_progress = true\n",
+        "new_request_is_progress = \"yes\"\n",
+    );
+    assert!(agents::read(&dir).is_err(), "a value that is no boolean was taken");
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

@@ -27,6 +27,7 @@ mod merge_landed_orders;
 mod merging_outside;
 mod must_write;
 mod named_tests;
+mod new_requests;
 mod paused_answers;
 mod pausing;
 mod pending;
