@@ -8,3 +8,4 @@ extern crate test_support;
 
 mod failures;
 mod hooks;
+mod usage;

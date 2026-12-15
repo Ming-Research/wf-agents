@@ -488,12 +488,12 @@ nightly_not_due = "- {workflow}: not run yet, {why}{run}"
 # another at a usage limit, then a line for each, `accounts_line`: `{name}`, the `{program}` it was added for, `{in_use}`
 # as `accounts_in_use` says it of the account in use, `{moves}` as `accounts_open` or `accounts_closed` says whether the
 # engine may move to it, `{limit}` as `accounts_not_limited`, `accounts_limited` (`{at}`, when the limit resets) or
-# `accounts_limited_unknown` says it, and `{usage}`: `accounts_no_usage_said` of a program that says no usage,
+# `accounts_limited_unknown` says it, and `{usage}`: `accounts_no_usage_said` of an account whose program says no usage,
 # `accounts_usage_unknown` of one that has said none yet, or `accounts_usage` with `{windows}`, each `accounts_window`
 # (`{name}`, `{used}` as `accounts_used` or `accounts_used_unknown` says it, `{resets}` as `accounts_resets` says it,
 # `{refused}` as `accounts_refused` says it where the service refuses its calls in the window); and, where the latest look
-# at its usage failed, `accounts_look_failed` with `{why}`, and `accounts_cannot_run` where the program could not run
-# under the account.
+# at its usage failed or the program's own read of the usage could not be made, `accounts_look_failed` with `{why}`, and
+# `accounts_cannot_run` where the program could not run under the account.
 accounts_none = "No account is registered, so no round runs."
 accounts_head = "Registered accounts, {count}. In use: {in_use}. {moves}"
 accounts_moves_on = "The engine may move to an account open to moves when the one in use is at its usage limit."

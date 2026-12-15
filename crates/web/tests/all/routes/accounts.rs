@@ -97,6 +97,8 @@ impl Outside for ByToken {
                 Some(_) => Heard {
                     found: Found::Well,
                     usage: Some(week(0.3, true)),
+                    not_read: None,
+                    observed: None,
                 },
                 None => Found::Down {
                     failure: Failure::CannotRun,
@@ -132,7 +134,7 @@ impl Outside for ByToken {
         } else {
             Found::Well
         };
-        Box::pin(async move { Heard { found, usage: None } })
+        Box::pin(async move { Heard::from(found) })
     }
 
     fn check_token(&self, program: &str, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
@@ -174,11 +176,18 @@ impl Outside for ByToken {
             } => Some(week(1.0, false)),
             Found::Down { .. } => None,
         };
-        Box::pin(async move { Heard { found, usage } })
+        Box::pin(async move {
+            Heard {
+                found,
+                usage,
+                not_read: None,
+                observed: None,
+            }
+        })
     }
 }
 
-/// Claude as an account may be added for it: a token got by its command, lasting a year, no login, usage said.
+/// Claude as an account may be added for it: a token got by its command, lasting a year, no login, usage said of a token.
 fn claude_program() -> AccountProgram {
     AccountProgram {
         name: "claude".to_string(),
@@ -187,18 +196,21 @@ fn claude_program() -> AccountProgram {
             .to_string(),
         life_ms: Some(YEAR_MS),
         login_command: None,
-        usage_reported: true,
+        usage_by_token: true,
+        usage_by_login: true,
     }
 }
 
-/// Codex as an account may be added for it: a login signed in by this command, no end to a token, no usage said.
+/// Codex as an account may be added for it: a login signed in by this command, no end to a token, usage said of a login
+/// and none of an API key.
 fn codex_program(login: &str) -> AccountProgram {
     AccountProgram {
         name: "codex".to_string(),
         adding: "Paste an OpenAI API key.".to_string(),
         life_ms: None,
         login_command: Some(login.to_string()),
-        usage_reported: false,
+        usage_by_token: false,
+        usage_by_login: true,
     }
 }
 
@@ -314,7 +326,8 @@ async fn an_account_is_added_once_its_token_is_checked_and_no_answer_holds_a_tok
             "name": "claude",
             "adding": "Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.",
             "login": null,
-            "usageReported": true
+            "usageByToken": true,
+            "usageByLogin": true
         }])
     );
     assert_eq!(page["closed"], Value::Null);
@@ -456,7 +469,7 @@ async fn a_login_whose_name_is_a_path_is_refused_and_nothing_is_recorded() {
 // the program cannot run in is refused with its words and records nothing, one at its usage limit is added saying its
 // reset, one well is added; it is listed as a login, lasting until no time since the program renews it, beside a token's
 // account that lasts a year; the page gives the command that signs the program in and says that the program reports
-// no usage; and the account can be removed, and taken as the one in use whichever program it was added for. Fails
+// usage of a login and none of an API key; and the account can be removed, and taken as the one in use whichever program it was added for. Fails
 // where a login is given a token's end, or is listed as a token, or is added though its check fails, or a login of
 // another program is not taken.
 #[tokio::test(start_paused = true)]
@@ -467,7 +480,14 @@ async fn an_account_of_a_login_is_added_once_its_directory_is_checked_and_listed
     let page = get_json(&router, PATH).await;
     assert_eq!(page["programs"][1]["name"], "codex");
     assert_eq!(page["programs"][1]["login"], command);
-    assert_eq!(page["programs"][1]["usageReported"], false);
+    assert_eq!(
+        (
+            page["programs"][1]["usageByToken"].as_bool(),
+            page["programs"][1]["usageByLogin"].as_bool()
+        ),
+        (Some(false), Some(true)),
+        "an API key has no usage windows and a login has"
+    );
     assert_eq!(
         page["programs"][0]["login"],
         Value::Null,

@@ -1074,6 +1074,11 @@ pub struct CheckWords {
     pub offline: String,
     /// What the check asks the agents' service, which it answers: the whole request.
     pub request: String,
+    /// The title of the observation the engine adds where the service refused the check's short request at the
+    /// account's usage limit and the usage the program read names no window it refuses: `{account}` the account.
+    pub unlike_title: String,
+    /// The text of that observation: `{account}` the account.
+    pub unlike_text: String,
 }
 
 /// What a keep-warm ping sends, and why one failed.
@@ -4585,6 +4590,8 @@ fn cost_file(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<C
             ("program.unregistered", &program.unregistered),
             ("program.stopped", &program.stopped),
             ("check.request", &check.request),
+            ("check.unlike_title", &check.unlike_title),
+            ("check.unlike_text", &check.unlike_text),
             ("work.failed", &work.failed),
         ],
     )?;

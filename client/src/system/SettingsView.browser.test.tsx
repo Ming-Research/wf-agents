@@ -169,7 +169,8 @@ describe('the program an account is added for', () => {
       name: 'codex',
       adding: 'Paste an OpenAI API key.',
       login: 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login',
-      usageReported: false,
+      usageByToken: false,
+      usageByLogin: true,
     };
     const accounts = {
       ...base,

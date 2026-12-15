@@ -254,7 +254,8 @@ fn account_programs(data: &Path, named: &[(Arc<dyn program::Program>, String)]) 
             adding: program.adding(command),
             life_ms: program.token_life_ms(),
             login_command: account::Logins::new(data, program, command).map(|logins| logins.command()),
-            usage_reported: program.reports_usage(),
+            usage_by_token: program.reports_usage(program::Sign::Token),
+            usage_by_login: program.reports_usage(program::Sign::Login),
         })
         .collect()
 }
@@ -649,9 +650,9 @@ mod tests {
 
     // The accounts that may be added for each program are told by that program how a token is got, how long it lasts,
     // whether it has logins and whether it says the usage of an account, whichever program the engine runs: Claude's
-    // tokens last a year and its usage is said; Codex has logins, no token that ends and no usage. Fails where the page
-    // would show an end date for a login, a usage the program does not say, or the words of the program in use for
-    // another's.
+    // tokens last a year and its usage is said; Codex has logins, no token that ends and a usage said only of a login.
+    // Fails where the page would show an end date for a login, a usage the program does not say, or the words of the
+    // program in use for another's.
     #[test]
     fn the_programs_an_account_may_be_added_for_say_how_a_token_lasts_whether_it_has_logins_and_whether_usage_is_said()
     {
@@ -666,11 +667,12 @@ mod tests {
         let names: Vec<&str> = programs.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["claude", "codex"]);
         assert_eq!(programs[0].life_ms, Some(claude::account::LIFE_MS));
-        assert!(programs[0].usage_reported);
+        assert!(programs[0].usage_by_token && programs[0].usage_by_login);
         assert_eq!(programs[0].login_command, None);
         assert_eq!(programs[0].adding, claude.adding("claude"));
         assert_eq!(programs[1].life_ms, None);
-        assert!(!programs[1].usage_reported);
+        // Codex's usage windows are a ChatGPT plan's, which only an account of a login has; an API key has none.
+        assert!(!programs[1].usage_by_token && programs[1].usage_by_login);
         assert!(programs[1].login_command.is_some());
         assert_eq!(programs[1].adding, codex.adding("codex"));
         // The keychain makes the login directories of Codex's accounts whichever program the list names first.

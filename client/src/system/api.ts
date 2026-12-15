@@ -780,12 +780,14 @@ export interface Account {
 }
 
 /// What the agents' service last said of an account's usage: each window it named; whether a look under it is under
-/// way; and why the latest look under it failed, where it did, and whether that was the program that could not run under
-/// the account (what a new sign-in of a login mends, which a network that is down is not).
+/// way; why the latest look under it failed, where it did, and whether that was the program that could not run under
+/// the account (what a new sign-in of a login mends, which a network that is down is not); and why the program's own
+/// read of its usage in the latest look could not be made or read, where the look made it and it failed.
 export interface AccountUsage {
   windows: UsageWindow[];
   looking: boolean;
   failed: string | null;
+  notRead: string | null;
   cannotRun: boolean;
 }
 
@@ -838,8 +840,10 @@ export interface AccountProgram {
   /// The command that signs the program in in the login directory of an account, with `{name}` where the account's
   /// name goes; none where the program has no accounts of that kind.
   login: string | null;
-  /// Whether the program says the usage of an account; the page does not say "not seen" where it never does.
-  usageReported: boolean;
+  /// Whether the program says the usage of an account added with a token, and of one added with a login directory; the
+  /// page does not say "not seen" of an account whose program never does.
+  usageByToken: boolean;
+  usageByLogin: boolean;
 }
 
 /// The accounts the engine looks under as the owner opens them.

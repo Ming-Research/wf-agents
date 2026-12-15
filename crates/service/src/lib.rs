@@ -1239,6 +1239,9 @@ impl Service {
                 // an owner's look at the accounts leaves it, and what it said of the usage is taken as the look's.
                 if let (Some(account), Some(heard)) = (&under, &heard) {
                     accounts = self.driver.looked(now, account, &heard.found, heard.usage.clone());
+                    accounts |= self.driver.usage_not_read(account, heard.not_read.clone());
+                    let said = self.say_heard(now, account, heard)?;
+                    self.observed |= said;
                 }
                 // A check to move to an account is kept as it was taken, and takes the account where it found it well;
                 // it is no time the driver was told.
@@ -1308,9 +1311,12 @@ impl Service {
                 // A look that finds the account well is a check that does: it ends the account's usage limit, and the
                 // rounds that held begin.
                 let (changed, todos) = (self.driver)
-                    .look_found(now, began, &account, &heard.found, heard.usage)
+                    .look_found(now, began, &account, &heard.found, heard.usage.clone())
                     .map_err(Fault::Driver)?;
                 accounts = changed;
+                accounts |= self.driver.usage_not_read(&account, heard.not_read.clone());
+                let said = self.say_heard(now, &account, &heard)?;
+                self.observed |= said;
                 self.hand(now, todos)?;
             }
             Message::Along {
@@ -2881,6 +2887,17 @@ impl Service {
             nightly: true,
             main,
         });
+    }
+
+    /// Adds the observation of the engine's own project that a check under this account says of what it heard, where it
+    /// says one; gives whether it added one.
+    fn say_heard(&mut self, now: Time, account: &str, heard: &Heard) -> Result<bool, Fault> {
+        let Some((title, text)) = heard.observed.clone() else {
+            return Ok(false);
+        };
+        (self.driver)
+            .note_unlike_usage(now, &self.carriers.engine_project, account, title, text)
+            .map_err(Fault::Driver)
     }
 
     /// Tells whoever listens that the accounts or their usage changed, and nothing else.

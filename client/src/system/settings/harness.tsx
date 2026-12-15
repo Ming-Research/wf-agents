@@ -100,10 +100,13 @@ export const known = (name: string, own: Partial<ProgramFacts> = {}): ProgramFac
 });
 
 /// The accounts page of the fixture with Claude, the program of the account in use, given this login command, and the usage it
-/// says or not.
+/// says or not, of an account of either kind.
 export function withLogin(login: string | null, usageReported = true): AccountsPage {
   const base = fixtureAccounts();
-  return { ...base, programs: [{ ...base.programs[0], login, usageReported }] };
+  return {
+    ...base,
+    programs: [{ ...base.programs[0], login, usageByToken: usageReported, usageByLogin: usageReported }],
+  };
 }
 
 /// The accounts page of the fixture with Codex also an agents' program an account may be added for, by a login: the
@@ -119,7 +122,8 @@ export function withCodex(): AccountsPage {
         name: 'codex',
         adding: 'Paste an OpenAI API key.',
         login: 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login',
-        usageReported: false,
+        usageByToken: false,
+        usageByLogin: true,
       },
     ],
     accounts: [...base.accounts, { ...base.accounts[2], name: 'spare', program: 'codex', login: true, lasts: null, usage }],

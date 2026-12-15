@@ -500,8 +500,10 @@ pub struct AccountProgram {
     /// The command the owner runs in a terminal to sign the program in in the login directory of an account, with
     /// `{name}` where the account's name goes; none where its accounts are tokens alone.
     pub login_command: Option<String>,
-    /// Whether the program says the usage of an account, in windows.
-    pub usage_reported: bool,
+    /// Whether the program says the usage of an account added with a token, in windows.
+    pub usage_by_token: bool,
+    /// Whether the program says the usage of an account added with a login directory, in windows.
+    pub usage_by_login: bool,
 }
 
 /// A keep-warm ping of the session of this number of a line of the work.
@@ -1046,12 +1048,24 @@ pub trait Outside: Send + Sync {
 pub struct Heard {
     pub found: Found,
     pub usage: Option<Said>,
+    /// Why the program's own read of the account's usage could not be made or read, where the check made it and it
+    /// failed.
+    pub not_read: Option<String>,
+    /// The title and the text of an observation of the engine that the check says of itself, where what it heard
+    /// contradicts itself: the service refused the short request at the account's usage limit, and the usage the
+    /// program read names no window the service refuses.
+    pub observed: Option<(String, String)>,
 }
 
 impl From<Found> for Heard {
     /// What was found, with no word of usage.
     fn from(found: Found) -> Heard {
-        Heard { found, usage: None }
+        Heard {
+            found,
+            usage: None,
+            not_read: None,
+            observed: None,
+        }
     }
 }
 

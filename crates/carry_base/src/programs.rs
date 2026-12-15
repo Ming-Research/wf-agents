@@ -81,6 +81,13 @@ pub enum Purpose<'a> {
     /// account's credential. It is made while the rounds wait for the outside, and as an account is looked at or
     /// added.
     OutsideCheck(&'a str),
+    /// The agents' program, for the read of an account's usage that its stream does not say: one short start of its
+    /// own interface for a program with such a read ([`program::Program::usage_start`]), made beside the short request
+    /// of [`Purpose::OutsideCheck`] under an account of a login, and only there. It asks the service nothing the model
+    /// answers and spends none of the account's usage. Only the program can ask it, with the account's credential: its
+    /// stream and hooks say nothing of the usage, so no start already made carries it; and it is the one start more a
+    /// check makes, at the check's own pace.
+    OutsideUsage(&'a str),
     /// `sh`, running a command a project's declaration names, such as the local host's checks or a lock command: the
     /// command is the project's own text for a shell, which only a shell runs.
     Declared,
@@ -249,6 +256,7 @@ impl<'a> Purpose<'a> {
             | Purpose::AppToken(name)
             | Purpose::Round(name)
             | Purpose::OutsideCheck(name)
+            | Purpose::OutsideUsage(name)
             | Purpose::ProcessTable(name)
             | Purpose::ProcessLook(name)
             | Purpose::WorkingDirectory(name) => Program::Named(name),

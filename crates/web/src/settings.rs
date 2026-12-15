@@ -388,9 +388,11 @@ pub struct AccountProgramPage {
     /// The command that signs the program in in the login directory of an account, with `{name}` where the account's
     /// name goes; none where it has no accounts of that kind.
     pub login: Option<String>,
-    /// Whether the program says the usage of an account: the page says so, and not that none is seen, where it never
-    /// does.
-    pub usage_reported: bool,
+    /// Whether the program says the usage of an account added with a token: the page says so, and not that none is
+    /// seen, where it never does.
+    pub usage_by_token: bool,
+    /// Whether the program says the usage of an account added with a login directory.
+    pub usage_by_login: bool,
 }
 
 /// How far back the accounts show the accounts taken: seven days, the span the owner reads the agents' week by (judgment).
@@ -451,6 +453,9 @@ pub struct AccountUsage {
     pub windows: Vec<UsageWindow>,
     pub looking: bool,
     pub failed: Option<String>,
+    /// Why the program's own read of the account's usage in the latest look could not be made or read, where the look
+    /// made it and it failed.
+    pub not_read: Option<String>,
     /// Whether the latest look failed because the agents' program could not run under the account: the failure a new
     /// sign-in of a login mends, and no other (a network that is down or a service that is busy mends itself).
     pub cannot_run: bool,
@@ -724,7 +729,8 @@ async fn accounts(State(at): State<Accounted>) -> Response {
             name: program.name.clone(),
             adding: program.adding.clone(),
             login: program.login_command.clone(),
-            usage_reported: program.usage_reported,
+            usage_by_token: program.usage_by_token,
+            usage_by_login: program.usage_by_login,
         })
         .collect();
     let closed = at.handle.tokens().closed();
@@ -799,6 +805,7 @@ fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
             .collect(),
         looking: usage.looking,
         failed: usage.failed,
+        not_read: usage.not_read,
         cannot_run: usage.failure == Some(decide::run::Failure::CannotRun),
     }
 }

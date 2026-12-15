@@ -248,6 +248,15 @@ impl Storage for Unreadable {
         self.store.add_unread_runners_observation(new, at, machine, layers)
     }
 
+    fn add_unlike_usage_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        account: &str,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_unlike_usage_observation(new, at, account)
+    }
+
     fn unhandled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
         self.store.unhandled_machine_faults()
     }

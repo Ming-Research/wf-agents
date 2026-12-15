@@ -3967,6 +3967,48 @@ impl Driver {
         self.usage.looked(&self.accounts, now, account, found, said)
     }
 
+    /// Takes why the program's own read of the usage of the account of this name failed in the look that ended, at the
+    /// time the caller's clock gives, none where the look made no read or it was read; gives whether what is known
+    /// changed.
+    pub fn usage_not_read(&mut self, account: &str, why: Option<String>) -> bool {
+        self.usage.not_read(&self.accounts, account, why)
+    }
+
+    /// Adds the observation of the engine's own project that says the windows read of this account's usage did not show
+    /// the usage limit its check met, with this title and text and of no work, unless the latest observation kept for the
+    /// account is not handled yet: the engine says it once while whoever plans the work has not taken it in. Gives
+    /// whether it added one. Where the store fails, the driver stops.
+    pub fn note_unlike_usage(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        account: &str,
+        title: String,
+        text: String,
+    ) -> Result<bool, Fault> {
+        let new = NewObservation {
+            text,
+            title: Some(title),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by: engine_project.to_string(),
+            engine_work: None,
+        };
+        match self.store.add_unlike_usage_observation(&new, now, account) {
+            Ok(added) => {
+                if let Some(number) = added {
+                    self.engine_observed(&new, number);
+                }
+                Ok(added.is_some())
+            }
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
     /// Takes what a look the owner's opening of the accounts asked for found, as [`Driver::looked`] does, the look
     /// having begun at `began`; a look that found the account well is a check that did, so it ends the usage limit the
     /// account met before it began, for every work, and the rounds that limit held begin at once. Gives whether what is

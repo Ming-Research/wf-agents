@@ -50,16 +50,18 @@ pub(super) fn in_memory_dir() -> tempfile::TempDir {
     dir.expect("a directory for the store")
 }
 
-/// The agents' programs the views say of an account's usage by: claude's, which says usage, and codex's, which does not.
+/// The agents' programs the views say of an account's usage by: claude's, which says usage, and codex's, which says it
+/// of an account of a login and not of one of an API key.
 pub(super) fn account_programs() -> Vec<service::AccountProgram> {
-    let program = |name: &str, usage_reported| service::AccountProgram {
+    let program = |name: &str, usage_by_token, usage_by_login| service::AccountProgram {
         name: name.to_string(),
         adding: String::new(),
         life_ms: None,
         login_command: None,
-        usage_reported,
+        usage_by_token,
+        usage_by_login,
     };
-    vec![program("claude", true), program("codex", false)]
+    vec![program("claude", true, true), program("codex", false, true)]
 }
 
 /// A driver over a new store, with the trial flow, its card showing the request, and the flow of what only delivers.

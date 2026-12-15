@@ -61,6 +61,7 @@ fn name(purpose: Purpose<'_>) -> &'static str {
         Purpose::AppSigning => "app signing",
         Purpose::Round(_) => "round",
         Purpose::OutsideCheck(_) => "outside check",
+        Purpose::OutsideUsage(_) => "outside usage",
         Purpose::Declared => "declared",
         Purpose::GroupStopper => "group stopper",
         Purpose::ProcessTable(_) => "process table",

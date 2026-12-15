@@ -270,6 +270,13 @@ pub struct Begun {
     pub agents: Option<Vec<String>>,
 }
 
+/// How an account signs the agents' program in: with a token or key the owner pastes, or in a login directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sign {
+    Token,
+    Login,
+}
+
 /// A window of an account's usage, as the service names it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
@@ -559,10 +566,28 @@ pub trait Program: Send + Sync {
     fn login_faults(&self, _directory: &Path) -> Vec<String> {
         Vec::new()
     }
-    /// Whether the program says the usage of the account it runs under, in windows, as its stream carries them
-    /// ([`Said::Usage`]).
-    fn reports_usage(&self) -> bool {
+    /// Whether the program says the usage of an account that signs it in this way, in windows: in its stream
+    /// ([`Said::Usage`]) or by the short start of [`Program::usage_start`].
+    fn reports_usage(&self, _sign: Sign) -> bool {
         true
+    }
+    /// The short start that asks the service for the usage of the account the program runs under, for a program whose
+    /// stream does not say it; none where the stream does, or where the program has none to ask.
+    fn usage_start(&self) -> Option<Start> {
+        None
+    }
+    /// Whether this line of what [`Program::usage_start`] prints is the answer it waits for, which the carrier reads
+    /// before it ends the program: the program may take its input to be done with only once it has answered.
+    fn usage_answered(&self, _line: &[u8]) -> bool {
+        false
+    }
+    /// What all that [`Program::usage_start`] printed says of the account's usage, `now` being the time of the read in
+    /// milliseconds since 1970, which what it says of a time is held to; or why it says none, in a sentence.
+    fn usage_read(&self, _output: &[u8], _now: u64) -> Result<UsageSaid, String> {
+        Err(format!(
+            "the program {} has no way to read an account's usage",
+            self.name()
+        ))
     }
 
     /// Whether the program takes a model by this name.

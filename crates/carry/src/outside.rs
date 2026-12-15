@@ -3,15 +3,18 @@
 //! by a look at its host; and, once both are well, one short request on the cheapest level's model, in a session that
 //! is not kept, with the agents' program in use, as it makes the request ([`program::Program::check`]), its directory
 //! and environment built as a round's is, with the account's credential, at each check. What is down is said by the
-//! first of them that is, the short request's failure told apart as a round's is ([`failure`]). With no account in use, the check is down with nothing run, in the words beside
-//! the flows (decision no-default-credential).
+//! first of them that is, the short request's failure told apart as a round's is ([`failure`]). With no account in
+//! use, the check is down with nothing run, in the words beside the flows (decision no-default-credential).
 //!
 //! Only the short request finds a token the service refuses, as a command line that cannot run. A token the keychain
 //! cannot give is that too, in the keychain's words. A token not yet kept is checked the same way before it is kept
-//! ([`Check::check_token`]). What the short request's stream says of the account's usage is heard with what was found:
-//! the owner's look at the accounts is this check, under each account looked under. An account of a login directory is
-//! checked the same way before it is added ([`Check::check_login`]), its directory made and the program found with no
-//! sign-in in it, or with what would change the rounds, as a command line that cannot run.
+//! ([`Check::check_token`]). What the short request's stream says of the account's usage is heard with what was found.
+//! Where the program reads the usage of an account of a login by a start of its own
+//! ([`program::Program::usage_start`]), that start is made beside the short request, and what it says of the usage is
+//! heard too, or why it cannot be read. The owner's look at the accounts is this check, under each account looked
+//! under. An account of a login directory is checked the same way before it is added ([`Check::check_login`]), its
+//! directory made and the program found with no sign-in in it, or with what would change the rounds, as a command line
+//! that cannot run.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -35,6 +38,10 @@ use crate::{account, cli, failure, process};
 /// How long the short request is given to be answered: the command line tries a service that does not answer again
 /// itself, for a while, before it says so.
 const REQUEST_WAIT: Duration = Duration::from_secs(120);
+
+/// How long the program's own read of the account's usage is given to answer: one start of the program and one request
+/// to the service, with no model's answer to wait for.
+const USAGE_WAIT: Duration = Duration::from_secs(30);
 
 /// The check of the outside of the agents' rounds, as the installation's settings say how they run.
 pub struct Check {
@@ -120,8 +127,8 @@ impl Check {
 
     /// The agents' program's command line for this start of it, its environment, with the credential, and its
     /// directory.
-    fn command(&self, start: &Start, credential: &Credential) -> Command {
-        let mut command = crate::programs::command(Purpose::OutsideCheck(&self.command));
+    fn command(&self, start: &Start, credential: &Credential, purpose: Purpose<'_>) -> Command {
+        let mut command = crate::programs::command(purpose);
         command
             .args(&start.args)
             .env_clear()
@@ -151,8 +158,9 @@ impl Check {
     /// What is heard under the account: with none, that none is in use, nothing run; its credential not given, a command
     /// line that cannot run; else as [`Check::found`] finds it.
     async fn under(&self, account: Option<Account>) -> Heard {
+        let named = account.as_ref().map(|account| account.name.as_str());
         match account::credential_of(&self.tokens, account.as_ref(), &self.said.no_account).await {
-            Ok(credential) => self.found(&credential).await,
+            Ok(credential) => self.found(&credential, named).await,
             Err(why) => Check::cannot(why),
         }
     }
@@ -167,15 +175,16 @@ impl Check {
         })
         .await;
         match entered {
-            Ok(Ok(login)) => self.found(&Credential::Login(login)).await,
+            Ok(Ok(login)) => self.found(&Credential::Login(login), None).await,
             Ok(Err(why)) => Check::cannot(format!("the login of the account {account} cannot be run in: {why}")),
             Err(e) => Check::cannot(format!("the login of the account {account} could not be read: {e}")),
         }
     }
 
     /// What is down, of the network and the service, in that order, under this credential, with what the service said
-    /// of its usage; well where neither is.
-    async fn found(&self, credential: &Credential) -> Heard {
+    /// of its usage; well where neither is. `account` is the account's name where the credential is of one added, which
+    /// an observation of what the check heard says it by.
+    async fn found(&self, credential: &Credential, account: Option<&str>) -> Heard {
         let network = self.network.clone();
         let down = |why: String| {
             Heard::from(Found::Down {
@@ -186,7 +195,7 @@ impl Check {
         };
         // A look that panicked says so, and is not taken for a network that does not reach the service.
         match tokio::task::spawn_blocking(move || network.reached()).await {
-            Ok(true) => self.request(credential).await,
+            Ok(true) => self.request(credential, account).await,
             Ok(false) => down(self.said.offline.clone()),
             Err(e) => down(format!("{} (the look at the network failed: {e})", self.said.offline)),
         }
@@ -194,9 +203,20 @@ impl Check {
 
     /// What the short request heard, as [`Check::asked`] finds it, said for every caller alike: words of the program's
     /// that hold the token hold it no more, and a request that met the usage limit, where the service named no window,
-    /// says the account is at its limit, with its reset where it was said.
-    async fn request(&self, credential: &Credential) -> Heard {
-        let (found, said) = self.asked(credential).await;
+    /// says the account is at its limit, with its reset where it was said. Where the program reads the usage of the
+    /// account by a start of its own ([`program::Program::usage_start`]), the read is made beside the short request: it
+    /// gives the usage the stream does not say, or why it could not be read. A request that met the usage limit, where
+    /// what was read names no window the service refuses, says the account is at its limit, as the request did, and
+    /// the check says that of itself in an observation.
+    async fn request(&self, credential: &Credential, account: Option<&str>) -> Heard {
+        let (asked, read) = match self.usage_start(credential) {
+            Some(start) => {
+                let (asked, read) = tokio::join!(self.asked(credential), self.read(credential, &start));
+                (asked, Some(read))
+            }
+            None => (self.asked(credential).await, None),
+        };
+        let (found, mut said) = asked;
         let found = match (found, credential.token()) {
             (Found::Down { failure, why, resets }, Some(token)) if !token.secret().is_empty() => Found::Down {
                 failure,
@@ -205,6 +225,30 @@ impl Check {
             },
             (found, _) => found,
         };
+        let (mut not_read, mut observed) = (None, None);
+        match read {
+            Some(Ok(read)) => {
+                let read = cli::usage(read);
+                let refuses = match &read {
+                    Said::Windows(windows) => windows.iter().any(|window| window.refused),
+                    Said::Limit { .. } => true,
+                };
+                let met = matches!(
+                    &found,
+                    Found::Down {
+                        failure: decide::run::Failure::UsageLimit,
+                        ..
+                    }
+                );
+                if met && !refuses {
+                    observed = account.map(|account| self.unlike(account));
+                } else {
+                    said = Some(read);
+                }
+            }
+            Some(Err(why)) => not_read = Some(why),
+            None => {}
+        }
         let usage = match (&found, said) {
             (_, Some(said)) => Some(said),
             (
@@ -217,7 +261,58 @@ impl Check {
             ) => Some(Said::Limit { resets: *resets }),
             (_, None) => None,
         };
-        Heard { found, usage }
+        Heard {
+            found,
+            usage,
+            not_read,
+            observed,
+        }
+    }
+
+    /// The short start that reads the usage of the account the credential is of, where the program has one for an
+    /// account that signs in this way.
+    fn usage_start(&self, credential: &Credential) -> Option<Start> {
+        let sign = match credential {
+            Credential::Token(_) => program::Sign::Token,
+            Credential::Login(_) => program::Sign::Login,
+        };
+        if !self.program.reports_usage(sign) {
+            return None;
+        }
+        self.program.usage_start()
+    }
+
+    /// What the program's own start says of the account's usage, read as the program reads it; or why it could not be
+    /// read, in words that say what the program printed on its standard error where it answered nothing.
+    async fn read(&self, credential: &Credential, start: &Start) -> Result<program::UsageSaid, String> {
+        let command = self.command(start, credential, Purpose::OutsideUsage(&self.command));
+        let answered = |line: &[u8]| self.program.usage_answered(line);
+        let output = process::output_until(command, &start.stdin, USAGE_WAIT, &answered)
+            .await
+            .map_err(String::from)?;
+        // What the program says of a time is held to the time now, so that where the clock cannot be read nothing of
+        // the usage is taken for read.
+        let now = self
+            .clock
+            .now()
+            .map_err(|clock| format!("the usage was not read, as the clock cannot be read: {clock}"))?;
+        self.program.usage_read(&output.stdout, now.0).map_err(|why| {
+            let said = process::tail(String::from_utf8_lossy(&output.stderr).trim().as_bytes());
+            match said.is_empty() {
+                true => why,
+                false => format!("{why}; the program said: {said}"),
+            }
+        })
+    }
+
+    /// The observation that says, of the account of this name, that the service refused the short request at its usage
+    /// limit while what was read of its usage names no window the service refuses: its title and its text.
+    fn unlike(&self, account: &str) -> (String, String) {
+        let slots = [("account", account)];
+        (
+            flow::agents::fill(&self.said.unlike_title, &slots),
+            flow::agents::fill(&self.said.unlike_text, &slots),
+        )
     }
 
     /// What the short request found: well where the service answered it with a message that is no error, else what
@@ -227,7 +322,7 @@ impl Check {
             model: &self.model,
             message: &self.said.request,
         });
-        let command = self.command(&start, credential);
+        let command = self.command(&start, credential, Purpose::OutsideCheck(&self.command));
         let output = match process::output_given(command, &start.stdin, REQUEST_WAIT).await {
             Ok(output) => output,
             Err(unrun) => {
@@ -359,7 +454,7 @@ impl Outside for Check {
     }
 
     fn check_token(&self, _: &str, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
-        Box::pin(async move { self.found(&Credential::Token(token)).await })
+        Box::pin(async move { self.found(&Credential::Token(token), None).await })
     }
 
     fn check_login(&self, _: &str, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
@@ -762,13 +857,14 @@ mod tests {
         );
         std::fs::create_dir_all(logins.dir("plan")).unwrap();
         std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+        // Each check of a login is two starts of Codex's command line: the short request and the read of the usage.
         assert_eq!(checks.check_login("codex", "plan".to_string()).await.found, Found::Well);
-        assert_eq!((calls(codex_dir.path()).len(), calls(claude_dir.path()).len()), (1, 0));
-        assert_eq!(checks.check(Some(login_account("plan"))).await.found, Found::Well);
         assert_eq!((calls(codex_dir.path()).len(), calls(claude_dir.path()).len()), (2, 0));
+        assert_eq!(checks.check(Some(login_account("plan"))).await.found, Found::Well);
+        assert_eq!((calls(codex_dir.path()).len(), calls(claude_dir.path()).len()), (4, 0));
         let fresh = Token::new("sk-ant-oat01-fresh".to_string());
         assert_eq!(checks.check_token("claude", fresh).await.found, Found::Well);
-        assert_eq!((calls(codex_dir.path()).len(), calls(claude_dir.path()).len()), (2, 1));
+        assert_eq!((calls(codex_dir.path()).len(), calls(claude_dir.path()).len()), (4, 1));
         let Found::Down { failure, why, .. } = checks.check_token("other", Token::new("x".to_string())).await.found
         else {
             panic!("a program with no table has no check");
@@ -816,6 +912,8 @@ mod tests {
                     no_account: limit.clone(),
                     offline: limit.clone(),
                     request: limit.clone(),
+                    unlike_title: limit.clone(),
+                    unlike_text: limit.clone(),
                 };
                 for text in [
                     &mut check.words.exited,
@@ -905,15 +1003,15 @@ mod tests {
         let own = format!("{}|", logins.dir("plan").display());
         assert_eq!(
             lines(dir.path(), "given"),
-            [own.clone(), own],
-            "each run was given the account's directory and no key"
+            [own.clone(), own.clone(), own.clone(), own],
+            "each run, the short request and the read of the usage of each check, was given the account's directory and no key"
         );
-        assert_eq!(calls(dir.path()).len(), 2);
+        assert_eq!(calls(dir.path()).len(), 4);
         // An account whose directory is gone is a login to sign in again, and nothing is run for it.
         logins.remove("plan").unwrap();
         let gone = cannot(check.check(Some(login_account("plan"))).await);
         assert!(gone.contains("the login directory of plan is gone"), "{gone}");
-        assert_eq!(calls(dir.path()).len(), 2, "nothing was run");
+        assert_eq!(calls(dir.path()).len(), 4, "nothing was run");
     }
 
     // A few tens of milliseconds: a shell script that waits for a file, run twice. The login directory a check runs in is
@@ -962,5 +1060,217 @@ mod tests {
             assert_eq!(heard.found, Found::Well, "{way}");
             assert_eq!(logins.remove("plan"), Ok(()), "{way}: let go of once the check ended");
         }
+    }
+    /// What Codex's app-server prints for the read of the usage of an account of a login whose two windows are not full.
+    const APP_ANSWER: &str = r#"{"id":0,"result":{"userAgent":"codex"}}
+{"id":1,"result":{"ordinaryUsageAllowed":true,"rateLimits":{"primary":{"usedPercent":23,"windowDurationMins":300,"resetsAt":1792968400},"secondary":{"usedPercent":4,"windowDurationMins":10080,"resetsAt":1793458400}}}}"#;
+
+    /// What it prints where the weekly window is used up and the service says nothing of whether usage is let through.
+    const APP_FULL: &str = r#"{"id":0,"result":{"userAgent":"codex"}}
+{"id":1,"result":{"ordinaryUsageAllowed":null,"rateLimits":{"primary":{"usedPercent":23,"windowDurationMins":300,"resetsAt":1792968400},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1793458400}}}}"#;
+
+    /// What Codex's stream says where the service refused the short request at the account's usage limit.
+    const CODEX_LIMITED: &str = r#"{"type":"thread.started","thread_id":"t"}
+{"type":"turn.started"}
+{"type":"error","message":"You've hit your usage limit. Try again later."}
+{"type":"turn.failed","error":{"message":"You've hit your usage limit. Try again later."}}"#;
+
+    /// A script that plays Codex's command line: this for `exec`, the short request, and that for `app-server`, the
+    /// read of the usage.
+    fn codex_script(exec: &str, app_server: &str) -> String {
+        format!("case \"$1\" in\napp-server)\n{app_server}\n;;\n*)\n{exec}\n;;\nesac")
+    }
+
+    /// The check of Codex's command line, played by this script, under a login of the name `plan` that is signed in.
+    fn check_plan(dir: &std::path::Path, script: &str) -> Check {
+        let (check, logins) = check_codex(dir, script);
+        logins.prepare("plan").unwrap();
+        std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+        check
+    }
+
+    // A check under a login of a program that reads usage by a start of its own makes that start beside the short
+    // request, and says the windows it read, each with its share and its reset in milliseconds, the weekly one as the
+    // one a quota lapses at. Fails where the read is not made, the windows are not those it printed, seconds are taken for
+    // milliseconds, or the start is not the program's own. A few milliseconds: a shell script run twice.
+    #[tokio::test]
+    async fn a_check_under_a_login_reads_its_usage_by_the_programs_own_start_beside_the_short_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = codex_script(&answering(CODEX_ANSWERED), &answering(APP_ANSWER));
+        let check = check_plan(dir.path(), &script);
+        let heard = check.check(Some(login_account("plan"))).await;
+        assert_eq!(heard.found, Found::Well);
+        assert_eq!((heard.not_read, heard.observed), (None, None));
+        let window = |name: &str, used: f64, resets: u64, lapses: bool| Window {
+            name: name.to_string(),
+            utilization: Some(used),
+            resets: Some(Time(resets)),
+            allowed: true,
+            lapses,
+            refused: false,
+        };
+        assert_eq!(
+            heard.usage,
+            Some(Said::Windows(vec![
+                window("five_hour", 0.23, 1_792_968_400_000, false),
+                window("seven_day", 0.04, 1_793_458_400_000, true),
+            ]))
+        );
+        let mut made = calls(dir.path());
+        made.sort();
+        assert_eq!(made.len(), 2, "{made:?}");
+        assert_eq!(made[0], "app-server");
+        assert!(made[1].starts_with("exec "), "{made:?}");
+    }
+
+    // A check under an account of an API key, which has no usage windows, makes no read: only the short request is run.
+    // Fails where the program is started a second time for an account whose usage it cannot read.
+    #[tokio::test]
+    async fn a_check_under_a_token_makes_no_read_of_usage_where_the_program_has_none_to_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = codex_script(&answering(CODEX_ANSWERED), &answering(APP_ANSWER));
+        let (check, _) = check_codex(dir.path(), &script);
+        let heard = check.check_token("codex", Token::new("sk-proj-key".to_string())).await;
+        assert_eq!(heard.found, Found::Well);
+        assert_eq!((heard.usage, heard.not_read, heard.observed), (None, None, None));
+        let made = calls(dir.path());
+        assert_eq!(made.len(), 1, "{made:?}");
+        assert!(made[0].starts_with("exec "), "{made:?}");
+    }
+
+    // The read is made beside the short request and not after it: each of two scripts waits for the other to have begun,
+    // so that a check that made them one after the other would wait for ever. Fails (after twenty seconds) where they
+    // are made one after the other.
+    #[tokio::test]
+    async fn the_read_of_the_usage_is_made_beside_the_short_request_and_not_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let waits = |mine: &str, other: &str, said: &str| {
+            format!(
+                "touch '{}'\nwhile [ ! -f '{}' ]; do sleep 0.01; done\n{}",
+                dir.path().join(mine).display(),
+                dir.path().join(other).display(),
+                answering(said)
+            )
+        };
+        let script = codex_script(
+            &waits("exec_began", "app_began", CODEX_ANSWERED),
+            &waits("app_began", "exec_began", APP_ANSWER),
+        );
+        let check = check_plan(dir.path(), &script);
+        let heard = tokio::time::timeout(Duration::from_secs(20), check.check(Some(login_account("plan"))))
+            .await
+            .expect("the two starts were made together");
+        assert_eq!(heard.found, Found::Well);
+        assert!(matches!(heard.usage, Some(Said::Windows(_))), "{heard:?}");
+    }
+
+    // Where the short request met the usage limit and the read names a window the service refuses, the check says the
+    // windows, with the weekly window's reset, which the program's words of the failure do not give. Fails where the
+    // windows are dropped for a limit with no reset, or the failure is lost.
+    #[tokio::test]
+    async fn a_usage_limit_the_short_request_met_is_said_with_the_windows_read_where_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let exec = format!("{}\nexit 1", answering(CODEX_LIMITED));
+        let check = check_plan(dir.path(), &codex_script(&exec, &answering(APP_FULL)));
+        let heard = check.check(Some(login_account("plan"))).await;
+        assert!(
+            matches!(
+                &heard.found,
+                Found::Down {
+                    failure: Failure::UsageLimit,
+                    ..
+                }
+            ),
+            "{heard:?}"
+        );
+        let Some(Said::Windows(windows)) = &heard.usage else {
+            panic!("{heard:?}");
+        };
+        let full: Vec<(&str, bool, Option<Time>)> =
+            windows.iter().map(|w| (w.name.as_str(), w.refused, w.resets)).collect();
+        assert_eq!(
+            full,
+            [
+                ("five_hour", false, Some(Time(1_792_968_400_000))),
+                ("seven_day", true, Some(Time(1_793_458_400_000)))
+            ]
+        );
+        assert_eq!((heard.not_read, heard.observed), (None, None));
+    }
+
+    // Where the short request met the usage limit and the read names no window the service refuses, the check keeps what
+    // the request said, that the account is at its limit with no reset, shows no window, and adds an observation of
+    // itself that names the account. Fails where the account is taken as able to run for its windows, or nothing says it.
+    #[tokio::test]
+    async fn a_usage_limit_the_windows_read_do_not_show_is_kept_and_says_so_in_an_observation() {
+        let dir = tempfile::tempdir().unwrap();
+        let exec = format!("{}\nexit 1", answering(CODEX_LIMITED));
+        let check = check_plan(dir.path(), &codex_script(&exec, &answering(APP_ANSWER)));
+        let heard = check.check(Some(login_account("plan"))).await;
+        assert!(
+            matches!(
+                &heard.found,
+                Found::Down {
+                    failure: Failure::UsageLimit,
+                    ..
+                }
+            ),
+            "{heard:?}"
+        );
+        assert_eq!(heard.usage, Some(Said::Limit { resets: None }));
+        let slots = [("account", "plan")];
+        assert_eq!(
+            heard.observed,
+            Some((
+                flow::agents::fill(&words().check.unlike_title, &slots),
+                flow::agents::fill(&words().check.unlike_text, &slots)
+            ))
+        );
+        assert!(heard.observed.unwrap().0.contains("plan"));
+    }
+
+    // What the program says of a time is held to the time now: an answer whose reset is in another unit than the one it
+    // is read in gives no window and says why, and where the clock cannot be read nothing is taken for read; the check's
+    // own finding stands in both. Fails where a reset of the wrong unit is shown as a time, or where the read goes on
+    // with no time to hold it to.
+    #[tokio::test]
+    async fn a_reset_of_the_wrong_unit_and_a_clock_that_cannot_be_read_give_no_usage_and_say_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let in_milliseconds = APP_ANSWER.replace("1792968400", "1792968400000");
+        let check = check_plan(
+            dir.path(),
+            &codex_script(&answering(CODEX_ANSWERED), &answering(&in_milliseconds)),
+        );
+        let heard = check.check(Some(login_account("plan"))).await;
+        assert_eq!((heard.found, heard.usage), (Found::Well, None));
+        assert!(heard.not_read.is_some_and(|why| why.contains("resetsAt")));
+        let dir = tempfile::tempdir().unwrap();
+        let mut check = check_plan(
+            dir.path(),
+            &codex_script(&answering(CODEX_ANSWERED), &answering(APP_ANSWER)),
+        );
+        check.clock = Arc::new(Broken);
+        let heard = check.check(Some(login_account("plan"))).await;
+        assert_eq!((heard.found, heard.usage), (Found::Well, None));
+        assert!(
+            heard
+                .not_read
+                .is_some_and(|why| why.contains("the clock cannot be read"))
+        );
+    }
+
+    // A read that cannot be made or read says why, with what the program said, and the check's own finding stands. Fails
+    // where the check fails for it, or says nothing of it.
+    #[tokio::test]
+    async fn a_read_of_the_usage_that_fails_says_why_and_the_check_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = "echo 'error: unrecognized subcommand app-server' >&2\nexit 2";
+        let check = check_plan(dir.path(), &codex_script(&answering(CODEX_ANSWERED), app));
+        let heard = check.check(Some(login_account("plan"))).await;
+        assert_eq!(heard.found, Found::Well);
+        assert_eq!((heard.usage, heard.observed), (None, None));
+        let why = heard.not_read.expect("the read failed");
+        assert!(why.contains("no answer"), "{why}");
+        assert!(why.contains("unrecognized subcommand"), "{why}");
     }
 }

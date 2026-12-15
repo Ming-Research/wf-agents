@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rustix::io::Errno;
@@ -412,6 +412,45 @@ async fn read_stderr(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
         read.extend_from_slice(format!("\n(the standard error could not be read to its end: {why})").as_bytes());
     }
     read
+}
+
+/// How long the standard error of a program that has ended is waited for: a process the program started may hold the pipe
+/// open for as long as it runs, and what the program printed is what it printed.
+const STDERR_GRACE: Duration = Duration::from_millis(100);
+
+/// Reads what a program prints on its standard error into `kept` as it comes, to the end of the pipe; where the pipe
+/// cannot be read to its end, what was read, and why it is no more.
+async fn read_stderr_into(mut pipe: impl tokio::io::AsyncRead + Unpin, kept: Arc<tokio::sync::Mutex<Vec<u8>>>) {
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk).await {
+            Ok(0) => break,
+            Ok(read) => kept.lock().await.extend_from_slice(&chunk[..read]),
+            Err(why) => {
+                let note = format!("\n(the standard error could not be read to its end: {why})");
+                kept.lock().await.extend_from_slice(note.as_bytes());
+                break;
+            }
+        }
+    }
+}
+
+/// What the program's standard error held when its reader ended, or, where the reader does not end within
+/// [`STDERR_GRACE`] because a process the program left holds the pipe, what it held by then and that it was cut.
+async fn stderr_kept(mut task: tokio::task::JoinHandle<()>, kept: &tokio::sync::Mutex<Vec<u8>>) -> Vec<u8> {
+    let ended = tokio::time::timeout(STDERR_GRACE, &mut task).await;
+    let mut text = kept.lock().await.clone();
+    let note = match ended {
+        Ok(Ok(())) => return text,
+        Ok(Err(why)) => format!("\n(the standard error could not be read: {why})"),
+        // default: the grace that passed is no fault of the program's, and the text kept says what it means.
+        Err(_) => {
+            task.abort();
+            "\n(the standard error was held open by a process the program left, and is cut here)".to_string()
+        }
+    };
+    text.extend_from_slice(note.as_bytes());
+    text
 }
 
 /// What the reader of the standard error gave, or why it gave none.
@@ -1170,6 +1209,72 @@ pub(crate) async fn output_given(
         Ok(output) => output,
         Err(_) => Err(Unrun::Timeout(format!(
             "{program} did not end within {} seconds, and was stopped",
+            limit.as_secs()
+        ))),
+    }
+}
+
+/// Runs the program, given this on its standard input, and keeps the input open until `answered` says a line of its
+/// standard output is the answer it waits for, or until the program ends: a program that takes the closing of its input
+/// for the end of what it was asked may leave before it answers. Then it closes the input and stops the program, which
+/// is given no more time, and gives what it printed up to there. A program that does not answer or end within the limit
+/// is stopped and said not to have.
+pub(crate) async fn output_until(
+    mut command: Command,
+    stdin: &[u8],
+    limit: Duration,
+    answered: &(dyn Fn(&[u8]) -> bool + Sync),
+) -> Result<std::process::Output, Unrun> {
+    let program = crate::programs::named(command.as_std().get_program());
+    command.kill_on_drop(true);
+    let cannot = |e: std::io::Error| Unrun::Cannot(format!("{program} cannot be run: {e}"));
+    let ran = async {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(cannot)?;
+        let mut given = child.stdin.take();
+        if let Some(pipe) = given.as_mut() {
+            // default: a program that ends before it reads all of it closes the pipe, which is its own to do; what it
+            // printed says why, and the elapsed limit is turned into the Timeout error that says so.
+            let _ = pipe.write_all(stdin).await;
+        }
+        let said = child.stderr.take().map(|pipe| {
+            let kept = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+            (tokio::spawn(read_stderr_into(pipe, kept.clone())), kept)
+        });
+        let mut printed = Vec::new();
+        if let Some(pipe) = child.stdout.take() {
+            let mut lines = BufReader::new(pipe);
+            loop {
+                let from = printed.len();
+                match lines.read_until(b'\n', &mut printed).await {
+                    Ok(0) => break,
+                    Ok(_) if answered(printed[from..].trim_ascii_end()) => break,
+                    Ok(_) => {}
+                    Err(e) => return Err(cannot(e)),
+                }
+            }
+        }
+        drop(given);
+        // default: a program that has ended already is no fault, and its end is read just below.
+        let _ = child.start_kill();
+        let status = child.wait().await.map_err(cannot)?;
+        let stderr = match said {
+            Some((task, kept)) => stderr_kept(task, &kept).await,
+            None => Vec::new(),
+        };
+        Ok(std::process::Output {
+            status,
+            stdout: printed,
+            stderr,
+        })
+    };
+    match tokio::time::timeout(limit, ran).await {
+        Ok(output) => output,
+        Err(_) => Err(Unrun::Timeout(format!(
+            "{program} did not answer within {} seconds, and was stopped",
             limit.as_secs()
         ))),
     }
@@ -2550,6 +2655,41 @@ mod tests {
             .find(|(name, _)| name == "HOME")
             .map(|(_, value)| value.clone());
         assert_eq!(given, engine);
+    }
+
+    /// The output of a shell given this script, as [`output_until`] gives it, answered by a line that holds `answer`.
+    async fn until(script: &str, limit: Duration) -> Result<std::process::Output, Unrun> {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(script);
+        let answered = |line: &[u8]| String::from_utf8_lossy(line).contains("answer");
+        output_until(command, b"first\nsecond\n", limit, &answered).await
+    }
+
+    // A program that answers and then runs on, holding its input, is stopped once it has answered, with what it printed
+    // up to its answer; one that ends with no answer gives what it printed and its end; one that neither answers nor
+    // ends is stopped at the limit and said not to have answered. Fails where the answer is waited for past the
+    // program's end of its own, the program is left running, or a silent program holds the engine.
+    #[tokio::test]
+    async fn a_program_is_read_until_it_answers_and_then_stopped_and_one_that_does_not_answer_is_stopped_at_the_limit()
+    {
+        let began = std::time::Instant::now();
+        let answered = until(
+            "read a; read b; echo hello; echo answer; exec sleep 30",
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap();
+        assert_eq!(String::from_utf8_lossy(&answered.stdout), "hello\nanswer\n");
+        assert!(!answered.status.success(), "stopped, not ended by itself");
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        let ended = until("read a; echo only; echo oops >&2; exit 3", Duration::from_secs(20))
+            .await
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&ended.stdout), "only\n");
+        assert_eq!(String::from_utf8_lossy(&ended.stderr), "oops\n");
+        assert_eq!(ended.status.code(), Some(3));
+        let silent = until("exec sleep 30", Duration::from_millis(30)).await;
+        assert!(matches!(silent, Err(Unrun::Timeout(_))), "{silent:?}");
     }
 
     #[test]

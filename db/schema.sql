@@ -1348,6 +1348,15 @@ CREATE TABLE reported_runner_layers (
     PRIMARY KEY (observation, layer, name)
 );
 
+-- What the engine said in an observation of an account whose check met a usage limit that the windows read of its usage did
+-- not show: the account, and the observation that said it. The engine adds no second observation of an account while the
+-- latest of them is not handled.
+CREATE TABLE reported_unlike_usages (
+    account TEXT NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation)
+);
+
 -- The text of a project's declaration (`wf-agents.toml` on its main) as the engine read it, once for each text, by its
 -- digest (SHA-1, in hexadecimal).
 CREATE TABLE declaration_texts (

@@ -135,8 +135,9 @@ and those of its look.
     usage limit, as it may every account added; Off says the engine takes it at none, though the owner may still take it
     and the items pinned to it still run under it. While Move on at the limit is Off, each choice says on pointing that it
     takes effect once that is On. When the service last said the usage
-    is not shown, since the owner chooses an account by how much is used and when it resets, and a look at it that failed
-    is said in words on its row.
+    is not shown, since the owner chooses an account by how much is used and when it resets, and a look at it that failed,
+    or a read of its usage that could not be made, is said in words on its row. A Codex account of an API key has no usage
+    windows, and its row says it reports none; one of a login has them, and is said not seen until they are read.
 
 25. Add account opens a row of the table, with a name, a program, a token or key, Add and Cancel; the words of the picked
     program on getting a token, and, where it has accounts of a login, the command that signs one in and a button that

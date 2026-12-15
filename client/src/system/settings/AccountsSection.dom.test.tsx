@@ -26,7 +26,7 @@ afterEach(cleanUp);
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-const quiet: AccountUsage = { windows: [], looking: false, failed: null, cannotRun: false };
+const quiet: AccountUsage = { windows: [], looking: false, failed: null, notRead: null, cannotRun: false };
 
 /// An account as the page lists it.
 type Row = AccountsPage['accounts'][number];
@@ -226,6 +226,42 @@ describe("the Settings view's accounts", () => {
     await settle();
     expect(s.asked[s.asked.length - 1]).toEqual({ kind: 'remove', name: 'old' });
     expect(page.querySelector('.said')?.textContent).toBe('Removed old.');
+  });
+
+  // Codex's usage windows are a ChatGPT plan's: an account of a login has them read, and one of an API key has none to
+  // read. Fails where an API key is said not to be seen yet, a login is said to report no usage, or a read that failed
+  // is left out of the row.
+  it('says of a Codex account of a login that its usage is read and why a read failed, and of one of an API key that it has no windows', async () => {
+    const s = settingsSource();
+    const base = withCodex();
+    const row = (name: string, login: boolean, usage: AccountUsage): Row => ({
+      ...base.accounts[2],
+      name,
+      program: 'codex',
+      login,
+      lasts: null,
+      limited: null,
+      usage,
+    });
+    const why = 'the app-server gave no answer';
+    s.accounts = {
+      ...base,
+      accounts: [
+        base.accounts[0],
+        row('key', false, quiet),
+        row('plan', true, quiet),
+        row('broken', true, { ...quiet, notRead: why }),
+      ],
+      inUse: 'work',
+    };
+    const page = draw(s.source);
+    await settle();
+    const rows = accountRows(page);
+    expect(cell(rows[1], 3).textContent).toBe('no usage reported');
+    expect(cell(rows[2], 3).textContent).toBe('not seen');
+    expect(cell(rows[3], 3).textContent).toBe('not seen failed');
+    expect(cell(rows[3], 3).querySelector('.failed')?.textContent).toBe(' failed');
+    expect(cell(rows[3], 3).title).toBe(`The latest look under it failed: ${why}`);
   });
 
   it('says of an account of a login that it is one and what it costs, and gives the command to sign it in again where its look found the program could not run', async () => {

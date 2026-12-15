@@ -1,7 +1,7 @@
 //! The agents' program `codex`, Codex's command line, behind the interface of the crate `program`: each start of it
 //! ([`start`]), its stream read into facts ([`read`]) and read back for the page ([`shown`]), the form of return as its
 //! service takes it ([`strict`]), what it says of a failure ([`failure`]) and of the account it runs under
-//! ([`account`]).
+//! ([`account`]) and of the usage of its account ([`usage`]).
 //!
 //! An agent's round is one run of `codex exec` (decision agents-run-by-their-programs-print-mode), in a session the
 //! program names: begun with no id, the program saying the one it gave it, and gone on in under that id
@@ -26,6 +26,7 @@ pub mod read;
 pub mod shown;
 pub mod start;
 pub mod strict;
+pub mod usage;
 
 /// The name the installation's settings and the records give the program.
 pub const NAME: &str = "codex";
@@ -185,8 +186,21 @@ impl program::Program for Codex {
         account::login_faults(directory)
     }
 
-    fn reports_usage(&self) -> bool {
-        false
+    fn reports_usage(&self, sign: program::Sign) -> bool {
+        // Only a ChatGPT plan has usage windows, and an account of a login is one: an API key has none.
+        sign == program::Sign::Login
+    }
+
+    fn usage_start(&self) -> Option<Start> {
+        Some(usage::start())
+    }
+
+    fn usage_answered(&self, line: &[u8]) -> bool {
+        usage::answered(line)
+    }
+
+    fn usage_read(&self, output: &[u8], now: u64) -> Result<program::UsageSaid, String> {
+        usage::read(output, now)
     }
 
     fn token_life_ms(&self) -> Option<u64> {

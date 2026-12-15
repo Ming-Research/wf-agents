@@ -635,7 +635,7 @@ export function fixtureAccounts(): AccountsPage {
   const now = Date.UTC(2026, 10, 19, 12);
   const day = 24 * 60 * 60 * 1000;
   const hour = 60 * 60 * 1000;
-  const unknown: AccountUsage = { windows: [], looking: false, failed: null, cannotRun: false };
+  const unknown: AccountUsage = { windows: [], looking: false, failed: null, notRead: null, cannotRun: false };
   const account = (
     name: string,
     addedDaysAgo: number,
@@ -658,12 +658,14 @@ export function fixtureAccounts(): AccountsPage {
     ],
     looking: false,
     failed: null,
+    notRead: null,
     cannotRun: false,
   };
   const home: AccountUsage = {
     windows: [{ name: 'seven_day', utilization: 1, resets: now + 3 * hour, allowed: false, refused: true, lapses: true }],
     looking: false,
     failed: null,
+    notRead: null,
     cannotRun: false,
   };
   return {
@@ -681,7 +683,8 @@ export function fixtureAccounts(): AccountsPage {
         name: 'claude',
         adding: 'Run `claude setup-token` while the browser is signed in to that account, and paste the token it prints.',
         login: null,
-        usageReported: true,
+        usageByToken: true,
+        usageByLogin: true,
       },
     ],
     closed: null,

@@ -40,11 +40,15 @@ unregistered = "It ran with the agents' program {program}, which this build of t
 # What the engine's check of the outside of the agents' rounds found down, where it says it itself, a sentence each:
 # `no_account` where no account is in use, which a round, a ping or a fork that is given no token says too; `offline`
 # where the network does not reach the agents' service. `request` is what the check asks the service, which it answers
-# with a word.
+# with a word. `unlike_title` and `unlike_text` are the title and the text of the observation of the engine's own project
+# that the check adds where the service refused its short request at the usage limit of the account `{account}` and the
+# usage the program read of the account names no window the service refuses.
 [check]
 no_account = "No account is in use: choose one on the Settings view."
 offline = "The network does not reach the agents' service."
 request = "Reply with the single word ok."
+unlike_title = "The usage windows of the account {account} do not show the usage limit its short request met"
+unlike_text = "The check under the account {account} was refused at its usage limit, but the usage the agents' program read of the account names no window the service refuses, so the engine took the account as at its limit, its reset not known, and shows no window of it. Either the way the program's read marks a window as refused, or the program's words of a usage limit, differs from what the service does."
 
 # Why the run guard stopped a round, as the round's failure says it, in sentences: `stopped` that it stopped the round,
 # or `again` where it stopped the run's round before too, in the new session its line was given; then, after `then`,

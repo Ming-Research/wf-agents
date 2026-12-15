@@ -458,7 +458,7 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
   const facts = page.programs.find((p) => p.name === a.program);
   // default: an account of a program no longer offered has no facts, and nothing says its program reports no usage, so
   // its cell says the usage was not seen.
-  const reported = facts?.usageReported ?? true;
+  const reported = facts === undefined ? true : a.login ? facts.usageByLogin : facts.usageByToken;
   const busyWhy = busy ? WORDS.busy : undefined;
   const mine = page.inUse === a.name;
   const useTitle = WORDS.useTitle(a.name);
@@ -573,6 +573,7 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
     ...lines,
     a.usage.windows.some(warned) ? WORDS.warnedWindow : null,
     a.usage.failed === null ? null : WORDS.lookFailed(a.usage.failed),
+    a.usage.notRead === null ? null : WORDS.lookFailed(a.usage.notRead),
   ]
     .filter((line) => line !== null)
     .join('\n');
@@ -595,7 +596,7 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
       ) : a.usage.failed === null ? (
         <span className="muted">{reported ? WORDS.notSeen : WORDS.noUsageReported}</span>
       ) : null}
-      {a.usage.failed !== null && <span className="failed">{WORDS.failed}</span>}
+      {(a.usage.failed !== null || a.usage.notRead !== null) && <span className="failed">{WORDS.failed}</span>}
     </td>
   );
 }

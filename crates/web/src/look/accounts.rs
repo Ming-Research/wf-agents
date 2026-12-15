@@ -79,7 +79,13 @@ fn line(said: &Said<'_>, programs: &[AccountProgram], account: &Account, in_use:
 /// What the service said of an account's usage, where its program says any, and why the latest look failed where it did.
 fn usage(said: &Said<'_>, programs: &[AccountProgram], account: &Account) -> String {
     // default: a program the carriers do not give is one whose usage the engine cannot say it reads.
-    let reports = (programs.iter()).any(|program| program.name == account.program && program.usage_reported);
+    let reports = (programs.iter()).any(|program| {
+        program.name == account.program
+            && match account.login {
+                true => program.usage_by_login,
+                false => program.usage_by_token,
+            }
+    });
     let mut text = match (reports, account.usage.windows.is_empty()) {
         (false, _) => said.text("accounts_no_usage_said", &[("program", &account.program)]),
         (true, true) => said.text("accounts_usage_unknown", &[]),
@@ -96,6 +102,11 @@ fn usage(said: &Said<'_>, programs: &[AccountProgram], account: &Account) -> Str
         if account.usage.cannot_run {
             text.push_str(&said.text("accounts_cannot_run", &[]));
         }
+    }
+    // The read of the usage is a part of the look at it, so what could not be read is said as a look failing is.
+    if let Some(not_read) = &account.usage.not_read {
+        let why = shortened(not_read, said.bounds.line_chars);
+        text.push_str(&said.text("accounts_look_failed", &[("why", &why)]));
     }
     text
 }

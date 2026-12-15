@@ -5,7 +5,8 @@
 //! with: a try of a round, a keep-warm ping, a fork, a check of the outside, the check of a token as its account is
 //! added, and a look.
 //!
-//! A look is the check's short request under an account, taken when the owner opens the accounts, under each account
+//! A look is the check's short request under an account, with the program's own read of its usage where the program has
+//! one, taken when the owner opens the accounts, under each account
 //! whose usage was last heard of more than [`LOOK_AFTER_MS`] before, or never; all at once, none twice at a time, with
 //! none in use as well, that being when the owner chooses one. Each look that ends says whether it failed, and why.
 //!
@@ -25,7 +26,7 @@ use crate::accounts::Accounts;
 use crate::outage::Limit;
 
 /// How long after an account's usage was last heard of a look is taken under it as the owner opens the accounts, in
-/// milliseconds: usage moves slowly, and a look costs a short request (judgment).
+/// milliseconds: usage moves slowly, and a look costs a short request and, for some programs, a start more (judgment).
 pub const LOOK_AFTER_MS: u64 = 5 * 60 * 1000;
 
 /// A window of an account's usage, as the service names it.
@@ -68,6 +69,9 @@ pub struct Usage {
     pub looked: Option<Time>,
     /// Why the latest look under the account failed, where it did.
     pub failed: Option<String>,
+    /// Why the program's own read of the account's usage in the latest look could not be made or read, where the look
+    /// made it and it failed: the look itself did not fail.
+    pub not_read: Option<String>,
     /// How that look failed, where it did, as the failure of the round it stands for is told apart: with `failed`,
     /// which says why in words.
     pub failure: Option<decide::run::Failure>,
@@ -177,6 +181,18 @@ impl Usages {
         *usage != was
     }
 
+    /// Takes why the program's own read of the usage of the account of this name failed in the look that ended, none
+    /// where the look made no read or it was read; gives whether what is known changed.
+    pub fn not_read(&mut self, accounts: &Accounts, name: &str, why: Option<String>) -> bool {
+        if !accounts.is_held(name) {
+            return false;
+        }
+        let usage = self.0.entry(name.to_string()).or_default();
+        let changed = usage.not_read != why;
+        usage.not_read = why;
+        changed
+    }
+
     /// When the usage of the account of this name resets, as of its window that the program says a quota lapses at, in
     /// what the service last said of it: none where it said nothing, named no such window, or that reset is not after
     /// `now`. Accounts are compared by this one window alone: another window's reset says nothing of when the account's
@@ -239,6 +255,31 @@ mod tests {
             why: why.to_string(),
             resets: None,
         }
+    }
+
+    // Why the program's own read of an account's usage failed is kept with the account apart from why a look failed: the
+    // look that made the read did not fail. It is said changed only where it differs, cleared by a look that read the
+    // usage, and kept for no account that is not added. Fails where a read that failed makes the look fail, the same word
+    // again is news, or an account not added is kept.
+    #[test]
+    fn why_a_read_of_the_usage_failed_is_kept_apart_from_why_a_look_failed() {
+        let accounts = accounts(&["work"]);
+        let mut usages = Usages::default();
+        assert!(usages.looked(&accounts, Time(1_000), "work", &Found::Well, None));
+        assert!(usages.not_read(&accounts, "work", Some("no answer".to_string())));
+        assert!(
+            !usages.not_read(&accounts, "work", Some("no answer".to_string())),
+            "the same said again is no news"
+        );
+        let kept = usages.of("work").unwrap();
+        assert_eq!(
+            (kept.not_read.as_deref(), kept.failed.as_deref()),
+            (Some("no answer"), None)
+        );
+        assert!(usages.not_read(&accounts, "work", None));
+        assert_eq!(usages.of("work").unwrap().not_read, None);
+        assert!(!usages.not_read(&accounts, "other", Some("x".to_string())));
+        assert!(usages.of("other").is_none());
     }
 
     // The accounts added for another program are looked under too, with that program: an item pinned to one runs under it,

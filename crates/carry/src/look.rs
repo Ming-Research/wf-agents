@@ -382,6 +382,11 @@ fn heard_said(heard: Heard, under: &str, now: Time) -> Looked {
         }
         None => {}
     }
+    if let Some(why) = heard.not_read {
+        looked.faults.push(format!(
+            "agents: under {under}: the usage of the account could not be read: {why}"
+        ));
+    }
     looked
 }
 
@@ -447,6 +452,8 @@ mod tests {
         let well = Heard {
             found: Found::Well,
             usage: Some(Said::Windows(vec![week, warned])),
+            not_read: None,
+            observed: None,
         };
         let said = heard_said(well, "the account work", NOW);
         assert_eq!(said.faults, Vec::<String>::new());
@@ -466,6 +473,8 @@ mod tests {
                 resets: None,
             },
             usage: None,
+            not_read: None,
+            observed: None,
         };
         let said = heard_said(down, "no account", NOW);
         assert_eq!(said.found, Vec::<String>::new());
@@ -482,6 +491,8 @@ mod tests {
             usage: Some(Said::Limit {
                 resets: Some(Time(NOW.0 + 60_000)),
             }),
+            not_read: None,
+            observed: None,
         };
         let said = heard_said(limited, "the account work", NOW);
         assert_eq!(said.found, Vec::<String>::new());
@@ -490,6 +501,19 @@ mod tests {
             [
                 "agents: under the account work: You've hit your weekly limit (its limit resets in 1 minute)",
                 "agents: under the account work: the account is at its limit, which resets in 1 minute",
+            ]
+        );
+        let unread = Heard {
+            found: Found::Well,
+            usage: None,
+            not_read: Some("the app-server gave no answer".to_string()),
+            observed: None,
+        };
+        let said = heard_said(unread, "the account plan", NOW);
+        assert_eq!(
+            said.faults,
+            [
+                "agents: under the account plan: the usage of the account could not be read: the app-server gave no answer"
             ]
         );
     }
@@ -799,7 +823,11 @@ mod tests {
     const CODEX_ANSWERED: &str = r#"{"type":"thread.started","thread_id":"t"}
 {"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
 
-    // A few tens of milliseconds: a shell script run once. An account whose credential is a login directory is run in a
+    /// What Codex's app-server prints, as a shell command, for the usage a check under a login reads: the answer to the
+    /// request for it, with one window that resets an hour from now.
+    const APP_SERVER: &str = r#"printf '{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":23,"windowDurationMins":300,"resetsAt":%s}}}}\n' $(( $(date +%s) + 3600 ))"#;
+
+    // A few tens of milliseconds: a shell script run twice. An account whose credential is a login directory is run in a
     // copy of its files made in the check's own data directory, with the program's variable naming the copy: what the
     // program writes in it, and the link of its sessions the engine makes in a login directory it enters, are made there,
     // and the data directory, whose login directory is read, is as it was. The program run is Codex's, the one the
@@ -811,8 +839,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("a directory");
         let command = dir.path().join("codex");
+        // The program is started twice under a login of a program that reads its usage by a start of its own: for the short
+        // request, which `exec` runs, and for the read, which `app-server` runs and answers a reset an hour from now.
         let body = format!(
-            "#!/bin/sh\necho \"$CODEX_HOME|$CODEX_API_KEY\" >> '{seen}'\ntouch \"$CODEX_HOME/written\"\ncat <<'STREAM'\n{CODEX_ANSWERED}\nSTREAM\n",
+            "#!/bin/sh\necho \"$CODEX_HOME|$CODEX_API_KEY\" >> '{seen}'\ntouch \"$CODEX_HOME/written\"\n\
+             case \"$1\" in\napp-server)\n{APP_SERVER}\n;;\n*)\ncat <<'STREAM'\n{CODEX_ANSWERED}\nSTREAM\n;;\nesac\n",
             seen = dir.path().join("seen").display()
         );
         std::fs::write(&command, body).unwrap();
@@ -871,10 +902,12 @@ mod tests {
             looked.found
         );
         let copy = temp.path().join("data").join(crate::account::LOGINS).join("plan");
+        let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
+        let given = format!("{}|", copy.display());
         assert_eq!(
-            std::fs::read_to_string(dir.path().join("seen")).unwrap().trim(),
-            format!("{}|", copy.display()),
-            "the program was given the copy of the login directory and no key"
+            seen.lines().collect::<Vec<_>>(),
+            [given.as_str(), given.as_str()],
+            "each start of the program was given the copy of the login directory and no key"
         );
         assert!(copy.join("written").exists(), "what the program wrote is in the copy");
         assert_eq!(walk(&data), before, "the data directory was changed");

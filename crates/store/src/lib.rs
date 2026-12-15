@@ -808,6 +808,16 @@ pub trait Storage {
         layers: &[RunnerLayer],
     ) -> Result<Option<u64>, Fault>;
 
+    /// Adds an observation that says the windows read of an account's usage did not show the usage limit its check met,
+    /// and keeps which account, in one transaction, and gives its number; none, and nothing added, where the latest
+    /// observation kept for this account is not handled yet.
+    fn add_unlike_usage_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        account: &str,
+    ) -> Result<Option<u64>, Fault>;
+
     /// Each machine, workflow, job and step the engine said a fault of whose latest observation is not handled, with
     /// that observation's number.
     fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault>;
@@ -1641,6 +1651,15 @@ impl Storage for Store {
         layers: &[RunnerLayer],
     ) -> Result<Option<u64>, Fault> {
         self.write(|db| Observations::insert_unread_runners(db, new, at, machine, layers))
+    }
+
+    fn add_unlike_usage_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        account: &str,
+    ) -> Result<Option<u64>, Fault> {
+        self.write(|db| Observations::insert_unlike_usage(db, new, at, account))
     }
 
     fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {

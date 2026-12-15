@@ -11,8 +11,8 @@ use std::time::Duration;
 use decide::run::Failure;
 use decide::{Decision, End};
 use driver::{Found, LOOK_AFTER_MS, Said, Window};
-use service::{Account, AccountChange, Act, Changed, Heard, Message, Outside, Token};
-use store::AccountAct;
+use service::{Account, AccountChange, Act, Changed, Heard, Message, Outside, Scripted, Token};
+use store::{AccountAct, Storage};
 use tokio::sync::{Semaphore, broadcast, oneshot};
 use work::Time;
 
@@ -38,7 +38,13 @@ fn week(utilization: f64) -> Said {
 struct Looks {
     under: Mutex<Vec<Option<String>>>,
     gate: Option<Semaphore>,
+    /// What each check that finds the service says besides its usage: why the usage could not be read, and what the
+    /// check says of itself in an observation.
+    besides: Mutex<Besides>,
 }
+
+/// What a check says besides the usage: why it could not be read, and the title and text of an observation.
+type Besides = (Option<String>, Option<(String, String)>);
 
 impl Outside for Looks {
     fn check(&self, account: Option<Account>) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
@@ -55,10 +61,15 @@ impl Outside for Looks {
                     resets: None,
                 }
                 .into(),
-                Some(name) => Heard {
-                    found: Found::Well,
-                    usage: Some(week(if name == "first" { 0.1 } else { 0.2 })),
-                },
+                Some(name) => {
+                    let (not_read, observed) = self.besides.lock().unwrap().clone();
+                    Heard {
+                        found: Found::Well,
+                        usage: Some(week(if name == "first" { 0.1 } else { 0.2 })),
+                        not_read,
+                        observed,
+                    }
+                }
             }
         })
     }
@@ -159,6 +170,65 @@ async fn a_look_is_taken_under_each_account_not_heard_of_lately_and_the_accounts
         ["first", "away"],
         "five minutes on, both are looked under again"
     );
+}
+
+// What a look could not read of an account's usage is kept with the account and cleared by the next look that read it, and
+// what a check says of itself is added once as an observation of the engine's own project while the owner or an item has
+// not taken it in. Milliseconds of the paused clock, nothing run: the loop's keeping of the two words a check gives
+// besides the usage.
+#[tokio::test(start_paused = true)]
+async fn what_a_look_could_not_read_is_kept_and_what_a_check_says_of_itself_is_observed_once() {
+    let looks = Arc::new(Looks::default());
+    let why = "the app-server gave no answer";
+    *looks.besides.lock().unwrap() = (
+        Some(why.to_string()),
+        Some((
+            "The windows do not show the limit".to_string(),
+            "The account first.".to_string(),
+        )),
+    );
+    let mut trial = Trial::with_outside(trial_script(), looks.clone());
+    account(&mut trial, "first", AccountAct::Added);
+    assert_eq!(look(&mut trial), ["first"]);
+    assert!(trial.step().await.is_some(), "the look ends");
+    let kept = trial
+        .service
+        .driver()
+        .usage()
+        .of("first")
+        .expect("first's usage")
+        .clone();
+    assert_eq!(kept.not_read.as_deref(), Some(why));
+    assert_eq!(kept.failed, None, "the look itself did not fail");
+    let observed = |trial: &Trial| store::Store::open(&trial.path).unwrap().engine_observations().unwrap();
+    let said = observed(&trial);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].title.as_deref(), Some("The windows do not show the limit"));
+    assert_eq!(said[0].text, "The account first.");
+    assert_eq!(
+        (said[0].project.as_deref(), said[0].engine_work),
+        (Some(Scripted::ENGINE_PROJECT), None)
+    );
+    // Five minutes on, a look that reads the usage clears why, and one that says the same of itself adds nothing while
+    // the first is not taken in.
+    *looks.besides.lock().unwrap() = (
+        None,
+        Some(("The windows do not show the limit".to_string(), "Again.".to_string())),
+    );
+    tokio::time::advance(Duration::from_millis(LOOK_AFTER_MS + 1)).await;
+    assert_eq!(look(&mut trial), ["first"]);
+    assert!(trial.step().await.is_some(), "the second look ends");
+    assert_eq!(
+        trial
+            .service
+            .driver()
+            .usage()
+            .of("first")
+            .expect("first's usage")
+            .not_read,
+        None
+    );
+    assert_eq!(observed(&trial).len(), 1, "said once while it is not taken in");
 }
 
 // The usage a call says is kept under the account it was handed out with, whichever is in use as it is told, and the

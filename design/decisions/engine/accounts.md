@@ -36,9 +36,9 @@ The Settings view lists every account taken in the last seven days, by the owner
 The agents' program runs under no credential except the owner's accounts: with none in use, a round fails as a command line that cannot run, and nothing falls back to another sign-in.
 - replaced: Running on the sign-in of the program's own directory when no account was added was on main; the owner changed it, because he wanted no default.
 
-### decision an-accounts-usage-is-shown-only-where-the-programs-stream-says-it
-An account's usage is shown only where the program's stream says it; for a program that says none, the account's row says so, and the engine moves at a usage limit by the words of the failure.
-- rejected: an agent proposed reading a Codex account's usage windows through the program's app-server, in a short start of its own; the owner rejected it, because it is a new way to start the program, and the simplest way needs no new mechanism.
+### decision an-accounts-usage-is-read-where-the-program-can-say-it
+An account's usage is read from the program's stream, and, for a Codex account of a login, by the program's app-server, started beside each check's short request.
+- replaced: Showing an account's usage only where the program's stream says it was on main; the architect changed it for the owner, because Codex's stream says none, so the page showed no Codex plan's windows and the engine could not move by their resets.
 - rejected: an agent proposed reading a Codex account's usage windows from the program's session file; the owner rejected it, because its format is the program's own and undocumented, which decision a-call-the-stream-does-not-tell-is-a-line-its-hook-appends rejected.
 
 ### decision an-account-the-owner-took-is-checked-before-its-limit-is-read

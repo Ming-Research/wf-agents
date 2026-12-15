@@ -1858,3 +1858,53 @@ fn unread_lists_of_a_machines_runners_are_said_once_and_again_only_for_a_list_no
         .collect();
     assert_eq!(numbers, [6, 4, 2]);
 }
+
+// Reference: the schema's own words (db/schema.sql, `reported_unlike_usages`): the engine adds no second observation of an
+// account's check whose usage limit the windows read did not show while the latest of them is not handled; another
+// account is a key of its own, and once it is handled the engine says it again. The observation counts among the
+// engine's, though it names no work. Fails where one is added while the latest for the account is not handled, where one
+// account blocks another, where a handled one blocks the next, or where the observation is not the engine's.
+#[test]
+fn an_observation_that_says_the_windows_did_not_show_a_limit_is_kept_once_for_its_account_until_it_is_handled() {
+    let (db, mut store, _) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let say = |store: &mut Store, account: &str, at: u64| {
+        store.add_unlike_usage_observation(&adding(&format!("{account} at {at}.")), Time(at), account)
+    };
+    assert_eq!(say(&mut store, "mbbill-codex", 2), Ok(Some(1)));
+    let own = store.engine_observations().expect("the engine's observations are read");
+    assert_eq!(own.len(), 1, "the engine reads it as its own, though it names no work");
+    assert_eq!((own[0].number, own[0].engine_work), (1, None));
+    assert_eq!(
+        say(&mut store, "mbbill-codex", 3),
+        Ok(None),
+        "unhandled, it is said once"
+    );
+    assert_eq!(say(&mut store, "other", 3), Ok(Some(2)), "another account is another");
+    assert_eq!(
+        observations.change("Handled.", &[(1, ObservationChange::Deleted)], Time(4)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        say(&mut store, "mbbill-codex", 5),
+        Ok(Some(3)),
+        "handled, it is said again"
+    );
+    let file = Connection::open(&db.path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT account, observation FROM reported_unlike_usages ORDER BY observation")
+        .expect("the query is made");
+    let kept: Vec<(String, u64)> = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("the rows are read")
+        .map(|row| row.expect("a row"))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("mbbill-codex".to_string(), 1),
+            ("other".to_string(), 2),
+            ("mbbill-codex".to_string(), 3)
+        ]
+    );
+}

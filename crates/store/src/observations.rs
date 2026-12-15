@@ -360,12 +360,13 @@ fn sqlite_number(number: u64) -> i64 {
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
 /// `number`: it was added for a work, it says that a step became slower, it says that a CI machine's load went past
 /// the line of its own history, it says that a step of a job failed on a machine for several works, it says that a
-/// declaration of main cannot be used, or it says that lists of a machine's runners could not be read (the last five
-/// name no work).
+/// declaration of main cannot be used, it says that lists of a machine's runners could not be read, or it says that the
+/// windows read of an account's usage did not show the limit its check met (the last six name no work).
 const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps) \
      OR number IN (SELECT observation FROM reported_loads) \
      OR number IN (SELECT observation FROM reported_machine_faults) \
      OR number IN (SELECT observation FROM reported_runner_layers) \
+     OR number IN (SELECT observation FROM reported_unlike_usages) \
      OR number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))";
 
 /// Adds the observation with its tags, unless `latest`, the latest observation said of the same thing, is not handled yet:
@@ -945,6 +946,34 @@ impl Observations {
                 params![machine, kind, name, number],
             )?;
         }
+        Ok(Some(number))
+    }
+
+    /// Adds an observation that says the windows read of an account's usage did not show the usage limit its check met,
+    /// and, in the same transaction of the caller's, which account, unless the latest observation kept for this account
+    /// is not handled yet: the engine says it once while whoever plans the work has not taken it in. Gives the
+    /// observation's number, or none where that one stands.
+    pub(crate) fn insert_unlike_usage(
+        db: &Connection,
+        new: &NewObservation,
+        at: Time,
+        account: &str,
+    ) -> Result<Option<u64>, Fault> {
+        let latest: Option<u64> = db
+            .query_row(
+                "SELECT observation FROM reported_unlike_usages WHERE account = ?1
+                 ORDER BY observation DESC LIMIT 1",
+                params![account],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(number) = insert_unless_standing(db, new, at, latest)? else {
+            return Ok(None);
+        };
+        db.execute(
+            "INSERT INTO reported_unlike_usages (account, observation) VALUES (?1, ?2)",
+            params![account, number],
+        )?;
         Ok(Some(number))
     }
 

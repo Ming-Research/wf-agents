@@ -173,8 +173,17 @@ no table of cannot run: an account added for it is refused as the one in use, an
   same command to run again.
 
 A login's calls are counted in dollars at API prices, as an API key's are: a subscription does not charge by the token,
-so the figure is a conversion and not what was spent. Codex says nothing of the usage of an account, so its row says so,
-and the engine moves at a usage limit by the words of the failure, as the Settings view's switch allows.
+so the figure is a conversion and not what was spent. Codex's stream says nothing of the usage of an account, but a ChatGPT
+plan has two usage windows, five hours and a week, which the engine reads for an account of a login: each check under
+it, the owner's look included, starts the program's app-server beside its short request, with the same sign-in, and asks
+it for the windows (`account/rateLimits/read`), so that the row shows them as it does Claude's. A read that cannot be
+made or read says why on the row and in `look`, and the check's finding stands: so does one whose values a window
+cannot have, such as a share outside 0 to 100, a window with no length, or a reset that is not within the window's
+length from now, which is how a wrong unit of the reset shows. An API key has no windows, so the row of
+an account of one says the program says no usage, and the engine moves at a usage limit by the words of the failure, as
+the Settings view's switch allows. Where the short request met the usage limit and the windows read name none the
+service refuses, the engine takes the account as at its limit, its reset not known, and adds an observation of its own
+project that names the account, once for the account while the last of them is not taken in.
 
 Where the Settings view's switch lets the engine move at a usage limit, it checks every other account that is open to
 moves with a short request, in the order they were added, and takes none until each has been checked. An account is open
@@ -182,7 +191,7 @@ to moves as it is added, and the owner marks it closed or open again in the Acco
 engine never takes a closed account at a usage limit, though the owner may take it and the items pinned to it still run
 under it. Of those found able to run it takes
 the one whose usage resets first, since what an account has left unused is lost at its reset. Accounts are compared by
-one window alone, the weekly one, which the agents' program says; an account whose reset is not known, as Codex's never
+one window alone, the weekly one, which the agents' program says; an account whose reset is not known, as an API key's never
 is, comes after those whose reset is, and accounts that reset together go in the order they were added. The engine says
 each move once in `wf-agents wait`: from which account to which, why, and when the account it left resets, where that
 is known. Taking an account is the owner's: the engine checks it with a short request at once, whatever its record of a

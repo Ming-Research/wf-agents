@@ -200,6 +200,36 @@ fn an_account_of_a_program_that_says_no_usage_is_told_from_one_that_has_said_non
     );
 }
 
+// A Codex account of a login is a ChatGPT plan's, whose usage the program reads: it is said not known yet before the read
+// says it, and with the reason where the read failed, and an account of an API key, which has no windows, is said to say
+// no usage. Fails where a login is said to say no usage, an API key is said not known yet, or a read that failed is left
+// out.
+#[test]
+fn a_codex_account_of_a_login_is_told_from_one_of_an_api_key_and_a_read_that_failed_is_said() {
+    let (_dir, mut driver) = with_accounts();
+    driver.add_login_account(Time(START), "codex-plan", "codex").unwrap();
+    let seen = accounts(&driver, START + HOUR);
+    let line = |seen: &str, name: &str| {
+        seen.lines()
+            .find(|line| line.starts_with(&format!("- {name} ")))
+            .unwrap()
+            .to_string()
+    };
+    assert!(line(&seen, "codex-plan").ends_with("; usage not known yet"), "{seen}");
+    assert!(line(&seen, "codex-main").ends_with("; codex says no usage"), "{seen}");
+    driver.looked(Time(START), "codex-plan", &driver::Found::Well, None);
+    assert!(driver.usage_not_read("codex-plan", Some("the app-server gave no answer".to_string())));
+    let seen = accounts(&driver, START + HOUR);
+    assert!(
+        line(&seen, "codex-plan")
+            .ends_with("; usage not known yet; the latest look at its usage failed: the app-server gave no answer"),
+        "{seen}"
+    );
+    assert!(driver.usage_not_read("codex-plan", None));
+    let seen = accounts(&driver, START + HOUR);
+    assert!(line(&seen, "codex-plan").ends_with("; usage not known yet"), "{seen}");
+}
+
 // A look at an account's usage that failed is said with its reason, shortened, and that the program could not run under
 // the account where it could not. Fails where the failure is left out.
 #[test]
