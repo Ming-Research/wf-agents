@@ -175,14 +175,11 @@ pub fn keys() -> Vec<Key> {
         key("agents.work_budget_usd", Dollars, Default::Unset),
         by_default("agents.let_on_allowance_usd", Dollars, json!(let_on_allowance())),
         required("agents.levels._.desc", Name),
+        key("agents.levels._.new_session_at", Count, Default::Unset),
         listed(required("agents.programs._.command", Name), PROGRAM),
         listed(required("agents.programs._.models._", Name), PROGRAM_LEVEL),
         listed(
             key("agents.programs._.compact_at._", Count, Default::Unset),
-            PROGRAM_LEVEL,
-        ),
-        listed(
-            key("agents.programs._.new_session_at._", Count, Default::Unset),
             PROGRAM_LEVEL,
         ),
         listed(

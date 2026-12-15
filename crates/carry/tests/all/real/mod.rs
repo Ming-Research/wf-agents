@@ -1238,9 +1238,6 @@ fn program(command: &Path) -> carry::settings::Program {
     sample.models = [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
         .map(|(level, model)| (level.to_string(), model.to_string()))
         .into();
-    sample
-        .new_session_at
-        .retain(|level, _| sample.models.contains_key(level));
     sample.compact_at.retain(|level, _| sample.models.contains_key(level));
     sample
 }
@@ -1371,6 +1368,7 @@ impl Real {
                     .map(|name| {
                         let level = Level {
                             desc: format!("Work of level {name}"),
+                            new_session_at: None,
                         };
                         (name.to_string(), level)
                     })

@@ -711,7 +711,7 @@ fn the_samples_codex_table_taken_in_reads_under_codex() {
             "level {level}"
         );
         assert_eq!(settings.compact_at(codex::NAME, level), Ok(None), "level {level}");
-        assert!(!codex.new_session_at.contains_key(level));
+        assert_eq!(settings.agents.levels[level].new_session_at, None);
         assert!(codex.prices.contains_key(model), "{model} is priced");
     }
 }

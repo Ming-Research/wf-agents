@@ -1,6 +1,6 @@
 // The Levels section of the Settings view: a table of the levels (the highest level of items and of rounds, what the lines
-// above their item run at, what each level's rounds took in the last 7 days, what each level is for) over a table for each
-// agents' program (its model, its prices where it reports no cost, and its session limits, for each
+// above their item run at, what each level's rounds took in the last 7 days, what each level is for and when to start fresh) over a table for each
+// agents' program (its model, its prices where it reports no cost, and its compaction override, for each
 // level), the programs side by side where the window is wide. What is typed goes to the draft of the frame; a value that is
 // wrong is said under the tables, by its key.
 
@@ -28,17 +28,18 @@ export function levelsLabels(page: SectionProps['page'], keys: SectionProps['key
   for (const level of page.levels) {
     const key = `agents.levels.${keyText(level)}.desc`;
     if (has(key)) labels.push({ key, label: WORDS.levelLabel(level) });
+    const limit = `agents.levels.${keyText(level)}.new_session_at`;
+    if (has(limit)) labels.push({ key: limit, label: WORDS.newSessionLabel(level) });
   }
   const PRICES = { input: 'in', cached: 'cached', output: 'out' } as const;
   for (const program of page.programs) {
     for (const c of programKeys(program.name, page.levels, keys, valueOf)) {
       const price = priceOf(c.key);
-      const level = /\.(?:models|compact_at|new_session_at)\.([^.]+)$/.exec(c.key);
+      const level = /\.(?:models|compact_at)\.([^.]+)$/.exec(c.key);
       if (price !== null) {
         labels.push({ key: c.key, label: WORDS.priceLabel(price.model, PRICES[price.price as keyof typeof PRICES]) });
       } else if (level !== null) {
-        const what = c.key.includes('.models.') ? WORDS.modelWhat
-          : c.key.includes('.new_session_at.') ? WORDS.newSessionWhat : WORDS.compactsWhat;
+        const what = c.key.includes('.models.') ? WORDS.modelWhat : WORDS.compactsWhat;
         labels.push({ key: c.key, label: WORDS.programLevelLabel(program.name, level[1], what) });
       }
     }

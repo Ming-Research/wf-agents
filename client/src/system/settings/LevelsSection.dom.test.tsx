@@ -25,10 +25,13 @@ function withFourLevels(page: SettingsPage = fixtureSettings()): SettingsPage {
     change,
     takes: 'atStart',
   });
-  page.tables.push({ name: 'agents.levels.4', leftOut: false, keys: [key('desc', '"The hardest studies"', name)] });
+  page.tables.push({
+    name: 'agents.levels.4',
+    leftOut: false,
+    keys: [key('desc', '"The hardest studies"', name), { ...key('new_session_at', '', count), written: null, default: { kind: 'unset' } }],
+  });
   page.tables.find((t) => t.name === 'agents.programs.claude.models')?.keys.push(key('4', '"claude-fable-5-2"', name));
   page.tables.find((t) => t.name === 'agents.programs.claude.compact_at')?.keys.push(key('4', '500000', count));
-  page.tables.find((t) => t.name === 'agents.programs.claude.new_session_at')?.keys.push(key('4', '500000', count));
   return page;
 }
 
@@ -82,6 +85,7 @@ describe("the Settings view's Levels section: the table of the levels", () => {
       'plan_reviewer, deep_researcher, study run at',
       'Last 7 days',
       'What it is for',
+      'New session',
     ]);
     expect(table(page).querySelector('th .mono')?.textContent).toBe('plan_reviewer, deep_researcher, study');
     expect(rows(page).map((r) => cells(r)[0].textContent)).toEqual(['1', '2', '3', '4']);
@@ -95,7 +99,7 @@ describe("the Settings view's Levels section: the table of the levels", () => {
     none.raisedLines = [];
     const without = draw(settingsSource(none).source);
     await settle();
-    expect(heads(without)).toEqual(['Level', 'Items up to', 'Rounds up to', 'Last 7 days', 'What it is for']);
+    expect(heads(without)).toEqual(['Level', 'Items up to', 'Rounds up to', 'Last 7 days', 'What it is for', 'New session']);
     cleanUp();
     const one = fixtureSettings();
     one.raisedLines = [{ line: 'study', above: 1 }];
@@ -370,7 +374,6 @@ describe("the Settings view's Levels section: a table for each agents' program",
       'Model',
       'Price in · cached · out ($ a million tokens)',
       'Compact at',
-      'New session',
     ]);
   });
 
@@ -411,7 +414,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     await settle();
     const [claude, codex] = programs(page);
     for (const row of programRows(claude)) {
-      expect(cells(row)).toHaveLength(5);
+      expect(cells(row)).toHaveLength(4);
       expect(cells(row)[2].textContent).toBe('—');
       expect(cells(row)[2].hasAttribute('rowspan')).toBe(false);
       expect(cells(row)[2].title).toBe('claude reports what each round costs, so no prices are set');
@@ -440,18 +443,20 @@ describe("the Settings view's Levels section: a table for each agents' program",
       'gpt-6.2-sol',
       'Other…',
     ]);
-    const fresh = box(codex, 'agents.programs.codex.new_session_at.1');
-    expect(fresh.value).toBe('244800');
-    type(fresh, '49999');
+    expect(page.querySelectorAll('[aria-label$=".new_session_at"]')).toHaveLength(3);
+    expect(programs(page).every((p) => !p.querySelector('.session-limit[aria-label*="new_session_at"]'))).toBe(true);
+    const fresh = box(page, 'agents.levels.1.new_session_at');
+    expect(fresh.placeholder).toBe('Continue');
+    type(fresh, '99999');
     expect(fresh.getAttribute('aria-invalid')).toBe('true');
     expect(save(page).disabled).toBe(true);
     type(fresh, '210500');
     expect(fresh.getAttribute('aria-invalid')).toBe('false');
     expect(fresh.className).toContain('unsaved');
-    expect(listed(page)).toEqual([expect.stringMatching(/codex, level 1 new session at.*244800.*210500/)]);
+    expect(listed(page)).toEqual([expect.stringMatching(/Level 1 new session at.*Continue.*210500/)]);
   });
 
-  it('saves an override and clears another to the model default without changing either session limit', async () => {
+  it('saves an override and clears another to the model default without changing the shared session limit', async () => {
     const s = settingsSource(fixtureSettingsWithCodex());
     const page = draw(s.source);
     await settle();
@@ -472,22 +477,22 @@ describe("the Settings view's Levels section: a table for each agents' program",
 
   it('keeps a cleared limit blank after saving even while the old limit is still running', async () => {
     const data = fixtureSettingsWithCodex();
-    const limit = data.tables.find((t) => t.name === 'agents.programs.codex.new_session_at')!.keys[0];
-    limit.running = limit.written;
-    limit.written = null;
+    const limit = (level: string) => data.tables.find((t) => t.name === `agents.levels.${level}`)!.keys.find((k) => k.key === 'new_session_at')!;
+    limit('1').running = '244800';
+    limit('2').written = '450000';
     const s = settingsSource(data);
     const page = draw(s.source);
     await settle();
-    const fresh = box(programs(page)[1], 'agents.programs.codex.new_session_at.1');
+    const fresh = box(page, 'agents.levels.1.new_session_at');
     expect(fresh.value).toBe('');
     expect(fresh.placeholder).toBe('Continue');
     expect(dock(page)).toBeNull();
-    const other = box(programs(page)[1], 'agents.programs.codex.new_session_at.2');
+    const other = box(page, 'agents.levels.2.new_session_at');
     type(other, '');
     expect(listed(page).join(' ')).toContain('Continue');
     act(() => save(page).click());
     await settle();
-    expect(s.sent[0].set).toEqual([{ key: 'agents.programs.codex.new_session_at.2', value: null }]);
+    expect(s.sent[0].set).toEqual([{ key: 'agents.levels.2.new_session_at', value: null }]);
   });
 
   // A level no round runs at is dimmed in each program's table: its number only, as in the table of levels.
@@ -621,7 +626,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     for (const level of ['1', '2', '3']) {
       const pick = box(codex, `agents.programs.codex.models.${level}`) as unknown as HTMLSelectElement;
       expect(pick.selectedOptions[0].textContent).toBe('to give');
-      expect(box(codex, `agents.programs.codex.new_session_at.${level}`).placeholder).toBe('Continue');
+      expect(box(page, `agents.levels.${level}.new_session_at`).placeholder).toBe('Continue');
     }
     expect(box(page, 'agents.programs.codex.command').value).toBe('');
     expect(dock(page)).toBeNull();
@@ -641,7 +646,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     type(box(page, 'agents.programs.codex.command'), 'codex');
     type(box(codex, 'agents.programs.codex.models.1'), OTHER);
     type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6-luna');
-    type(box(codex, 'agents.programs.codex.new_session_at.1'), '100000');
+    type(box(page, 'agents.levels.1.new_session_at'), '100000');
     const price = 'agents.programs.codex.prices.gpt-6-luna';
     expect(save(page).disabled, 'the prices of the model are still to be given').toBe(true);
     for (const [name, value] of [['input', '1.25'], ['cached', '0.125'], ['output', '10']]) type(box(codex, `${price}.${name}`), value);
@@ -653,7 +658,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(sent).toEqual(
       [
         { key: 'agents.programs.codex.command', value: 'codex' },
-        { key: 'agents.programs.codex.new_session_at.1', value: 100000 },
+        { key: 'agents.levels.1.new_session_at', value: 100000 },
         { key: 'agents.programs.codex.models.1', value: 'gpt-6-luna' },
         { key: `${price}.cached`, value: 0.125 },
         { key: `${price}.input`, value: 1.25 },

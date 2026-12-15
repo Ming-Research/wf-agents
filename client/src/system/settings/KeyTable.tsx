@@ -4,6 +4,30 @@
 import { SETTINGS_CONTROL_WORDS } from '../../works/words';
 import { atOnce, type Changeable } from './model';
 
+/// An empty limit leaves the session or the model's compaction policy alone.
+export function SessionLimit({ c, value, wrong, hint, help, onChange }: {
+  c: Changeable;
+  value: string;
+  wrong: string | null;
+  hint: string;
+  help: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <input
+      className={`field session-limit${value === c.value ? '' : ' unsaved'}`}
+      aria-label={c.key}
+      aria-invalid={wrong !== null}
+      inputMode="numeric"
+      placeholder={hint}
+      // default: explain the setting when there is no error to show.
+      title={wrong ?? help}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
 /// How many parts of the width of a table of keys each of its columns takes: the key, its box, what the engine runs with.
 export const KEY_SHARES = [4, 4, 3];
 

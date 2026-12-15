@@ -356,9 +356,21 @@ export function fixtureSettings(): SettingsPage {
         ],
       },
       { name: 'agents.subagents', leftOut: false, keys: [setting('most', '4', count, { default: standard('3') })] },
-      { name: 'agents.levels.1', leftOut: false, keys: [setting('desc', '"Easy work"', name)] },
-      { name: 'agents.levels.2', leftOut: false, keys: [setting('desc', '"Work of ordinary difficulty"', name)] },
-      { name: 'agents.levels.3', leftOut: false, keys: [setting('desc', '"Hard work"', name)] },
+      {
+        name: 'agents.levels.1',
+        leftOut: false,
+        keys: [setting('desc', '"Easy work"', name), setting('new_session_at', '', count, { written: null, default: { kind: 'unset' } })],
+      },
+      {
+        name: 'agents.levels.2',
+        leftOut: false,
+        keys: [setting('desc', '"Work of ordinary difficulty"', name), setting('new_session_at', '', count, { written: null, default: { kind: 'unset' } })],
+      },
+      {
+        name: 'agents.levels.3',
+        leftOut: false,
+        keys: [setting('desc', '"Hard work"', name), setting('new_session_at', '', count, { written: null, default: { kind: 'unset' } })],
+      },
       {
         name: 'agents.programs.claude',
         leftOut: false,
@@ -369,11 +381,6 @@ export function fixtureSettings(): SettingsPage {
       },
       {
         name: 'agents.programs.claude.compact_at',
-        leftOut: false,
-        keys: ['1', '2', '3'].map((l) => setting(l, '500000', count, { default: { kind: 'unset' } })),
-      },
-      {
-        name: 'agents.programs.claude.new_session_at',
         leftOut: false,
         keys: ['1', '2', '3'].map((l) => setting(l, '500000', count, { default: { kind: 'unset' } })),
       },
@@ -453,11 +460,6 @@ export function fixtureSettingsWithCodex(): SettingsPage {
       leftOut: true,
       keys: models.map((_, i) => setting(String(i + 1), '', count, { written: null, default: { kind: 'unset' } })),
     },
-    {
-      name: 'agents.programs.codex.new_session_at',
-      leftOut: false,
-      keys: models.map((_, i) => setting(String(i + 1), i === 0 ? '244800' : '450000', count, { default: { kind: 'unset' } })),
-    },
     ...models.map((m, i) => ({
       name: `agents.programs.codex.prices.${/^[A-Za-z0-9_-]+$/.test(m) ? m : JSON.stringify(m)}`,
       leftOut: false,
@@ -488,11 +490,6 @@ export function fixtureSettingsWithUnwrittenCodex(): SettingsPage {
     },
     {
       name: 'agents.programs.codex.compact_at',
-      leftOut: true,
-      keys: page.levels.map((level) => ({ ...absent(level, { kind: 'count' }), default: { kind: 'unset' as const } })),
-    },
-    {
-      name: 'agents.programs.codex.new_session_at',
       leftOut: true,
       keys: page.levels.map((level) => ({ ...absent(level, { kind: 'count' }), default: { kind: 'unset' as const } })),
     },

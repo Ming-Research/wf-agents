@@ -53,7 +53,6 @@ async fn a_line_without_a_session_limit_keeps_its_session_and_the_model_default(
     };
     let mut real = Real::open_as(On::AnewAtLimit, fake, None, "true", |before| {
         for table in before.settings.agents.programs.values_mut() {
-            table.new_session_at.clear();
             table.compact_at.clear();
         }
     });
@@ -81,10 +80,8 @@ async fn a_line_that_starts_fresh_defers_compaction_and_uses_its_own_limit() {
         ..Fake::default()
     };
     let mut real = Real::open_as(On::AnewAtLimit, fake, None, "true", |before| {
-        for table in before.settings.agents.programs.values_mut() {
-            for limit in table.new_session_at.values_mut() {
-                *limit = 550_000;
-            }
+        for level in before.settings.agents.levels.values_mut() {
+            level.new_session_at = Some(550_000);
         }
     });
     let work = real.add().await;

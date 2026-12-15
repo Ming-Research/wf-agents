@@ -520,7 +520,7 @@ impl Agents {
 }
 
 /// What is the installation's of an agents' program, as a table `[agents.programs.<name>]` names it: the command that
-/// starts it, the model and session limits of each level, when a session that waits
+/// starts it, the model and compaction override of each level, when a session that waits
 /// is kept warm, and, for a program that reports no cost, what each model's tokens cost. Each is checked against what
 /// the program itself takes ([`program::Program`]), so that one program's numbers never stand for another's.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -532,9 +532,6 @@ pub struct Program {
     /// Overrides for ordinary sessions. A missing level uses the model's own compaction policy.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub compact_at: BTreeMap<String, u64>,
-    /// Lines marked `anew_at_limit` start fresh between runs at this count. Omit a level to keep its session.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub new_session_at: BTreeMap<String, u64>,
     /// How long after a session's last call a line that waits has it sent a keep-warm ping, in minutes: before the
     /// program's prompt cache lets it go, time for the ping and a few tries again a minute apart. How many keep-warm
     /// pings a wait is worth is not set here: it follows from the prices of the session's model, as the work's own
@@ -594,12 +591,12 @@ impl Program {
             }
         }
         let (least, most) = program.compact_range();
-        for (level, at) in &self.new_session_at {
-            if !levels.contains_key(level) {
-                wrong.push(format!("{key}.new_session_at.{level}: there is no level {level:?}"));
-            } else if !(least..=most).contains(at) {
+        for (level, settings) in levels {
+            if let Some(at) = settings.new_session_at
+                && !(least..=most).contains(&at)
+            {
                 wrong.push(format!(
-                    "{key}.new_session_at.{level}: set a new session between {least} and {most} tokens"
+                    "agents.levels.{level}.new_session_at: {name} takes between {least} and {most} tokens"
                 ));
             }
         }
@@ -657,6 +654,8 @@ impl Program {
 pub struct Level {
     /// What work the level is for, in words for whoever gives an item its level.
     pub desc: String,
+    /// One limit for all programs. Lines marked `anew_at_limit` keep the session when this is unset.
+    pub new_session_at: Option<u64>,
 }
 
 /// How items are given their level.
@@ -966,6 +965,12 @@ fn retired(table: Option<&toml::Table>, programs: &Registry) -> (Vec<String>, Ve
     // A program's one context to compact at, where settings written before each level had its own hold it.
     let tables = agents.and_then(|a| a.get("programs")).and_then(|p| p.as_table());
     for (name, program) in tables.into_iter().flatten() {
+        if program.get("new_session_at").is_some() {
+            let path = format!("agents.programs.{name}.new_session_at");
+            told.of(path.clone(), format!(
+                "{path}: remove this table. To start fresh, set new_session_at in [agents.levels.<level>] for all programs. Leave it out to continue after compaction."
+            ));
+        }
         if program.get("compact_at").is_some_and(|at| at.is_integer()) {
             told.of(
                 format!("agents.programs.{name}.compact_at"),
@@ -1308,7 +1313,7 @@ impl Settings {
     fn new_session_at_of(&self, program: &str, item_level: Option<&str>, cell: &CellSpec) -> Option<u64> {
         // default: an invalid level stops the round with its own error. It cannot trigger a fresh session.
         let (level, _) = self.model_of(program, item_level, cell).ok()?;
-        self.program_named(program)?.new_session_at.get(&level).copied()
+        self.agents.levels.get(&level)?.new_session_at
     }
 
     /// The level a round of this cell, for an item at this level, runs at, and the model of that level of the program
@@ -1641,14 +1646,42 @@ mod tests {
         );
     }
 
-    // Clearing a whole table must work just like clearing its last level.
     #[test]
     fn a_compaction_override_alone_never_starts_a_new_session() {
-        let table = "[agents.programs.claude.new_session_at]\n1 = 500_000\n2 = 500_000\n3 = 500_000\n4 = 500_000\n";
-        assert!(SAMPLE.contains(table));
-        let read = Settings::read(&SAMPLE.replace(table, ""), &programs()).expect("compaction alone");
-        assert!(claude(&read).new_session_at.is_empty());
+        let read = Settings::read(SAMPLE, &programs()).expect("compaction alone");
+        assert!(read.agents.levels.values().all(|level| level.new_session_at.is_none()));
         assert_eq!(read.compact_at("claude", "2"), Ok(Some(500_000)));
+    }
+
+    #[test]
+    fn a_session_limit_belongs_to_the_level_and_the_old_key_names_its_replacement() {
+        let at = |count| {
+            SAMPLE.replace(
+                "[agents.levels.2]",
+                &format!("[agents.levels.2]\nnew_session_at = {count}"),
+            )
+        };
+        let mut settings = Settings::read(&at(350_000), &programs()).expect("shared limit");
+        let mut other = claude(&settings).clone();
+        other.compact_at.clear();
+        settings.agents.programs.insert("other".to_string(), other);
+        for program in ["claude", "other"] {
+            assert_eq!(
+                settings.new_session_at_of(program, Some("2"), &cell(0, None)),
+                Some(350_000)
+            );
+            assert_eq!(settings.new_session_at_of(program, Some("1"), &cell(0, None)), None);
+        }
+        for bad in [0, 99_999, 1_000_001] {
+            let why = Settings::read(&at(bad), &programs()).expect_err("invalid session limit");
+            assert!(why.contains("agents.levels.2.new_session_at"), "{why}");
+        }
+        let old = format!("{SAMPLE}\n[agents.programs.claude.new_session_at]\n2 = 500000\n");
+        let why = Settings::read(&old, &programs()).expect_err("program-specific limit");
+        assert!(
+            why.contains("agents.programs.claude.new_session_at") && why.contains("[agents.levels.<level>]"),
+            "{why}"
+        );
     }
 
     #[test]
@@ -1685,15 +1718,7 @@ mod tests {
         let without = SAMPLE.replace("2 = 500000\n", "");
         let native = Settings::read(&without, &programs()).expect("a model may compact on its own");
         assert_eq!(native.compact_at("claude", "2"), Ok(None));
-        assert_eq!(claude(&native).new_session_at["2"], 500_000);
-        for bad in ["2 = 0", "2 = 1000001", "5 = 500000"] {
-            let bad = SAMPLE.replace("2 = 500_000", bad);
-            assert!(
-                Settings::read(&bad, &programs())
-                    .expect_err("invalid session limit")
-                    .contains("new_session_at")
-            );
-        }
+        assert_eq!(native.agents.levels["2"].new_session_at, None);
         let extra = SAMPLE.replace("4 = 500000", "4 = 500000\n5 = 500000");
         assert_eq!(
             Settings::read(&extra, &programs()).expect_err("refused"),

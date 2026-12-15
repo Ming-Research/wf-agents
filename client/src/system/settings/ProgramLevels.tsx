@@ -1,6 +1,6 @@
 // One agents' program's table of the Levels section: for each level the model its rounds run on, what the engine counts a
-// million tokens of it at (for a program that reports no cost of its rounds), and the separate limits for compaction
-// and a new session. The head line says whether the program is the one the rounds run with and whether it reports what a round
+// million tokens of it at (for a program that reports no cost of its rounds), and the compaction override.
+// The head line says whether the program is the one the rounds run with and whether it reports what a round
 // costs. Each box marks itself where it is not the file's, and a value that is wrong is said under the tables.
 
 import { useState } from 'react';
@@ -13,6 +13,7 @@ import {
 } from '../../works/words';
 import type { ProgramFacts } from '../api';
 import { ViewTable } from '../parts';
+import { SessionLimit } from './KeyTable';
 import { highestAt } from './levels';
 import { type Changeable, keyText, problem, type SectionProps } from './model';
 
@@ -53,8 +54,6 @@ export function programKeys(program: string, levels: string[], keys: Changeable[
     out.push(...pricesOf(program, model === undefined ? '' : valueOf(model), byKey).filter((c) => !out.includes(c)));
     const compact = byKey.get(`agents.programs.${program}.compact_at.${keyText(level)}`);
     if (compact !== undefined) out.push(compact);
-    const fresh = byKey.get(`agents.programs.${program}.new_session_at.${keyText(level)}`);
-    if (fresh !== undefined) out.push(fresh);
   }
   return out;
 }
@@ -195,16 +194,15 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
         )}
         <span className="muted small">{program.priced ? WORDS.reportsNoCost : WORDS.reportsCost}</span>
       </div>
-      <ViewTable heads={[WORDS.level, WORDS.model, WORDS.prices, WORDS.compactsAt, WORDS.newSessionAt]} shares={[8, 24, 32, 18, 18]} label={`${p} levels`}>
+      <ViewTable heads={[WORDS.level, WORDS.model, WORDS.prices, WORDS.compactsAt]} shares={[9, 32, 39, 20]} label={`${p} levels`}>
         {page.levels.map((level, at) => {
           const model = byKey.get(`agents.programs.${p}.models.${keyText(level)}`);
           const compact = byKey.get(`agents.programs.${p}.compact_at.${keyText(level)}`);
-          const fresh = byKey.get(`agents.programs.${p}.new_session_at.${keyText(level)}`);
           const modelValue = model === undefined ? '' : valueOf(model);
           const prices = pricesOf(p, modelValue, byKey);
           // The level whose row has this model's prices; a level with no model has none.
           const first = firstUse.get(modelValue.trim());
-          const rowUnsaved = [model, compact, fresh, ...prices].some((c) => c !== undefined && valueOf(c) !== c.value);
+          const rowUnsaved = [model, compact, ...prices].some((c) => c !== undefined && valueOf(c) !== c.value);
           const above = roundsAt >= 0 && at > roundsAt;
           const wrongOf = (c: Changeable) => (valueOf(c) === c.value ? null : problem(c, valueOf(c), named));
           return (
@@ -239,23 +237,18 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
                   —
                 </td>
               )}
-              {[compact, fresh].map((c, i) => (
-                <td key={i}>
-                  {c !== undefined && (
-                    <input
-                      className={`field session-limit${valueOf(c) === c.value ? '' : ' unsaved'}`}
-                      aria-label={c.key}
-                      aria-invalid={wrongOf(c) !== null}
-                      inputMode="numeric"
-                      placeholder={c === compact ? WORDS.modelDefault : WORDS.keepSession}
-                      // default: explain the setting and its range when there is no error to show.
-                      title={wrongOf(c) ?? `${c === compact ? WORDS.compactTip : WORDS.newSessionTip} ${range}`}
-                      value={valueOf(c)}
-                      onChange={(e) => set(c.key, e.target.value)}
-                    />
-                  )}
-                </td>
-              ))}
+              <td>
+                {compact !== undefined && (
+                  <SessionLimit
+                    c={compact}
+                    value={valueOf(compact)}
+                    wrong={wrongOf(compact)}
+                    hint={WORDS.modelDefault}
+                    help={`${WORDS.compactTip} ${range}`}
+                    onChange={(v) => set(compact.key, v)}
+                  />
+                )}
+              </td>
             </tr>
           );
         })}

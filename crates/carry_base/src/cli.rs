@@ -1017,7 +1017,6 @@ mod tests {
             command: "claude".to_string(),
             models: Default::default(),
             compact_at: Default::default(),
-            new_session_at: Default::default(),
             warm_minutes: 55,
             prices: Default::default(),
         };
