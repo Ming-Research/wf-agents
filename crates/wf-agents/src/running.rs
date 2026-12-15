@@ -204,21 +204,12 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
             },
         };
-        // What works out the views of the tool `look` the loop answers a call of, by the page's code, where the files
-        // beside the flows have the tool: a file of it that gives no bounds keeps the engine from starting. A script
-        // reads no tool's file, and its engine has no such tool.
-        let views: Option<Arc<dyn service::Views>> = match &with {
+        // The file of the tool `look`, whose views the loop answers a call of by the page's code, where the files beside
+        // the flows have the tool. A script reads no tool's file, and its engine has no such tool. The views are made
+        // once the carriers are, as they take the accounts' programs from them: the list the Settings page reads.
+        let look_tool = match &with {
             Read::Script(_) => None,
-            Read::Settings(_, beside, _) => match beside.tools.get(service::LOOK) {
-                None => None,
-                Some(tool) => match web::look::Looking::new(tool.clone(), levels.clone()) {
-                    Ok(looking) => Some(Arc::new(looking)),
-                    Err(why) => {
-                        engine_log::say!("{why}");
-                        return ExitCode::FAILURE;
-                    }
-                },
-            },
+            Read::Settings(_, beside, _) => beside.tools.get(service::LOOK).cloned(),
         };
         // The tool `act`, whose batches the loop makes with the driver it holds, where the files beside the flows have
         // it: the items it adds and changes are checked against the installation's levels. A script reads no tool's
@@ -304,7 +295,17 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                     }
                 }
             };
-        carriers.views = views;
+        // A file of the tool that gives no bounds keeps the engine from starting.
+        carriers.views = match look_tool {
+            None => None,
+            Some(tool) => match web::look::Looking::new(tool, levels.clone(), carriers.account_programs.clone()) {
+                Ok(looking) => Some(Arc::new(looking) as Arc<dyn service::Views>),
+                Err(why) => {
+                    engine_log::say!("{why}");
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
         carriers.acting = acting;
         // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
         // the files it reads.

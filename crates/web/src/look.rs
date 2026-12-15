@@ -7,9 +7,10 @@
 //!
 //! The views built here are `item` ([`item`]), `items` ([`items`]), `text` ([`text`]), `recent` ([`recent`]),
 //! `startable` ([`startable`]), `search` ([`search`]), `observations` ([`observations`]), `owner` ([`owner`]),
-//! `pulls` ([`pulls`]) and `main` ([`main`]). `pulls` reads the host of the asking work's project, which the loop reads
+//! `pulls` ([`pulls`]), `main` ([`main`]) and `accounts` ([`accounts`]). `pulls` reads the host of the asking work's project, which the loop reads
 //! once for the request, off the loop, before the views are worked out ([`service::HostRead`]).
 
+mod accounts;
 mod item;
 mod items;
 mod main;
@@ -24,7 +25,7 @@ mod text;
 use driver::{Driver, Kept};
 use flow::agents::{Tool, ViewBounds, fill};
 use serde_json::{Map, Value};
-use service::{HostRead, Levels};
+use service::{AccountProgram, HostRead, Levels};
 use store::{ItemNumber, WorkNumber};
 use work::{Actor, Time};
 
@@ -35,7 +36,7 @@ use crate::works::{Halt, Maker, Now, Obstacle, Pauser, Summary, Waited, actor_of
 const LEAST_ROOM: usize = 2048;
 
 /// The views a request may name, each by its key.
-const VIEWS: [&str; 10] = [
+const VIEWS: [&str; 11] = [
     "item",
     "items",
     "text",
@@ -46,6 +47,7 @@ const VIEWS: [&str; 10] = [
     "owner",
     "pulls",
     "main",
+    "accounts",
 ];
 
 /// The views of the tool `look`, in the words of its file, as the engine's loop asks for them.
@@ -53,15 +55,23 @@ pub struct Looking {
     tool: Tool,
     bounds: ViewBounds,
     levels: Levels,
+    /// What each agents' program says of its accounts: the list the Settings page reads, so that the view of the
+    /// accounts and the page say the same of whether a program says usage.
+    account_programs: Vec<AccountProgram>,
 }
 
 impl Looking {
-    /// The views in the words of this file of the tool, the rounds of the works at these levels; refused where the file
-    /// gives no bounds, as a view could then give anything.
-    pub fn new(tool: Tool, levels: Levels) -> Result<Looking, String> {
+    /// The views in the words of this file of the tool, the rounds of the works at these levels, the accounts' programs
+    /// as the carriers give them; refused where the file gives no bounds, as a view could then give anything.
+    pub fn new(tool: Tool, levels: Levels, account_programs: Vec<AccountProgram>) -> Result<Looking, String> {
         let bounds =
             (tool.bounds.clone()).ok_or_else(|| "the file of the tool `look` gives no `[bounds]`".to_string())?;
-        Ok(Looking { tool, bounds, levels })
+        Ok(Looking {
+            tool,
+            bounds,
+            levels,
+            account_programs,
+        })
     }
 }
 
@@ -106,6 +116,8 @@ enum View {
     Pulls,
     /// Main of the asking work's project: its head, whether it is red, and its nightly workflows.
     Main,
+    /// The accounts the agents' programs run under, whichever project asks.
+    Accounts,
 }
 
 impl service::Views for Looking {
@@ -281,6 +293,7 @@ impl Looking {
             }
             Ok(View::Pulls) => pulls::view(driver, said, (left.min(self.bounds.pulls), self.bounds.pulls)),
             Ok(View::Main) => main::view(driver, said, (left.min(self.bounds.main), self.bounds.main)),
+            Ok(View::Accounts) => accounts::view(driver, &self.account_programs, said, left.min(self.bounds.accounts)),
         }
     }
 }
@@ -372,14 +385,18 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
             days: own,
             to: whole("to")?,
         }),
-        // A view of the asking work's own project takes no number but 0, which names none.
-        "startable" | "owner" | "pulls" | "main" if own != 0 => Err(not_a_value(said, name, &object[name])),
+        // A view of the asking work's own project, or of the installation's accounts, takes no number but 0, which
+        // names none.
+        "startable" | "owner" | "pulls" | "main" | "accounts" if own != 0 => {
+            Err(not_a_value(said, name, &object[name]))
+        }
         "startable" => Ok(View::Startable),
         "owner" => Ok(View::Owner {
             wait: named_by("wait")?,
         }),
         "pulls" => Ok(View::Pulls),
         "main" => Ok(View::Main),
+        "accounts" => Ok(View::Accounts),
         "search" => {
             // default: the view's own key is there, as `named` found it.
             let text = named_by(name)?.unwrap_or_default();

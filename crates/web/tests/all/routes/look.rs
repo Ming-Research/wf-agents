@@ -23,7 +23,7 @@ pub(super) fn tool() -> flow::agents::Tool {
 pub(super) fn looking(bound: impl FnOnce(&mut flow::agents::ViewBounds)) -> Looking {
     let mut tool = tool();
     bound(tool.bounds.as_mut().expect("the file gives bounds"));
-    Looking::new(tool, levels()).expect("the views are made")
+    Looking::new(tool, levels(), account_programs()).expect("the views are made")
 }
 
 /// The model the rounds of the tests ran on.
@@ -50,10 +50,28 @@ pub(super) fn in_memory_dir() -> tempfile::TempDir {
     dir.expect("a directory for the store")
 }
 
+/// The agents' programs the views say of an account's usage by: claude's, which says usage, and codex's, which does not.
+pub(super) fn account_programs() -> Vec<service::AccountProgram> {
+    let program = |name: &str, usage_reported| service::AccountProgram {
+        name: name.to_string(),
+        adding: String::new(),
+        life_ms: None,
+        login_command: None,
+        usage_reported,
+    };
+    vec![program("claude", true), program("codex", false)]
+}
+
 /// A driver over a new store, with the trial flow, its card showing the request, and the flow of what only delivers.
+/// The account `in-use` of claude is added and taken.
 pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
+    opened_with(|store| crate::routes::with_account_in_use(store, "claude"))
+}
+
+/// [`opened`], over a store that `with` has changed: one with no account, where `with` changes nothing.
+pub(super) fn opened_with(with: impl FnOnce(Store) -> Store) -> (tempfile::TempDir, driver::Driver) {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let store = with(Store::open(dir.path().join("store.sqlite")).unwrap());
     let mut source = flow::read(&trial_dir().join("flow")).unwrap();
     source.flow = source.flow.replacen("order = [", "card = [\"request\"]\norder = [", 1);
     let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
@@ -67,7 +85,7 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
         warm: Default::default(),
     };
     let (driver, _) = driver::Driver::open(
-        Box::new(crate::routes::with_account_in_use(store, "claude")),
+        Box::new(store),
         vec![flow, repo_flows::home(), repo_flows::deliver()],
         project_slots(10),
         Some(policy),

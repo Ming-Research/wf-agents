@@ -25,6 +25,8 @@ words = '''
     branches on the host with no pull request and no item, as the host says when you ask.
   - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
     by and the works waiting for main; and each nightly workflow's latest run.
+  - `{"accounts": 0}`: the registered accounts of every program, which is in use, which are at a usage limit and
+    until when, their usage windows and whether the engine may move to each at a limit; no credential.
   A view of one item gives at most 32 KB, each datum of its card 4 KB, a tree or a text 48 KB, what happened 24 KB,
   the others 16 KB, and one request 96 KB: a view past that is not run, and is named. What is cut says how much is
   left and the view to ask for the rest.'''
@@ -73,6 +75,7 @@ around = 100
 observations = 16384
 lines = 3
 owner = 16384
+accounts = 16384
 line_chars = 160
 
 # What the result says, each text filled where it is said. `{item}` and `{items}` are filled with numbers written as
@@ -479,8 +482,40 @@ nightly_once = "it ran once, so how often it runs is not known"
 nightly_unread = "- {workflow}: not read yet"
 nightly_off = "- {workflow}: turned off on GitHub{run}"
 nightly_not_due = "- {workflow}: not run yet, {why}{run}"
+# The accounts: `accounts_none` where none is registered; otherwise `accounts_head`, `{count}` them, `{in_use}` the one the
+# agents run under, and `{moves}` as `accounts_moves_on` or `accounts_moves_off` says whether the engine may move to
+# another at a usage limit, then a line for each, `accounts_line`: `{name}`, the `{program}` it was added for, `{in_use}`
+# as `accounts_in_use` says it of the account in use, `{moves}` as `accounts_open` or `accounts_closed` says whether the
+# engine may move to it, `{limit}` as `accounts_not_limited`, `accounts_limited` (`{at}`, when the limit resets) or
+# `accounts_limited_unknown` says it, and `{usage}`: `accounts_no_usage_said` of a program that says no usage,
+# `accounts_usage_unknown` of one that has said none yet, or `accounts_usage` with `{windows}`, each `accounts_window`
+# (`{name}`, `{used}` as `accounts_used` or `accounts_used_unknown` says it, `{resets}` as `accounts_resets` says it,
+# `{refused}` as `accounts_refused` says it where the service refuses its calls in the window); and, where the latest look
+# at its usage failed, `accounts_look_failed` with `{why}`, and `accounts_cannot_run` where the program could not run
+# under the account.
+accounts_none = "No account is registered, so no round runs."
+accounts_head = "Registered accounts, {count}. In use: {in_use}. {moves}"
+accounts_moves_on = "The engine may move to an account open to moves when the one in use is at its usage limit."
+accounts_moves_off = "The engine does not move to another account at a usage limit."
+accounts_line = "- {name} ({program}){in_use}: {moves}; {limit}; {usage}"
+accounts_in_use = ", in use"
+accounts_open = "open to moves"
+accounts_closed = "closed to moves"
+accounts_not_limited = "not at a usage limit"
+accounts_limited = "at a usage limit until {at}"
+accounts_limited_unknown = "at a usage limit, its reset not said"
+accounts_no_usage_said = "{program} says no usage"
+accounts_usage_unknown = "usage not known yet"
+accounts_usage = "usage: {windows}"
+accounts_window = "{name} {used}{resets}{refused}"
+accounts_used = "{percent}% used"
+accounts_used_unknown = "used not said"
+accounts_resets = ", resets {at}"
+accounts_refused = ", calls refused"
+accounts_look_failed = "; the latest look at its usage failed: {why}"
+accounts_cannot_run = "; the program cannot run under the account"
 
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

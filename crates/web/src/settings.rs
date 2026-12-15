@@ -693,9 +693,6 @@ async fn restart(State(at): State<Installed>, body: Bytes) -> Response {
 /// account taken in the last [`MOVES_SPAN_MS`]. Reading spends nothing: a look is the owner's act ([`look`]).
 async fn accounts(State(at): State<Accounted>) -> Response {
     let read = at.handle.read_at(|driver, now| {
-        let accounts = driver.accounts();
-        let in_use = accounts.in_use().map(str::to_string);
-        let usage = driver.usage().clone();
         let since = work::Time(now.0.saturating_sub(MOVES_SPAN_MS));
         let moves: Vec<AccountMove> = driver
             .moves_since(since)
@@ -712,15 +709,13 @@ async fn accounts(State(at): State<Accounted>) -> Response {
             .collect();
         (
             now,
-            accounts.live(),
-            in_use,
-            driver.limits(),
-            usage,
+            accounts_of(driver, now),
+            driver.accounts().in_use().map(str::to_string),
             driver.moving_on(),
             moves,
         )
     });
-    let (now, live, in_use, limits, usage, moving_on, moves) = match read.await {
+    let (now, mut accounts, in_use, moving_on, moves) = match read.await {
         Ok(read) => read,
         Err(refusal) => return refused(&refusal),
     };
@@ -733,31 +728,16 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         })
         .collect();
     let closed = at.handle.tokens().closed();
-    let accounts = (live.into_iter())
-        .map(|live| {
-            // default: an account of a program the carriers no longer offer (the settings dropped its table) has no token
-            // life to say, as one that never ends.
-            let life = (at.handle.account_programs().iter())
-                .find(|program| program.name == live.program)
-                .and_then(|program| program.life_ms);
-            Account {
-                limited: driver::usage::limited(limits.get(&live.name), usage.of(&live.name), now).map(|limited| {
-                    AccountLimited {
-                        resets: limited.resets.map(|at| at.0),
-                    }
-                }),
-                added: live.added.0,
-                login: live.kind == store::AccountKind::Login,
-                open_to_moves: live.open_to_moves,
-                lasts: life
-                    .filter(|_| live.kind == store::AccountKind::Token)
-                    .map(|life| live.added.0.saturating_add(life)),
-                usage: usage_of(usage.of(&live.name)),
-                program: live.program,
-                name: live.name,
-            }
-        })
-        .collect();
+    for account in &mut accounts {
+        // default: an account of a program the carriers no longer offer (the settings dropped its table) has no token
+        // life to say, as one that never ends.
+        let life = (at.handle.account_programs().iter())
+            .find(|program| program.name == account.program)
+            .and_then(|program| program.life_ms);
+        account.lasts = life
+            .filter(|_| !account.login)
+            .map(|life| account.added.saturating_add(life));
+    }
     Json(AccountsPage {
         now: now.0,
         accounts,
@@ -768,6 +748,31 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         closed,
     })
     .into_response()
+}
+
+/// The accounts the engine holds, added and not removed, of every program, in the order they were added, as the engine
+/// knows them at `now`: each with whether it is open to moves, whether it is at its usage limit and until when, and what
+/// the service last said of its usage. The Settings page and the tool `look` read the accounts through this one
+/// function. The time its token lasts until is the program's to say, which the caller sets: it is none here.
+pub fn accounts_of(driver: &driver::Driver, now: work::Time) -> Vec<Account> {
+    let usage = driver.usage();
+    let limits = driver.limits();
+    (driver.accounts().live().into_iter())
+        .map(|live| Account {
+            limited: driver::usage::limited(limits.get(&live.name), usage.of(&live.name), now).map(|limited| {
+                AccountLimited {
+                    resets: limited.resets.map(|at| at.0),
+                }
+            }),
+            added: live.added.0,
+            login: live.kind == store::AccountKind::Login,
+            open_to_moves: live.open_to_moves,
+            lasts: None,
+            usage: usage_of(usage.of(&live.name)),
+            program: live.program,
+            name: live.name,
+        })
+        .collect()
 }
 
 /// What the service last said of an account's usage, as the page is given it; nothing where nothing is known.

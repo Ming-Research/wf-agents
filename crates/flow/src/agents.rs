@@ -508,6 +508,27 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "nightly_unread",
             "nightly_off",
             "nightly_not_due",
+            "accounts_none",
+            "accounts_head",
+            "accounts_moves_on",
+            "accounts_moves_off",
+            "accounts_line",
+            "accounts_in_use",
+            "accounts_open",
+            "accounts_closed",
+            "accounts_not_limited",
+            "accounts_limited",
+            "accounts_limited_unknown",
+            "accounts_no_usage_said",
+            "accounts_usage_unknown",
+            "accounts_usage",
+            "accounts_window",
+            "accounts_used",
+            "accounts_used_unknown",
+            "accounts_resets",
+            "accounts_refused",
+            "accounts_look_failed",
+            "accounts_cannot_run",
         ],
     ),
 ];
@@ -2976,6 +2997,8 @@ pub struct ViewBounds {
     pub lines: usize,
     /// The most bytes the view of what waits on the owner gives.
     pub owner: usize,
+    /// The most bytes the view of the accounts the agents' programs run under gives.
+    pub accounts: usize,
     /// The most characters of a reason, or of a line of an observation's text, a line of what happened, of the items
     /// that could be let on now or of the observations gives.
     pub line_chars: usize,

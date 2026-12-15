@@ -49,7 +49,8 @@ question or in the item's talk.
   often the work was let on before. Use `go_on` for an active cell or run limit even while a dependency is open. Say
   what you saw and why. For an engine or flow fault, `observe` it, `tell` the overseer, and in one batch lift each hold
   the item has that way, then `pause` it until the reply. Cancel a work that made no progress and cannot be done.
-- Pin accounts by project policy and budget, read from `accounts`, `ran` and `spent`.
+- Pin accounts by project policy and budget: the accounts by `look` `{"accounts": 0}`, spend from the tables `ran` and
+  `spent`.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is too
   large or of the wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each

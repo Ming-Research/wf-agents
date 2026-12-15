@@ -396,6 +396,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The host is read once for the request that asks, off the loop, before its views are worked out: the open pull requests and the branches (one `git ls-remote --heads`) side by side | 16 KB |
 | `main` | Main's head and verdict. The tests, checks and workflows currently failing, with an ID for each failure. The range of merges between the last passing head and the first failing one, and the works waiting for main. Each nightly workflow's latest run and result, including failed jobs, or whether it is turned off on GitHub or not yet due | 16 KB |
 | `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
+| `accounts` | The accounts the agents' programs run under, of every program and every project: for each one, its name and the program it was added for, whether it is the one in use, whether the engine may move to it at a usage limit, whether it is at a usage limit and until when, and each window of its usage (how much is used, when it resets, whether calls are refused in it); a program that says no usage is said so, not shown as empty. Read by the Settings page's own function. No credential, and not what kind of credential an account has. The head says which is in use and whether the engine may move at a limit | 16 KB |
 
 The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
 `talk`, `observe`, `observations`, `tell`, `close_pull`.
@@ -472,7 +473,7 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   A provider safety refusal pauses the work on the first refusal, as any failed round that trying again cannot mend
   does, and the line of the refused round begins a new session at once, since the message refused stays in the session
   that holds it. Nothing is held beside the pause. Trying again on the same program may be refused again, so the architect pins the
-  item to an account of the other program, read from `accounts` by its `program` (Codex where Claude's safeguards
+  item to an account of the other program, read by its program from the `look` view of the accounts (Codex where Claude's safeguards
   stopped the round, Claude where Codex flagged it as a cybersecurity risk), and `resume`s it; only where the project
   has none does it leave the work paused for the overseer. Anyone who may cancel a work may cancel it. A project architect that was refused is a pause of the project's root, which no act of the architect
   reaches: the owner or the overseer pins and lets it on by the command line.

@@ -1254,6 +1254,7 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
     for (input, why) in [
         (r#"{"startable": 3}"#, "`startable` holds 3, which it does not take"),
         (r#"{"owner": 1}"#, "`owner` holds 1, which it does not take"),
+        (r#"{"accounts": 3}"#, "`accounts` holds 3, which it does not take"),
         (r#"{"search": "  "}"#, "`search` holds no words"),
         (r#"{"search": 5}"#, "`search` holds 5, which it does not take"),
         (
@@ -1268,7 +1269,7 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
         (
             r#"{"nothing": 1}"#,
             "it names no view: the views are `item`, `items`, `text`, `recent`, `startable`, `search`, \
-             `observations`, `owner`, `pulls`, `main`",
+             `observations`, `owner`, `pulls`, `main`, `accounts`",
         ),
     ] {
         let result = look(&driver, &looking, START, "trial", &format!("[{input}]"));
