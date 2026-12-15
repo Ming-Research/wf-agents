@@ -915,6 +915,134 @@ fn a_key_of_an_object_in_the_pages_code_holds_the_characters_outside_ascii_of_it
     assert_eq!(keys, [("aé", 1), ("日本", 1), ("c_d", 1)]);
 }
 
+// Reference: the ECMAScript specification, "White Space": a tab, a vertical tab, a form feed, the zero width no-break
+// space (U+FEFF) and each character of the category Space_Separator (Zs), which is a space, U+00A0, U+1680, U+2000 to
+// U+200A, U+202F, U+205F and U+3000. The next line (U+0085) is none of them. The same set, tried by node over every code
+// point with `/^\s$/` and `/^\p{Zs}$/u`, with the four line terminators, gave these 21 and 4.
+#[test]
+fn the_pages_white_space_is_exactly_ecmascripts() {
+    let mut spec = vec!['\t', '\u{b}', '\u{c}', ' ', '\u{a0}', '\u{1680}'];
+    spec.extend('\u{2000}'..='\u{200a}');
+    spec.extend(['\u{202f}', '\u{205f}', '\u{3000}', '\u{feff}']);
+    let accepted: Vec<char> = (0..=u32::from(char::MAX))
+        .filter_map(char::from_u32)
+        .filter(|c| white_space::ecmascript_white_space(*c))
+        .collect();
+    assert_eq!(accepted, spec);
+}
+
+// Reference: the ECMAScript specification, "Line Terminators": a line feed, a carriage return, U+2028 and U+2029.
+#[test]
+fn the_pages_line_terminators_are_exactly_ecmascripts() {
+    let accepted: Vec<char> = (0..=u32::from(char::MAX))
+        .filter_map(char::from_u32)
+        .filter(|c| white_space::ecmascript_line_terminator(*c))
+        .collect();
+    assert_eq!(accepted, ['\n', '\r', '\u{2028}', '\u{2029}']);
+}
+
+// Reference: the ECMAScript specification, "Lexical Grammar": a `/` after white space, or after a line terminator, that
+// is U+FEFF or any other, is read as the page's code reads it after the characters before it. U+0085 is no white space,
+// so it is a character before the `/` like any other.
+#[test]
+fn a_regular_expression_after_a_byte_order_mark_opens_no_text_and_one_after_a_next_line_is_a_division() {
+    let cases: [(&str, &[&str]); 2] = [
+        ("x =\u{feff}/\"é\"/g; 'y';\n", &["y"]),
+        ("x =\u{85}/\"é\"/g; 'y';\n", &["é", "y"]),
+    ];
+    for (text, expected) in cases {
+        let scanned = Scanner::scan(text, false);
+        let texts: Vec<&str> = scanned.literals.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_key_of_an_object_in_the_pages_code_after_a_byte_order_mark_is_found_and_one_after_a_next_line_is_not() {
+    let cases: [(&str, &[&str]); 2] = [
+        ("const o = {\u{feff}c_d: 3 };\n", &["c_d"]),
+        ("const o = {\u{85}c_d: 3 };\n", &[]),
+    ];
+    for (text, expected) in cases {
+        let scanned = Scanner::scan(text, false);
+        let keys: Vec<&str> = scanned.keys.iter().map(|k| k.text.as_str()).collect();
+        assert_eq!(keys, expected, "{text:?}");
+    }
+}
+
+// Reference: the ECMAScript specification, "IfStatement", as for the same statement without the mark: the `else`
+// follows the `}` past white space, and U+0085 is none.
+#[test]
+fn a_marker_in_the_pages_code_covers_an_else_after_a_byte_order_mark_and_not_after_a_next_line() {
+    let with = |between: &str| {
+        lines(&[
+            "function f(c: boolean, x: any) {",
+            "  // external-format(found): a made-up file",
+            "  if (c) {",
+            "    return x['found'];",
+            format!("  }}{between}else {{").as_str(),
+            "    return x['found'];",
+            "  }",
+            "  return x['found'];",
+            "}",
+        ])
+    };
+    assert_eq!(faults_of(&with("\u{feff}"), false), ["x:8: found in \"found\""]);
+    assert_eq!(
+        faults_of(&with("\u{85}"), false),
+        ["x:6: found in \"found\"", "x:8: found in \"found\""]
+    );
+}
+
+#[test]
+fn a_module_a_page_line_imports_is_read_after_a_byte_order_mark_and_not_after_a_next_line() {
+    assert_eq!(imports("\u{feff}import { a } from './mock';\n"), ["./mock"]);
+    assert_eq!(imports("\u{85}import { a } from './mock';\n"), Vec::<String>::new());
+}
+
+// Reference: the TypeScript handbook, as for the test of an object type above; and the ECMAScript specification,
+// "White Space": what follows the type's `}` on its line is read past each white space of the page's code, and a line
+// terminator ends the line.
+#[test]
+fn a_marker_in_the_pages_code_covers_a_declaration_whose_object_type_is_followed_by_white_space_outside_ascii_blanks() {
+    for blank in ["\u{feff}", "\u{a0}", "\u{b}", "\u{c}"] {
+        let function = lines(&[
+            "// external-format(found): a made-up file",
+            format!("function f(x: any): {{ a: string }}{blank}{{ return x['found']; }}").as_str(),
+            "function g(x: any) { return x['found']; }",
+        ]);
+        assert_eq!(faults_of(&function, false), ["x:3: found in \"found\""], "{blank:?}");
+        let array = lines(&[
+            "// external-format(found): a made-up file",
+            format!("function f(x: any): {{ a: string }}{blank}[] {{").as_str(),
+            "  return x['found'];",
+            "}",
+            "function g(x: any) { return x['found']; }",
+        ]);
+        assert_eq!(faults_of(&array, false), ["x:5: found in \"found\""], "{blank:?}");
+        let variable = lines(&[
+            "// external-format(found): a made-up file",
+            format!("const v: {{ a: string }}{blank}= x['found'];").as_str(),
+            "const w = x['found'];",
+        ]);
+        assert_eq!(faults_of(&variable, false), ["x:3: found in \"found\""], "{blank:?}");
+    }
+    let separate = lines(&[
+        "// external-format(found): a made-up file",
+        "function f(x: any): { a: string }\u{2028}{ return x['found']; }",
+        "function g(x: any) { return x['found']; }",
+    ]);
+    // The declaration ends at the type's `}`, so the marker covers no `found`: it is a fault of the marker as well.
+    assert_eq!(
+        faults_of(&separate, false),
+        [
+            "x:2: found in \"found\"",
+            "x:3: found in \"found\"",
+            "x:1: the external-format marker lists found, which stands nowhere in its item where it would be found"
+        ]
+    );
+}
+
 // The lines are counted by `\n` alone, in Rust and in the page's code, however many bytes the characters before a
 // literal take, and a block comment of the page's code does not nest.
 #[test]

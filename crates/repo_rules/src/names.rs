@@ -187,7 +187,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// The index past the white space that begins at `i`, as the language of the text gives it: Rust's white space
-    /// between tokens, or the page's code's.
+    /// between tokens, or ECMAScript's white space and line terminators.
     fn skip_white(&self, mut i: usize) -> usize {
         while let Some(c) = self.char_at(i)
             && self.white(c)
@@ -197,13 +197,23 @@ impl<'a> Scanner<'a> {
         i
     }
 
+    /// The index at which the white space that ends at `i` begins, by the same rule: `i` itself where none ends there.
+    fn skip_white_back(&self, mut i: usize) -> usize {
+        while let Some(c) = self.char_before(i)
+            && self.white(c)
+        {
+            i -= c.len_utf8();
+        }
+        i
+    }
+
     /// Whether `c` is white space in the text the scan reads: Rust's white space between tokens in a Rust file, and
-    /// the page's code's white space otherwise.
+    /// ECMAScript's white space and line terminators otherwise.
     fn white(&self, c: char) -> bool {
         if self.rust {
             white_space::separates_tokens(c)
         } else {
-            c.is_whitespace()
+            white_space::separates_tokens_in_ecmascript(c)
         }
     }
 
@@ -473,11 +483,14 @@ impl<'a> Scanner<'a> {
 
     /// Whether the `}` at the scan's place, in the page's code, closes an object type that a declaration goes on after
     /// on its line, as `function f(): { a: string } { .. }`, `: { a: string }[]` or `const v: { a: string } = ..`, and
-    /// not the declaration's own body: a `{`, a `[`, a `=`, a `|`, a `&` or a `>` follows it.
+    /// not the declaration's own body: a `{`, a `[`, a `=`, a `|`, a `&` or a `>` follows it. Only ECMAScript's white
+    /// space is passed over, not a line terminator: after a line break the next line may begin a statement.
     fn type_goes_on(&self) -> bool {
         let mut i = self.at + 1;
-        while matches!(self.byte(i), Some(b' ' | b'\t')) {
-            i += 1;
+        while let Some(c) = self.char_at(i)
+            && white_space::ecmascript_white_space(c)
+        {
+            i += c.len_utf8();
         }
         matches!(self.byte(i), Some(b'{' | b'[' | b'=' | b'|' | b'&' | b'>'))
     }
@@ -561,12 +574,7 @@ impl<'a> Scanner<'a> {
         if self.open.last() != Some(&b'{') || self.char_before(self.at).is_some_and(ident) {
             return false;
         }
-        let mut i = self.at;
-        while let Some(c) = self.char_before(i)
-            && c.is_whitespace()
-        {
-            i -= c.len_utf8();
-        }
+        let i = self.skip_white_back(self.at);
         if !matches!(i.checked_sub(1).and_then(|i| self.byte(i)), Some(b'{' | b',')) {
             return false;
         }
@@ -818,12 +826,7 @@ impl<'a> Scanner<'a> {
     /// Whether a `/` here begins a regular expression in the page's code, not a division: what comes before it, past
     /// blanks, is nothing, a mark after which a value begins, an arrow, or a word after which one does.
     fn regex_begins(&self) -> bool {
-        let mut i = self.at;
-        while let Some(c) = self.char_before(i)
-            && c.is_whitespace()
-        {
-            i -= c.len_utf8();
-        }
+        let i = self.skip_white_back(self.at);
         let Some(before) = self.char_before(i) else {
             return true;
         };
@@ -1133,7 +1136,7 @@ fn page_sources() -> Vec<(PathBuf, Source)> {
 fn imports(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in text.lines() {
-        let line = line.trim_start();
+        let line = line.trim_start_matches(white_space::separates_tokens_in_ecmascript);
         let begins = ["import ", "export ", "}"].iter().any(|w| line.starts_with(w));
         let Some(at) = line.find(" from '").filter(|_| begins) else {
             continue;
