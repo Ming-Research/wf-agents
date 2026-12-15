@@ -130,8 +130,6 @@
   --meter-wide: 140px;
   /* The table of the accounts taken, no wider than this, which its three short columns do not need more than. */
   --moves-wide: 720px;
-  /* The question the page asks before a command: how wide. */
-  --dialog-width: 480px;
 
   /* The console: the box of the search (how wide, and the two lights round it: the near one's blur and spread, the far
      one's), the glow round the tree of the project that was chosen in the overview (blur and spread), the height of the

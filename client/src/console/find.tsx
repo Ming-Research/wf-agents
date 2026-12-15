@@ -9,9 +9,10 @@
 
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 
-import { read, write } from '../kept';
 import type { Items } from '../works-api';
 import { DOT, STANDING_WORDS } from './ItemWindow';
+import { DraftInput } from './draft-fields';
+import { useDraft } from './drafts';
 import { findItems, projectOf, standingOf } from './items';
 
 /// The key under which the browser keeps what was typed in the search and not picked from.
@@ -36,8 +37,8 @@ export function Find({ data, onPick, onClose, onFound }: {
   /// Told the numbers of the items found as they change, from none as it opens, and that it is closed as it closes.
   onFound: (ids: number[] | null) => void;
 }) {
-  // default: no query kept in this browser is an empty search box.
-  const [query, setQuery] = useState(() => read(KEPT) ?? '');
+  const draft = useDraft(KEPT);
+  const query = draft.text;
   // The row of the list the arrow keys stand on.
   const [at, setAt] = useState(0);
   const found = useMemo(() => (data === undefined ? [] : findItems(data, query, MOST)), [data, query]);
@@ -49,14 +50,9 @@ export function Find({ data, onPick, onClose, onFound }: {
   });
   useEffect(() => tell.current.onFound(found.map((i) => i.number)), [found]);
   useEffect(() => () => tell.current.onFound(null), []);
-  const type = (q: string) => {
-    setQuery(q);
-    setAt(0);
-    write(KEPT, q === '' ? null : q);
-  };
   /// Empties the field and closes the search.
   const done = () => {
-    type('');
+    draft.type('');
     onClose();
   };
   const pick = (id: number) => {
@@ -80,17 +76,16 @@ export function Find({ data, onPick, onClose, onFound }: {
   };
   return (
     <div className="console-find" role="search">
-      <input
+      <DraftInput
+        draft={draft}
         className="field"
-        type="text"
         aria-label={FIND_SAYS.empty}
         title={FIND_SAYS.title}
         placeholder={FIND_SAYS.empty}
-        value={query}
         autoFocus
         onFocus={(e) => e.currentTarget.select()}
         onBlur={onClose}
-        onChange={(e) => type(e.target.value)}
+        onInput={() => setAt(0)}
         onKeyDown={key}
       />
       {query.trim() === '' ? null : (

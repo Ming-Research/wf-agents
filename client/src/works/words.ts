@@ -1029,17 +1029,16 @@ export const BAR_WORDS = {
     `The latest ${days} days, from ${since} ago to ${until} ago: a work that never ends shows no more`,
 } as const;
 
-/// Whether the page runs on a Mac, whose keyboard has the Command key that others lack.
-const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
-
-/// The box the owner writes a message in, in either of those sections: what it says while empty, its button, and the
-/// keys that press the button from the box, by the signs a Mac's keys carry, with what they do.
+/// What a message box says while empty and what its button and keys do.
 export const MESSAGE_BOX = {
   empty: 'Write a message',
   send: 'Send',
-  key: MAC ? '⌘↩' : 'Ctrl ↩',
-  keyDoes: 'send the message typed in a box of the item window',
+  waiting: 'Waiting for the engine to confirm the previous send',
+  key: 'Enter',
+  keyDoes: 'send the message typed in a box of the item window. Shift+Enter starts a new line',
 } as const;
+
+export const DRAFT_WORDS = { storageFailed: 'The browser could not save the draft change.' } as const;
 
 /// What the window says where the owner's words to a line or to a cell reach no cell: why, in the engine's words where
 /// it gives them, and else that it does not say.
@@ -1584,6 +1583,18 @@ export const CANCEL_DOES = 'Nothing of it goes on until its item is reopened, an
 
 /// What the owner is asked for as they cancel a work, which is kept with the cancel.
 export const CANCEL_WHY = 'Why it is cancelled, in a sentence, such as the item it was joined into';
+
+export const CANCEL_WORK = {
+  trigger: 'Cancel',
+  title: 'Cancel the work and its item',
+  question: 'Cancel this work?',
+  reason: 'Why it is cancelled',
+  dismiss: 'Keep the work',
+  confirm: 'Cancel the work',
+  needReason: 'Write a reason to cancel the work',
+  pending: 'Waiting for the engine to cancel the work',
+  switching: 'Waiting for the engine to confirm the pause or resume',
+} as const;
 
 /// The reason a cancel was given, as a work's state line and the System view's list of cancels say it: on pointing at
 /// it, what it is; and where whoever cancelled gave none, that.

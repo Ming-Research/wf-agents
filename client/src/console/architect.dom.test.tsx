@@ -42,6 +42,7 @@ import {
   pagesOf,
 } from './architect.fixtures';
 import { ItemPanel, draftKey } from './ItemWindow';
+import { storedDraft } from './drafts';
 import { talkOf } from './talk';
 import type { Step } from '../works-api';
 import { type Recorded, recordPartOf } from '../works/record';
@@ -294,10 +295,11 @@ describe("the window of a project's root, whose card names the parts of every wo
     type(box, 'Half a thought');
     // Kept under P1's own words, and under no other key: not the one the Agents' box for the architect's line keeps.
     const work = page.summary.number;
-    expect(localStorage.getItem(draftKey(work, 'p1_words'))).toBe('Half a thought');
-    expect(localStorage.getItem(draftKey(work, 'project_architect_spoken_to'))).toBeNull();
-    const holding = Object.keys(localStorage).filter((key) => localStorage.getItem(key) === 'Half a thought');
-    expect(holding).toEqual([draftKey(work, 'p1_words')]);
+    const draft = storedDraft(localStorage, draftKey(work, 'p1_words'));
+    expect(draft.text).toBe('Half a thought');
+    expect(storedDraft(localStorage, draftKey(work, 'project_architect_spoken_to')).text).toBe('');
+    const holding = Object.keys(localStorage).filter((key) => localStorage.getItem(key)?.includes('Half a thought'));
+    expect(holding).toEqual([draft.record]);
     expect(el.querySelectorAll('textarea')).toHaveLength(2);
     // Sent, the words go to P1 itself.
     type(box, 'The tree can wait.');

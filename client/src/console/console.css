@@ -239,8 +239,28 @@
 /* What the owner does to the work: its buttons, under the lines, further apart than a switch's choices. */
 .cw-acts {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-8);
   margin-top: var(--space-12);
+}
+
+.cw-cancel {
+  display: flex;
+  flex: 1 1 var(--field-label);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.cw-cancel-effect {
+  flex: 1 1 var(--field-label);
+}
+
+.cw-cancel textarea {
+  flex: 1 1 var(--box-short);
+  min-width: 0;
 }
 
 /* The window's tabs, over what it shows. */

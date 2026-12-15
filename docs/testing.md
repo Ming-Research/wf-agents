@@ -166,9 +166,12 @@ of each part.
    each named in the test with its reason. Besides these, the test names the files of other views that still say words
    outside the catalogue, view by view; the list is only to shrink (decision
    the-words-check-reads-the-whole-page-but-the-files-not-yet-moved): a source outside it that says one fails, and so
-   does a listed file that says none, so that a view moved is struck out and the list goes with the last. Each rule has
-   edge tests on small sources of what it finds and what it leaves be, and a test of its own on the page. The scan
-   parses some 126 sources and takes over a second, so the test file is the page file of the nightly group
+   does a listed file that says none, so that a view moved is struck out and the list goes with the last.
+
+   The same pass checks that native text inputs, textareas and editable elements use a draft control, including in
+   shared parts. It allows the specific Settings fields whose edits their form or field keeps, and secret inputs,
+   which keep nothing. Each rule has edge tests and a test on the page's sources. The test file is the page file of the
+   nightly group
    `page-sources`: it runs every night and, before a merge, where the change touches `client/` or `wf-agents.toml`.
 
    Where the engine starts programs is held by the compiler, not by a guard that reads the sources. A start of a

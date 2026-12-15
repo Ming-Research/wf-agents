@@ -11,7 +11,6 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -119,51 +118,6 @@ export function Meter({ share, tone, label }: { share: number; tone: 'neutral' |
     >
       <i className="meter-fill" style={{ width: `${held * 100}%` }} />
     </span>
-  );
-}
-
-/// The page's own question before a command whose effect reaches past what it names: the question as its title,
-/// what follows as its body, and two buttons, the one that goes on named by the command's verb. It is laid over the
-/// page and nothing under it can be reached until it is answered; Escape answers no. Where `ready` is false, what the
-/// body asks for is not given yet, and the verb cannot be pressed.
-export function Confirm({ title, children, verb, ready, onAnswer }: {
-  title: string;
-  children: ReactNode;
-  verb: string;
-  ready?: boolean;
-  onAnswer: (yes: boolean) => void;
-}) {
-  const box = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = box.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={box}
-      className="confirm"
-      aria-labelledby="confirm-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        onAnswer(false);
-      }}
-      onClick={(e) => {
-        if (e.target === box.current) onAnswer(false);
-      }}
-    >
-      <div className="confirm-box">
-        <h2 id="confirm-title" className="confirm-title">
-          {title}
-        </h2>
-        <div className="confirm-body">{children}</div>
-        <div className="confirm-buttons">
-          <Button onClick={() => onAnswer(false)}>Cancel</Button>
-          <Button disabled={ready === false} onClick={() => onAnswer(true)}>
-            {verb}
-          </Button>
-        </div>
-      </div>
-    </dialog>
   );
 }
 

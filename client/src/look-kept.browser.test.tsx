@@ -1,9 +1,4 @@
-// What the change of raw values to named values is to leave as it was, read in a real browser (Chromium) where the
-// styles apply. A raw value made a named value is the same size, colour or space under a name; only the look of the two
-// dialogs changes (the page's own sizes, square corners, the window shadow, the line height). So the parts the two
-// dialog tests do not read (the dimming under a dialog, its width, its line height, the window's size) are read here
-// against the values they had and the tokens they take, and a key cap, which has a corner and a line of its own, is
-// read as it was.
+// The diagram window and shared parts take their named styles in both themes.
 
 import './styles/tokens.css';
 import './styles/parts.css';
@@ -16,7 +11,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { DiagramWindow } from './diagram';
-import { Confirm } from './parts';
 
 /// What a named value of the page comes to as a style, as the browser computes it in the theme now in use.
 function named(property: string, value: string): string {
@@ -47,26 +41,6 @@ describe.each(['light', 'dark'] as const)('what the named values leave as it was
     flushSync(() => root.render(part));
     return host;
   }
-
-  it('dims the page under a dialog with the scrim, and gives the question its width and its line height', async () => {
-    const dialog = draw(
-      <Confirm title="Cancel this work?" verb="Cancel work" onAnswer={() => undefined}>
-        It stops, and its branch is let go.
-      </Confirm>,
-    ).querySelector('dialog.confirm') as HTMLDialogElement;
-    await expect.poll(() => dialog.open).toBe(true);
-    expect.soft(getComputedStyle(dialog, '::backdrop').backgroundColor).toBe(named('background-color', 'var(--scrim)'));
-    expect.soft(getComputedStyle(dialog, '::backdrop').backgroundColor).toBe('rgba(31, 35, 40, 0.35)');
-    const room = window.innerWidth - 2 * Number.parseFloat(named('width', 'var(--space-16)'));
-    expect.soft(dialog.getBoundingClientRect().width).toBeCloseTo(Math.min(Number.parseFloat(named('width', 'var(--dialog-width)')), room), 3);
-    const look = getComputedStyle(dialog);
-    const line = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--line-height'));
-    expect.soft(Number.parseFloat(look.lineHeight)).toBeCloseTo(Number.parseFloat(look.fontSize) * line, 3);
-    // With every stylesheet of the page loaded, no other rule makes the dialog a flex box: the question fills it.
-    expect.soft(look.display).toBe('block');
-    const box = dialog.querySelector('.confirm-box') as HTMLElement;
-    expect.soft(box.getBoundingClientRect().width).toBeCloseTo(dialog.clientWidth, 3);
-  });
 
   it('dims the page under the window a diagram opens larger in, and leaves a margin of four spaces round it', async () => {
     const dialog = draw(<DiagramWindow drawn={DRAWN} id="wf-diagram-kept" onClose={() => undefined} />).querySelector(

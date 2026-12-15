@@ -18,7 +18,6 @@ import {
   BAR_WORDS,
   CANCELLED_WHY,
   LOT_WORDS,
-  MESSAGE_BOX,
   NEW_WORD,
   PART_WORDS,
   NO_LEVEL,
@@ -545,13 +544,13 @@ describe('the panel of the item selected', () => {
     await act(async () => button(el, 'Start').click());
     // Cancel asks first, with the page's own question: once let go, and once confirmed.
     await act(async () => button(el, 'Cancel').click());
-    expect(text(el, 'dialog .confirm-title')).toEqual(['Cancel this work?']);
-    await act(async () => (el.querySelector('dialog .confirm-buttons button') as HTMLButtonElement).click());
-    expect(el.querySelector('dialog')).toBeNull();
+    expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Cancel this work?');
+    await act(async () => button(el, 'Keep the work').click());
+    expect(el.querySelector('.cw-cancel')).toBeNull();
     await act(async () => button(el, 'Cancel').click());
     // A cancel says why: until it does, it is not made.
     expect(button(el, 'Cancel the work').disabled).toBe(true);
-    type(el.querySelector('dialog textarea') as HTMLTextAreaElement, ' Joined into #3 ');
+    type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, ' Joined into #3 ');
     await act(async () => button(el, 'Cancel the work').click());
     expect(sent.slice(1)).toEqual([
       [3, { kind: 'resume' }],
@@ -566,15 +565,15 @@ describe('the panel of the item selected', () => {
     const sent: Sent = [];
     const el = draw(3, answered(sent));
     await act(async () => button(el, 'Cancel').click());
-    type(el.querySelector('dialog textarea') as HTMLTextAreaElement, 'Joined into #4');
+    type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, 'Joined into #4');
     draw(2, answered(sent));
     draw(3, answered(sent));
     await act(async () => button(el, 'Cancel').click());
-    expect((el.querySelector('dialog textarea') as HTMLTextAreaElement).value).toBe('Joined into #4');
+    expect((el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement).value).toBe('Joined into #4');
     await act(async () => button(el, 'Cancel the work').click());
     expect(sent).toEqual([[3, { kind: 'cancel', why: 'Joined into #4' }]]);
     await act(async () => button(el, 'Cancel').click());
-    expect((el.querySelector('dialog textarea') as HTMLTextAreaElement).value).toBe('');
+    expect((el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement).value).toBe('');
   });
 
   // A pause written in a batch has no card of its own to let the work on by: whoever pressed the batch, the work's
@@ -2383,7 +2382,7 @@ describe('the talk with the architect in the window', () => {
     expect(followed.follows).toEqual([]);
   });
 
-  it('sends from the box on Command and Enter, or Control and Enter, as Send does, names those keys in Send, and sends nothing on Enter alone, with a word still composed, or with nothing typed', async () => {
+  it('names Enter in Send and also sends with Command or Control and Enter', async () => {
     const t = talking(TALK);
     const { el } = await talkPanel({ talk: t });
     const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
@@ -2391,10 +2390,13 @@ describe('the talk with the architect in the window', () => {
       act(() => {
         box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...keys }));
       });
-    expect(button(architect(el), 'Send').dataset.keys).toBe(MESSAGE_BOX.key);
-    press({ metaKey: true });
-    type(box, 'Merge it after the review.');
+    expect(button(architect(el), 'Send').dataset.keys).toBe('Enter');
     press({});
+    press({ metaKey: true });
+    expect(t.said).toEqual([]);
+    type(box, 'Merge it after the review.');
+    press({ shiftKey: true });
+    press({ isComposing: true });
     press({ metaKey: true, isComposing: true });
     expect(t.said).toEqual([]);
     press({ metaKey: true });

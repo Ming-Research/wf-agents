@@ -1,4 +1,4 @@
-// The guard of the page's sources: what the page's code is read for as text, not for what it does. Two rules read every
+// The guard of the page's sources: what the page's code is read for as text, not for what it does. Its rules read every
 // source the project's declaration does not name as tests, in one pass of one `Linter`, so that each file is parsed once:
 //
 // - `default-reason.ts` (principle nothing-passes-for-normal): no source takes a missing value or a failure for another
@@ -7,6 +7,8 @@
 //   outside its catalogue, `client/src/words.ts` and `client/src/works/words.ts`. It does not read `client/src/guard/`,
 //   which holds the checks' own words, nor `client/build`, `vite.config.ts` and `eslint.config.js`, the build's and
 //   lint's: only `client/src` is sent to the page.
+// - `kept-text-fields.ts` (principle typed-words-are-kept): the page's native text fields belong to draft controls or
+//   to an existing Settings field that saves its own edits. Secret inputs keep nothing.
 //
 // The other half of the guard of defaults, for Rust, is `crates/repo_rules/src/silent.rs`.
 //
@@ -29,10 +31,12 @@ import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 
 import { defaultReason } from './default-reason';
+import { keptTextFields } from './kept-text-fields';
 import { wordsInTheCatalogue } from './words-in-the-catalogue';
 
 const RULE = 'wf/default-reason';
 const WORDS = 'wf/words-in-the-catalogue';
+const DRAFTS = 'wf/kept-text-fields';
 
 // The sources the words rule leaves be, besides tests and `client/src/guard/`, each with why.
 // The two files that are the catalogue.
@@ -441,10 +445,15 @@ function pageConfigs(): Linter.Config[] {
         parserOptions: { ecmaFeatures: { jsx: true } },
       },
       linterOptions: { noInlineConfig: true },
-      plugins: { wf: { rules: { 'default-reason': defaultReason, 'words-in-the-catalogue': wordsInTheCatalogue } } },
+      plugins: { wf: { rules: {
+        'default-reason': defaultReason,
+        'words-in-the-catalogue': wordsInTheCatalogue,
+        'kept-text-fields': keptTextFields,
+      } } },
       rules: { [RULE]: 'error' },
     },
     { files: ['client/src/**'], ignores: ['client/src/guard/**', ...LEFT_BE], rules: { [WORDS]: 'error' } },
+    { files: ['client/src/**'], rules: { [DRAFTS]: 'error' } },
   ];
 }
 
@@ -453,27 +462,67 @@ interface Scan {
   defaults: string[];
   /// The places of the guard of words.
   words: string[];
+  drafts: string[];
 }
 
-// The places in `files`, each under `root`, where a missing value or a failure is taken for another without a reason, or
-// where a source does not parse, and where the page says its own words outside its catalogue: one text for each, from
-// the file's path under `root` and its line. Each file is read and parsed once, for both rules.
+// Each problem names its file under `root` and the line it stands on. A file is read and parsed once for all rules.
 function scan(root: string, files: string[]): Scan {
   const linter = new Linter({ configType: 'flat', cwd: root });
   const configs = pageConfigs();
-  const found: Scan = { defaults: [], words: [] };
+  const found: Scan = { defaults: [], words: [], drafts: [] };
   for (const file of files) {
     const path = file.slice(root.length + 1);
     for (const m of linter.verify(readFileSync(file, 'utf8'), configs, { filename: path })) {
       if (m.fatal === true) found.defaults.push(`${path}:${m.line}: does not parse: ${m.message}`);
       else if (m.ruleId === RULE) found.defaults.push(`${path}:${m.line}: ${m.message}`);
       else if (m.ruleId === WORDS) found.words.push(`${path}:${m.line}: ${m.message}`);
+      else if (m.ruleId === DRAFTS) found.drafts.push(`${path}:${m.line}: ${m.message}`);
     }
   }
   return found;
 }
 
 describe('the scan of the sources', () => {
+  it('finds unkept single line, multiline and editable fields in shared parts', () => {
+    const path = 'client/src/parts.tsx';
+    const source = `function Fields({ type, other, editing, overrides }) {
+  return <>
+    <input />
+    <input type="text" />
+    <input type={type} />
+    <textarea />
+    <div contentEditable="plaintext-only" />
+    <input type="checkbox" />
+    <input type="password" />
+    <div contentEditable={false} />
+    <div {...{ contentEditable: true }} />
+    <div {...{ ...{ contentEditable: "plaintext-only" } }} />
+    <input type="checkbox" {...{ type: 'text' }} />
+    <input type="password" {...other} />
+    <input {...{ type: 'text' }} type="checkbox" />
+    <input {...other} type="password" />
+    <div {...{ contentEditable: true }} contentEditable={false} />
+    <div {...(editing ? { contentEditable: true } : {})} />
+    <div {...{ ...(!editing ? {} : { contentEditable: "plaintext-only" }) }} />
+    <div {...(editing && { contentEditable: true })} />
+    <div {...(editing ? { contentEditable: true } : {})} contentEditable={false} />
+    <div {...(editing ? { contentEditable: false } : {})} />
+    <input type="checkbox" {...(editing ? { type: 'text' } : {})} />
+    <input type="checkbox" {...(editing ? { type: 'radio' } : {})} />
+    <div {...(overrides ?? { contentEditable: true })} />
+    <div {...(overrides || { contentEditable: true })} />
+    <div {...(overrides ?? { contentEditable: true })} contentEditable={false} />
+    <div {...(overrides || { contentEditable: true })} contentEditable={false} />
+  </>;
+}`;
+    const problems = new Linter({ configType: 'flat', cwd: ROOT })
+      .verify(source, pageConfigs(), { filename: path })
+      .filter((problem) => problem.ruleId === DRAFTS)
+      .map((problem) => `${path}:${problem.line}: ${problem.message}`);
+    expect(problems).toEqual([3, 4, 5, 6, 7, 11, 12, 13, 14, 18, 19, 20, 23, 25, 26]
+      .map((line) => `${path}:${line}: Use a draft field for text that the owner can edit`));
+  });
+
   it('reads each file as its kind and gives the path and line of each place', () => {
     const dir = mkdtempSync(join(tmpdir(), 'default-reason-'));
     try {
@@ -501,7 +550,7 @@ describe('the scan of the sources', () => {
   });
 });
 
-// The scan of the page's sources, made by the first test that needs it and read by the other.
+// The scan of the page's sources, made by the first test that needs it and shared by the rest.
 let scanned: Scan | null = null;
 function pageScan(): Scan {
   scanned ??= scan(ROOT, sources(ROOT)); // default: made once, and every later read takes the scan the first made.
@@ -514,7 +563,7 @@ describe('the page’s sources that are not tests', () => {
   // five seconds the other tests of the unit project are given made it fail. A test that has read every file ends, so
   // a minute, as the Rust tests and the browser project are given, costs nothing when it holds. Parsing is 0.50 to
   // 0.66 s of it, and a `Linter` and configuration shared by the files took as long as a new one for each. The second
-  // rule runs in the same pass, so a file is parsed once for both. This file is the page file of the nightly group
+  // and third rules run in the same pass, so a file is parsed once. This file is the page file of the nightly group
   // `page-sources` (`.config/nightly.toml`): it runs every night and before a merge where the change touches `client/`
   // or `wf-agents.toml`, which is all that can change what the scan finds, and the limit for a test new to the project
   // does not judge it.
@@ -532,5 +581,10 @@ describe('the page’s sources that are not tests', () => {
     const saying = new Set(pageScan().words.map((place) => place.split(':')[0]));
     const moved = [...UNMOVED].filter((file) => !saying.has(file));
     expect(moved, `moved, to be struck out of the list:\n${moved.join('\n')}`).toEqual([]);
+  });
+
+  it('keep text the owner edits in draft fields or in their settings form', { timeout: 60_000 }, () => {
+    const found = pageScan().drafts;
+    expect(found, `${found.length} places:\n${found.join('\n')}`).toEqual([]);
   });
 });

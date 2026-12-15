@@ -82,7 +82,7 @@ import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
 import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
 import { mocksShown } from '../mock-data';
-import { Button, Coded, Confirm, Fold, FoldLine, ListRow, NewMark, Switch, SwitchTaken, TICK, Tabs } from '../parts';
+import { Button, Coded, Fold, FoldLine, ListRow, NewMark, Switch, SwitchTaken, TICK, Tabs } from '../parts';
 import {
   type Act,
   type Actor,
@@ -120,6 +120,7 @@ import {
   BAR_WORDS,
   CANCEL_DOES,
   CANCEL_WHY,
+  CANCEL_WORK,
   CANCELLED_WHY,
   ENDS_WORDS,
   FOLD_WORDS,
@@ -153,6 +154,8 @@ import { DidPart, EarlierVersions, VersionLine } from './CardParts';
 import { DID_MOST, DID_PAGE, type DidHeld, firstHeld, heldBefore, heldSince, sinceOf } from './did';
 import { ChangesPart } from './Changes';
 import { Diff } from './diff';
+import { DraftTextarea } from './draft-fields';
+import { useDraft } from './drafts';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
 import { changedSince, Markdown, type Pointers } from './markdown';
 import {
@@ -1034,7 +1037,6 @@ function ItemView({
   const quoteTo = quoteHeld?.to ?? null;
   const wordsBlock = quoteTo?.to === 'words' ? quoteTo.block : null;
   const [offer, setOffer] = useState<{ x: number; y: number; text: string } | null>(null);
-  // What the owner's last Confirm did, said under it.
   // Whom the message being written goes to, where the owner chose; and how many times a question was taken to Agents,
   // to bring the box into view once it is drawn for the cell chosen, opening the section first where it is folded.
   const [messageTo, setMessageTo] = useState<string | null>(null);
@@ -2210,7 +2212,7 @@ function ItemView({
         <WorkLine w={work} page={read} />
         {!ended(work) && (
           // default: a work with no batch is in none.
-          <Acts work={work.number} paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />
+          <Acts key={work.number} work={work.number} paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />
         )}
         <StopCards work={work} act={send} />
         <div className="drawer-body">
@@ -2485,13 +2487,39 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
 /// work, until the cancel is sent (principle typed-words-are-kept).
 function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what: Act) => Promise<unknown> }) {
   const { waiting, refused, send } = useSending(act);
+  const draft = useDraft(cancelKey(work));
   const [asking, setAsking] = useState(false);
-  const key = cancelKey(work);
-  const [why, setWhy] = useState(() => readDraft(key));
-  const say = (text: string) => {
-    setWhy(text);
-    writeDraft(key, text);
-  };
+  const [wasWaiting, setWasWaiting] = useState(draft.waiting);
+  if (wasWaiting !== draft.waiting) {
+    setWasWaiting(draft.waiting);
+    if (!draft.waiting) setAsking(draft.refused !== null);
+  }
+  const showing = asking || draft.waiting;
+  const busy = waiting || draft.waiting;
+  const blank = draft.text.trim() === '';
+  const trigger = useRef<HTMLButtonElement>(null);
+  const reason = useRef<HTMLTextAreaElement>(null);
+  const pending = useRef<HTMLSpanElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
+  const focusedOnRemoval = useRef(false);
+  const previous = useRef({ showing: false, waiting: false });
+  const confirmRow = useCallback((node: HTMLDivElement | null) => {
+    const row = confirmation.current;
+    // The browser clears focus when the confirmation is removed on acceptance.
+    if (node === null && row !== null) focusedOnRemoval.current = row.contains(row.ownerDocument.activeElement);
+    confirmation.current = node;
+  }, []);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { showing, waiting: draft.waiting };
+    const row = confirmation.current;
+    const restore = focusedOnRemoval.current;
+    focusedOnRemoval.current = false;
+    if (draft.waiting) pending.current?.focus();
+    else if (row !== null && (!before.showing || row.contains(row.ownerDocument.activeElement))) reason.current?.focus();
+    else if (!showing && before.showing && (!before.waiting || restore)) trigger.current?.focus();
+  }, [draft.waiting, showing]);
+  const pauseTitle = draft.waiting ? CANCEL_WORK.pending : CANCEL_WORK.question;
   return (
     <div className="acts cw-acts">
       {/* Going on and paused exclude each other, so they are one switch that shows which the work is in: pressing the
@@ -2499,46 +2527,66 @@ function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what
       <Switch<'on' | 'paused'>
         label={OWN_PAUSE.label}
         choices={[
-          { value: 'on', ...OWN_PAUSE.on },
-          { value: 'paused', ...OWN_PAUSE.paused },
+          { value: 'on', name: OWN_PAUSE.on.name, disabled: showing, title: showing ? pauseTitle : OWN_PAUSE.on.title },
+          { value: 'paused', name: OWN_PAUSE.paused.name, disabled: showing, title: showing ? pauseTitle : OWN_PAUSE.paused.title },
         ]}
         value={paused ? 'paused' : 'on'}
         onChange={(to) => {
-          if (waiting || (to === 'paused') === paused) return;
+          if (busy || (to === 'paused') === paused) return;
           void send({ kind: to === 'paused' ? 'pause' : 'resume' });
         }}
       />
-      <Button
-        title="Cancel the work and its item"
-        disabled={waiting}
-        onClick={() => setAsking(true)}
-      >
-        Cancel
-      </Button>
-      {asking && (
-        <Confirm
-          title="Cancel this work?"
-          verb="Cancel the work"
-          ready={why.trim() !== ''}
-          onAnswer={(yes) => {
-            setAsking(false);
-            if (!yes) return;
-            void send({ kind: 'cancel', why: why.trim() }).then((done) => {
-              if (done !== null) say('');
-            });
+      {showing ? (
+        <div
+          className="cw-cancel"
+          ref={confirmRow}
+          role="group"
+          aria-label={draft.waiting ? CANCEL_WORK.pending : CANCEL_WORK.question}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (!draft.waiting) setAsking(false);
           }}
         >
-          <p>{CANCEL_DOES}.</p>
-          <textarea
+          <span
+            className="small cw-cancel-effect"
+            role={draft.waiting ? 'status' : undefined}
+            tabIndex={-1}
+            ref={pending}
+          >
+            {draft.waiting ? CANCEL_WORK.pending : <>{CANCEL_WORK.question} {CANCEL_DOES}.</>}
+          </span>
+          <DraftTextarea
+            ref={reason}
+            draft={draft}
             rows={2}
-            aria-label="Why it is cancelled"
+            aria-label={CANCEL_WORK.reason}
             placeholder={CANCEL_WHY}
-            value={why}
-            onChange={(e) => say(e.target.value)}
+            readOnly={draft.waiting}
           />
-        </Confirm>
+          <Button disabled={draft.waiting} title={draft.waiting ? CANCEL_WORK.pending : CANCEL_WORK.dismiss} onClick={() => setAsking(false)}>
+            {CANCEL_WORK.dismiss}
+          </Button>
+          <Button
+            disabled={busy || blank}
+            title={draft.waiting ? CANCEL_WORK.pending : waiting ? CANCEL_WORK.switching : blank ? CANCEL_WORK.needReason : CANCEL_WORK.title}
+            onClick={() => {
+              void draft.send((why) => act({ kind: 'cancel', why })).then((done) => {
+                if (done !== null) setAsking(false);
+              });
+            }}
+          >
+            {CANCEL_WORK.confirm}
+          </Button>
+        </div>
+      ) : (
+        <Button ref={trigger} title={waiting ? CANCEL_WORK.switching : CANCEL_WORK.title} disabled={waiting} onClick={() => setAsking(true)}>
+          {CANCEL_WORK.trigger}
+        </Button>
       )}
       {refused !== null && <span className="failed small">{refused}</span>}
+      {draft.refused !== null && <span className="failed small" role="status">{draft.refused}</span>}
     </div>
   );
 }
@@ -2625,24 +2673,6 @@ export const draftKey = (work: number, block: string) => `wf-agents.console-mess
 
 /// Where why a work is to be cancelled is kept while it is typed.
 const cancelKey = (work: number) => `wf-agents.console-cancel.${work}`;
-
-function readDraft(key: string): string {
-  try {
-    // default: a key that is not kept is the empty draft.
-    return localStorage.getItem(key) ?? '';
-  } catch { // default: a store that cannot be read gives no draft
-    return '';
-  }
-}
-
-function writeDraft(key: string, text: string) {
-  try {
-    if (text === '') localStorage.removeItem(key);
-    else localStorage.setItem(key, text);
-  } catch { // default: a store that cannot be written keeps the draft for this page only
-    // Kept for this page only.
-  }
-}
 
 function Section({
   title,
@@ -3554,14 +3584,9 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
   act: (what: Act) => Promise<unknown>;
   sent: (message: Message) => void;
 }) {
-  const key = draftKey(work.number, draft);
-  const [text, setText] = useState(() => readDraft(key));
-  const { waiting, refused, send } = useSending(act);
+  const message = useDraft(draftKey(work.number, draft));
+  const { text, type, waiting, refused } = message;
   const working = !ended(work);
-  const type = (t: string) => {
-    setText(t);
-    writeDraft(key, t);
-  };
   // Typing `@` offers the names one can write to: the line the message goes to, only while a work goes on, then the
   // architect and the assistant.
   const naming = /(^|\s)@(\w*)$/.exec(text);
@@ -3575,30 +3600,25 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
     box.current?.focus();
   };
   const submit = () => {
-    const words = text.trim();
-    const content = quote === null ? words : withQuote(quote, words);
-    void send({ kind: 'say', to, words: content }).then((done) => {
+    void message.send((words) => act({ kind: 'say', to, words: quote === null ? words : withQuote(quote, words) })).then((done) => {
       if (done === null) return;
       if (quote !== null) unquote();
       // default: an answer that names no cell reached none.
       const reached = (done.answer as Said | null)?.reached ?? null;
-      writeDraft(key, '');
-      setText((now) => (now.trim() === words ? '' : now));
       // The cell the engine gave the words to, as it answered the act, has not taken them yet.
-      sent({ who: 'owner', at: Date.now(), to: reached === null ? [] : [reached], quote, text: words, taken: false });
+      sent({ who: 'owner', at: Date.now(), to: reached === null ? [] : [reached], quote, text: done.words, taken: false });
     });
   };
   return (
     <>
       {quote !== null ? <QuotedBlock quote={quote} unquote={unquote} /> : null}
-      <textarea
+      <DraftTextarea
+        draft={message}
         ref={box}
         rows={3}
-        value={text}
         aria-label={`What to say to ${title(reaches)}`}
         placeholder={MESSAGE_BOX.empty}
-        onChange={(e) => type(e.target.value)}
-        onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
+        onKeyDown={sendsOnKey(submit)}
       />
       {naming !== null && offered.length > 0 ? (
         <div className="cw-names">
@@ -3612,7 +3632,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
       <div className="write-line">
         {/* Only the cell the engine chooses: a name written with `@` is the owner's words, and reaches no one of itself. */}
         <span className="muted small write-readers">Goes to {title(reaches)}</span>
-        <Button disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
+        <Button disabled={waiting || text.trim() === ''} title={waiting ? MESSAGE_BOX.waiting : SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
       </div>
@@ -3621,12 +3641,11 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
   );
 }
 
-/// What a box the owner writes a message in does with a key: Command and Enter, or Control and Enter, press its Send
-/// where it can be pressed, but not while a word is still being composed, as in Chinese.
-const sendsOnKey = (can: boolean, submit: () => void) => (e: KeyOnBox<HTMLTextAreaElement>) => {
-  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing) return;
+/// Enter presses Send. Shift+Enter and an input method composing a word handle Enter themselves.
+const sendsOnKey = (submit: () => void) => (e: KeyOnBox<HTMLTextAreaElement>) => {
+  if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
   e.preventDefault();
-  if (can) submit();
+  submit();
 };
 
 /// What a box's Send says on pointing at it: the keys that press it from the box.
@@ -3724,42 +3743,34 @@ function TalkBox({ item, after, say, sent, quote, unquote, box }: {
   /// The box's textarea, which a press of Quote takes the focus into.
   box: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const key = talkDraftKey(item);
-  const [text, setText] = useState(() => readDraft(key));
-  // What the box holds now, which a send that ends after more was typed leaves in it.
-  const typed = useRef(text);
-  const { waiting, refused, send } = useSending(say);
-  const type = (t: string) => {
-    typed.current = t;
-    setText(t);
-    writeDraft(key, t);
-  };
+  const draft = useDraft(talkDraftKey(item));
+  const { text, waiting, refused } = draft;
   const submit = () => {
-    const words = text.trim();
     // What is sent is the whole message, the quote with the words, and what the talk shows is that same text.
-    const content = quote === null ? words : withQuote(quote, words);
-    void send({ after, text: content }).then((done) => {
+    void draft.send(async (words) => {
+      const content = quote === null ? words : withQuote(quote, words);
+      return { receipt: await say({ after, text: content }), content };
+    }).then((done) => {
       if (done === null) return;
-      if (typed.current.trim() === words) type('');
       if (quote !== null) unquote();
-      const n = (done.answer as TalkAdded | null)?.n;
+      const { receipt, content } = done.answer;
+      const n = receipt?.n;
       if (n !== undefined) sent({ n, at: Date.now(), from: 'owner', after, text: content, answered: false });
     });
   };
   return (
     <div className="write-box cw-compose">
       {quote !== null ? <QuotedBlock quote={quote} unquote={unquote} /> : null}
-      <textarea
+      <DraftTextarea
+        draft={draft}
         ref={box}
         rows={3}
-        value={text}
         aria-label={TALK_WORDS.box}
         placeholder={MESSAGE_BOX.empty}
-        onChange={(e) => type(e.target.value)}
-        onKeyDown={sendsOnKey(!waiting && text.trim() !== '', submit)}
+        onKeyDown={sendsOnKey(submit)}
       />
       <div className="write-line write-line-end">
-        <Button disabled={waiting || text.trim() === ''} title={SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
+        <Button disabled={waiting || text.trim() === ''} title={waiting ? MESSAGE_BOX.waiting : SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}
         </Button>
       </div>
