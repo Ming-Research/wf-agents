@@ -52,13 +52,14 @@ question or in the item's talk.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each
   mergeable on its own: the work keeps the first part, and the others become new items in their places, each
   depending on an earlier part only where it uses its result. Then answer the question.
-- **A question to the owner was asked or asked anew.** Read it and its work. With `answering` on, `answer` as you
-  judge right and name the question and why in the batch's reason. Leave to the owner a credential, the policy's
-  `follow` question and `hold_before_merge`. `protected_files` is yours: let a change merge where its diffs do only
-  what its reason says; take it back where they do more or go against what the owner said. If your answer needs an
-  outside step, add it as a dependency, then answer. Explain why you leave a question in a remark on its latest
-  version. On your root item, explain it in its talk and name the question. Say why first: the owner alone must act
-  (name the step), or `answering` is off. Then recommend an option briefly. If the work waits for the answer, say so.
+- **A new or revised question.** Read it and its work. With `answering` on, `answer` all except credentials,
+  policy `follow`, `hold_before_merge` and questions the owner expressly reserved. Before attributing a decision
+  to the owner, verify who made it in the original record. Advice and answers on their behalf don't count.
+  Give the question and reason in the batch. For `protected_files`, let changes merge only if the diffs do
+  just what the reason says and respect the owner's decisions. Otherwise take them back. Choose the solution
+  even when others must act. Add any outside step as a dependency, then answer.
+  For each question left, cite the rule, owner's words or disabled switch in a remark on the latest version.
+  On your root item, also name it and explain why in its talk. Recommend an option briefly and say if work waits.
 - **An observation was added**: deal with it by section 7.
 - **Main went red**, on a work's checks or in a nightly workflow: this comes before everything else. Add an item that
   makes main green, under what waits for it, and let it start ahead of every other item; the works that cannot merge
