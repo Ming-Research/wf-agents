@@ -1976,9 +1976,10 @@ impl Tally {
                 || measures.is_some_and(|measures| measures.received));
         // A round that failed so that its line begins a new session at once, after which no such session began.
         let anew = match back {
-            Some(Back::Failed { failure, .. }) => match failure {
+            Some(Back::Failed { failure, why, .. }) => match failure {
                 Failure::Guarded => Some(Why::Guarded),
                 Failure::PromptTooLong => Some(Why::TooLong),
+                _ if decide::run::refused_for_safety(*failure, why) => Some(Why::Flagged),
                 _ => None,
             },
             _ => None,
@@ -2310,9 +2311,9 @@ impl Tally {
         self.last_returns.get(line).copied()
     }
 
-    /// Why the line begins a new session at once, where a round of it failed so, stopped by the run guard or too long
-    /// for the model, and no session of it with an id of its own began since: of such rounds, the first by run and
-    /// number, as the driver's sessions read them ([`crate::sessions`]).
+    /// Why the line begins a new session at once, where a round of it failed so, stopped by the run guard, too long
+    /// for the model or flagged by the service's safety check, and no session of it with an id of its own began since:
+    /// of such rounds, the first by run and number, as the driver's sessions read them ([`crate::sessions`]).
     pub fn tried_anew(&self, line: &str) -> Option<Why> {
         let anew = self.anew.get(line)?;
         count_read(anew.len());
@@ -4159,8 +4160,8 @@ mod tests {
             Box::new(|g: &mut Grown| g.ping_failed("engineer", 1)),
             Box::new(|g: &mut Grown| g.round(6, "opus", Some(read_measures(3, 400, 2_400, 100)))),
             Box::new(|g: &mut Grown| g.back(6, Some(spent_of(6_000, Some(2_700))), Some(back_of(true)))),
-            // A round flagged, followed by the session that records written before a safety refusal stopped the work
-            // kept for it, and one too long for the model, which no session followed yet.
+            // A round flagged, followed by the session begun for it, and one too long for the model, which no session
+            // followed yet.
             Box::new(|g: &mut Grown| g.start(7, "build")),
             Box::new(|g: &mut Grown| g.round(7, "opus", Some(measures(2, 300, 2_800)))),
             Box::new(move |g: &mut Grown| g.back(7, Some(spent_of(4_000, Some(3_000))), Some(flagged()))),

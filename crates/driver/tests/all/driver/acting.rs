@@ -294,54 +294,104 @@ fn a_pin_needs_a_registered_account_an_item_in_scope_and_the_live_switch() {
     }
 }
 
+// A work the service's safety check flagged is paused as any work whose failed round trying again cannot mend, and
+// nothing holds it beside the pause: the architect pins it to another account and lets it on in one batch, and its line
+// goes on in a session of its own. Fails where the refusal keeps the pin, the let-on or the round from the work.
 #[test]
-fn a_direct_safety_cancellation_cannot_leave_a_child_without_an_open_parent() {
+fn an_architect_pins_a_work_a_safety_refusal_paused_to_another_account_and_lets_it_on() {
     let mut h = harness();
-    let (root, _) = root(&mut h);
-    let (parent, stopped) = under(&mut h, "Parent to review", root);
-    let (child, _) = under(&mut h, "Keep the child open", parent);
-    h.let_on(stopped);
-    super::outage::fails(&mut h, stopped, decide::run::Failure::Flagged, None);
-
-    let actor = work::Acted::by(Actor::Session(work::OVERSEER.into()));
-    let cancel = || Event::Cancelled {
-        why: Some("Reviewed the service refusal.".into()),
-    };
-    let failure = h.refused(|driver, now| driver.happened_by(now, stopped, Some(&actor), cancel()).map(drop));
-    assert!(matches!(failure, Failed::Orphaned(_)), "{failure:?}");
-
-    assert!(h.change(root, ItemChange::DependsOn(child)).0);
-    h.on_by(stopped, cancel(), &actor.by);
-    assert!(h.d().work(stopped).unwrap().work.records.cancelled().is_some());
+    h.add_account("ready");
+    let (root, keeper) = root(&mut h);
+    let (own, refused) = under(&mut h, "Refused by the service", root);
+    h.let_on(refused);
+    super::outage::fails(&mut h, refused, decide::run::Failure::Flagged, None);
+    let before = h.d().work(refused).unwrap();
+    assert!(
+        decide::paused(&before.work.records),
+        "the first refusal pauses the work"
+    );
+    let rounds = before.work.records.rounds.len();
+    h.set_architect_answers(true);
+    let calls = asks_many(&mut h, keeper, 1);
+    let item = Named::Item(own);
+    let batched = h.act_batch(
+        keeper,
+        calls[0],
+        "Try it under the other program's account.",
+        vec![
+            BatchAct::Change {
+                item,
+                change: Changing::Account(Some("ready".into())),
+            },
+            BatchAct::Resume { item },
+        ],
+    );
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(
+        self::item(&h, own).account.as_ref().map(|pin| pin.account.as_str()),
+        Some("ready")
+    );
+    let kept = h.d().work(refused).unwrap();
+    assert!(!decide::paused(&kept.work.records), "the architect let it on");
+    assert!(kept.work.records.rounds.len() > rounds, "its next round was given");
 }
 
+// The owner pins a work a safety refusal paused to an account of the other program from the command line, as the
+// architect does in a batch, and lets it on: the pin is kept, the work goes on, and its line has the one session the
+// refusal began and no other. Fails where the refusal keeps the pin or the let-on from the owner, or begins no session.
 #[test]
-fn a_stopped_architect_keeps_its_root_and_children_open_for_manual_changes() {
-    let mut h = H::with(vec![plain(), deliver(), keeper_with_slot(false)]);
-    let (root, architect) = root(&mut h);
-    let (child, _) = under(&mut h, "Keep the child", root);
-    super::outage::fails(&mut h, architect, decide::run::Failure::Flagged, None);
-    let rounds = h.d().work(architect).unwrap().work.records.rounds.len();
-    h.restart();
-    let why = "Reviewed the service refusal.";
-    for by in [Actor::Owner, Actor::Session(work::OVERSEER.into())] {
-        let failure = h.refused(|driver, now| {
-            driver
-                .change(now, Some(why), &by, vec![(root, driver::Asked::Cancel)])
-                .map(drop)
-        });
-        assert!(
-            matches!(&failure, Failed::Refused { said, .. } if said.contains("stopped project root")),
-            "{failure:?}"
-        );
-    }
-    assert_eq!(h.d().root_of(PROJECT), Some(root));
-    assert!(item(&h, root).depends_on.contains(&child));
-    assert!(h.change(child, ItemChange::Title("Manage the child by hand".into())).0);
-    let kept = h.d().work(architect).unwrap();
-    assert!(kept.work.records.cancelled().is_none());
-    assert!(decide::paused(&kept.work.records));
-    assert_eq!(kept.work.records.rounds.len(), rounds);
+fn the_owner_pins_a_work_a_safety_refusal_paused_to_an_account_of_the_other_program_and_lets_it_on() {
+    let mut h = harness();
+    h.add_account_for("other", "codex");
+    let (root, _) = root(&mut h);
+    let (own, refused) = under(&mut h, "Refused by the service", root);
+    h.let_on(refused);
+    super::outage::fails(&mut h, refused, decide::run::Failure::Flagged, None);
+    let rounds = h.d().work(refused).unwrap().work.records.rounds.len();
+    let pin = ItemChange::Account(Some(store::Pin {
+        account: "other".into(),
+        program: String::new(),
+    }));
+    assert!(h.change(own, pin).0, "the pin is taken");
+    assert_eq!(
+        self::item(&h, own).account.as_ref().map(|pin| pin.program.as_str()),
+        Some("codex")
+    );
+    h.let_on(refused);
+    let kept = h.d().work(refused).unwrap();
+    assert!(!decide::paused(&kept.work.records), "the owner let it on");
+    assert!(kept.work.records.rounds.len() > rounds, "its next round was given");
+    let whys: Vec<_> = kept.work.sessions.iter().map(|session| session.why.clone()).collect();
+    assert_eq!(
+        whys,
+        [work::Why::Flagged],
+        "the refusal began one session, and no other follows"
+    );
+}
+
+// Cancelling a work a safety refusal paused is as cancelling any other: the project's architect cancels its item in a
+// batch, where the refusal once left the cancelling to the owner and the overseer alone. Fails where the refusal keeps
+// the architect from cancelling the item.
+#[test]
+fn a_work_a_safety_refusal_paused_is_cancelled_as_any_other_work() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, refused) = under(&mut h, "Refused by the service", root);
+    h.let_on(refused);
+    super::outage::fails(&mut h, refused, decide::run::Failure::Flagged, None);
+    h.set_architect_answers(true);
+    let calls = asks_many(&mut h, keeper, 1);
+    let batched = h.act_batch(
+        keeper,
+        calls[0],
+        "It cannot be done.",
+        vec![BatchAct::Change {
+            item: Named::Item(own),
+            change: Changing::Cancel,
+        }],
+    );
+    assert!(batched.made(), "{batched:?}");
+    assert!(h.d().work(refused).unwrap().work.records.cancelled().is_some());
 }
 
 #[test]

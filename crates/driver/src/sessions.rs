@@ -22,7 +22,9 @@
 //! the work as kept as the round began, and the line's next round begins the new one, told what its run was doing where
 //! the run ran in the session before.
 //!
-//! The run guard and an overlong prompt can lead to a retry in a new session. A provider safety refusal stops the work.
+//! The run guard, an overlong prompt and a provider's safety refusal each give the line a new session as the round
+//! that failed so is recorded: what the round was given stays in the session that holds it, and the round is given
+//! again in the new one once the work goes on.
 //!
 //! As the driver begins a new session of a line one of whose cells is given a block of [`SESSION`], for any of the
 //! reasons above, it writes the block with why, in the same step: the cell that watches it runs in the new session
@@ -143,7 +145,9 @@ pub const ARCHITECT_SESSION_WORD: &str = "architect";
 /// The words the datum [`SESSION`]'s definition gives in its `writes`, each a text the driver fills: `text`, with
 /// `{why}` the words of why the session began, which are the rest, one for each reason the driver begins a new session
 /// for ([`said`]).
-pub const SESSION_WORDS: [&str; 7] = ["text", "limit", "program", "model", "changed", "guarded", "too_long"];
+pub const SESSION_WORDS: [&str; 8] = [
+    "text", "limit", "program", "model", "changed", "guarded", "too_long", "flagged",
+];
 
 /// What follows, from outside the work of this number, from the work as it now is: each new session a line begins,
 /// after a round that failed so that it is tried again in another session ([`Tally::tried_anew`]), or as the policy
@@ -159,7 +163,7 @@ pub fn follow(
     policy: Option<&Policy>,
 ) -> Vec<Event> {
     // Nothing more is written to a work that has ended, whose sessions will run no round.
-    if work.safety_refusal().is_some() || matches!(decide(&flow.flow, &work.records), Decision::Ended(_)) {
+    if matches!(decide(&flow.flow, &work.records), Decision::Ended(_)) {
         return Vec::new();
     }
     let mut events: Vec<Event> = lines(flow)
@@ -246,7 +250,8 @@ fn said(why: &Why, writes: &Texts) -> Option<String> {
         Why::Architect => (ARCHITECT_SESSION_WORD, Vec::new()),
         Why::Guarded => ("guarded", Vec::new()),
         Why::TooLong => ("too_long", Vec::new()),
-        Why::Lost | Why::Compacted | Why::Flagged | Why::Account { .. } | Why::Owner => return None,
+        Why::Flagged => ("flagged", Vec::new()),
+        Why::Lost | Why::Compacted | Why::Account { .. } | Why::Owner => return None,
     };
     let places: Vec<(&str, &str)> = (places.iter()).map(|(name, value)| (*name, value.as_str())).collect();
     let why = fill(writes.get(words)?, &places);
@@ -508,6 +513,7 @@ pub(crate) fn tried_anew_read(line_of: &dyn Fn(&CellId) -> Option<String>, work:
                 failure: Failure::PromptTooLong,
                 ..
             } => Why::TooLong,
+            Back::Failed { failure, why, .. } if decide::run::refused_for_safety(*failure, why) => Why::Flagged,
             _ => return None,
         };
         let started = work.records.started.iter().find(|s| s.run == run)?;
@@ -551,17 +557,12 @@ mod tests {
             (Why::Changed { context: Some(3) }, "changed"),
             (Why::Guarded, "guarded"),
             (Why::TooLong, "too_long"),
+            (Why::Flagged, "flagged"),
         ] {
             let expected = format!("new: {words} {{context}} {{limit}} {{was}}");
             assert_eq!(told(why).as_deref(), Some(expected.as_str()));
         }
-        for why in [
-            Why::Lost,
-            Why::Compacted,
-            Why::Flagged,
-            Why::Account { was: None },
-            Why::Owner,
-        ] {
+        for why in [Why::Lost, Why::Compacted, Why::Account { was: None }, Why::Owner] {
             assert_eq!(told(why.clone()), None, "{why:?}");
         }
     }

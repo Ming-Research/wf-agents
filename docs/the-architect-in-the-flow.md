@@ -194,8 +194,7 @@ only said in the talk that it answered has left the wait where it was. The check
 makes (`verifies_dispositions`), which also says that a verified disposition breaks the streak of calls, and it counts
 against the limit of returns sent back like any other thing wrong with a return. It is not made while the switch is off
 (the waits are the owner's then, and no act could clear one), for a wait of a work whose cell is running (whether it
-stands is not known), for a wait no act of the architect touches (a stop after a provider's safety refusal, which only the
-owner or the overseer cancels, and a choice such as a verdict, which only the owner writes), or for a return that does not say what it dealt with. It does not read what K1 says in
+stands is not known), for a wait no act of the architect touches (the agents' program that cannot run, and a choice such as a verdict, which only the owner writes), or for a return that does not say what it dealt with. It does not read what K1 says in
 a talk.
 
 Every cell's streak of calls without progress is also broken by a request new to the cell's row of calls. The row is the
@@ -470,9 +469,13 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   the switch is off. The engine
   puts no count on let-ons: the architect may let the same work on each time the engine stops it, and the reasons it
   gives are what the owner reads afterwards to judge whether the spend was worth it.
-  A provider safety refusal stops the work on the first refusal. The owner or overseer can cancel it after review,
-  with a recorded reason, where the item graph permits. Reopening preserves the stop. A stopped project architect's
-  root stays open and shows that the project's items need manual management.
+  A provider safety refusal pauses the work on the first refusal, as any failed round that trying again cannot mend
+  does, and the line of the refused round begins a new session at once, since the message refused stays in the session
+  that holds it. Nothing is held beside the pause. Trying again on the same program may be refused again, so the architect pins the
+  item to an account of the other program, read from `accounts` by its `program` (Codex where Claude's safeguards
+  stopped the round, Claude where Codex flagged it as a cybersecurity risk), and `resume`s it; only where the project
+  has none does it leave the work paused for the overseer. Anyone who may cancel a work may cancel it. A project architect that was refused is a pause of the project's root, which no act of the architect
+  reaches: the owner or the overseer pins and lets it on by the command line.
 
 ### The switch of the architects' answers
 

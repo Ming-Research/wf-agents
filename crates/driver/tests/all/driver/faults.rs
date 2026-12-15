@@ -287,7 +287,13 @@ fn emptied(root: &Path, file: &str, key: &str) {
 // their text is empty, and each one is named alone: a pause with an empty reason would be shown as no reason.
 #[test]
 fn a_pause_reason_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
-    for key in ["failed", "no_model", "cache_miss_fault", "cache_miss_unknown"] {
+    for key in [
+        "failed",
+        "flagged",
+        "no_model",
+        "cache_miss_fault",
+        "cache_miss_unknown",
+    ] {
         let dir = copied();
         emptied(dir.path(), "agents/waits.toml", key);
         let faults = driver::faults(&engineer(dir.path()));
@@ -438,6 +444,7 @@ fn a_session_block_that_is_a_choice_is_a_fault_naming_it() {
 fn a_pause_reason_the_words_beside_the_flows_lack_is_refused_as_the_flow_is_read() {
     for key in [
         "failed",
+        "flagged",
         "no_model",
         "refused",
         "unsaved",

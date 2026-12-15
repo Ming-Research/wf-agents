@@ -31,7 +31,7 @@ The engine tells a connection failure by the shape of what git, gh and curl say 
 - replaced: Telling a failure of the connection only by a list of its words was on main; the owner changed it, because four failures (too slow, a connection cut early, a handshake that timed out, a reset) paused works for the owner, and each new wording would pause one again.
 - replaced: A failure of the connection that no act told, counted as one in passing and pausing the work at the ninth in a row, was on main; the owner changed it, because the owner may be away, and the work should go on by itself once the network is back.
 
-### decision a-provider-safety-refusal-stops-the-work
-A provider safety refusal holds the work through reopen, with cancellation by the owner or overseer for a recorded reason and manual management for a project whose root stays stopped and open.
-- rejected: an agent proposed reserving cancellation after review to the owner; the architect rejected it for the owner, because the overseer can review and record a reason while the owner is away.
-- rejected: an agent proposed holding these changes until the engine can restore automatic management of a project whose architect a safety refusal stopped; the architect rejected it for the owner, because the routine controls can ship first and the project is managed by hand after such a stop.
+### decision a-provider-safety-refusal-pauses-the-work
+A provider safety refusal pauses the work as any failed round that trying again cannot mend, and its line begins a new session as the round is recorded; nothing holds the work beside the pause.
+- replaced: A provider safety refusal holding the work through reopen, with no pin, new session or let-on and cancellation only by the owner or overseer for a recorded reason, was on main; the owner changed it, because one wrong refusal should not stop a work for good.
+- rejected: an agent proposed trying the round again once at once in a new session and pausing only at the second refusal; the owner rejected it, because every refusal should be seen and the same content should not be sent again automatically.

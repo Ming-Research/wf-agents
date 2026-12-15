@@ -696,7 +696,6 @@ export const waitingFor = (who: string): string => `Waiting for ${who}`;
 /// the kinds that have a button.
 export const ENDS_WORDS = {
   answer: { action: 'pick an answer' },
-  cancel: { action: 'review the provider refusal' },
   goOn: {
     action: 'let it go on past its limit',
     label: 'Let it go on',

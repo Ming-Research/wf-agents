@@ -41,7 +41,6 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             flow: "trial".to_string(),
             delivers: false,
             root: false,
-            safety_root: None,
             added: 0,
             paused: None,
             paused_by: None,

@@ -387,6 +387,13 @@ impl Trial {
         trial
     }
 
+    /// The loop as [`Trial::warm`] has it, with this script.
+    pub fn warm_scripted(script: Script) -> Trial {
+        let mut trial = Trial::opened(script, Some(Pings::default()), None);
+        trial.take_account(ACCOUNT);
+        trial
+    }
+
     /// The loop as [`Trial::warm`] has it, with this script, the outside of the agents' rounds checked by this.
     pub fn warm_with(script: Script, outside: Arc<dyn service::Outside>) -> Trial {
         let mut trial = Trial::opened(script, Some(Pings::default()), Some(outside));

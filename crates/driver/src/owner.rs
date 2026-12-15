@@ -66,8 +66,6 @@ pub enum Ends {
     /// Lets the work go on, lifting the engine's pause; of the installation's wait, lets every work paused in a batch
     /// go on.
     Resume,
-    /// Cancels a work after reviewing a provider safety refusal.
-    Cancel,
     /// Does what this says, which no control of the page does; the engine sees it done by itself.
     Outside { what: String },
 }
@@ -85,8 +83,7 @@ pub(crate) enum Reach {
     /// No act clears it, and a remark or a talk that gives its reference says why it is left to the owner: a question
     /// the owner reserved.
     Leave,
-    /// No act of the architect touches it, so that nothing is owed: a stop after a provider's safety refusal, the
-    /// agents' program that cannot run, a choice only the owner writes, a wait of the project's root or of a work
+    /// No act of the architect touches it, so that nothing is owed: the agents' program that cannot run, a choice only the owner writes, a wait of the project's root or of a work
     /// with no project, and, while the owner has not switched on that the architect answers, a question, a pause and a
     /// limit (a write of words the architect may write does not depend on the switch).
     Untouched,
@@ -125,12 +122,9 @@ pub(crate) fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
         Ends::Write { block, .. } if kept.flow.blocks.get(block).is_some_and(flow::Block::architect_writes) => {
             Reach::ClearOrLeave
         }
-        Ends::GoOn { .. }
-        | Ends::LetGo { .. }
-        | Ends::Resume
-        | Ends::Write { .. }
-        | Ends::Cancel
-        | Ends::Outside { .. } => Reach::Untouched,
+        Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume | Ends::Write { .. } | Ends::Outside { .. } => {
+            Reach::Untouched
+        }
     }
 }
 
@@ -205,15 +199,6 @@ pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId>
     }
 }
 
-/// Why a safety-stopped architect is out of service, on the existing project root.
-pub fn safety_root(kept: &Kept<'_>) -> Option<String> {
-    if !kept.on.stands_at_root() || kept.work.records.cancelled().is_some() {
-        return None;
-    }
-    let reason = sentence(kept.work.safety_refusal()?);
-    Some(fill(&kept.flow.waits.owner.safety_root, &[("reason", &reason)]))
-}
-
 /// Everything the work, on these records and so decided, waits on the owner for, in the order it waits for them: the
 /// engine's pause, then what it waits for at its cell, then the agents' command line. `held` is what holds back the
 /// round it would begin next, where anything does, and is read here only to tell whether the wait every work shares
@@ -229,20 +214,6 @@ pub fn waits(
 ) -> Vec<Waiting> {
     let words = &kept.flow.waits.owner;
     let mut waits = Vec::new();
-    if before.is_none()
-        && !matches!(decision, Decision::Ended(_))
-        && let Some(reason) = kept.work.safety_refusal()
-    {
-        if !kept.on.stands_at_root() {
-            push(
-                &mut waits,
-                PAUSE.to_string(),
-                fill(&words.safety_review, &[("reason", &sentence(reason))]),
-                Ends::Cancel,
-            );
-        }
-        return waits;
-    }
     // A round under way goes on under a pause, and a run that answers the owner's words begins under it: the pause
     // holds the work once they are done.
     if let Decision::Fault(_) | Decision::Busy { .. } | Decision::Hurry { .. } | Decision::Abandon { .. } = decision {
@@ -1254,8 +1225,7 @@ mod tests {
             assert_eq!(here(answers, &write("text")), (Reach::Untouched, false));
             assert_eq!(here(answers, &write("unknown")), (Reach::Untouched, false));
         }
-        // A stop no act of the architect touches, and what the work of no project or of a root waits for, is not asked.
-        assert_eq!(here(true, &Ends::Cancel), (Reach::Untouched, false));
+        // What no act of the architect touches, and what the work of no project or of a root waits for, is not asked.
         assert_eq!(here(true, &outside), (Reach::Untouched, false));
         let none = |ends: &Ends| reach_of(None, false, true, &["scope"], ends);
         let root = |ends: &Ends| reach_of(Some("one"), true, true, &["scope"], ends);

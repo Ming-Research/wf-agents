@@ -1,8 +1,9 @@
 //! A round that fails for a cause running it again cannot help pauses its work with the reason, its end kept in the
-//! records with its kind; once the owner lets the work on, the run's next round is given what the failed one was, in
-//! a session of its own when the prompt was too long. A return the command line gave up on is rebuilt from its stream and
-//! taken, and one that cannot be read is sent back, in the session. A session the command line no longer has is begun
-//! again, and its round told everything a run's first round is.
+//! records with its kind; once the owner lets the work on, the run's next round is given what the failed one was, in a
+//! session of its own when the prompt was too long or the service's safety check flagged the round. A return the
+//! command line gave up on is rebuilt from its stream and taken, and one that cannot be read is sent back, in the
+//! session. A session the command line no longer has is begun again, and its round told everything a run's first round
+//! is.
 
 use decide::Pauser;
 use decide::run::{Failure, Unmet};
@@ -69,7 +70,7 @@ async fn a_failed_round_pauses_the_work_with_the_reason_and_the_next_round_runs_
 }
 
 #[tokio::test]
-async fn a_round_the_safety_check_flagged_pauses_the_work_at_once_and_is_given_no_new_session() {
+async fn a_round_the_safety_check_flagged_pauses_the_work_and_its_line_begins_a_new_session_for_the_next_round() {
     let fake = Fake {
         flag_first: true,
         ..Fake::default()
@@ -89,14 +90,31 @@ async fn a_round_the_safety_check_flagged_pauses_the_work_at_once_and_is_given_n
     ));
     let pause = decide::pause(&kept.records).expect("the work is paused");
     assert_eq!(pause.by, Pauser::Engine);
-    assert!(
-        kept.safety_refusal().is_some(),
-        "the refusal stands for the owner's review"
+    let why = pause.why.clone().expect("a reason");
+    assert!(why.contains("safety check flagged the round"), "{why}");
+    assert!(why.contains("the safeguards flagged this message"), "{why}");
+    assert_eq!(
+        real.calls().len(),
+        1,
+        "the flagged round is not given again before the work is let on"
     );
-    assert_eq!(real.calls().len(), 1, "the flagged round is not given again");
-    assert!(
-        kept.sessions.iter().all(|s| s.why != Why::Flagged),
-        "no session is begun for it: {:?}",
+    let flagged = (kept.sessions.iter()).filter(|s| s.why == Why::Flagged).count();
+    assert_eq!(flagged, 1, "{:?}", kept.sessions);
+
+    real.act(work, Act::Resume { why: None });
+    real.until(|real| ended(&real.decision(work))).await;
+    assert_eq!(real.finished(work), ["plan", "build", "review", "merge"]);
+    // The round after the flagged one is given the same, in a session of its own: what the service refused stays in the
+    // session that held it.
+    let calls = real.calls();
+    assert_eq!(calls[0].session().0, "--session-id");
+    assert_eq!(calls[1].session().0, "--session-id");
+    assert_ne!(calls[0].session().1, calls[1].session().1);
+    let kept = real.work(work);
+    let flagged = (kept.sessions.iter()).filter(|s| s.why == Why::Flagged).count();
+    assert_eq!(
+        flagged, 1,
+        "no second session is begun for the same round: {:?}",
         kept.sessions
     );
 }

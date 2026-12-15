@@ -339,6 +339,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("paused.outside", &waits.paused.outside),
         ("paused.let_go", &waits.paused.let_go),
         ("paused.failed", &waits.paused.failed),
+        ("paused.flagged", &waits.paused.flagged),
         ("paused.no_model", &waits.paused.no_model),
         ("paused.refused", &waits.paused.refused),
         ("paused.unsaved", &waits.paused.unsaved),
@@ -370,10 +371,6 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.no_such_line", &waits.refused_why.no_such_line),
         ("refused_why.not_to_release", &waits.refused_why.not_to_release),
         ("refused_why.not_paused", &waits.refused_why.not_paused),
-        ("refused_why.safety_stop", &waits.refused_why.safety_stop),
-        ("refused_why.safety_reviewer", &waits.refused_why.safety_reviewer),
-        ("refused_why.safety_reason", &waits.refused_why.safety_reason),
-        ("refused_why.safety_root", &waits.refused_why.safety_root),
         (
             "refused_why.has_ended_cancelled",
             &waits.refused_why.has_ended_cancelled,
@@ -514,8 +511,6 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("owner.new_version", &waits.owner.new_version),
         ("owner.paused", &waits.owner.paused),
         ("owner.no_reason", &waits.owner.no_reason),
-        ("owner.safety_review", &waits.owner.safety_review),
-        ("owner.safety_root", &waits.owner.safety_root),
         ("owner.held", &waits.owner.held),
         ("owner.agents", &waits.owner.agents),
         ("owner.mend", &waits.owner.mend),
@@ -2520,25 +2515,6 @@ impl Driver {
         self.close_watch(scoped, done)
     }
 
-    /// The reviewer and reason required to cancel a work whose provider refused a round.
-    fn check_safety_cancel(held: &Held, by: Option<&Actor>, why: Option<&str>) -> Result<(), Failed> {
-        if held.work.safety_refusal().is_none() {
-            return Ok(());
-        }
-        let refusal = if held.on.stands_at_root() {
-            Refused::SafetyRoot
-        } else if !matches!(by, Some(Actor::Owner))
-            && !matches!(by, Some(Actor::Session(name)) if name == work::OVERSEER)
-        {
-            Refused::SafetyReviewer
-        } else if why.is_none_or(|why| why.trim().is_empty()) {
-            Refused::SafetyReason
-        } else {
-            return Ok(());
-        };
-        Err(Failed::refused(&held.flow, refusal))
-    }
-
     fn account_pin(&self, name: &str) -> Result<store::Pin, Failed> {
         let program = self
             .accounts
@@ -2562,23 +2538,9 @@ impl Driver {
         self.going()?;
         // An item is pinned only to an account that is added and not removed, of whichever program: a pin to none would
         // leave its work's rounds with no credential. The program the account was added for is kept with the pin.
-        for (item, asked) in &mut asked {
-            let held = self.of_item.get(item).and_then(|work| self.works.get(work));
-            match asked {
-                Asked::Cancel => {
-                    if let Some(held) = held {
-                        Self::check_safety_cancel(held, Some(by), why)?;
-                    }
-                }
-                Asked::Item(ItemChange::Account(pin)) => {
-                    if let Some(held) = held.filter(|held| held.work.safety_refusal().is_some()) {
-                        return Err(Failed::refused(&held.flow, Refused::SafetyStop));
-                    }
-                    if let Some(pin) = pin {
-                        *pin = self.account_pin(&pin.account)?;
-                    }
-                }
-                _ => {}
+        for (_, asked) in &mut asked {
+            if let Asked::Item(ItemChange::Account(Some(pin))) = asked {
+                *pin = self.account_pin(&pin.account)?;
             }
         }
         let planned = self.planned();
@@ -3121,15 +3083,6 @@ impl Driver {
         if !self.works.contains_key(&work) {
             return Err(Failed::NoSuchWork(work));
         }
-        if let Event::Cancelled { why } = &event {
-            let held = &self.works[&work];
-            Self::check_safety_cancel(held, acted.map(|a| &a.by), why.as_deref())?;
-            if held.work.safety_refusal().is_some() {
-                self.held_to_what_it_leaves((None, false), |_, ended, _| {
-                    ended.insert(held.item.number, Some(End::Cancelled));
-                })?;
-            }
-        }
         let event = self.with_calls_line(work, event);
         let event = self.with_standing_waits(now, work, event);
         // A work whose round ends keeps the slot it held for the round it begins next.
@@ -3342,10 +3295,7 @@ impl Driver {
         self.going()?;
         let numbers: Vec<WorkNumber> = (self.works.iter())
             .filter(|(_, held)| held.standing == Standing::Going)
-            .filter(|(_, held)| {
-                held.work.safety_refusal().is_none()
-                    && decide::pause(&held.work.records).is_some_and(|pause| pause.batch.is_some())
-            })
+            .filter(|(_, held)| decide::pause(&held.work.records).is_some_and(|pause| pause.batch.is_some()))
             .map(|(number, _)| *number)
             .collect();
         if numbers.is_empty() && self.queued_pauses.is_empty() {
@@ -4910,14 +4860,11 @@ impl Driver {
     /// The rounds a work is stepped with held back ([`Driver::gate_of`]), the waits and the stop of the engine holding
     /// what `holding` says.
     fn hold_with(&self, work: WorkNumber, holding: &Holding) -> Hold {
-        let held = self.works.get(&work);
         Hold {
-            gate: if held.is_some_and(|held| held.work.safety_refusal().is_some()) {
-                Gate::Every
-            } else if self.stop_queue.contains(&work) {
+            gate: if self.stop_queue.contains(&work) {
                 self.gate().and(Gate::Agents)
             } else {
-                let gate = holding.of(held.and_then(Held::pin));
+                let gate = holding.of(self.works.get(&work).and_then(Held::pin));
                 if self.queued_pauses.contains_key(&work) {
                     gate.and(Gate::Agents)
                 } else {
@@ -7490,7 +7437,7 @@ impl Held {
     /// that is not going, or where no policy keeps sessions warm.
     fn warm_again(&mut self, policy: Option<&Policy>) {
         self.warm = match policy {
-            Some(policy) if self.standing == Standing::Going && self.work.safety_refusal().is_none() => {
+            Some(policy) if self.standing == Standing::Going => {
                 let spent = self.tally.totals().0;
                 if policy.warm_of(&self.item).is_some() {
                     let shape_of = |program: &str| policy.warm.get(program).map(|warm| warm.shape);

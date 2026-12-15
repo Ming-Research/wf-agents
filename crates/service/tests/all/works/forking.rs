@@ -9,7 +9,7 @@ use service::{Act, ForkFailed, Forked, Message, Refusal};
 use store::{AccountAct, WorkNumber};
 use work::{Left, Time, Took};
 
-use crate::works::failing::{failing_as, safety_stopped};
+use crate::works::failing::{failing_as, flagged_in, flagged_script, unclassified_refusal_script};
 use crate::works::{ACCOUNT, Pings, START, Trial};
 
 /// How long after the start the usage limit the plan's round meets resets, in milliseconds.
@@ -293,16 +293,49 @@ async fn a_fork_of_a_round_that_has_not_ended_is_refused_and_asks_no_carrier() {
     assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
 }
 
-// A work the model service's safety check stopped is not forked: its session holds what the service refused, so a fork
-// would meet the refusal again and cost a round. The request is refused, saying so, and asks no carrier. Fails where
-// the fork is given to a carrier.
+// A round the model service's safety check flagged is not forked: a fork begins at the round's last message, which is
+// the message refused, so it would meet the refusal again and cost a round. The request is refused, saying so, and asks
+// no carrier; a round of the same work that came before it is forked as any other. Fails where the fork of the flagged
+// round is given to a carrier, or where the earlier round is refused.
 #[tokio::test(start_paused = true)]
-async fn a_fork_of_a_work_the_services_safety_check_stopped_is_refused_and_asks_no_carrier() {
-    let (mut trial, work) = safety_stopped().await;
-    let run = trial.work(work).records.started[0].run;
+async fn a_fork_of_the_round_the_services_safety_check_flagged_is_refused_and_one_of_an_earlier_round_is_asked() {
+    let (mut trial, work) = flagged_in(Trial::warm_scripted(flagged_script())).await;
+    let run = (trial.work(work).records.started.iter())
+        .find(|s| s.cell.as_str() == "plan")
+        .expect("the plan ran")
+        .run;
     trial.will_answer(Ok(answered(took())));
-    match trial.fork(work, run, "Which words can be read two ways?").await {
-        Ok(Some(Err(why))) => assert!(why.contains("refused the request"), "{why}"),
+    match trial
+        .fork_round(work, (run, Some(4)), "Which words can be read two ways?")
+        .await
+    {
+        Ok(Some(Err(why))) => assert!(why.contains("flagged by the service's safety check"), "{why}"),
+        other => panic!("the fork is refused: {other:?}"),
+    }
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    trial
+        .fork_round(work, (run, Some(1)), "Which words can be read two ways?")
+        .await
+        .expect("asked");
+    assert_eq!(trial.forks.asked.lock().expect("the forks asked").len(), 1);
+}
+
+// A round the Codex program's safety check refused, which an earlier release kept as an unclassified error whose words
+// carry the refusal, is not forked either: its last message is the one refused. Fails where the fork of such a round is
+// given to a carrier.
+#[tokio::test(start_paused = true)]
+async fn a_fork_of_a_round_an_earlier_release_kept_a_codex_refusal_of_as_an_unclassified_error_is_refused() {
+    let (mut trial, work) = flagged_in(Trial::warm_scripted(unclassified_refusal_script())).await;
+    let run = (trial.work(work).records.started.iter())
+        .find(|s| s.cell.as_str() == "plan")
+        .expect("the plan ran")
+        .run;
+    trial.will_answer(Ok(answered(took())));
+    match trial
+        .fork_round(work, (run, Some(4)), "Which words can be read two ways?")
+        .await
+    {
+        Ok(Some(Err(why))) => assert!(why.contains("flagged by the service's safety check"), "{why}"),
         other => panic!("the fork is refused: {other:?}"),
     }
     assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());

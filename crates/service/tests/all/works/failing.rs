@@ -14,123 +14,85 @@ use crate::works::{START, Trial, act_on, add_to, as_kept_by_time, new_item, tria
 
 const WHY: &str = "The agent's program could not start.";
 
-const SAFETY_REFUSAL: &str = "codex exited with code 1: The command line's result is an error: This content was flagged for possible cybersecurity risk.";
+const REFUSAL: &str = "claude exited with code 1: The command line's result is an error: \
+    API Error: Opus 5.5's safeguards flagged this message.";
 
-/// A work that meets the earlier form of a provider refusal, with a reason and a generic failure kind.
-pub(super) async fn safety_stopped() -> (Trial, store::WorkNumber) {
-    let script = Script::read(&format!(
-        "{}\n[[flows.trial.rounds]]\ncell = \"plan\"\nround = 4\nfails = \"{SAFETY_REFUSAL}\"\n",
+/// The trial's script with the plan's fourth round, the one after the owner let its run go on, flagged by the service's
+/// safety check.
+pub(super) fn flagged_script() -> Script {
+    Script::read(&format!(
+        "{}\n[[flows.trial.rounds]]\ncell = \"plan\"\nround = 4\nfails = \"{REFUSAL}\"\nfailure = \"flagged\"\n",
         trial_script_text()
     ))
-    .expect("the script reads");
-    let mut trial = Trial::with(script);
+    .expect("the script reads")
+}
+
+/// The script of [`flagged_script`] with the refusal as an earlier release kept it: Codex's words, and no kind of
+/// failure told.
+pub(super) fn unclassified_refusal_script() -> Script {
+    Script::read(&format!(
+        "{}\n[[flows.trial.rounds]]\ncell = \"plan\"\nround = 4\nfails = \"codex exited with code 1: The command line's result is an \
+         error: {}\"\n",
+        trial_script_text(),
+        decide::run::CODEX_SAFETY_REFUSAL
+    ))
+    .expect("the script reads")
+}
+
+/// A work whose plan's fourth round, the one after the owner let its run go on, the service's safety check flagged.
+pub(super) async fn flagged() -> (Trial, store::WorkNumber) {
+    flagged_in(Trial::with(flagged_script())).await
+}
+
+/// The same work on this trial, which runs on the script of [`flagged_script`].
+pub(super) async fn flagged_in(mut trial: Trial) -> (Trial, store::WorkNumber) {
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume { why: None }).expect("the work is let on");
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
-    assert!(matches!(trial.step().await, Some(Event::Failed { .. })));
+    // The trial that records the tries of its rounds says them first.
+    while !matches!(
+        trial.step().await.expect("the plan's fourth round fails"),
+        Event::Failed { .. }
+    ) {}
     (trial, work)
 }
 
+// A round the service's safety check flagged pauses its work with what the service said and what the round's message
+// was made of, and its line begins a new session as the round is recorded; nothing holds the work beside the pause, so
+// a restart keeps it paused and the owner's letting it on is taken as for any work. Fails where the refusal holds the
+// work through the letting on, or gives its line no session of its own.
 #[tokio::test(start_paused = true)]
-async fn an_earlier_provider_refusal_stays_stopped_across_restart_and_resume() {
-    let (mut trial, work) = safety_stopped().await;
-    let rounds = trial.work(work).records.rounds.len();
-    trial.restart();
-    assert!(
-        trial.act(work, Act::Resume { why: None }).is_err(),
-        "the work stays held"
-    );
+async fn a_round_the_safety_check_flagged_pauses_its_work_which_the_owner_lets_on() {
+    let (mut trial, work) = flagged().await;
     let kept = trial.work(work);
-    assert!(decide::paused(&kept.records));
-    assert_eq!(kept.records.rounds.len(), rounds);
-    assert!(kept.sessions.is_empty());
-    assert!(trial.step().await.is_none());
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_owner_cancels_a_safety_stopped_work_only_with_a_reason_that_is_recorded() {
-    reviewer_cancels_a_safety_stopped_work(service::Actor::Owner).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_overseer_cancels_a_safety_stopped_work_only_with_a_reason_that_is_recorded() {
-    reviewer_cancels_a_safety_stopped_work(service::Actor::Session(work::OVERSEER.to_string())).await;
-}
-
-/// A work the service's safety check stopped is cancelled by the owner or the overseer only with a reason that is not
-/// blank, which is recorded with who gave it; another session is refused; and the item reopened is paused again and
-/// takes no round. One test for each who cancels, so that each stays well inside the time one test may take.
-async fn reviewer_cancels_a_safety_stopped_work(by: service::Actor) {
-    let why = "Close this work after reviewing the service refusal.";
-    let (mut trial, work) = safety_stopped().await;
-    let ask_cancel = |trial: &mut Trial, by, why: Option<&str>| {
-        let (reply, mut answer) = tokio::sync::oneshot::channel();
-        trial.take(Message::Act {
-            work,
-            act: Act::Cancel {
-                why: why.map(str::to_string),
-            },
-            by,
-            reply,
-        });
-        answer.try_recv().expect("the loop answers")
-    };
-    for why in [None, Some(" ")] {
-        assert!(
-            ask_cancel(&mut trial, by.clone(), why).is_err(),
-            "the cancellation needs a reason"
-        );
-        assert!(trial.work(work).records.cancelled().is_none());
-    }
-    assert!(ask_cancel(&mut trial, service::Actor::Session("helper".into()), Some(why)).is_err());
-    ask_cancel(&mut trial, by.clone(), Some(why)).expect("the reviewer can cancel it");
-    assert_eq!(trial.step().await, Some(Event::Released));
-    trial.restart();
-    let kept = trial.work(work);
-    let at = kept.records.cancelled().expect("the work is cancelled");
-    assert_eq!(kept.why_cancelled.get(&at).map(String::as_str), Some(why));
-    assert_eq!(kept.acted_for(at).map(|acted| &acted.by), Some(&by));
+    let pause = decide::pause(&kept.records).expect("the work is paused");
+    assert_eq!(pause.by, Pauser::Engine);
+    let why = pause.why.clone().unwrap_or_default();
+    assert!(why.contains("safety check flagged the round"), "{why}");
+    assert!(why.contains("Its message was made of:"), "{why}");
+    assert!(why.contains(REFUSAL), "{why}");
+    let sessions: Vec<_> = (kept.sessions.iter())
+        .map(|s| (s.line.as_str(), s.why.clone()))
+        .collect();
+    assert_eq!(sessions, [("engineer", work::Why::Flagged)]);
     let rounds = kept.records.rounds.len();
-    let item = trial.service.driver().work(work).unwrap().head.item;
-    let (reply, mut answer) = tokio::sync::oneshot::channel();
-    trial.take(Message::Change {
-        why: "Reopen the item for review.".into(),
-        changes: vec![(item, driver::Asked::Reopen)],
-        by,
-        reply,
-    });
-    answer
-        .try_recv()
-        .expect("the loop answers")
-        .expect("the item is reopened");
-    assert!(trial.work(work).records.cancelled().is_none());
-    assert!(trial.act(work, Act::Resume { why: None }).is_err());
-    assert_eq!(trial.work(work).records.rounds.len(), rounds);
-    assert!(trial.step().await.is_none());
+    trial.restart();
+    assert!(decide::paused(&trial.work(work).records), "a restart keeps it paused");
+    trial.act(work, Act::Resume { why: None }).expect("the work is let on");
+    assert!(!decide::paused(&trial.work(work).records));
+    assert_eq!(trial.work(work).sessions.len(), 1, "no second session is begun");
+    assert!(trial.work(work).records.rounds.len() >= rounds);
 }
 
+// A work a safety refusal paused is cancelled as any work is: asking no reviewer and no reason.
 #[tokio::test(start_paused = true)]
-async fn a_safety_review_cannot_cancel_a_work_that_is_the_only_open_parent() {
-    let (mut trial, work) = safety_stopped().await;
-    let parent = trial.service.driver().work(work).unwrap().head.item;
-    let _ = trial.add_placed(driver::NewItem {
-        under: vec![parent],
-        ..new_item("A child of the stopped work", &[])
-    });
-    assert!(
-        trial
-            .act(
-                work,
-                Act::Cancel {
-                    why: Some("Reviewed the refusal.".into())
-                }
-            )
-            .is_err()
-    );
-    assert!(trial.work(work).records.cancelled().is_none());
-    assert!(trial.act(work, Act::Resume { why: None }).is_err());
-    assert!(trial.step().await.is_none());
+async fn a_work_the_safety_check_flagged_is_cancelled_as_any_work_is() {
+    let (mut trial, work) = flagged().await;
+    trial
+        .act(work, Act::Cancel { why: None })
+        .expect("the work is cancelled with no reason");
+    assert!(trial.work(work).records.cancelled().is_some());
 }
 
 /// The plan's run, which the owner let go on at its limit of returns.

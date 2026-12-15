@@ -18,3 +18,4 @@ changed = "what a session begins with, its system prompt or its form of return, 
 architect = "the project architect requested a new session"
 guarded = "the last round was stopped as its context grew past what earlier rounds explain, and is tried again in this session"
 too_long = "the last round's prompt was too long for the model, and it is tried again in this session"
+flagged = "the model service did not complete the last round, and it is tried again in this session"

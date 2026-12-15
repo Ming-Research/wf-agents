@@ -16,16 +16,16 @@
 //! row and the next pauses the work ([`pausing`]). A return that could not be read is sent back, as any return that
 //! does not meet what the flow requires. A round the run guard stopped for a context its cell's history does not
 //! explain is tried again in a new session of its line, and the second of the same kind in a row pauses the work. A
-//! round the service's safety check flagged is not tried again, in a new session or any other: it pauses the work at
-//! once, for the owner or the overseer to review. A cause outside every work, the same for all (the account's usage
-//! limit, a command line that cannot run, no network, a service that is down), holds the agents' rounds of every work,
-//! which is no matter of one run's: the run only has its next round once they may begin again, and so many failures of
-//! the run in a row for such a cause, each after the engine found the outside well, and the next pauses the work. A
-//! round of the engine's own act that the host only kept from running for now (its limit on requests, a fault of its
-//! own, no machine taking a run) is waited out, until the time the host names where it names one, and counts toward no
-//! pause. Any other failure pauses the work as the round fails, so that the owner sees the cause first. Once the work
-//! is let on, the run has its next round, given what the failed round was given, and the failures counted in a row
-//! start anew. A round that failed, or a return that was sent back, deals with nothing.
+//! round the service's safety check flagged pauses the work at once, as one that trying again cannot mend, and its line
+//! begins a new session, since the message refused stays in the one that holds it. A cause outside every work, the same
+//! for all (the account's usage limit, a command line that cannot run, no network, a service that is down), holds the
+//! agents' rounds of every work, which is no matter of one run's: the run only has its next round once they may begin
+//! again, and so many failures of the run in a row for such a cause, each after the engine found the outside well, and
+//! the next pauses the work. A round of the engine's own act that the host only kept from running for now (its limit on
+//! requests, a fault of its own, no machine taking a run) is waited out, until the time the host names where it names
+//! one, and counts toward no pause. Any other failure pauses the work as the round fails, so that the owner sees the
+//! cause first. Once the work is let on, the run has its next round, given what the failed round was given, and the
+//! failures counted in a row start anew. A round that failed, or a return that was sent back, deals with nothing.
 //!
 //! A pause of the work holds back the rounds of a run, unless the run started for a note a person wrote: such a run has
 //! every round it needs while the work is paused, but the round after one that failed and paused the work, which still
@@ -121,7 +121,8 @@ pub enum Failure {
     #[serde(alias = "unread")]
     Unreadable,
     /// The service's safety check flagged the round, stopping it or refusing its message. The work is paused at once,
-    /// for the owner or the overseer to review: the round is not tried again, in a new session or any other.
+    /// for whoever lets it on to review: its line begins a new session as the round is recorded, since the message
+    /// refused stays in the session that holds it, and the round is given again in the new one once the work goes on.
     Flagged,
     /// The run guard stopped the round: its context grew past what its cell's history explains. It is tried again in a
     /// new session of its line, since the same session would give the next round the same context.
@@ -158,6 +159,12 @@ pub enum Failure {
 
 /// The provider's safety refusal, kept as an unclassified error by earlier releases.
 pub const CODEX_SAFETY_REFUSAL: &str = "This content was flagged for possible cybersecurity risk.";
+
+/// Whether a round that failed with this kind and these words was refused by the provider's safety check: the kind says
+/// so, or the round is one an earlier release kept as an unclassified error carrying [`CODEX_SAFETY_REFUSAL`].
+pub fn refused_for_safety(failure: Failure, why: &str) -> bool {
+    failure == Failure::Flagged || (failure == Failure::Other && why.contains(CODEX_SAFETY_REFUSAL))
+}
 
 impl Failure {
     /// Whether the cause is outside every work and the same for all, so that it holds the agents' rounds of every work

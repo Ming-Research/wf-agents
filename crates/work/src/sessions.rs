@@ -134,7 +134,8 @@ pub enum Why {
     Owner,
     /// The project's architect requested a new session for the line's next round.
     Architect,
-    /// A historical session replacement after a provider refusal.
+    /// The service's safety check flagged the line's last round: the message refused stays in the session that holds
+    /// it, so the round is given again, once the work is let on, in a session that does not.
     Flagged,
     /// The run guard stopped the line's last round, its context having grown past what its cell's history explains:
     /// it is tried again in a session that does not give it the same context.

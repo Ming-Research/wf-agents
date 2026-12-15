@@ -1225,36 +1225,6 @@ fn a_later_engine_pause_of_the_same_work_is_told_as_a_pause_of_its_own() {
     assert_ne!(references[0], references[1]);
 }
 
-/// A project architect that answers, told of a work the service refused for safety, which only the owner or the overseer
-/// may cancel after review: its round for that entry is under way. Gives the item, the architect's work and the work.
-fn a_work_the_service_refused() -> (H, ItemNumber, WorkNumber, WorkNumber) {
-    let (mut h, top, ours) = with_project_architect();
-    h.set_architect_answers(true);
-    h.hands_in(ours, &[]);
-    let (item, work) = h.add(under(top, "a work the service refused", "plain"));
-    h.on(work, wrote("request", Outsider::Person, None));
-    h.let_on(work);
-    super::outage::fails(&mut h, work, decide::run::Failure::Flagged, None);
-    assert!(
-        waits_on_owner(&h, work)
-            .iter()
-            .any(|wait| wait.ends == driver::owner::Ends::Cancel),
-        "the work waits for a cancel after review"
-    );
-    assert_eq!(references_of_all(&h, ours, "owner_waits").len(), 1, "told of the stop");
-    (h, item, ours, work)
-}
-
-// A work the service refused for safety is a wait no act of the architect touches: only the owner or the overseer
-// cancels it after review, and the architect's rule is to leave it stopped. A return that names the waits as dealt with
-// is taken with nothing done about it. Fails where the return is sent back for the stop again and again.
-#[test]
-fn a_return_that_deals_with_a_safety_stop_nothing_was_done_about_is_taken() {
-    let (mut h, _, ours, _) = a_work_the_service_refused();
-    deals_with_everything(&mut h, ours);
-    assert!(was_taken(&h, ours), "sent back for {:?}", sent_back_for(&h, ours));
-}
-
 // The engine's pause of a work over its budget is a wait the architect may end with `resume` or leave to the owner for
 // a reason. A talk that gives its reference says why it is left: the return that names the waits is taken, and the pause
 // still stands among what the work waits on the owner for. Fails where the return is sent back for the pause again and

@@ -6,6 +6,7 @@
 use decide::run::{FIRST_WAIT, Failure, PASSING};
 use decide::{Hindrance, Obstacle, Retry};
 use engine::{Back, Gate, handle_with};
+use work::Fill;
 
 use super::*;
 
@@ -144,11 +145,52 @@ fn a_return_that_could_not_be_read_is_sent_back_in_its_session_without_a_pause()
 }
 
 #[test]
-fn a_provider_safety_refusal_pauses_the_work_without_giving_another_round() {
+fn a_provider_safety_refusal_pauses_the_work_without_giving_another_round_until_it_is_let_on() {
     let (mut w, write, _) = W::requested();
     assert_eq!(w.on(failed_as(write, Failure::Flagged)), vec![]);
     assert!(decide::paused(&w.work.records));
     assert_eq!(w.on(Event::Look), vec![]);
+    // Nothing holds the work beside the pause: letting it on gives the round again, as for any failed round.
+    assert_eq!(w.on(Event::Resumed), vec![round_effect(write, "write", 2, Given::Task)]);
+}
+
+// The reason says what the flagged round's message was made of, as the records say what was filled into its session for
+// its latest try, so that whoever reads it can tell the message that was refused from a later one. Fails where the
+// reason is the plain one of a failed round, or names the parts of an earlier try or another round.
+#[test]
+fn a_flagged_round_pauses_the_work_saying_what_its_message_was_made_of() {
+    let (mut w, write, _) = W::requested();
+    let fill = |part: &str| Fill::Part {
+        part: part.to_string(),
+        digest: "d".to_string(),
+    };
+    w.on(Event::Filled {
+        run: write,
+        attempt: 1,
+        fills: vec![fill("earlier")],
+    });
+    w.on(Event::Filled {
+        run: write,
+        attempt: 2,
+        fills: vec![
+            fill("task"),
+            Fill::Whole {
+                block: BlockId::from("request"),
+                version: Seq(1),
+            },
+            Fill::Results(vec![HaltId(1)]),
+            Fill::SentBack { round: 1 },
+        ],
+    });
+    w.on(failed_as(write, Failure::Flagged));
+    let pause = decide::pause(&w.work.records).expect("the work is paused");
+    assert_eq!(
+        pause.why.as_deref(),
+        Some(
+            "The model service's safety check flagged the round. Its message was made of: task, request, results, \
+             sent-back reason. The cause: it failed: Flagged."
+        )
+    );
 }
 
 #[test]
@@ -234,7 +276,9 @@ fn each_reason_a_failed_round_pauses_the_work_with_is_a_sentence_and_its_cause_a
         ),
         (
             "provider refusal",
-            "The round failed. The cause: it failed: Flagged.".to_string(),
+            "The model service's safety check flagged the round. Its message was made of: not known. The cause: it \
+             failed: Flagged."
+                .to_string(),
         ),
         (
             "outside every work",

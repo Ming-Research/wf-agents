@@ -198,7 +198,7 @@ pub enum Failure {
     Held,
     /// What came back could not be read: sent back.
     Unreadable,
-    /// The service's safety check flagged it: the work is paused for review and the round is not tried again.
+    /// The service's safety check flagged it: the work is paused, and its line begins a new session.
     Flagged,
     /// The run guard stopped it, its context growing past what its cell's history explains: tried again in a new
     /// session of its line.
@@ -433,9 +433,6 @@ pub struct Summary {
     /// version it is on has it: its item needs no item of its project over it.
     #[serde(default)]
     pub root: bool,
-    /// The provider refusal that stopped the project's architect, with the manual-management status.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub safety_root: Option<String>,
     pub added: u64,
     /// Whether a person or the engine paused the work (a person is the owner, a session or the architect of a project,
     /// `paused_by` says which), where it is paused: no round of it begins but those of a run that answers a note, a
@@ -775,31 +772,18 @@ pub struct Wait {
 pub enum Ends {
     /// Answers this version of the work's question of this name, by one of its options: the version by its number
     /// among the versions of its cell's questions, none where it has none.
-    Answer {
-        question: String,
-        version: Option<u64>,
-    },
+    Answer { question: String, version: Option<u64> },
     /// Lets the run that reached its limit go on, as the result of this halt.
-    GoOn {
-        halt: u64,
-    },
+    GoOn { halt: u64 },
     /// Lets the cell go on past its limit.
-    LetGo {
-        cell: String,
-    },
+    LetGo { cell: String },
     /// Writes the block with this value, which makes the precondition hold; none where the block's values do not make
     /// that plain.
-    Write {
-        block: String,
-        value: Option<String>,
-    },
+    Write { block: String, value: Option<String> },
     /// Lets the work go on, lifting the engine's pause.
     Resume {},
-    Cancel {},
     /// Does what this says, which no control of the page does.
-    Outside {
-        what: String,
-    },
+    Outside { what: String },
 }
 
 impl Wait {
@@ -818,7 +802,6 @@ impl Wait {
                     value,
                 },
                 EndsOf::Resume => Ends::Resume {},
-                EndsOf::Cancel => Ends::Cancel {},
                 EndsOf::Outside { what } => Ends::Outside { what },
             },
         }
@@ -3578,7 +3561,6 @@ impl Summary {
             flow: kept.head.flow.clone(),
             delivers: delivers(kept),
             root: root(kept),
-            safety_root: driver::owner::safety_root(&kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
@@ -3635,7 +3617,6 @@ impl Summary {
             flow: kept.head.flow.clone(),
             delivers: delivers(kept),
             root: root(kept),
-            safety_root: driver::owner::safety_root(&kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),

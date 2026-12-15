@@ -3900,12 +3900,6 @@ fn fork_of(
         );
     }
     let kept = driver.work(work)?;
-    if kept.work.safety_refusal().is_some() {
-        return refuse(
-            driver::refused_clause(&kept.flow.waits, &engine::Refused::SafetyStop),
-            ForkPreparation::SessionUnavailable,
-        );
-    }
     let ended = matches!(kept.decision(), decide::Decision::Ended(_));
     let ran = (kept.work.ran.iter()).filter(|r| r.run == run).map(|r| r.round).max();
     // Of a work that has not ended, a round has ended once its run has come back from as many rounds. One under way is
@@ -3937,6 +3931,20 @@ fn fork_of(
                 run.0
             ),
             ForkPreparation::RoundUnderWay,
+        );
+    }
+    // A fork begins at the round's last message, and that of a round the service's safety check flagged is the message
+    // it refused: the fork would send it again and be refused too. The rounds before it are forked as any other.
+    if let Some(work::Back::Failed { failure, why, .. }) = kept.work.back.get(&(run, round)).map(|back| &**back)
+        && decide::run::refused_for_safety(*failure, why)
+    {
+        return refuse(
+            format!(
+                "Round {round} of run {} of {work} was flagged by the service's safety check, and a fork of it would \
+                 begin with the message refused: ask an earlier round.",
+                run.0
+            ),
+            ForkPreparation::SessionUnavailable,
         );
     }
     let outline = match fork_outline(&kept) {

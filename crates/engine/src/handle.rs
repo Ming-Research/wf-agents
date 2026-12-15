@@ -21,8 +21,8 @@ use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::timed::Asked;
 use work::{
-    Ask, Back, BeganOn, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured, Merged, Moment,
-    Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
+    Ask, Back, BeganOn, Fill, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured, Merged,
+    Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -692,7 +692,12 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         paused: true,
                         at,
                         by: Pauser::Engine,
-                        why: Some(pausing_words(&flow.waits.paused, &pausing, &why)),
+                        why: Some(pausing_words(
+                            &flow.waits.paused,
+                            &pausing,
+                            &why,
+                            &message_of(work, run, number),
+                        )),
                         waits_for: Vec::new(),
                         batch: None,
                     });
@@ -717,14 +722,12 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         Event::SaidToRound { run, versions } => spoken::heard(flow, work, run, versions)?,
         Event::Anew { line, why } => {
             // A request for a new session is taken only of a work that goes on. Any other reason records a session a
-            // round began or compacted, which is kept even where that round is the one a stop or a refusal came of.
-            if matches!(why, work::Why::Architect | work::Why::Owner) {
-                if work.safety_refusal().is_some() {
-                    return Err(Refused::SafetyStop);
-                }
-                if let Some(end) = end_of(flow, work).or_else(|| decide::stopping(&work.records)) {
-                    return Err(Refused::HasEnded(end));
-                }
+            // round began or compacted, or one begun for a round that failed, which is kept even where that round is
+            // the one a stop came of.
+            if matches!(why, work::Why::Architect | work::Why::Owner)
+                && let Some(end) = end_of(flow, work).or_else(|| decide::stopping(&work.records))
+            {
+                return Err(Refused::HasEnded(end));
             }
             if !flow
                 .cells
@@ -892,9 +895,6 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
         }
         Event::Resumed => {
-            if work.safety_refusal().is_some() && end(work).is_none() {
-                return Err(Refused::SafetyStop);
-            }
             if !decide::paused(&work.records) {
                 return Err(Refused::NotPaused);
             }
@@ -1239,15 +1239,6 @@ impl At<'_> {
 /// for each cell besides. Going round more often, the deciding code decides without end on these records, which is
 /// refused with what it decided last, rather than the engine holding the process for ever.
 fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effect>) -> Result<(), Refused> {
-    let safety_hold = Hold::from(crate::Gate::Every);
-    let at = if work.safety_refusal().is_some() {
-        At {
-            hold: &safety_hold,
-            ..at
-        }
-    } else {
-        at
-    };
     let bound = 2 * work.records.started.len() + flow.cells.len() + 2;
     let mut passes = 0;
     loop {
@@ -2200,9 +2191,42 @@ fn open_halts(work: &Work, run: RunId) -> Vec<HaltId> {
         .collect()
 }
 
+/// How many of the latest entries of the work's fillings are looked through for those of the round that failed: the
+/// round's own are the last that were made.
+const FILLINGS_READ: usize = 16;
+
+/// What the message of the round of this number of the run was made of, as the records say what was filled into its
+/// session for its latest try: the parts of the message that the session lacked, the blocks it was given, and the
+/// results of calls and the reasons a return was sent back that it held, each by its name, in the order filled.
+/// Nothing the session lacked where it lacked nothing; not known where no filling of the round was kept.
+fn message_of(work: &Work, run: RunId, number: usize) -> String {
+    let Some(filled) = work
+        .filled
+        .back()
+        .take(FILLINGS_READ)
+        .find(|filled| filled.run == run && filled.round == number)
+    else {
+        return "not known".to_string();
+    };
+    if filled.fills.is_empty() {
+        return "nothing the session lacked".to_string();
+    }
+    let named: Vec<String> = (filled.fills.iter())
+        .map(|fill| match fill {
+            Fill::Part { part, .. } => part.clone(),
+            Fill::Whole { block, .. } | Fill::Change { block, .. } => block.as_str().to_string(),
+            Fill::Results(_) => "results".to_string(),
+            Fill::SentBack { .. } => "sent-back reason".to_string(),
+        })
+        .collect();
+    named.join(", ")
+}
+
 /// Why the engine pauses the work as a round fails, in the words beside the flows ([`flow::agents::PausedWords`]), with
 /// the reason whatever carried the round out gave: a cause its kind adds nothing to is said by that reason alone.
-fn pausing_words(words: &flow::agents::PausedWords, pausing: &Pausing, why: &str) -> String {
+/// `message` is what the round's message was made of ([`message_of`]), which the words for a round the service's safety
+/// check flagged say.
+fn pausing_words(words: &flow::agents::PausedWords, pausing: &Pausing, why: &str, message: &str) -> String {
     let fill = |text: &str, failed: Option<u32>| {
         // default: `{failed}` is empty only for pause kinds that carry no failure count, and their words do not use it.
         let failed = failed.map(|n| n.to_string()).unwrap_or_default();
@@ -2210,6 +2234,10 @@ fn pausing_words(words: &flow::agents::PausedWords, pausing: &Pausing, why: &str
     };
     match pausing {
         Pausing::Failed(Failure::PromptTooLong) => fill(&words.too_long, None),
+        Pausing::Failed(Failure::Flagged) => flow::agents::fill(
+            &words.flagged,
+            &[("why", &flow::agents::sentence(why)), ("message", message)],
+        ),
         Pausing::Failed(_) => fill(&words.failed, None),
         Pausing::Passing { failed } => fill(&words.passing, Some(*failed)),
         Pausing::Outside { failed } => fill(&words.outside, Some(*failed)),

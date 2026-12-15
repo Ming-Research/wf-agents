@@ -159,11 +159,11 @@ fn a_steps_moment_is_recorded_at_its_end_where_only_what_follows_adds_an_entry()
     );
 }
 
-// A session a round began or compacted is recorded even where that round is the one a safety refusal stopped, while a
-// request for a new session is refused there: the requests alone are held back. Fails where a recorded session is
-// refused (the compaction of a stopped round is lost), or where a request is taken by a work that is stopped.
+// A work a safety refusal paused takes what any paused work takes of the sessions of its lines: a session a round
+// began or compacted is recorded, and so is a request for a new session, since nothing holds the work beside the
+// pause. Fails where a request or a recorded session is refused after the refusal.
 #[test]
-fn a_work_a_safety_refusal_stopped_records_the_sessions_its_rounds_began_and_refuses_the_requests_for_one() {
+fn a_work_a_safety_refusal_paused_takes_requests_for_a_new_session_and_records_the_sessions_its_rounds_began() {
     let (mut w, write, _) = W::requested();
     w.on(Event::Failed {
         run: write,
@@ -173,20 +173,20 @@ fn a_work_a_safety_refusal_stopped_records_the_sessions_its_rounds_began_and_ref
         hindrance: None,
         spent: spent(1),
     });
-    assert!(w.work.safety_refusal().is_some(), "the work is stopped by the refusal");
-    for why in [Why::Architect, Why::Owner] {
-        let refused = w.refused(Event::Anew {
-            line: "other".to_string(),
-            why,
-        });
-        assert_eq!(refused, Refused::SafetyStop);
-    }
-    for why in [Why::Compacted, Why::Lost, Why::Guarded, Why::TooLong] {
+    assert!(decide::paused(&w.work.records), "the work is paused by the refusal");
+    for why in [
+        Why::Architect,
+        Why::Owner,
+        Why::Compacted,
+        Why::Lost,
+        Why::Guarded,
+        Why::TooLong,
+    ] {
         w.on(Event::Anew {
             line: "other".to_string(),
             why: why.clone(),
         });
         assert_eq!(w.work.sessions.last().map(|s| s.why.clone()), Some(why));
     }
-    assert_eq!(w.work.sessions.len(), 4);
+    assert_eq!(w.work.sessions.len(), 6);
 }

@@ -1312,10 +1312,7 @@ impl OnCopies<'_> {
                     }
                     Changing::Continues(continues) => Asked::Item(ItemChange::Continues(continues)),
                     Changing::Account(name) => {
-                        let held = self.controls(copies, item)?;
-                        if held.work.safety_refusal().is_some() {
-                            return Err(BatchRefused::Failed(Failed::refused(&held.flow, Refused::SafetyStop)));
-                        }
+                        self.controls(copies, item)?;
                         let pin = name
                             .as_deref()
                             .map(|name| self.driver.account_pin(name))
@@ -1349,13 +1346,7 @@ impl OnCopies<'_> {
                 match &asked {
                     Asked::Reopen => self.not_held(copies, item)?,
                     Asked::MergedOutside(pull) => self.seen_merged(*pull)?,
-                    Asked::Cancel => {
-                        if let Some(held) = self.held_of(copies, item) {
-                            Driver::check_safety_cancel(held, Some(&acted.by), Some(self.why))
-                                .map_err(BatchRefused::Failed)?;
-                        }
-                    }
-                    Asked::Item(_) => {}
+                    Asked::Cancel | Asked::Item(_) => {}
                 }
                 self.change(at, item, asked, &acted, copies)
             }
@@ -1451,11 +1442,7 @@ impl OnCopies<'_> {
                             halt,
                             result: engine::GO_ON.to_string(),
                         },
-                        Ends::Answer { .. }
-                        | Ends::Write { .. }
-                        | Ends::Resume
-                        | Ends::Cancel
-                        | Ends::Outside { .. } => continue,
+                        Ends::Answer { .. } | Ends::Write { .. } | Ends::Resume | Ends::Outside { .. } => continue,
                     };
                     self.happened(at, item, event, &with_why, copies)?;
                 }

@@ -29,8 +29,6 @@ import { ENDS_WORDS, NOTIFY, itemName, plain, waitCount } from './works/words';
 /// What the owner does that ends a wait, as a notification says it.
 export function actionOf(ends: Ends): string {
   switch (ends.kind) {
-    case 'cancel':
-      return ENDS_WORDS.cancel.action;
     case 'answer':
       return ENDS_WORDS.answer.action;
     case 'goOn':

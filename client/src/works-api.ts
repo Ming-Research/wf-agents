@@ -352,7 +352,6 @@ export type MessageOf = { kind: 'reply'; block: string; at: number } | { kind: '
 
 /// A work in brief.
 export interface Summary {
-  safetyRoot?: string | null;
   number: number;
   item: number;
   flow: string;
@@ -555,7 +554,6 @@ export interface Wait {
 
 /// What the owner does that ends a wait on them.
 export type Ends =
-  | { kind: 'cancel' }
   /// Answers this version of the work's question by one of its options, on its card in the item's window: the version
   /// by its number among the versions of its cell's questions, none where it has none.
   | { kind: 'answer'; question: string; version: number | null }

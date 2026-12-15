@@ -25,7 +25,6 @@ import {
   TALK_PAGE,
   type TalkPage,
   type VersionPage,
-  type Wait,
   type WorkPage,
 } from '../works-api';
 import { runPageOf } from '../works/pages';
@@ -163,53 +162,6 @@ describe('the authors of an item talk in the browser', () => {
 });
 
 const box = (el: Element) => el.getBoundingClientRect();
-
-const reason = () => browserPage.getByRole('textbox', { name: 'Why it is cancelled' }).element() as HTMLTextAreaElement;
-const confirm = () => browserPage.getByRole('button', { name: 'Cancel the work', exact: true }).element() as HTMLButtonElement;
-
-/// Types into a box as the page's own fields are filled: through the value setter and an input event.
-function type(field: HTMLTextAreaElement, value: string) {
-  flushSync(() => {
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, value);
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
-
-describe('a work stopped by its model service', () => {
-  it('shows the cancellation decision at the refusal and keeps the reason after a refused cancellation', async () => {
-    const { item: base, page } = architectPage(Date.now());
-    const why = 'The service refused the request.';
-    const wait = { key: 'safety', why, ends: { kind: 'cancel' } } as Wait;
-    const item: Item = { ...base, work: { ...base.work, waits: [wait] } };
-    const attempts: Act[] = [];
-    const refusal = 'An open child needs an open parent.';
-    const el = draw(item, page, CONTENTS, TALK, (_work, act) => {
-      attempts.push(act);
-      return attempts.length === 1 ? Promise.reject(new Error(refusal)) : Promise.resolve(null);
-    });
-    const cancel = () => el.querySelector<HTMLButtonElement>('[data-wait="safety"] button');
-    await expect.poll(() => cancel()?.textContent).toBe('Cancel');
-    // The card of every stop says, after its reason, who the stop waits for.
-    expect(el.querySelector('[data-wait="safety"] p')?.textContent).toBe(`${why} Waiting for the owner.`);
-    flushSync(() => cancel()?.click());
-    type(reason(), 'Review completed.');
-    flushSync(() => confirm().click());
-    await expect.element(browserPage.getByText(refusal)).toBeVisible();
-    // The confirmation stays open after a refusal, with the reason as it was typed.
-    expect(reason().value).toBe('Review completed.');
-    flushSync(() => confirm().click());
-    expect(attempts).toEqual(Array.from({ length: 2 }, () => ({ kind: 'cancel', why: 'Review completed.' })));
-  });
-
-  it('shows the root is under manual management', async () => {
-    const { item: base, page } = architectPage(Date.now());
-    const safetyRoot = 'The service refused the request. Manage the project by hand.';
-    const work = { ...base.work, waits: [], safetyRoot };
-    const el = draw({ ...base, work }, page);
-    await expect.element(browserPage.getByText(safetyRoot)).toBeVisible();
-    expect(el.querySelector('.cw-acts')).toBeNull();
-  });
-});
 
 describe("the root's window, as the browser lays it out", () => {
   it('stands each act of a batch on a line of its own, under the run that asked for it', async () => {

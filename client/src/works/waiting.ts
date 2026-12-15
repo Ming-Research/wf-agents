@@ -62,7 +62,6 @@ export function actOf(ends: Ends): Act | null {
       return { kind: 'letGo', cell: ends.cell };
     case 'resume':
       return { kind: 'resume' };
-    case 'cancel':
     case 'answer':
     case 'write':
     case 'outside':

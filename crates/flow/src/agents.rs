@@ -599,14 +599,6 @@ pub struct RefusedWhy {
     pub no_such_line: String,
     pub not_to_release: String,
     pub not_paused: String,
-    #[serde(default)]
-    pub safety_stop: String,
-    #[serde(default)]
-    pub safety_reviewer: String,
-    #[serde(default)]
-    pub safety_reason: String,
-    #[serde(default)]
-    pub safety_root: String,
     pub has_ended_cancelled: String,
     pub has_ended_merged: String,
     pub no_such_question: String,
@@ -857,6 +849,9 @@ pub struct PausedWords {
     pub let_go: String,
     /// The round failed, for a cause no other of these says: `{why}` it.
     pub failed: String,
+    /// The service's safety check flagged the round: `{why}` what the service said and `{message}` what the round's
+    /// message was made of.
+    pub flagged: String,
     /// The service has no model the level a round runs on names: `{model}`, `{level}`, `{work}` the work whose round
     /// found it, `{why}` what the service said.
     pub no_model: String,
@@ -899,10 +894,6 @@ pub struct OwnerWords {
     pub new_version: String,
     pub paused: String,
     pub no_reason: String,
-    #[serde(default)]
-    pub safety_review: String,
-    #[serde(default)]
-    pub safety_root: String,
     /// The works the engine paused together as it started again, `{works}` how many still are.
     pub held: String,
     pub agents: String,

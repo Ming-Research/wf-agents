@@ -2227,7 +2227,7 @@ function ItemView({
           <Progress w={work} />
         </ItemLine>
         <WorkLine w={work} page={read} />
-        {!ended(work) && work.safetyRoot == null && !waitsOf(work).some((wait) => wait.ends.kind === 'cancel') && (
+        {!ended(work) && (
           // default: a work with no batch is in none.
           <Acts key={work.number} work={work.number} paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />
         )}
@@ -2626,17 +2626,6 @@ function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what
   );
 }
 
-/// The cancel of a work that the model service's safety check stopped, in the card of the stop, where the owner reads
-/// why.
-function StopCancel({ work, act }: { work: number; act: (what: Act) => Promise<unknown> }) {
-  const cancel = useCancelling(work, act, false);
-  return (
-    <div className="cw-stop-acts">
-      <CancelForm cancel={cancel} />
-    </div>
-  );
-}
-
 /// The work's stops that are not drawn in its body, each a card under the state line in the look of every stop: what
 /// the engine's list says it waits on the owner for, one sentence of why and the button that ends it, each saying on
 /// pointing at it what it does; and a fault, a state that cannot be worked out or a stall, which no one waits on, with
@@ -2663,16 +2652,13 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
       setRefused(refusal(e));
     });
   };
-  if (waits.length === 0 && stuck === null && work.safetyRoot == null) return null;
+  if (waits.length === 0 && stuck === null) return null;
   return (
     <div className="cw-waits">
       {stuck !== null && <StopCard why={stuck} />}
-      {work.safetyRoot != null && <StopCard why={work.safetyRoot} />}
       {waits.map((w) => (
         <StopCard key={w.key} wait={w.key} why={w.why} who={waitMakersLine(w.architect)}>
-          {w.ends.kind === 'cancel' ? (
-            <StopCancel work={work.number} act={act} />
-          ) : <WaitButton wait={w} waiting={stands} send={(what) => send(w.key, what)} />}
+          <WaitButton wait={w} waiting={stands} send={(what) => send(w.key, what)} />
         </StopCard>
       ))}
       {refused !== null && <p className="failed small">{refused}</p>}
@@ -2706,7 +2692,6 @@ function StopCard({ wait, why, who, children }: { wait?: string; why: string; wh
 function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; send: (what: Act) => void }) {
   const ends = wait.ends;
   if (ends.kind === 'outside') return <p className="cw-stop-do">{ends.what}</p>;
-  if (ends.kind === 'cancel') return null;
   const todo = actOf(ends);
   const words = ENDS_WORDS[ends.kind];
   if (todo === null || !('label' in words)) return null;

@@ -1075,61 +1075,54 @@ fn a_new_session_of_a_line_for_another_model_is_told_once_and_its_loading_cell_r
     assert_eq!(session_said(&s), [words]);
 }
 
+// A round the service's safety check flagged pauses the work, and its line begins a new session as the round is
+// recorded, which the datum tells of: once the work is let on the load runs in it before the build's round is given
+// again, and the session holding the message refused is not written to again. Fails where the refusal begins no
+// session, where the datum says nothing of it, or where the work is let on only by cancelling it.
 #[test]
-fn a_first_provider_safety_refusal_holds_the_work_without_replacing_its_session() {
+fn a_new_session_of_a_line_after_a_flagged_round_is_told_and_the_let_on_work_runs_its_loading_cell_in_it_first() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    let (build, _) = s.round();
+    s.fails(decide::run::Failure::Flagged, 100);
+    assert!(decide::paused(&s.kept().records), "the first refusal pauses the work");
+    assert_eq!(s.sessions(), [("engineer".to_string(), Why::Flagged)]);
+    let words = new_session("the model service did not complete the last round, and it is tried again in this session");
+    assert_eq!(session_said(&s), [words]);
+    let work = s.work;
+    let is_round = |todo: &Todo| todo.work == work && matches!(todo.effect, Effect::Round { .. });
+    assert!(
+        !s.driver.pending().iter().any(is_round),
+        "no round is given while the work is paused"
+    );
+    s.on(Event::Resumed);
+    assert_eq!(
+        s.round().1,
+        "load",
+        "let on, the line's loading cell runs in the new session first"
+    );
+    s.hands_in(100, true);
+    assert_eq!(s.round().0, build, "the build's round is given again");
+    assert_eq!(s.sessions().len(), 1, "no second session is begun for the same round");
+}
+
+// A work a safety refusal paused, whose owner then takes an account of the other program, begins no session beside the
+// one its line began as the refusal was recorded: that session has no round, so it was begun on nothing, and a change of
+// program asks for no other. Fails where a session for the other program follows the flagged round's, so that the one
+// session is begun twice.
+#[test]
+fn a_flagged_round_whose_work_then_runs_with_the_other_program_has_the_one_session_its_refusal_began() {
     let mut s = S::on_flow(at_limit(), policy("opus"), None);
     s.hands_in(100, true);
     s.fails(decide::run::Failure::Flagged, 100);
-    assert!(decide::paused(&s.kept().records), "the first refusal holds the work");
-    assert!(s.sessions().is_empty(), "the refusal begins no new session");
-    let work = s.work;
-    let is_round = |todo: &Todo| todo.work == work && matches!(todo.effect, Effect::Round { .. });
-    assert!(!s.driver.pending().iter().any(is_round));
-    assert!(!reopened(&mut s, policy("opus")).iter().any(is_round));
-    assert!(
-        s.driver.happened(Time(s.clock), work, Event::Resumed).is_err(),
-        "ordinary resume cannot release the work"
-    );
-    assert!(
-        s.driver
-            .happened(
-                Time(s.clock),
-                work,
-                Event::Anew {
-                    line: "engineer".into(),
-                    why: Why::Owner,
-                }
-            )
-            .is_err(),
-        "a session request cannot release the work"
-    );
-    let item = s.driver.work(work).unwrap().head.item;
-    assert!(
-        s.driver
-            .change(
-                Time(s.clock),
-                Some("Use the account in use."),
-                &work::Actor::Owner,
-                vec![(item, driver::Asked::Item(store::ItemChange::Account(None)))]
-            )
-            .is_err(),
-        "an account change cannot release the work"
-    );
-    assert!(
-        s.driver
-            .happened(
-                Time(s.clock),
-                work,
-                Event::Cancelled {
-                    why: Some("Reviewed the refusal.".into()),
-                }
-            )
-            .is_err(),
-        "an unattributed event cannot close the review"
-    );
-    assert!(s.kept().records.cancelled().is_none());
-    assert!(s.sessions().is_empty());
-    assert!(!s.driver.pending().iter().any(is_round));
+    assert_eq!(s.sessions(), [("engineer".to_string(), Why::Flagged)]);
+    let now = Time(s.clock);
+    (s.driver.add_account(now, "other-key", "codex")).expect("the account is added");
+    s.driver.take_account(now, "other-key").expect("the account is taken");
+    reopened(&mut s, policy("opus"));
+    s.on(Event::Resumed);
+    assert_eq!(s.round().1, "load", "the new session's loading cell runs first");
+    assert_eq!(s.sessions(), [("engineer".to_string(), Why::Flagged)]);
 }
 
 // A round the run guard stopped is tried again in a new session, which the datum tells of, so that the
@@ -1305,6 +1298,107 @@ fn a_guarded_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     assert_ne!(again, review);
     let line = |r: RunId, _: usize| r == review || r == again;
     assert_eq!(of_round(s.kept(), "review", line, again, 1), (1, true));
+}
+
+// A round the service's safety check flagged, in a store kept before the line's session for it was recorded, or one the
+// engine held while a flagged round stopped the work for good, has its line begin a new session as the store opens, as
+// a round the run guard stopped does: the flagged round is read from the failures alone. Fails where the flagged round
+// begins no session as the store opens, so that the work let on runs in the session that held the refused message.
+#[test]
+fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_begin_a_new_session_as_it_opens() {
+    let mut s = S::new();
+    s.hands_in(100, true);
+    s.hands_in(100, true);
+    let (review, cell) = s.round();
+    assert_eq!(cell, "review");
+    s.began();
+    let spent = Spent {
+        took: Took {
+            uncached_tokens: 10,
+            ..Took::NOTHING
+        },
+        context_tokens: Some(100),
+        ..Spent::NOTHING
+    };
+    s.on(Event::Failed {
+        run: review,
+        why: "the service's safety check flagged the round".to_string(),
+        failure: decide::run::Failure::Flagged,
+        resets: None,
+        hindrance: None,
+        spent,
+    });
+    assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
+    // The work is let on, the review is tried again in the new session, and waits there on a tool's result.
+    s.on(Event::Resumed);
+    assert_eq!(s.round().0, review);
+    s.asks(100);
+    let reopen = |s: &mut S| {
+        reopened(s, policy("opus"));
+    };
+    reopen(&mut s);
+    assert_eq!(
+        s.sessions().len(),
+        1,
+        "a flagged round a recorded session follows begins no other"
+    );
+    // As a store kept before sessions were recorded holds it: the session the review went on in after its flagged
+    // round was counted from the failures alone, and neither it nor what the rounds ran on is recorded.
+    let db = rusqlite::Connection::open(&s.db.path).unwrap();
+    db.execute_batch("DELETE FROM sessions; DELETE FROM ran;").unwrap();
+    drop(db);
+    reopen(&mut s);
+    assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
+    let call = s.kept().records.halted.last().expect("the review's call").halt;
+    s.on(Event::Done {
+        halt: call,
+        result: "the code".to_string(),
+    });
+    // The review, entered again for the result, does not go on in the session its round was flagged in: it begins
+    // the new one.
+    let again = s.round().0;
+    assert_ne!(again, review);
+    let line = |r: RunId, _: usize| r == review || r == again;
+    assert_eq!(of_round(s.kept(), "review", line, again, 1), (1, true));
+}
+
+// A round the Codex program's safety check refused, which an earlier release kept as an unclassified error whose words
+// carry the refusal, has its line begin a new session as a flagged round does, as it is recorded and as the store
+// opens, so that the work let on does not send the refused message again in the session that holds it. Fails where
+// the unclassified error begins no session.
+#[test]
+fn a_codex_refusal_an_earlier_release_kept_as_an_unclassified_error_has_its_line_begin_a_new_session() {
+    let mut s = S::new();
+    s.hands_in(100, true);
+    s.hands_in(100, true);
+    let (review, cell) = s.round();
+    assert_eq!(cell, "review");
+    s.began();
+    let spent = Spent {
+        took: Took {
+            uncached_tokens: 10,
+            ..Took::NOTHING
+        },
+        context_tokens: Some(100),
+        ..Spent::NOTHING
+    };
+    s.on(Event::Failed {
+        run: review,
+        why: format!(
+            "codex exited with code 1: The command line's result is an error: {}",
+            decide::run::CODEX_SAFETY_REFUSAL
+        ),
+        failure: decide::run::Failure::Other,
+        resets: None,
+        hindrance: None,
+        spent,
+    });
+    assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
+    let db = rusqlite::Connection::open(&s.db.path).unwrap();
+    db.execute_batch("DELETE FROM sessions; DELETE FROM ran;").unwrap();
+    drop(db);
+    reopened(&mut s, policy("opus"));
+    assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
 }
 
 #[test]
