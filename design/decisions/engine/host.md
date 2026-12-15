@@ -14,6 +14,11 @@ The engine makes every call of GitHub, through gh and git over HTTPS, as a GitHu
 Before every fetch, push and listing that carries the token, the GitHub host reads the repository's git configuration itself and refuses what could send the token elsewhere or run a program with it.
 - rejected: an agent proposed handing the host the listing the act had just read, so that it is read once; the owner rejected it, because the host's read is the check nearest to the token, costs one start of git a minute a project and does not grow with the works running.
 
+### decision the-local-main-follows-the-main-the-github-host-fetched
+After the GitHub host fetches main, it moves the local main branch forward to that head, in a checkout only under the rule of the local host's merge: on main, nothing uncommitted, no merge under way.
+- rejected: an agent proposed also moving a checked-out main where its folder has uncommitted changes; the architect rejected it for the owner, because it is a second rule for the same act, and where the changes overlap what main changed, as here, it moves nothing.
+- rejected: an agent proposed never moving a main that is checked out anywhere; the architect rejected it for the owner, because main would stay old wherever it is checked out, and the local host's merge keeps its own rule.
+
 ### decision the-engine-merges-the-pull-request
 The engine merges a work's pull request itself once the check before the merge passes; the owner reviews no pull request.
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.

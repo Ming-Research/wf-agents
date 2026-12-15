@@ -760,7 +760,16 @@ impl<A: Api> Host for GitHub<A> {
                 fetch_failed(fetched)
             ));
         }
-        fetched_into(&fetched.out, &tracking)
+        let head = fetched_into(&fetched.out, &tracking)?;
+        // What a work's worktree reads by the name `main` is the local main branch, which the fetch above does not move.
+        // Where it cannot be moved the main the host fetched is still the answer, and the log says why it stays.
+        match git::follow_main(&self.project, &head).await {
+            Ok(git::Followed::Left(why)) | Err(why) => {
+                engine_log::say!("the local {main} was not moved to {head}, GitHub's: {why}");
+            }
+            Ok(git::Followed::Absent | git::Followed::Same | git::Followed::Moved) => {}
+        }
+        Ok(head)
     }
 
     /// The work's head is pushed to its branch, never forcing it, and its pull request opened where it has none, so that

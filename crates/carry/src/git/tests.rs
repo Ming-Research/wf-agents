@@ -6,6 +6,7 @@ use store::WorkNumber;
 
 use super::*;
 
+mod follow;
 mod local_host;
 pub(crate) mod starts;
 
@@ -845,8 +846,12 @@ async fn the_merge_needs_the_checkout_on_main() {
     let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, None)
         .await
         .expect_err("the merge is refused");
-    let refused = failed(refused);
-    assert!(refused.contains("not on the main branch"), "{refused}");
+    // A refusal no wait mends keeps its kind, whoever asks the checkout.
+    let NotMerged::Failed(refused) = refused else {
+        panic!("refused for a moved main: {refused:?}");
+    };
+    assert_eq!(refused.kind, Some(decide::run::Failure::Other));
+    assert!(refused.why.contains("not on the main branch"), "{}", refused.why);
 }
 
 /// Writes a program at the path that leaves a mark at `marked` when it is run.

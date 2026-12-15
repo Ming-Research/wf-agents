@@ -10,7 +10,7 @@ use tokio::process::Command;
 use uuid::Uuid;
 
 use crate::commit_lines::Whose;
-use crate::host::NotMerged;
+use crate::host::{Failed, NotMerged};
 use crate::programs::Git;
 use crate::settings::{Identity, Project};
 use flow::agents::fill;
@@ -1268,41 +1268,121 @@ pub(crate) async fn refuses_not_by(repo: &Path, base: &str, tip: &str, identity:
     }
 }
 
-/// The head of main in the repository's own checkout, which a merge moves on: refused where the checkout is not on
-/// main, holds an uncommitted change or has a merge under way, and while the repository's own configuration names a
-/// program git could run ([`configuration`]).
+/// The head of main in the repository's own checkout, which a merge moves on: refused where the checkout is not fit
+/// ([`fit_checkout`]), and while the repository's own configuration names a program git could run
+/// ([`configuration`]).
 pub(crate) async fn main_checkout(project: &Project, place: &Place) -> Result<String, NotMerged> {
     let repo = &project.repo;
     // The configuration is refused first: the look at what the owner's checkout holds uncommitted runs the filters it
     // names on a file whose time changed.
     configuration(project, place).await?;
-    let on = git(Git::Read, repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
+    fit_checkout(project, repo).await?;
+    Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?)
+}
+
+/// Refuses where the checkout in `dir` is not fit for the main branch to be moved on there: it is not on the main
+/// branch, it holds an uncommitted change, or a merge is under way in it. Whoever asks refuses the repository's own
+/// configuration first, since the look at what is uncommitted runs the filters it names. This is the one rule for
+/// moving main in a checkout, whether a merge of a work does it or the main the host fetched is followed
+/// ([`follow_main`]).
+async fn fit_checkout(project: &Project, dir: &Path) -> Result<(), Failed> {
+    let on = git(Git::Read, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
     if on != project.main {
-        return Err(NotMerged::refused(format!(
+        return Err(Failed::refused(format!(
             "the repository's checkout {} is on {on}, not on the main branch {}",
-            repo.display(),
+            dir.display(),
             project.main
         )));
     }
-    let changes = uncommitted(repo).await?;
+    let changes = uncommitted(dir).await?;
     if !changes.is_empty() {
-        return Err(NotMerged::refused(format!(
+        return Err(Failed::refused(format!(
             "the repository's checkout {} has changes that are not committed:\n{changes}",
-            repo.display()
+            dir.display()
         )));
     }
-    let merging = || async {
-        said(Git::Read, repo, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
-            .await
-            .map(|s| s.ok)
-    };
-    if merging().await? {
-        return Err(NotMerged::refused(format!(
+    if said(Git::Read, dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
+        .await?
+        .ok
+    {
+        return Err(Failed::refused(format!(
             "a merge is under way in the repository's checkout {}",
-            repo.display()
+            dir.display()
         )));
     }
-    Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?)
+    Ok(())
+}
+
+/// What came of following the main the host fetched with the local main branch ([`follow_main`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Followed {
+    /// The repository has no local main branch, and none was made.
+    Absent,
+    /// The local main branch held the fetched head already.
+    Same,
+    /// The local main branch was moved forward to the fetched head, and its checkout with it where one holds it.
+    Moved,
+    /// The local main branch was left as it is, for this reason.
+    Left(String),
+}
+
+/// Moves the local main branch forward to `fetched`, the main the host just fetched, so that what is read from the
+/// name `main` in a work's worktree, which shares the repository's branches, is the main the engine reads. Only forward:
+/// a local main that holds a commit `fetched` does not, or a checkout that is not fit ([`fit_checkout`], with the
+/// repository's configuration refused first), is left as it is, with the reason. A local main that no directory holds
+/// is moved by its reference, compared with what it was; one a directory holds is moved by a merge that can only move
+/// forward, in that directory, so that its files move with it. No local main is made where there is none.
+pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Followed, String> {
+    let repo = &project.repo;
+    let reference = format!("refs/heads/{}", project.main);
+    let listed = git(
+        Git::Read,
+        repo,
+        &["for-each-ref", "--format=%(objectname) %(worktreepath)", &reference],
+    )
+    .await?;
+    if listed.is_empty() {
+        return Ok(Followed::Absent);
+    }
+    // The path of the directory that holds the branch is none where no directory does, and may hold a space.
+    // default: a line with no space after the id names a branch no directory holds, which is what an empty path says.
+    let (local, held) = listed.split_once(' ').unwrap_or((listed.as_str(), ""));
+    if local == fetched {
+        return Ok(Followed::Same);
+    }
+    let behind = said(Git::Read, repo, &["merge-base", "--is-ancestor", local, fetched]).await?;
+    match behind.code {
+        Some(0) => {}
+        Some(1) => {
+            return Ok(Followed::Left(format!(
+                "the local {} at {local} is not behind {fetched}: it holds a commit the fetched main does not",
+                project.main
+            )));
+        }
+        _ => {
+            return Err(format!(
+                "git merge-base --is-ancestor failed in {}: {}",
+                repo.display(),
+                behind.err
+            ));
+        }
+    }
+    if held.is_empty() {
+        git(Git::Change, repo, &["update-ref", &reference, fetched, local]).await?;
+        return Ok(Followed::Moved);
+    }
+    let dir = PathBuf::from(held);
+    if let Err(why) = refused(project, &[repo.clone(), dir.clone()]).await {
+        return Ok(Followed::Left(why));
+    }
+    if let Err(failed) = fit_checkout(project, &dir).await {
+        return Ok(Followed::Left(failed.why));
+    }
+    match git(Git::Change, &dir, &["merge", "--ff-only", "--quiet", fetched]).await {
+        Ok(_) => Ok(Followed::Moved),
+        // Git refuses a merge that would overwrite a file it does not track, and leaves the checkout as it was.
+        Err(why) => Ok(Followed::Left(why)),
+    }
 }
 
 /// Merges the work's branch into main in the repository's own checkout, which [`main_checkout`] found fit, by a commit

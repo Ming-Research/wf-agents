@@ -5,7 +5,8 @@
 use super::*;
 use crate::git::tests::starts::{counted, made};
 
-/// One look of the watch of main: the repository's configuration, then main's head fetched from GitHub.
+/// One look of the watch of main: the repository's configuration, then main's head fetched from GitHub, and the local
+/// main branch read to see whether it follows it.
 #[tokio::test]
 async fn a_look_of_the_watch_of_main_on_github() {
     let hub = Hub::new();
@@ -15,7 +16,7 @@ async fn a_look_of_the_watch_of_main_on_github() {
     };
     let (head, starts) = counted(&hub.repo, look).await;
     head.expect("main's head is read");
-    made(&starts, &[("git read", 2), ("git remote", 1)]);
+    made(&starts, &[("git read", 3), ("git remote", 1)]);
 }
 
 /// A read of the branches on GitHub, for a look of the architect's at them: the repository's configuration, then every
@@ -29,7 +30,7 @@ async fn a_read_of_the_branches_on_github() {
     made(&starts, &[("git read", 1), ("git remote", 1)]);
 }
 
-/// The start of a new work, from main's head on GitHub.
+/// The start of a new work, from main's head on GitHub, whose read also looks at the local main branch.
 #[tokio::test]
 async fn the_start_of_a_new_work_on_github() {
     let hub = Hub::new();
@@ -40,7 +41,7 @@ async fn the_start_of_a_new_work_on_github() {
     )
     .await;
     started.expect("the work starts");
-    made(&starts, &[("git read", 4), ("git change", 2), ("git remote", 1)]);
+    made(&starts, &[("git read", 5), ("git change", 2), ("git remote", 1)]);
 }
 
 /// What the check asks the host before it judges: who made the commits the work's head brings, the repository's
@@ -74,7 +75,7 @@ async fn the_verdict_of_github() {
 
 /// The merge of a checked work's pull request: the work's head read, main fetched and the commit checked found to have
 /// it as its parent, who made the commits it brings read, and its push; the repository's configuration read before the
-/// fetch and before the push.
+/// fetch and before the push; the local main branch is read as main is.
 #[tokio::test]
 async fn the_merge_on_github() {
     let hub = Hub::new();
@@ -83,5 +84,5 @@ async fn the_merge_on_github() {
     hub.pushed_and_checked_after(checked.clone()).await;
     let (merged, starts) = counted(&hub.repo, hub.merge(&checked)).await;
     merged.expect("it merges");
-    made(&starts, &[("git read", 5), ("git remote", 2)]);
+    made(&starts, &[("git read", 6), ("git remote", 2)]);
 }
