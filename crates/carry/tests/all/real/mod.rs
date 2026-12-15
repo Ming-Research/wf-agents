@@ -488,12 +488,7 @@ pub fn git_in(dir: &Path, args: &[&str]) -> String {
 /// form of a return and their system prompts are made of. It is read once in a test's process, which every opening of
 /// the loop and many checks ask for, and no test changes.
 pub fn beside() -> flow::agents::Agents {
-    static READ: std::sync::OnceLock<flow::agents::Agents> = std::sync::OnceLock::new();
-    let read = READ.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-        flow::agents::read(&root).expect("what is written beside the flows is read")
-    });
-    read.clone()
+    repo_flows::beside()
 }
 
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.

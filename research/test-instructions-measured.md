@@ -1,7 +1,6 @@
 # What the measurement `test-instructions` showed on the NUC
 
-For readers checking the resolution of `test-instructions` and the reviewers of #990, which added it.
-Written: 2026-12-11, before any measurement of the measurement.
+This record explains how #990 chose the resolution of `test-instructions` and what #948 and #988 measured on the NUC.
 
 ## Where the figure of 1 in a hundred comes from
 
@@ -37,8 +36,8 @@ positive counts.
 
 ## The question
 
-Does the ratio of the candidate's count to the base's track the change in the named tests within the resolution, with the
-no-change control? #988 checked the noise and control. Added-code scaling and separate startup costs remain unchecked.
+Does the counter measure the named test's user-space instructions, including its child processes, and does the
+candidate-to-base ratio track a change within the declared resolution?
 
 ## Validation criteria
 
@@ -48,11 +47,9 @@ random choices.
 1. Noise. Each named test needs at least 12 rounds in one run and a twin-to-base 95% interval within 1% of 1. If any
    test's interval extends outside that limit, use the observed intervals to choose a new resolution.
 2. Known amount. Multiply the instruction count of a compiled loop body by its iteration count. The measured increase
-   from adding the loop must be within 10% of that figure. The owner chose to omit this check in #988. The counter's
-   reading of added code remains unchecked.
+   from adding the loop must be within 10% of that figure. #988 omitted this check. #948 ran it.
 3. Startup. Count an exit-only program and the start of Python. The exit-only count must be below both 1 million
-   instructions and one tenth of the Python startup count. The owner chose to omit this check in #988. Absolute
-   startup cost remains unchecked.
+   instructions and one tenth of the Python startup count. #988 omitted this check. #948 ran it.
 
 For #988's savings, the no-play control's candidate-to-base interval had to lie within 1% of 1. An interval outside
 that limit would invalidate the savings claim.
@@ -63,6 +60,61 @@ record exactly one command for each piece.
 
 ## The NUC's numbers
 
+### Counter validation in #948
+
+On 2026-12-12 `run_tests` ran the validation probe f30f7a27e1c05800f7d16382801bf2b8efb5a285 against its parent,
+d320e290c113bdca2b0eac6d24f609d3fc5cc97d, and a twin of the parent. The harness arranged six rounds in one job.
+The probe started two fresh counted processes per side and test in each round, for 12 paired readings per test.
+It kept both counts in the artifact (`instructions` and `repeat`). The table uses both readings. The interval runs
+from the third to the tenth ordered paired ratio, with 96.14% coverage under independent sampling. The test
+seconds are medians for the base's single process. The `took` column is the median for the base's whole round,
+including both test processes and the two startup controls. [Validation run](https://github.com/Ming-Research/wf-agents/actions/runs/48992209981)
+
+| Test (`store::round_trip::`) | Base, M | Twin, M | Twin ratio, % off 1 | Test seconds | `took` seconds |
+|---|---:|---:|---:|---:|---:|
+| `a_new_work_loads_with_nothing_kept_of_it` | 44.805844 | 44.805001 | −0.002455 to +0.000833 | 0.01857 | 0.12416 |
+| `a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it` | 56.891959 | 56.892714 | −0.000318 to +0.002304 | 0.02476 | 0.13725 |
+| `a_write_said_to_a_cell_loads_back_said_to_it` | 44.692152 | 44.692085 | −0.002000 to +0.001781 | 0.01871 | 0.12763 |
+
+The first two test bodies were unchanged. Each twin interval includes 1 and stays within 0.0025% of it.
+
+For the known amount, the candidate added a loop only to `a_write_said_to_a_cell_loads_back_said_to_it`.
+`objdump` checked a backward branch after `dec`, `nop` and `nop`, with a register initialized to 25 million.
+The four instructions per iteration predict 100 M. The median paired increase was 99.999919 M (interval 99.998775
+to 100.001315 M). The candidate's single-process median was 0.02612 s. An earlier probe tried to locate the loop by
+symbol name, which failed because the CI profile strips symbols. The successful probe found it by its instructions
+in `.text`. [First run](https://github.com/Ming-Research/wf-agents/actions/runs/48983179792)
+
+The exit-only ELF program retired four instructions in every reading. The Python process that exits after `pass`
+retired a median of 37.162120 M (range 37.088867 to 37.237729 M). Four is below both one million instructions and
+one tenth of each Python reading. Both controls met their thresholds. The noise readings met the 1% threshold
+across 12 pairs, collected as two pairs per workflow round.
+
+The noise over 12 workflow rounds came with the measurement of Part 1 on 2026-12-14 (candidate ef8a79a55, base main at
+07b413eec7, a twin of the base; one request of 60 pieces). Four deterministic pieces ran to round 12 in two slices, because
+the twin's interval held no 1 at the sixth round: runs 49031726343 (rounds 1 to 6) and 49034977962 (rounds 7 to 12).
+Their twin-to-base 95% intervals, as parts in a hundred off 1, with the engine's reading of each:
+[Run 49031726343](https://github.com/Ming-Research/wf-agents/actions/runs/49031726343)
+[Run 49034977962](https://github.com/Ming-Research/wf-agents/actions/runs/49034977962)
+
+| Piece | Rounds | Twin over base | The engine says of the twin |
+|---|---:|---:|---|
+| `host::github::tests::continued::a_branch_only_github_holds_is_fetched_and_started_from_its_head` | 12 | -0.02 to +0.01 | holds 1 |
+| `host::github::tests::fast::what_a_failed_test_said_is_kept_whole` | 12 | -0.02 to -0.00 | holds no 1 |
+| `host::github::tests::red::a_check_that_fails_on_the_full_workflows_and_passes_again_on_the_commit_passes_it_and_is_observed` | 12 | -0.02 to -0.00 | holds no 1 |
+| `system::tests::a_projects_file_the_worktree_lacks_is_said` | 12 | -0.00 to -0.00 | holds no 1 |
+
+All four are inside 0.02% of 1, far inside the 1% limit, so the noise criterion is met on four tests where it asks for
+two. For three of them the engine counts the candidate's comparison as no conclusion, because the twin's interval
+excludes 1 by under 0.02%, which is a hundred times narrower than the resolution it judges to; their candidates differ
+from the base by -29.0%, -27.4% and -0.18%. The 56 other pieces of the request ended at the sixth round with the twin's
+interval holding 1, within 0.03% of it. The 29 pieces of the second request of that day (run 49033255750, six rounds)
+all held 1 within 0.4%; the widest, -0.39 to +0.40%, is `engine::items::a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let_go_from_the_command_line`, which
+starts the engine as a program. A narrower request (resolution 0.00001, three `store::round_trip` tests) was
+cancelled by someone else (run 49034366540) and was not run again, since this request answers the question.
+
+### Driver fixture comparison in #988
+
 In `call/45` on 2026-12-12, #988 measured base and twin `1371ba8dd3b272a92b1bcccfe22912a445140dbc` against candidate
 `84bf58497f293b60bb6f57575805dd04181e73a0`. All 22 tests finished after six rounds in one slice on one NUC core.
 The job passed in 996 s. The engine held the NUC for 1015 s after waiting 5739 s for its turn.
@@ -70,8 +122,8 @@ The job passed in 996 s. The engine held the NUC for 1015 s after waiting 5739 s
 
 The no-play control's candidate-to-base 95% interval was −0.03% to +0.04% around 1. All 22 twin intervals contained 1
 and lay within the 1% limit. Across the 22 intervals the lowest endpoint was −0.02% and the highest was +0.04%.
-The six-round results support using the declared 1% resolution for these 22 tests. The original 12-round noise
-criterion remains open. `call/43` reached 12 rounds for `share_00` alone and the engine flagged another job during
+The six-round results support using the declared 1% resolution for these 22 tests. `call/43` reached 12 rounds for
+`share_00` alone and the engine flagged another job during
 its first slice. [Sample results](flow-compile-once-measured.md#sample-on-the-nuc)
 
 The table follows the order of the [named tests](flow-compile-once-measured.md#what-is-measured). The three counts are

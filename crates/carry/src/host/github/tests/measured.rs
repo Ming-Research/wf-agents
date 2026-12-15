@@ -58,7 +58,7 @@ fn slice(dir: &Path, file: &str, first: &str, rounds: &str, pieces: &str) -> Vec
 #[test]
 fn the_harness_writes_a_file_the_engine_reads_by_the_declaration_of_rust_build() {
     let root = root();
-    let beside = flow::agents::read(&root.join("flow")).expect("the files beside the flows");
+    let beside = repo_flows::beside();
     let text = std::fs::read_to_string(root.join("wf-agents.toml")).expect("the declaration");
     let declaration =
         flow::agents::Declaration::read(&text, "wf-agents.toml", &beside).expect("the declaration is read");

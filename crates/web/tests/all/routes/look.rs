@@ -15,8 +15,7 @@ const S: u64 = 1000;
 
 /// The file of the tool as the engine reads it beside the repository's flows.
 pub(super) fn tool() -> flow::agents::Tool {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
+    let mut beside = repo_flows::beside();
     beside.tools.remove("look").expect("the tool `look` has a file")
 }
 

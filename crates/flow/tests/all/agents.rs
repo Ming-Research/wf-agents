@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use flow::agents::{self, Declaration, OfTheLine, OfTheReturn, SessionPart, ToldAs};
 
+use crate::support::read_beside;
+
 /// The directory of the repository's flows, beside which the files are: the one place what the engine says to every
 /// agent is written, which every test of it reads.
 fn beside() -> PathBuf {
@@ -50,7 +52,7 @@ fn declaration_text() -> String {
 
 /// A declaration as the engine reads a project's: from its text, against the files beside the tests' flows.
 fn declared(text: &str) -> Result<Declaration, String> {
-    Declaration::read(text, "main:wf-agents.toml", &agents::read(&beside()).unwrap())
+    Declaration::read(text, "main:wf-agents.toml", &read_beside())
 }
 
 /// A copy of the files beside the repository's flows, in a directory of the test's own, which the test may change: its
@@ -79,7 +81,7 @@ fn copy(name: &str) -> PathBuf {
 // renames or takes from another file fails here, and no test holds a copy of the words.
 #[test]
 fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     assert_eq!(read.root, beside());
     assert_eq!(read.installation.names, list_of(&raw("installation.toml")["names"]));
 
@@ -343,7 +345,7 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
 // where the views of `look`, worked out from the records at the moment they are asked for, are kept as a copy of them.
 #[test]
 fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_keeps_them() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
     assert_eq!(not_kept, ["look", "query", "version"]);
     assert!(read.tools["run_tests"].kept && read.tools["fork"].kept);
@@ -575,7 +577,7 @@ fn a_declaration_that_the_host_could_not_use_is_refused_with_where_it_was_read()
 
 #[test]
 fn what_the_engine_writes_as_it_works_is_read_alone_as_read_reads_it() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     let writes = agents::writes(&beside()).unwrap();
     assert_eq!(writes.commits, read.commits);
     assert_eq!(writes.acts.start.text, read.acts.start.text);
@@ -588,6 +590,78 @@ fn what_the_engine_writes_as_it_works_is_read_alone_as_read_reads_it() {
     assert_eq!(writes.acts.deliver.between, read.acts.deliver.between);
     assert_eq!(writes.acts.conclude.text, read.acts.conclude.text);
     assert_eq!(writes.acts.complete.text, read.acts.complete.text);
+}
+
+// The words of the pull request, the engine's questions and the program's cost are each read from their file alone,
+// and are what the whole read gives for that part. Fails where a reader of one file gives other than the whole read
+// does, as one that gives a default would.
+#[test]
+fn the_pull_request_the_questions_and_the_cost_are_each_read_alone_as_read_reads_them() {
+    let read = read_beside();
+    assert_eq!(agents::pull_request(&beside()).unwrap(), read.pull_request);
+    assert_eq!(agents::asks(&beside()).unwrap(), read.asks);
+    assert_eq!(agents::cost(&beside()).unwrap(), read.cost);
+}
+
+/// A file read alone, as a reader gives it, its shape dropped.
+type Alone = fn(&Path) -> Result<(), String>;
+
+/// Changes a copy of the files as `edit` says, and reads the file `file` of it alone and the files whole: the two refusals
+/// must be one, naming the file and holding `said`.
+fn refused_alone(dir: &Path, file: &str, alone: Alone, said: &str, edit: impl FnOnce(&Path)) {
+    let path = dir.join("agents").join(file);
+    let original = fs::read_to_string(&path).unwrap();
+    edit(dir);
+    let (alone, whole) = (alone(dir), agents::read(dir));
+    fs::write(&path, original).unwrap();
+    let (alone, whole) = (alone.expect_err(said), whole.expect_err(said));
+    assert_eq!(alone, whole);
+    assert!(alone.contains(&path.display().to_string()), "{said}: {alone}");
+    assert!(alone.contains(said), "{alone}");
+}
+
+// A file read alone is refused in the words the whole read refuses it in, naming its file: a text emptied and a key its
+// shape does not have, of each of the three files; and, of the questions, the number of the option that lets a change
+// merge which is none of the options', and the two questions with one name. Fails where a reader of one file leaves a
+// check of the whole read out, or does not say a key its shape does not have.
+#[test]
+fn a_file_read_alone_is_refused_in_the_words_the_whole_read_refuses_it_in() {
+    let dir = copy("alone-refused");
+    let pull_request: Alone = |dir| agents::pull_request(dir).map(|_| ());
+    let asks: Alone = |dir| agents::asks(dir).map(|_| ());
+    let cost: Alone = |dir| agents::cost(dir).map(|_| ());
+    refused_alone(&dir, "pull_request.toml", pull_request, "about", |dir| {
+        with_key(dir, "pull_request.toml", &[], "about", Some(" "));
+    });
+    refused_alone(&dir, "pull_request.toml", pull_request, "colour", |dir| {
+        change(
+            dir,
+            "agents/pull_request.toml",
+            "about = '''",
+            "colour = \"red\"\nabout = '''",
+        );
+    });
+    refused_alone(&dir, "cost.toml", cost, "check.request", |dir| {
+        with_key(dir, "cost.toml", &["check"], "request", Some(" "));
+    });
+    refused_alone(&dir, "cost.toml", cost, "colour", |dir| {
+        change(dir, "agents/cost.toml", "[check]\n", "[check]\ncolour = \"red\"\n");
+    });
+    refused_alone(&dir, "asks.toml", asks, "merges is 9", |dir| {
+        change(dir, "agents/asks.toml", "merges = 1", "merges = 9");
+    });
+    refused_alone(&dir, "asks.toml", asks, "both name the question", |dir| {
+        change(
+            dir,
+            "agents/asks.toml",
+            "name = \"hold_before_merge\"",
+            "name = \"protected_files\"",
+        );
+    });
+    refused_alone(&dir, "asks.toml", asks, "colour", |dir| {
+        change(dir, "agents/asks.toml", "[hold]\n", "[hold]\ncolour = \"red\"\n");
+    });
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -822,7 +896,7 @@ fn every_key_a_declaration_does_not_have_is_named_at_once_beside_the_faults_of_i
 // everywhere.
 #[test]
 fn the_lines_every_commit_ends_with_name_their_numbers_after_a_blank_line() {
-    let commits = agents::read(&beside()).unwrap().commits;
+    let commits = read_beside().commits;
     assert_eq!(
         commits.lines("36", "W12"),
         ("Item: 36".to_string(), "Work: W12".to_string())
@@ -1008,8 +1082,7 @@ fn a_declaration_may_name_the_inputs_of_the_budget_and_the_work_and_a_budget_of_
     assert_eq!(agents::budget_of("10m"), Ok(600));
     assert_eq!(agents::budget_of(" 1s "), Ok(1));
     assert!(agents::budget_of("0m").is_err());
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let read = agents::read(&root).expect("what is written beside the flows is read");
+    let read = read_beside();
     let fast = (read.tools.get("run_tests").and_then(|tool| tool.fast.as_ref())).expect("run_tests has [fast]");
     assert_eq!(agents::budget_of(&fast.budget), Ok(600), "the budget every project has");
 }
@@ -1176,7 +1249,7 @@ fn a_limit_that_the_grammar_of_a_time_does_not_allow_is_refused_where_the_declar
 fn the_declaration_of_this_repository_writes_the_limit_of_one_test_and_the_engine_reads_it() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join("wf-agents.toml")).unwrap();
-    let read = Declaration::read(&text, "main:wf-agents.toml", &agents::read(&root.join("flow")).unwrap())
+    let read = Declaration::read(&text, "main:wf-agents.toml", &read_beside())
         .unwrap_or_else(|why| panic!("the declaration of this repository: {why}"));
     let ci = read.ci.expect("the declaration has a [ci]");
     assert_eq!(ci.test_too_long.as_deref(), Some("200ms"));
@@ -1650,8 +1723,7 @@ fn a_declaration_that_gives_a_format_of_the_tree_is_refused() {
 fn the_declaration_of_this_repository_is_read_with_the_files_beside_its_flows() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join("wf-agents.toml")).unwrap();
-    let beside = agents::read(&root.join("flow")).expect("the real files beside the flows are read");
-    let read = Declaration::read(&text, "main:wf-agents.toml", &beside).expect("the declaration is read");
+    let read = Declaration::read(&text, "main:wf-agents.toml", &read_beside()).expect("the declaration is read");
     assert!(!read.files.contains_key("tree_rules"));
 }
 
@@ -1770,7 +1842,7 @@ fn a_tool_file_that_lacks_a_text_the_engine_says_or_names_one_it_does_not_is_ref
 // `flow/agents/pull_request.toml`, read as the engine reads it.
 #[test]
 fn the_title_of_a_merge_writes_the_pull_requests_number_as_pr_and_the_number_with_no_hash() {
-    let read = agents::read(&beside()).expect("the real files beside the flows are read");
+    let read = read_beside();
     let title = agents::fill(
         &read.pull_request.merged,
         &[("name", "Greet the user"), ("number", "12")],
@@ -1811,8 +1883,7 @@ fn a_given_that_has_the_words_of_a_cut_test_only_where_the_tool_says_what_each_t
 
 #[test]
 fn the_files_of_the_real_flow_hold_every_text_the_engine_says_of_each_tool() {
-    let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let read = agents::read(&real).expect("the real files beside the flows are read");
+    let read = read_beside();
     for (tool, known) in agents::TOOL_TEXTS {
         let mut held: Vec<&str> = read.tools[*tool].texts.keys().map(String::as_str).collect();
         let mut known = known.to_vec();
@@ -2032,7 +2103,9 @@ fn with_key(dir: &Path, file: &str, table: &[&str], key: &str, to: Option<&str>)
 
 // A start where the file of the words of the pull request, of the calls the engine ends, or of the program's results
 // lacks a text, or holds an empty one, is refused naming the file and the key: the engine would say nothing, or what
-// it has no words for, where it speaks. Each key is taken out and then emptied, in a copy of the files.
+// it has no words for, where it speaks. Each key is taken out alone, as the reader of a shape names only the first key
+// a file lacks; then every text of a file is emptied at once, which is said in one message that names each of them, the
+// emptied keys and no other: a key whose text is not checked for being empty is missing from it.
 #[test]
 fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refused_naming_its_file_and_key() {
     let dir = copy("every-word");
@@ -2060,6 +2133,7 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
                 "not_a_result",
                 "no_reason",
                 "unregistered",
+                "stopped",
             ],
         ),
         ("cost.toml", &["check"], &["request"]),
@@ -2068,14 +2142,36 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
     assert!(agents::read(&dir).is_ok(), "the copy reads before it is changed");
     for (file, table, keys) in cases {
         for key in *keys {
-            for to in [None, Some(" ")] {
-                let (path, original) = with_key(&dir, file, table, key, to);
-                let refused = agents::read(&dir).expect_err(&format!("{file} {key} {to:?}"));
-                fs::write(&path, original).unwrap();
-                assert!(refused.contains(&path.display().to_string()), "{file} {key}: {refused}");
-                assert!(refused.contains(key), "{file} {key} {to:?}: {refused}");
+            let (path, original) = with_key(&dir, file, table, key, None);
+            let refused = agents::read(&dir).expect_err(&format!("{file} {key}"));
+            fs::write(&path, original).unwrap();
+            assert!(refused.contains(&path.display().to_string()), "{file} {key}: {refused}");
+            assert!(refused.contains(key), "{file} {key}: {refused}");
+        }
+    }
+    let mut files: Vec<&str> = cases.iter().map(|(file, _, _)| *file).collect();
+    files.sort();
+    files.dedup();
+    for file in files {
+        let path = dir.join("agents").join(file);
+        let original = fs::read_to_string(&path).unwrap();
+        let mut emptied: Vec<String> = Vec::new();
+        for (_, table, keys) in cases.iter().filter(|(of, _, _)| *of == file) {
+            for key in *keys {
+                with_key(&dir, file, table, key, Some(" "));
+                emptied.push(table.iter().chain([key]).copied().collect::<Vec<_>>().join("."));
             }
         }
+        let refused = agents::read(&dir).expect_err(&format!("{file} with every text emptied"));
+        fs::write(&path, original).unwrap();
+        let before = format!("{}: ", path.display());
+        let said = (refused.strip_prefix(&before))
+            .and_then(|rest| rest.strip_suffix(" must not be empty"))
+            .unwrap_or_else(|| panic!("{file}: {refused}"));
+        let mut named: Vec<&str> = said.split(", ").collect();
+        named.sort();
+        emptied.sort();
+        assert_eq!(named, emptied, "{file}: {refused}");
     }
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -2364,10 +2460,7 @@ fn the_words_the_engine_says_are_those_of_the_files_held_not_of_the_disk() {
     held.insert(path.to_string(), text);
     let said = agents::from_files(&beside(), &held).unwrap();
     assert_eq!(said.sent_back.heading, "## Sent back once");
-    assert_eq!(
-        agents::read(&beside()).unwrap().sent_back.heading,
-        "## What you returned was sent back"
-    );
+    assert_eq!(read_beside().sent_back.heading, "## What you returned was sent back");
 }
 
 // A file the reading needs that is not among those held is refused with its path, as one that is not on the disk is.
@@ -2412,7 +2505,7 @@ fn a_tool_s_requests_and_the_bound_of_a_tell_are_refused_where_they_could_not_ho
 // apart. Fails where the words name another bound than the file's.
 #[test]
 fn the_words_of_act_name_the_bound_of_a_tell_its_file_gives() {
-    let read = agents::read(&beside()).unwrap();
+    let read = read_beside();
     let act = &read.tools["act"];
     let most = act.tell_bytes.expect("the file of act bounds a tell");
     assert_eq!(most % 1024, 0, "the bound is a whole number of KB");

@@ -17,6 +17,8 @@ serde.workspace = true
 work = { path = "../work" }
 
 [dev-dependencies]
+# What is written beside the repository's flows, read once for a process.
+repo_flows = { path = "../repo_flows" }
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
 

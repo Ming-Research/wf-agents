@@ -1007,7 +1007,6 @@ fn asks_all(names: &[String]) -> engine::Came {
 // left out is not handed on, one is handed on twice, or the late one is not in the later run.
 #[test]
 fn enabling_answers_hands_on_even_the_waits_left_out_of_look_owner() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     // Five owner waits and a late one, which one run of K1 takes four of, the late one being left for the next.
     const SLICE: usize = 4;
     let names: Vec<_> = (1..=5).map(|n| format!("owner-review-{n:02}")).collect();
@@ -1072,7 +1071,7 @@ fn enabling_answers_hands_on_even_the_waits_left_out_of_look_owner() {
     assert!(!view.contains("Late work ready to resume"), "{view}");
 
     driver.set_architect_answers(Time(now + S), true).unwrap();
-    let words = flow::agents::read(&path).unwrap();
+    let words = repo_flows::beside();
     let carried = context::Carried {
         about: context::For {
             work: "W1",

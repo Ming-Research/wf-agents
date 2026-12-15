@@ -1339,8 +1339,7 @@ reasons! {
 // reason, a reason with none and a key of the file no reason has each fail.
 #[test]
 fn each_reason_for_sending_a_return_back_has_its_key_in_the_file_and_its_words_there() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let agents = flow::agents::read(&root).expect("what is written beside the flows is read");
+    let agents = support::beside();
     let mut listed: Vec<&str> = Vec::new();
     for unmet in &reasons() {
         let key = written(unmet);
@@ -1351,7 +1350,8 @@ fn each_reason_for_sending_a_return_back_has_its_key_in_the_file_and_its_words_t
         );
         listed.push(key);
     }
-    let file_text = std::fs::read_to_string(root.join("agents/return/sent_back.toml")).expect("the file is read");
+    let file_text =
+        std::fs::read_to_string(support::root().join("agents/return/sent_back.toml")).expect("the file is read");
     let in_faults = file_text.lines().skip_while(|line| *line != "[faults]").skip(1);
     let mut file: Vec<&str> = (in_faults.take_while(|line| !line.starts_with('[')))
         .filter_map(|line| line.split_once(" = ").map(|(key, _)| key))

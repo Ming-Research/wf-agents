@@ -54,7 +54,7 @@ fn compiled(source: &flow::Source) -> Compiled {
 }
 
 fn beside() -> Agents {
-    agents::read(&root()).expect("the files beside the flows are read")
+    crate::support::read_beside()
 }
 
 /// The repository's declaration, read as the engine reads a project's.

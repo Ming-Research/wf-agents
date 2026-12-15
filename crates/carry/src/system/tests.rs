@@ -14,7 +14,7 @@ fn root() -> PathBuf {
 }
 
 fn beside() -> Agents {
-    crate::acts::beside()
+    repo_flows::beside()
 }
 
 /// The repository's own declaration, `wf-agents.toml` at its root, read as the engine reads a project's.

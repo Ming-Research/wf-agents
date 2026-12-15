@@ -510,12 +510,12 @@ mod tests {
 
     /// What is written beside the repository's flows.
     fn beside() -> flow::agents::Agents {
-        crate::acts::beside()
+        repo_flows::beside()
     }
 
     /// What is written beside the repository's flows of the agents' program and of the check.
     fn words() -> flow::agents::Cost {
-        beside().cost
+        crate::acts::cost()
     }
 
     /// The lines a file the script wrote holds, a line each call.

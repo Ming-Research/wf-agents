@@ -8,7 +8,7 @@ use crate::support;
 use std::path::{Path, PathBuf};
 
 use decide::BlockId;
-use flow::agents::{self, Agents};
+use flow::agents::Agents;
 use flow::{Compiled, FLOW_FILE, Has, Kind, form};
 use serde_json::{Value, json};
 
@@ -16,7 +16,7 @@ use support::{compiled, edit, valid};
 
 /// What is written beside the repository's flows.
 fn beside() -> Agents {
-    agents::read(&repository_flows()).expect("the files beside the flows are read")
+    support::read_beside()
 }
 
 /// A file of `agents/` beside the repository's flows as the TOML reader alone reads it, as JSON: the reference the
@@ -189,7 +189,7 @@ fn engineer() -> Compiled {
 #[test]
 fn the_engineer_s_lines_each_list_their_cells_blocks_and_only_those_that_write_questions_have_them() {
     let flow = engineer();
-    let beside = agents::read(&repository_flows()).expect("the files beside the flows are read");
+    let beside = beside();
     let source = |block: &str| flow.blocks[&BlockId::from(block)].writers.outside.clone();
     let questions = flow.blocks[&BlockId::from("r1_questions")]
         .shape
@@ -338,7 +338,7 @@ fn a_tool_the_flow_names_that_is_not_defined_beside_the_flows_is_said() {
 
 #[test]
 fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
-    let beside = agents::read(&repository_flows()).expect("the files beside the flows are read");
+    let beside = beside();
     let form = form::form(&engineer(), &beside, "engineer").expect("the form is made");
     let value = parsed(&form);
     assert_eq!(in_order(&form, "{", &value["properties"]), ["tools", "outcome"]);
@@ -381,7 +381,7 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
 // number, and nothing beside them.
 #[test]
 fn a_request_to_run_tests_names_tests_checks_measurements_a_commit_and_whether_to_lock_and_nothing_else() {
-    let beside = agents::read(&repository_flows()).expect("the files beside the flows are read");
+    let beside = beside();
     let form = form::form(&engineer(), &beside, "engineer").expect("the form is made");
     let run_tests = &parsed(&form)["properties"]["tools"]["properties"]["run_tests"];
     assert_eq!(run_tests["type"], json!("array"), "{run_tests}");

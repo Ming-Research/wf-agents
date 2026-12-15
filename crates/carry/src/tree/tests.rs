@@ -536,7 +536,7 @@ fn files_under(root: &Path, dir: &Path, into: &mut Vec<(String, String)>) {
 #[tokio::test]
 async fn this_repository_s_tree_format_finds_and_gives_whole_every_entry_of_its_own_design_tree() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let agents = flow::agents::read(&root.join("flow")).expect("the files beside the flows are read");
+    let agents = repo_flows::beside();
     let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
     let declaration = flow::agents::Declaration::read(&text, flow::agents::DECLARATION, &agents)
         .expect("the repository's declaration is one");

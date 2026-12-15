@@ -54,7 +54,9 @@ fn gave_up(said: &str) -> String {
 #[test]
 fn the_reason_a_return_gave_up_on_is_read_as_sentences_whether_or_not_the_program_ended_what_it_said_with_a_stop() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let program = flow::agents::read(&root).expect("the files are read").cost.program;
+    let program = flow::agents::cost(&root)
+        .expect("the words of the program's cost are read")
+        .program;
     let refused = "Output does not match required schema";
     for ending in ["", ".", "?", "!"] {
         let said = format!(

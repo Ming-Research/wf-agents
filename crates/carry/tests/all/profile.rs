@@ -14,8 +14,7 @@ fn made_over(data: &Path) -> Result<(), String> {
     let programs = carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("one program");
     let settings =
         carry::Settings::read(include_str!("../../install.sample.toml"), &programs).expect("the sample reads");
-    let beside =
-        flow::agents::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow")).expect("beside the flows");
+    let beside = repo_flows::beside();
     carry::carriers_keeping(
         settings,
         programs,

@@ -45,8 +45,7 @@ fn commands() -> Vec<String> {
 
 /// The files beside the repository's flows.
 fn beside() -> Agents {
-    flow::agents::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow"))
-        .expect("what is written beside the flows is read")
+    repo_flows::beside()
 }
 
 /// The temporary directory the tests hand the program, as `$TMPDIR` writes it on some machines: with a trailing `/`.

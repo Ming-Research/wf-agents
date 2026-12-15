@@ -528,8 +528,8 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
 /// has them.
 fn protected_words() -> AskProtected {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let agents = flow::agents::read(&root).expect("the words beside the flows are read");
-    agents.asks.protected
+    let asks = flow::agents::asks(&root).expect("the questions the engine asks are read");
+    asks.protected
 }
 
 /// The question the engine asks of a change of `AGENTS.md`, which the work says why of, as it asks it, in the words
@@ -755,9 +755,8 @@ fn the_owners_answer_alone_to_the_checks_question_leads_to_the_merge() {
 /// `flow/agents/asks.toml`.
 fn hold_question() -> (String, Question) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let words = flow::agents::read(&root)
-        .expect("the words beside the flows are read")
-        .asks
+    let words = flow::agents::asks(&root)
+        .expect("the questions the engine asks are read")
         .hold;
     let question = Question::Asked {
         name: words.name.clone(),
