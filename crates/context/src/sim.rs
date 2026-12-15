@@ -45,6 +45,8 @@ pub struct Sim {
     pub named: Settings,
     /// The blocks whose versions the carrier compares itself, and so says what changed in.
     pub compared: BTreeSet<BlockId>,
+    /// Of a block the carrier compares itself, the command it says shows the whole change of its latest version.
+    pub against: BTreeMap<BlockId, String>,
     time: u64,
     /// Who does what a person does to the work, as the driver keeps it with the thing ([`Sim::acting`]).
     person: work::Actor,
@@ -64,6 +66,7 @@ impl Sim {
             takes_main: false,
             named: Settings::default(),
             compared: BTreeSet::new(),
+            against: BTreeMap::new(),
             time: 0,
             person: work::Actor::Owner,
             follows: Vec::new(),
@@ -227,6 +230,7 @@ impl Sim {
             main: main.as_ref(),
             compared: &self.compared,
             changes,
+            against: &self.against,
             given_as: &BTreeMap::new(),
             added: &BTreeMap::new(),
             named: &self.named,

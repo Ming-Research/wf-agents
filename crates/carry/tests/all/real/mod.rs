@@ -20,6 +20,7 @@ mod following;
 mod fork_streams;
 mod forms;
 mod going;
+mod head;
 mod left;
 mod levels;
 mod login;
@@ -558,6 +559,16 @@ fn compiled(on: On) -> Compiled {
             "blocks/head.toml".to_string(),
             format!("from = \"{}\"\nshown = true\n", carry::head::HEAD),
         );
+    }
+    if let On::Head = on {
+        // The review is given the work's head, in the kind that says what changed in it.
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let kinds = "[kinds]\n";
+        assert!(
+            review.contains(kinds),
+            "the review says the kind of each datum it is given"
+        );
+        *review = format!("reads = [\"head\"]\n{review}").replacen(kinds, "[kinds]\nhead = \"last_and_latest\"\n", 1);
     }
     if let On::Expected = on {
         let words = "file = \"{path} (+{added} -{removed} words): {why}\"\nnone = \"none\"\n";

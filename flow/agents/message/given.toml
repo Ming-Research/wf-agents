@@ -23,6 +23,10 @@ choice = ", with the value `{value}`"
 held = "## `{block}`, version {number}{by}, earlier in this session (you last worked from version {last_number})"
 held_new = "## `{block}`, version {number}{by}, earlier in this session"
 since = "; you last worked from version {last_number}"
+# Of a datum given `last_and_latest` whose latest version the engine says the whole change of, which is the work's head:
+# what stands at `{against}` of that kind's texts, `{command}` the command that shows it. It is said once in a message,
+# after the latest whole where that is sent, else after what changed; the places stand empty where it is not said.
+against = "\n\nThe whole change of this version against the main it holds: {command}"
 # Who wrote a version, as the round is told it: the line of the cell whose run wrote it, `{line}`, the design tree and
 # the work's head a round's end read among them; or a person: the owner, the architect of the project `{project}`, a
 # session by its name `{name}`, or someone who was not kept. Nothing where none of them did: what an act of the engine
@@ -65,11 +69,11 @@ text = "## `{block}`, version {number}{choice}{by}\n\n{content}"
 # place where the session lacks the latest, or the change would be longer than the whole, and before it where the
 # session lacks both the latest and the version the cell last worked from.
 [last_and_latest]
-text = "## `{block}`, what changed from version {last_number} to version {number}{by}\n\n{diff}"
-whole = "## `{block}`, version {number}{choice}{by}{since}\n\n{content}"
+text = "## `{block}`, what changed from version {last_number} to version {number}{by}\n\n{diff}{against}"
+whole = "## `{block}`, version {number}{choice}{by}{since}\n\n{content}{against}"
 # Of a datum whose versions the engine compares itself, as the design tree, where the session holds none of them: its
 # latest whole, saying so, and after it `text` where the cell last worked from an earlier version.
-lacks_compared = "## `{block}`, version {number}{choice}{by}: this session has read none of it\n\n{content}"
+lacks_compared = "## `{block}`, version {number}{choice}{by}: this session has read none of it\n\n{content}{against}"
 
 [all]
 text = "## `{block}`, version {first_number}{choice}{by}\n\n{content}\n\n{each_version}"

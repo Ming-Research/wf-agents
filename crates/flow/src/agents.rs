@@ -3611,6 +3611,9 @@ pub struct Given {
     /// What a heading of a version given whole says at `{since}` where the session lacks the version the cell last
     /// worked from, an earlier one: `{last_number}` that version's number. Nothing otherwise.
     pub since: String,
+    /// What the places `{against}` of a datum given `last_and_latest` say where the round is told the command that
+    /// shows the whole change of the datum's latest version: `{command}` that command. Nothing where it is not told.
+    pub against: String,
     /// Who wrote a version, as a round is told it at `{by}` in each heading of a version: the line of the cell whose
     /// run wrote it, `{line}`; of a person, the owner, the architect of `{project}`, a session by `{name}`, or no one the
     /// work kept (`by_unknown`). Nothing where none of them did (design document `data-and-context`, 29).

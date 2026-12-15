@@ -1033,13 +1033,14 @@ impl Inner {
                     title: &round.item.title,
                 };
                 // What changed in the branch's data, which git compares, from each earlier version to the latest: the
-                // files of the design tree, and the command that shows what the work itself changed.
+                // files of the design tree, and the command that shows what the work itself changed; and the command
+                // that shows the whole change of the work's head.
                 let at = (&of.project, &place);
                 // What the round may be given, so that nothing is worked out below that neither entry reads.
                 let compared = branch::compared(flow);
                 let needs = context::needs(flow, work, round.run, round.number, &compared);
-                let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with, &needs.since);
-                let changes = changes.await?;
+                let looked = branch::changes((flow, work), (round.run, round.number), at, &read_with, &needs.since);
+                let looked = looked.await?;
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
                 // tool `query` longer than its file says a message gives, cut as the tool cuts it, the work holding
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
@@ -1066,7 +1067,8 @@ impl Inner {
                     about,
                     main: told.as_ref(),
                     compared: &compared,
-                    changes: &changes,
+                    changes: &looked.changes,
+                    against: &looked.against,
                     given_as: &given_as,
                     added: &added,
                     named: &declared.filling.named,

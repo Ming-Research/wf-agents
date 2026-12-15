@@ -121,6 +121,7 @@ fn a_round_is_sent_each_new_entry_with_its_item_after_it_once_and_other_entries_
         main: None,
         compared: &sim.compared,
         changes: &changes,
+        against: &BTreeMap::new(),
         given_as: &given_as,
         added: &BTreeMap::new(),
         named: &sim.named,

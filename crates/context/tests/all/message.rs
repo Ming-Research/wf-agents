@@ -119,6 +119,7 @@ fn change(block: &str, last: u64, number: u64, by: &str, diff: &str) -> String {
         ("number", number.as_str()),
         ("by", by),
         ("diff", diff),
+        ("against", ""),
     ];
     fill(&told().given.last_and_latest.text, &places)
 }
@@ -138,8 +139,14 @@ fn unread(block: &str, number: u64, by: &str, content: &str) -> String {
         ("choice", ""),
         ("by", by),
         ("content", content),
+        ("against", ""),
     ];
     fill(words, &places)
+}
+
+/// What a message says of the command that shows the whole change of a datum's latest version, after what it gives of it.
+fn said_against(command: &str) -> String {
+    told().given.against.replace("{command}", command)
 }
 
 /// A datum given `last_and_latest`, of a session that lacks the version the cell last worked from: its latest whole,
@@ -155,6 +162,7 @@ fn whole_since(block: &str, number: u64, by: &str, last: u64, content: &str) -> 
         ("by", by),
         ("since", since.as_str()),
         ("content", content),
+        ("against", ""),
     ];
     fill(words, &places)
 }
@@ -871,6 +879,7 @@ fn entered_anew_with_results(
         main: None,
         compared: &sim.compared,
         changes: &changes,
+        against: &BTreeMap::new(),
         given_as: &BTreeMap::new(),
         added: &BTreeMap::new(),
         named: &sim.named,
@@ -1816,6 +1825,155 @@ fn the_tree_changed_since_the_session_read_it_is_sent_as_the_files_the_carrier_s
         anew.text.contains(&unread_latest),
         "{}",
         test_support::cut(&anew.text, 2_000)
+    );
+}
+
+/// The command the carrier says shows the whole change of the tree's latest version in the tests below.
+const WHOLE: &str = "`git diff main-commit tree-commit`";
+
+// The command for the whole change of a compared datum's latest version is said with the latest where that is sent
+// whole, once. Fails where it is not said, or said twice.
+#[test]
+fn the_whole_change_of_a_compared_datums_latest_is_said_once_after_it_where_it_is_sent_whole() {
+    let mut sim = support::small();
+    sim.against.insert(BlockId::from("tree"), WHOLE.to_string());
+    sim.writes("tree", "c1 t1");
+    sim.writes("request", "Greet the user.");
+    let round = sim.round().expect("the plan is entered");
+    let plan = sim.enter(&round, false);
+    let said = unread("tree", 1, &by_owner(), &fence("c1 t1")) + &said_against(WHOLE);
+    assert!(plan.text.contains(&said), "{}", test_support::cut(&plan.text, 2_000));
+    assert_eq!(plan.text.matches(WHOLE).count(), 1, "{}", plan.text);
+}
+
+// Where the latest is sent only as what changed since a version the session holds, the command is said after what
+// changed. Fails where it is left out of that part, or said where the change already holds it.
+#[test]
+fn the_whole_change_of_a_compared_datums_latest_is_said_after_what_changed_where_that_alone_is_sent() {
+    let mut sim = support::small();
+    sim.writes("tree", "c1 t1");
+    sim.writes("request", "Greet the user.");
+    let round = sim.round().expect("the plan is entered");
+    let plan = sim.enter(&round, false);
+    let first = Seq(sim.version("tree"));
+    sim.tries(&round, 1, plan.fills);
+    sim.writes("tree", "c2 t2");
+    sim.hands_in(&round, &[("plan", "Greet by name.", None)]);
+    let round = sim.round().expect("the build is entered");
+    let latest = Seq(sim.version("tree"));
+    let files = changed(first, latest);
+    sim.against.insert(BlockId::from("tree"), WHOLE.to_string());
+    let build = sim.enter(&round, false);
+    let said = change("tree", 1, 2, &by_owner(), &fence(&files)) + &said_against(WHOLE);
+    assert!(build.text.contains(&said), "{}", test_support::cut(&build.text, 2_000));
+    assert_eq!(build.text.matches(WHOLE).count(), 1, "{}", build.text);
+    // What changed holds the command already, as where the two cannot be compared: it is not said again.
+    sim.against.insert(BlockId::from("tree"), files.clone());
+    let again = sim.enter(&round, false);
+    assert!(
+        again.text.contains(&change("tree", 1, 2, &by_owner(), &fence(&files))),
+        "{}",
+        test_support::cut(&again.text, 2_000)
+    );
+    assert!(
+        !again.text.contains(&said_against(&files)),
+        "{}",
+        test_support::cut(&again.text, 2_000)
+    );
+}
+
+// A session that holds none of a compared datum, whose cell last worked from an earlier version, is given its latest
+// whole and what changed since: the command is said once, after the latest, and not after what changed. A cell entered
+// next in a session that holds the latest is given it no more. Fails where it is said twice, or again.
+#[test]
+fn the_whole_change_of_a_compared_datums_latest_is_said_once_where_the_latest_and_what_changed_are_sent_together() {
+    let mut sim = support::small();
+    sim.writes("tree", "c1 t1");
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let first = Seq(sim.version("tree"));
+    sim.writes("tree", "c2 t2");
+    sim.against.insert(BlockId::from("tree"), WHOLE.to_string());
+    sim.anew_before_the_next_round("engineer", Why::Owner);
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    let round = sim.round().expect("the plan is entered again");
+    let entered = sim.enter(&round, sim.begins(&round));
+    let latest = Seq(sim.version("tree"));
+    assert_eq!(
+        entered.situation.data["tree"],
+        Stands::LacksComparedAndLast,
+        "{}",
+        entered.text
+    );
+    let shown = format!(
+        "{}{}\n\n{}",
+        unread("tree", 2, &by_owner(), &fence("c2 t2")),
+        said_against(WHOLE),
+        change("tree", 1, 2, &by_owner(), &fence(&changed(first, latest)))
+    );
+    assert!(
+        entered.text.contains(&shown),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    assert_eq!(entered.text.matches(WHOLE).count(), 1, "{}", entered.text);
+    sim.tries(&round, 1, entered.fills.clone());
+    sim.hands_in(&round, &[("plan", "Greet by name, and say why.", None)]);
+    let round = sim.round().expect("the build is entered again");
+    let build = sim.enter(&round, false);
+    assert_eq!(build.situation.data["tree"], Stands::HoldsLatest, "{}", build.text);
+    assert!(!build.text.contains(WHOLE), "{}", test_support::cut(&build.text, 2_000));
+}
+
+// A round whose session holds the latest version of a compared datum already, and not the version its cell last worked
+// from, is given what changed since that one and not the command for the whole change of the latest: the message that
+// gave the latest said it. Fails where the command is said again after what changed.
+#[test]
+fn the_whole_change_of_a_compared_datums_latest_is_not_said_again_to_a_session_that_holds_the_latest() {
+    let mut sim = support::small();
+    sim.against.insert(BlockId::from("tree"), WHOLE.to_string());
+    sim.writes("request", "Greet the user.");
+    sim.writes("tree", "c1 t1");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let first = Seq(sim.version("tree"));
+    sim.writes("tree", "c2 t2");
+    sim.anew_before_the_next_round("engineer", Why::Owner);
+    carry(
+        &mut sim,
+        &[("opinions", "Name the error.", None), ("verdict", "no", Some("no"))],
+    );
+    // The plan's round, entered in the new session, is given the latest whole and what changed, and the command once.
+    let plan = carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    assert_eq!(
+        plan.text.matches(WHOLE).count(),
+        1,
+        "the plan's message gives the latest whole: {}",
+        test_support::cut(&plan.text, 3_000)
+    );
+    let round = sim.round().expect("the build is entered again");
+    let entered = sim.enter(&round, false);
+    let latest = Seq(sim.version("tree"));
+    assert_eq!(
+        entered.situation.data["tree"],
+        Stands::HoldsLatestLacksLast,
+        "{}",
+        entered.text
+    );
+    let line = change("tree", 1, 2, &by_owner(), &fence(&changed(first, latest)));
+    assert!(
+        entered.text.contains(&line),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
+    );
+    assert!(
+        !entered.text.contains(WHOLE),
+        "{}",
+        test_support::cut(&entered.text, 3_000)
     );
 }
 
@@ -2804,6 +2962,7 @@ fn what_changed_in_versions_given_in_place_of_their_own_is_what_changed_in_what_
         main: None,
         compared: &sim.compared,
         changes: &changes,
+        against: &BTreeMap::new(),
         given_as: &given_as,
         added: &BTreeMap::new(),
         named: &sim.named,
@@ -2844,6 +3003,7 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
         main: None,
         compared: &sim.compared,
         changes: &changes,
+        against: &BTreeMap::new(),
         given_as: &given_as,
         added: &BTreeMap::new(),
         named: &sim.named,
@@ -2896,6 +3056,7 @@ fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_a
             main: None,
             compared: &sim.compared,
             changes: &changes,
+            against: &BTreeMap::new(),
             given_as: &given_as,
             added: &added,
             named: &sim.named,
@@ -2996,6 +3157,7 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
         main: None,
         compared: &sim.compared,
         changes: &changes,
+        against: &BTreeMap::new(),
         given_as: &given_as,
         added: &added,
         named: &sim.named,
@@ -3067,6 +3229,7 @@ fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_an
         main: None,
         compared: &sim.compared,
         changes: &changes,
+        against: &BTreeMap::new(),
         given_as: &given_as,
         added: &added,
         named: &sim.named,

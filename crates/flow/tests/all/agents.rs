@@ -308,6 +308,7 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
     );
     let given = raw("message/given.toml");
     assert_eq!(read.given.choice, given["choice"].as_str().unwrap());
+    assert_eq!(read.given.against, given["against"].as_str().unwrap());
     assert_eq!(
         read.given.last_and_latest.text,
         given["last_and_latest"]["text"].as_str().unwrap()
@@ -836,6 +837,26 @@ fn the_words_of_the_results_are_refused_without_their_bytes_or_their_sentence_or
         assert!(refused.contains(&path), "{refused}");
         assert!(refused.contains(said), "{refused}");
     }
+}
+
+// The words of the given data say the whole change of a version where a round is told it, and a file without that
+// sentence is refused with its path, as a message could not say what the places `{against}` of its texts stand for.
+// Reference: the shape of the words (`Given`).
+#[test]
+fn the_words_of_the_given_data_are_refused_without_the_sentence_that_says_the_whole_change() {
+    let dir = copy("given-against");
+    let against = raw("message/given.toml")["against"].as_str().unwrap().to_string();
+    change(
+        &dir,
+        "agents/message/given.toml",
+        &format!("against = {against:?}\n"),
+        "",
+    );
+    let refused = agents::read(&dir).unwrap_err();
+    fs::remove_dir_all(&dir).unwrap();
+    let path = dir.join("agents/message/given.toml").display().to_string();
+    assert!(refused.contains(&path), "{refused}");
+    assert!(refused.contains("missing field `against`"), "{refused}");
 }
 
 #[test]

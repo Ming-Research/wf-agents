@@ -251,6 +251,13 @@ async fn a_round_is_given_what_changed_from_the_version_named_of_the_tree_and_th
     let second = write(dir, "design/b.md", "Two.\n");
     let third = write(dir, "design/c.md", "Three.\n");
     let mut work = Work::default();
+    work.records.push_started(Started {
+        run: RunId(1),
+        cell: "read".into(),
+        at: Seq(0),
+        because: Vec::new(),
+        basis: Default::default(),
+    });
     let of_tree = |commit: &str| format!("{commit} {}", run(dir, &["rev-parse", &format!("{commit}:design")]));
     let mut at = 0;
     for commit in [&first, &second, &third] {
@@ -270,7 +277,7 @@ async fn a_round_is_given_what_changed_from_the_version_named_of_the_tree_and_th
     }
     let (tree, head) = (BlockId::from("tree"), BlockId::from("head"));
     let since = [(tree.clone(), Seq(1)), (head.clone(), Seq(4))].into_iter().collect();
-    let changes = changes(
+    let looked = changes(
         (&reading_the_branch(), &work),
         (RunId(1), 1),
         (&repo.project, &place),
@@ -281,9 +288,110 @@ async fn a_round_is_given_what_changed_from_the_version_named_of_the_tree_and_th
     .unwrap();
     let expected = [
         ((tree, Seq(1)), "design/b.md\ndesign/c.md".to_string()),
-        ((head, Seq(4)), format!("`git diff {second} {third}`")),
+        ((head.clone(), Seq(4)), format!("`git diff {second} {third}`")),
     ];
-    assert_eq!(changes, expected.into_iter().collect());
+    assert_eq!(looked.changes, expected.into_iter().collect());
+    // The whole change of the head's latest version is from the main it holds, which is where the work started.
+    let main = run(dir, &["merge-base", "refs/heads/main", &third]);
+    let whole = [(head, format!("`git diff {main} {third}`"))];
+    assert_eq!(looked.against, whole.into_iter().collect());
+}
+
+/// The records of a work whose run 1 of the cell `read` was told each of these commits as a version of the work's head,
+/// the first at place 1.
+fn head_versions(commits: &[&str], started: bool) -> Work {
+    let mut work = Work::default();
+    if started {
+        work.records.push_started(Started {
+            run: RunId(1),
+            cell: "read".into(),
+            at: Seq(0),
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+    }
+    for (index, commit) in commits.iter().enumerate() {
+        let at = Seq(index as u64 + 1);
+        work.contents
+            .insert((BlockId::from("head"), at), commit.to_string().into());
+        work.records.push_written(Written {
+            block: BlockId::from("head"),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            said_to: None,
+            empty: false,
+            at,
+        });
+    }
+    work
+}
+
+// A round of a cell given the work's head works out the main the head holds once, whether it is also told what changed
+// since a version or not, and a round of no cell given it works out none: the whole change and the change since one are
+// worked out from the same main. Fails where the main is worked out again for the change, or for a work whose cell is
+// not known.
+#[tokio::test]
+async fn the_main_the_head_holds_is_worked_out_once_for_a_round() {
+    use crate::git::tests::starts::{counted, made};
+    let (repo, place) = started().await;
+    let first = write(&place.dir, "farewell.txt", "Bye.\n");
+    let second = write(&place.dir, "weather.txt", "Sunny.\n");
+    let flow = reading_the_branch();
+    let (project, reading) = (&repo.project, reading());
+    let at = (project, &place);
+    let none = BTreeSet::new();
+    let one: BTreeSet<_> = [(BlockId::from("head"), Seq(1))].into_iter().collect();
+    let work = head_versions(&[&first, &second], true);
+    let main = run(&place.dir, &["merge-base", "refs/heads/main", &second]);
+    let (looked, starts) = counted(&repo, changes((&flow, &work), (RunId(1), 1), at, &reading, &none)).await;
+    let looked = looked.unwrap();
+    assert!(looked.changes.is_empty());
+    assert_eq!(
+        looked.against.get(&BlockId::from("head")),
+        Some(&format!("`git diff {main} {second}`"))
+    );
+    made(&starts, &[("git read", 3)]);
+    // The change since the first version is worked out from the same main: the one start beside the look at the
+    // first version's main, which it is compared with.
+    let (looked, starts) = counted(&repo, changes((&flow, &work), (RunId(1), 1), at, &reading, &one)).await;
+    let looked = looked.unwrap();
+    assert_eq!(
+        looked.changes.get(&(BlockId::from("head"), Seq(1))),
+        Some(&format!("`git diff {first} {second}`"))
+    );
+    assert_eq!(
+        looked.against.get(&BlockId::from("head")),
+        Some(&format!("`git diff {main} {second}`"))
+    );
+    made(&starts, &[("git read", 4)]);
+    // A work whose cell is not known is given no head: nothing is worked out for it.
+    let unknown = head_versions(&[&first, &second], false);
+    let (looked, starts) = counted(&repo, changes((&flow, &unknown), (RunId(1), 1), at, &reading, &none)).await;
+    assert_eq!(looked.unwrap(), Looked::default());
+    made(&starts, &[]);
+}
+
+// What changed since a version of the head is worked out from the main the round worked out for the head. Where the
+// round worked out none, because its cell is not given the head, asking what changed is an error, and git is started
+// for nothing. Fails where the main is looked up again for the change.
+#[tokio::test]
+async fn a_change_asked_of_a_head_the_round_worked_no_main_out_for_is_an_error_and_starts_no_git() {
+    use crate::git::tests::starts::{counted, made};
+    let (repo, place) = started().await;
+    let first = write(&place.dir, "farewell.txt", "Bye.\n");
+    let second = write(&place.dir, "weather.txt", "Sunny.\n");
+    let unknown = head_versions(&[&first, &second], false);
+    let one: BTreeSet<_> = [(BlockId::from("head"), Seq(1))].into_iter().collect();
+    let at = (&repo.project, &place);
+    let (looked, starts) = counted(
+        &repo,
+        changes((&reading_the_branch(), &unknown), (RunId(1), 1), at, &reading(), &one),
+    )
+    .await;
+    let why = looked.unwrap_err();
+    assert!(why.contains("was not worked out"), "{why}");
+    made(&starts, &[]);
 }
 
 // The engine compares the versions of each datum of the branch itself, as git compares them: the tree's and the head's,
@@ -586,6 +694,13 @@ async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_c
     run(dir, &["merge", "-q", "-s", "ours", "-m", "Take main in", "main"]);
     let now = run(dir, &["rev-parse", "HEAD"]);
     let mut work = Work::default();
+    work.records.push_started(Started {
+        run: RunId(1),
+        cell: "read".into(),
+        at: Seq(0),
+        because: Vec::new(),
+        basis: Default::default(),
+    });
     for (at, content) in [(1, was), (2, now)] {
         work.contents.insert((BlockId::from("head"), Seq(at)), content.into());
         work.records.push_written(Written {

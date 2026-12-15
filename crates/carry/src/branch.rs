@@ -13,11 +13,11 @@
 //! tree alike, is that cell's: no read takes it, whatever line or act reads, but the one that hands it in, the run
 //! entered for those results (decision a-version-read-at-a-rounds-end-is-that-rounds).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use decide::{BlockId, Cause, RunId, Seq};
-use flow::Compiled;
+use flow::{Compiled, InputKind};
 use service::Teller;
 use work::{Handed, Work};
 
@@ -66,11 +66,22 @@ impl Datum {
     }
 
     /// What changed from the version that says `was` to the one that says `now`, as a round is given it: the files of
-    /// the design tree, one to a line; of the head, the command that shows what the work itself changed.
-    async fn changed(self, dir: &Path, reading: &Reading, was: &str, now: &str) -> Result<String, String> {
+    /// the design tree, one to a line; of the head, the command that shows what the work itself changed, `held` being
+    /// the main `now` holds, which the round worked out for the head before it asked what changed: a head with none
+    /// worked out is an error, not a second look at main.
+    async fn changed(
+        self,
+        dir: &Path,
+        reading: &Reading,
+        (was, now): (&str, &str),
+        held: Option<&str>,
+    ) -> Result<String, String> {
         match self {
             Datum::Tree => tree::changed(dir, &reading.tree, was, now).await,
-            Datum::Head => head::between(dir, &reading.main, was, now).await,
+            Datum::Head => {
+                let held = held.ok_or_else(|| format!("the main that the head {now} holds was not worked out"))?;
+                head::between(dir, &reading.main, was, now, held).await
+            }
         }
     }
 }
@@ -390,50 +401,86 @@ pub fn compared(flow: &Compiled) -> BTreeSet<BlockId> {
         .collect()
 }
 
-/// What changed in the branch's data as the round of this number of the run began, as the context manager is given it
-/// (`context::Changes`): of each block of them and version named in `since`, from that version to the latest, what its
-/// datum says changed. The versions named are those the round may be told what changed since (`context::needs`), so
-/// that git is asked of no other. What the work's head changed is worked out through the merges on the branch, which
-/// runs the merge drivers the repository's configuration names: the configuration of `project` is refused before the
-/// first such look, and once.
+/// What a round is given from the branch's data that the records do not hold: what changed in them, and the command that
+/// shows the whole change of the work's head against main.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Looked {
+    /// What changed in each block of the data, by the block and the earlier version it changed from.
+    pub(crate) changes: context::Changes,
+    /// Of each block of the work's head the cell is given with what changed in it, the command that shows the whole
+    /// change from the main its latest version holds to that version.
+    pub(crate) against: BTreeMap<BlockId, String>,
+}
+
+/// What is given of the branch's data as the round of this number of the run began, as the context manager is given it
+/// (`context::Carried`): what changed in the data, and the command for the whole change of the head.
+///
+/// Of each block of them and version named in `since`, from that version to the latest, what its datum says changed. The
+/// versions named are those the round may be told what changed since (`context::needs`), so that git is asked of no
+/// other. What the work's head changed is worked out through the merges on the branch, which runs the merge drivers the
+/// repository's configuration names: the configuration of `project` is refused before the first such look, and once.
+///
+/// Of each block of the head that the cell is given in the kind that says what changed, the whole change is the diff
+/// from the main the latest version holds to it, that main worked out once for the round, whether or not a change is
+/// given: where the round is given one, it is worked out from the same main.
 pub(crate) async fn changes(
     (flow, work): (&Compiled, &Work),
     (run, number): (RunId, usize),
     (project, place): (&Project, &Place),
     reading: &Reading,
     since: &BTreeSet<(BlockId, Seq)>,
-) -> Result<context::Changes, String> {
+) -> Result<Looked, String> {
     let dir = &place.dir;
     let mut refused = false;
-    let mut changes = context::Changes::new();
+    let mut looked = Looked::default();
     // The versions as the round began, which the manager reads the records at.
     // default: where the records hold no such round the whole records are used, which `work::sessions::start` defines
     // the same way.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
-    for (block, version) in since {
+    let datum_of = |block: &BlockId| {
         let declared = flow.blocks.get(block);
-        let Some(datum) = declared.and_then(|declared| declared.writers.outside.as_deref().and_then(Datum::of)) else {
+        declared.and_then(|declared| declared.writers.outside.as_deref().and_then(Datum::of))
+    };
+    // The latest version written before the round began, read through the index kept of the records, with its content.
+    let latest_of = |block: &BlockId| {
+        let at = decide::latest_version(&work.records, block, Some(began))?;
+        Some((at, work.contents.get(&(block.clone(), at))?))
+    };
+    // The main each such head holds.
+    let mut held: BTreeMap<BlockId, String> = BTreeMap::new();
+    let cell = (work.records.started_of(run)).and_then(|started| flow.cells.iter().find(|c| c.id == started.cell));
+    let told = (cell.into_iter().flat_map(|cell| cell.given.iter())).filter(|g| g.kind == InputKind::LastAndLatest);
+    for given in told.filter(|g| datum_of(&g.block) == Some(Datum::Head)) {
+        let Some((_, now)) = latest_of(&given.block) else {
             continue;
         };
-        // The latest version written before the round began, read through the index kept of the records.
-        let Some(latest) = decide::latest_version(&work.records, block, Some(began)) else {
+        if !refused {
+            git::configuration(project, place).await?;
+            refused = true;
+        }
+        let main = head::held(dir, &reading.main, now).await?;
+        looked.against.insert(given.block.clone(), head::whole(&main, now));
+        held.insert(given.block.clone(), main);
+    }
+    for (block, version) in since {
+        let Some(datum) = datum_of(block) else {
             continue;
         };
-        let content = |at| work.contents.get(&(block.clone(), at));
-        let (Some(now), Some(was)) = (content(latest), content(*version)) else {
+        let Some((latest, now)) = latest_of(block) else {
+            continue;
+        };
+        let Some(was) = work.contents.get(&(block.clone(), *version)) else {
             continue;
         };
         if *version >= latest {
             continue;
         }
-        if datum == Datum::Head && !refused {
-            git::configuration(project, place).await?;
-            refused = true;
-        }
-        let changed = datum.changed(dir, reading, was, now).await?;
-        changes.insert((block.clone(), *version), changed);
+        let changed = datum
+            .changed(dir, reading, (&**was, &**now), held.get(block).map(String::as_str))
+            .await?;
+        looked.changes.insert((block.clone(), *version), changed);
     }
-    Ok(changes)
+    Ok(looked)
 }
 
 /// The judges' heads the check holds the work to: of each cell that writes a block the check's preconditions read and

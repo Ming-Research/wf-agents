@@ -25,7 +25,9 @@
 //! none of it, its latest is sent whole, saying so (design document `data-and-context`, 23). Where the session lacks the
 //! version the cell last worked from, as a session begun anew does, what changed from that version to the latest is
 //! sent all the same, once in the session, after the latest whole where it lacks that too: a session holds what it was
-//! sent as a change, as it holds a version (decision a-datum-is-given-in-a-kind-its-cell-chooses).
+//! sent as a change, as it holds a version (decision a-datum-is-given-in-a-kind-its-cell-chooses). Of such a datum the
+//! carrier may also give the command for the whole change of its latest version ([`Carried::against`]), which is said
+//! once in the message: with the latest whole, else with what changed, and not where what changed holds it already.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,6 +75,10 @@ pub struct Carried<'a> {
     /// of it.
     pub compared: &'a BTreeSet<BlockId>,
     pub changes: &'a Changes,
+    /// Of a block whose versions the carrier compares itself, the command that shows the whole change of its latest
+    /// version, which a round given the datum `last_and_latest` is told once, with the latest whole or with what changed
+    /// ([`message::Datum::against`]).
+    pub against: &'a BTreeMap<BlockId, String>,
     /// What a version is given as in place of its own content, by the block and the version's place: the entries of
     /// the design tree a block's lines name, whole (`names_tree_entries`), as the carrier reads them; or, of a block
     /// that holds test results (`holds_test_results`), the version with what each test said cut; and, of a version new
@@ -376,6 +382,26 @@ fn entered(
                 None => (Stands::Lacks, whole(latest.at)),
             }
         };
+        // The command for the whole change is sent with a latest version the session lacks, whole or as what changed
+        // since a version, but not where what changed already holds it, as where the two cannot be compared.
+        let sends_latest = matches!(
+            stands,
+            Stands::Lacks
+                | Stands::LacksLast
+                | Stands::HoldsLast
+                | Stands::LacksCompared
+                | Stands::LacksComparedAndLast
+        );
+        datum.against = (carried.against.get(block))
+            .filter(|command| {
+                sends_latest
+                    && given.kind == InputKind::LastAndLatest
+                    && !datum
+                        .diff
+                        .as_deref()
+                        .is_some_and(|diff| diff.contains(command.as_str()))
+            })
+            .cloned();
         situation.data.insert(block.to_string(), stands);
         values.data.insert(block.clone(), datum);
         filling.insert(block, fills);
@@ -1330,6 +1356,7 @@ mod tests {
             main: None,
             compared: &compared,
             changes: &changes,
+            against: &BTreeMap::new(),
             given_as: &given_as,
             added: &added,
             named: &sim.named,

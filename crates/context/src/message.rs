@@ -164,6 +164,9 @@ pub struct Datum {
     pub lacks_last: bool,
     /// What changed from the version last worked from to the latest, where it is sent so.
     pub diff: Option<String>,
+    /// The command that shows the whole change of the latest version, where the message says it with this datum
+    /// (`{against}` of the words of its kind, said in the `against` words of `given.toml`).
+    pub against: Option<String>,
     /// Of a datum given as some of its versions one after another (`all`, `latest_entries`, `new_entries`,
     /// `open_and_newly_answered`), each version sent, the first first.
     pub versions: Vec<Version>,
@@ -639,6 +642,8 @@ pub fn text(sent: &[Sent]) -> String {
 /// lacks.
 struct DatumForms {
     text: Vec<Piece>,
+    /// The text where it follows the latest whole in one part, which has said the command for the whole change.
+    text_after: Vec<Piece>,
     held: Vec<Piece>,
     held_new: Vec<Piece>,
     whole: Vec<Piece>,
@@ -1230,6 +1235,16 @@ impl Build<'_> {
             (_, Some(datum)) => self.filled_by(form(&words.text), block, datum, &datum.latest),
             (_, None) => form(&words.text),
         };
+        let text_after = match datum {
+            Some(datum) if datum.against.is_some() && !kind.one_by_one() => {
+                let said = Datum {
+                    against: None,
+                    ..datum.clone()
+                };
+                self.filled_by(form(&words.text), block, &said, &datum.latest)
+            }
+            _ => text.clone(),
+        };
         let whole_of = |text: Option<&str>| {
             // default: a block with no values has no choice words, and a kind's `whole` or `lacks_compared` words are optional.
             text.map_or_else(Vec::new, |whole| match datum {
@@ -1266,6 +1281,7 @@ impl Build<'_> {
         };
         DatumForms {
             text: then_more(text),
+            text_after: then_more(text_after),
             held: then_more(held_as(&given.held)),
             held_new: then_more(held_as(&given.held_new)),
             whole,
@@ -1291,13 +1307,13 @@ impl Build<'_> {
             Stands::HoldsLatest => Some((Form::Held, forms.held)),
             Stands::HoldsNew => Some((Form::Held, forms.held_new)),
             Stands::Lacks if whole => Some((Form::Whole, forms.whole)),
-            Stands::LacksLast if whole => then_change(forms.whole, forms.text),
+            Stands::LacksLast if whole => then_change(forms.whole, forms.text_after),
             Stands::LacksCompared if !forms.lacks_compared.is_empty() => Some((Form::Whole, forms.lacks_compared)),
             Stands::LacksCompared if whole => Some((Form::Whole, forms.whole)),
             Stands::LacksComparedAndLast if !forms.lacks_compared.is_empty() => {
-                then_change(forms.lacks_compared, forms.text)
+                then_change(forms.lacks_compared, forms.text_after)
             }
-            Stands::LacksComparedAndLast if whole => then_change(forms.whole, forms.text),
+            Stands::LacksComparedAndLast if whole => then_change(forms.whole, forms.text_after),
             Stands::LacksCompared => Some((Form::Text, forms.text)),
             Stands::Lacks
             | Stands::LacksLast
@@ -1382,8 +1398,15 @@ impl Build<'_> {
             false => String::new(),
         };
         let by = by_words(given, &version.by);
+        // default: a datum with no command for the whole change fills the place empty, which is what it is for such a
+        // version.
+        let against = match datum.against.as_deref() {
+            Some(command) => given.against.replace("{command}", command),
+            None => String::new(),
+        };
         let places = [
             ("by", by.as_str()),
+            ("against", against.as_str()),
             ("since", since.as_str()),
             ("number", number.as_str()),
             ("last_number", last.as_str()),

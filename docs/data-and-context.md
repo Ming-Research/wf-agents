@@ -249,7 +249,11 @@ new session lacks it.
     in. Of the tree it fills in the version, the commit and the id of the tree, and what changed since the version the
     session read, as the files that changed, so that the agent reads those again; where the session has read none of
     it, it says so, and where the cell last worked from an earlier version, gives the files changed since that one
-    too (17). The entries of the tree that a datum names are data, and are filled in as any datum is (25).
+    too (17). Of the work's head it fills in the version, the commit, and what changed since the version the session
+    read, as a command that shows what the work itself changed; and, once in the message, a command that shows the
+    whole change of the version from the main it holds, as the engine read that main, so that no branch called main in
+    the work's directory decides what a review reads (decision the-reviews-take-the-head-and-the-head-runs-the-check).
+    The entries of the tree that a datum names are data, and are filled in as any datum is (25).
 
 24. `AGENTS.md` is not data. It is in the system prompt of every session (decision
     the-projects-files-as-the-work-has-them): no cell watches or reads it, and none runs because of it. A session that

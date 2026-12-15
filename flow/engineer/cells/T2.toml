@@ -7,8 +7,8 @@ kind = "agent"
 line = "code_reviewer"
 effort = "high"
 task = '''
-Review only the tests and evidence for `code`. Read the diff from main to `head`. Judge only against `plan_agent`,
-`acceptance` and the repository's rules.
+Review only the tests and evidence for `code`. Read the whole change with the command given with `head`. Judge only
+against `plan_agent`, `acceptance` and the repository's rules.
 
 1. Does `evidence` show each condition of `acceptance`? Match citations in `evidence` and `tests` to this work's
    `test_runs` or `fork_runs`. Accept test reuse under the evidence rules. Require a run if unsure. Use `version` by
@@ -29,7 +29,7 @@ Review only the tests and evidence for `code`. Read the diff from main to `head`
    security) and a wrong result would pass the engineer's own tests; no for wording, comments, documents, dead code
    removed, renames, layout, and a fixed set of forms or cases that tests list.
 7. Does the reason of each file in `expected_files` show that the new value is what the plan or a specification gives,
-   not what the code prints? Read the file's change with git, from main to `head`.
+   not what the code prints? Read the file's change in the whole change of `head`.
 
 In `test_ok`'s why, answer each question by number with what you checked and found. Make each unchecked question a
 point that says what must be shown. Report all points together in `test_review` and omit preferences. Omit

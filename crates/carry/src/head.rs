@@ -5,8 +5,11 @@
 //! words; so a merge of the engine's that an agent amended to slip in a change of its own is the work's, and moves the
 //! head. A version is the commit; between two versions a round is given the command that shows what the work itself
 //! changed, without main's code ([`between`]), the diff from the base it chooses ([`base`]), whose files the look at
-//! the run of a line that changes only the project's tests takes too (`crate::tests_only`). Each new version is kept
-//! under a reference of the engine's own as it is read ([`keep`]).
+//! the run of a line that changes only the project's tests takes too (`crate::tests_only`). With each version a round is
+//! given the command that shows the whole change from the main the head holds ([`whole`]), which does not depend on
+//! what branch of the repository is called main: the head's record holds only the commit, which the check, the page and
+//! the tool `version` read, so the command is worked out as the round is filled. Each new version is kept under a
+//! reference of the engine's own as it is read ([`keep`]).
 
 use std::path::Path;
 
@@ -148,6 +151,14 @@ async fn held_main(dir: &Path, main: &str, commit: &str) -> Result<Option<String
     }
 }
 
+/// The latest commit of main the commit holds, which the whole change of a head is taken from ([`whole`]). A work's
+/// branch always shares history with main, so a commit that shares none is no commit of a work's: it is an error.
+pub(crate) async fn held(dir: &Path, main: &str, commit: &str) -> Result<String, String> {
+    held_main(dir, main, commit)
+        .await?
+        .ok_or_else(|| format!("the commit {commit} shares no history with {main}"))
+}
+
 /// What the diff to the work's head `now` that shows what the work itself changed since its head `was` is taken from
 /// ([`base`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,32 +181,43 @@ impl Base {
 }
 
 /// What the diff that shows what the work itself changed from its head `was` to its head `now`, without main's code, is
-/// taken from: where `now` holds the main `was` held, `was`; where it holds a later main, the tree git makes of a clean
-/// merge of `was` with that main; and where the two cannot be compared so, as where `was` does not merge with that main
-/// without a conflict or `now` holds an older main than `was`, the main `now` holds.
+/// taken from ([`base_from`]), the main `now` holds being worked out.
 pub(crate) async fn base(dir: &Path, main: &str, was: &str, now: &str) -> Result<Base, String> {
-    let Some(held) = held_main(dir, main, now).await? else {
-        return Ok(Base::Work(was.to_string()));
-    };
+    base_from(dir, main, was, &held(dir, main, now).await?).await
+}
+
+/// What the diff that shows what the work itself changed from its head `was` to its head `now`, without main's code, is
+/// taken from, `held` being the main `now` holds ([`held`]): where `was` held that main, `was`; where `now` holds a later
+/// main, the tree git makes of a clean merge of `was` with that main; and where the two cannot be compared so, as where
+/// `was` does not merge with that main without a conflict or `now` holds an older main than `was`, the main `now`
+/// holds.
+pub(crate) async fn base_from(dir: &Path, main: &str, was: &str, held: &str) -> Result<Base, String> {
     let held_before = held_main(dir, main, was).await?;
-    if held_before.as_deref() == Some(held.as_str()) {
+    if held_before.as_deref() == Some(held) {
         return Ok(Base::Work(was.to_string()));
     }
     let later = match &held_before {
-        Some(before) => under(dir, before, &held).await?,
+        Some(before) => under(dir, before, held).await?,
         None => false,
     };
-    if later && let Some(tree) = merged(dir, was, &held, &held).await? {
+    if later && let Some(tree) = merged(dir, was, held, held).await? {
         return Ok(Base::Work(tree));
     }
-    Ok(Base::Main(held))
+    Ok(Base::Main(held.to_string()))
 }
 
 /// The command that shows what the work itself changed from its head `was` to its head `now`, without main's code: the
-/// diff from its [`base`] to `now`, the whole change against main where the two cannot be compared so.
-pub(crate) async fn between(dir: &Path, main: &str, was: &str, now: &str) -> Result<String, String> {
-    let base = base(dir, main, was, now).await?;
+/// diff from its [`base_from`] to `now`, the whole change against main where the two cannot be compared so. `held` is the
+/// main `now` holds ([`held`]).
+pub(crate) async fn between(dir: &Path, main: &str, was: &str, now: &str, held: &str) -> Result<String, String> {
+    let base = base_from(dir, main, was, held).await?;
     Ok(format!("`git diff {} {now}`", base.taken_from()))
+}
+
+/// The command that shows the whole change of the work's head `now` against main: the diff from the main it holds,
+/// `held` ([`held`]), to `now`. It names commits, so it reads the same wherever the repository's own main branch stands.
+pub(crate) fn whole(held: &str, now: &str) -> String {
+    format!("`git diff {held} {now}`")
 }
 
 #[cfg(test)]

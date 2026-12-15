@@ -30,6 +30,13 @@ async fn built() -> (Repo, Place, String) {
     (repo, started.place, built)
 }
 
+/// The command that shows what the work itself changed between two heads, the main the later holds worked out first as
+/// a round is given it.
+async fn shown_between(dir: &Path, main: &str, was: &str, now: &str) -> Result<String, String> {
+    let held = held(dir, main, now).await?;
+    between(dir, main, was, now, &held).await
+}
+
 /// The content of the work's new version of its head after `last`, the branch's head read first as the read of the
 /// branch reads it.
 async fn read_branch(place: &Place, last: Option<&str>) -> Result<Option<String>, String> {
@@ -119,7 +126,7 @@ async fn a_merge_of_main_is_judged_by_mains_attributes_not_the_worktrees() {
     std::fs::write(place.dir.join(".gitattributes"), "").unwrap();
     assert_eq!(work_head(&place).await, built);
     let now = commit(&place.dir, "weather.txt", "Sunny.\n");
-    let command = between(&place.dir, MAIN, &built, &now).await.unwrap();
+    let command = shown_between(&place.dir, MAIN, &built, &now).await.unwrap();
     let from = command
         .strip_prefix("`git diff ")
         .and_then(|rest| rest.strip_suffix(&format!(" {now}`")))
@@ -187,14 +194,14 @@ async fn between_two_heads_the_round_is_given_what_the_work_itself_changed() {
     use crate::git::tests::starts::{counted, made};
     let (repo, place, first) = built().await;
     let second = commit(&place.dir, "farewell.txt", "Goodbye.\n");
-    let (command, starts) = counted(&repo, between(&place.dir, MAIN, &first, &second)).await;
+    let (command, starts) = counted(&repo, shown_between(&place.dir, MAIN, &first, &second)).await;
     assert_eq!(command.unwrap(), format!("`git diff {first} {second}`"));
     made(&starts, &[("git read", 2)]);
     // Main moves, is taken in, and the work commits again: what main brought is left out.
     commit(&repo.project.repo, "other.txt", "Good day.\n");
     catch_up::take_in(&repo.project, &place, MAIN, RunId(7), WHOSE).await;
     let third = commit(&place.dir, "weather.txt", "Sunny.\n");
-    let (command, starts) = counted(&repo, between(&place.dir, MAIN, &second, &third)).await;
+    let (command, starts) = counted(&repo, shown_between(&place.dir, MAIN, &second, &third)).await;
     let command = command.unwrap();
     made(&starts, &[("git read", 4)]);
     let from = command
@@ -210,7 +217,53 @@ async fn between_two_heads_the_round_is_given_what_the_work_itself_changed() {
     resolve(&place, "farewell.txt", "Farewell, from main, and bye.\n");
     let (fourth, _, _) = head_of(&place);
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
-    let (command, starts) = counted(&repo, between(&place.dir, MAIN, &third, &fourth)).await;
+    let (command, starts) = counted(&repo, shown_between(&place.dir, MAIN, &third, &fourth)).await;
     assert_eq!(command.unwrap(), format!("`git diff {main} {fourth}`"));
     made(&starts, &[("git read", 4)]);
+}
+
+/// The reference that holds the main the engine read in the tests that stand the repository's own `main` behind it.
+const ENGINES: &str = "refs/wf-test/main";
+
+// The whole change of a head is taken from the main the head holds, which the engine read, and names commits: with the
+// repository's own `main` behind it, as a directory that cannot be moved leaves it, the diff against `main` lists what
+// main gained since as the work's, and the command lists only what the work changed.
+#[tokio::test]
+async fn the_whole_change_is_taken_from_the_main_the_head_holds_not_from_the_branch_called_main() {
+    let (repo, place, _) = built().await;
+    let behind = run(&repo.project.repo, &["rev-parse", "main"]);
+    let gained = commit(&repo.project.repo, "other.txt", "Good day.\n");
+    run(&repo.project.repo, &["update-ref", ENGINES, &gained]);
+    run(&repo.project.repo, &["update-ref", "refs/heads/main", &behind]);
+    run(&place.dir, &["merge", "--no-ff", "-q", "-m", "Take main in", ENGINES]);
+    let now = commit(&place.dir, "weather.txt", "Sunny.\n");
+    let held = held(&place.dir, ENGINES, &now).await.unwrap();
+    assert_eq!(held, gained, "the main the head holds is the one the engine read");
+    let command = whole(&held, &now);
+    let from = command
+        .strip_prefix("`git diff ")
+        .and_then(|rest| rest.strip_suffix(&format!(" {now}`")))
+        .unwrap_or_else(|| panic!("{command}"));
+    assert_eq!(
+        run(&place.dir, &["diff", "--name-only", from, &now]),
+        "farewell.txt\nweather.txt"
+    );
+    assert_eq!(
+        run(&place.dir, &["diff", "--name-only", "main...HEAD"]),
+        "farewell.txt\nother.txt\nweather.txt",
+        "the diff against the stale `main` lists what main gained"
+    );
+}
+
+// A commit that shares no history with main holds none of it: there is no whole change to say, which is told, not
+// taken for an empty one.
+#[tokio::test]
+async fn a_head_that_shares_no_history_with_main_has_no_main_it_holds() {
+    let (_repo, place, built) = built().await;
+    let alone = run(
+        &place.dir,
+        &["commit-tree", "-m", "Alone", &format!("{built}^{{tree}}")],
+    );
+    let why = held(&place.dir, MAIN, &alone).await.unwrap_err();
+    assert!(why.contains("shares no history"), "{why}");
 }

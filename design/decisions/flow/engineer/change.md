@@ -10,7 +10,8 @@ In every work, three cells on one line review the change, T1 the code, T2 the te
 - rejected: the owner proposed no review after the implementation, to get a first running version going; the owner rejected it, because the review after the implementation is the design tree's most critical step, and the flow serves real work, so it cannot be half made.
 
 ### decision the-reviews-take-the-head-and-the-head-runs-the-check
-The reviews of the change take `head`, the work's head, as part of the change they watch, and read the diff from main to it; the head, not what a block names, runs the check before the merge.
+The reviews take `head` as part of the change they watch and read its whole change by the command each version comes with, from the main the engine read; the head runs the check before the merge.
+- replaced: The reviews reading the diff from main to the head, main being the branch in their own worktree, was on main; the architect changed it for the owner, because that branch can be far behind the engine's main, so a review reads main's own changes.
 - replaced: Agents naming commits in blocks, with the check matching the head against any block that named it, was on main; the owner changed it, because what matters is that what merges was reviewed: the review reviews the branch's head, and the head reviewed is the one merged.
 - rejected: an agent proposed counting only the blocks marked as naming the head, `code` and `tests`; the owner rejected it, because reviewing the branch's head is enough, and the marks made the design complex and full of holes.
 
