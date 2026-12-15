@@ -931,7 +931,7 @@ impl Driver {
     }
 
     /// Whether the wait of this reference stands now and a return that names its block as dealt with owes something for
-    /// it ([`owner::owed`]), as the live decision of its item's work says it: none where the work's cell is running,
+    /// it ([`owner::reach`]), as the live decision of its item's work says it: none where the work's cell is running,
     /// which waits for no one, or the decision cannot be read.
     fn wait_owed(&self, item: ItemNumber, reference: &str, now: Time) -> Option<bool> {
         let held = self.held_of(item)?;
@@ -940,8 +940,7 @@ impl Driver {
             return None;
         }
         Some(waits.iter().any(|(key, wait)| {
-            key.reference(item) == reference
-                && owner::owed(&held.flow.owner_only_questions, &wait.ends) != owner::Owed::Nothing
+            key.reference(item) == reference && owner::reach(held.kept(), self.architect_answers, &wait.ends).owes()
         }))
     }
 

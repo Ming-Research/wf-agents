@@ -549,6 +549,13 @@ pub struct Block {
 }
 
 impl Block {
+    /// Whether the project's architect may write the block by its act `write`: people write it, and it is no choice. The
+    /// act has no value to give, and a block with values takes no write without one, so a choice (a verdict, a
+    /// confirmation that a step is done) is the owner's alone to write.
+    pub fn architect_writes(&self) -> bool {
+        self.writers.people && self.values.is_none()
+    }
+
     /// The item a version of the block names, as the version writes it (`#721`), where each version names one
     /// (`names_item`): what fills the place [`ITEM_PLACE`] of the first text of its `writes` that holds the place and
     /// that the version's content is made of. None of a block whose versions name no item, and of a version no such

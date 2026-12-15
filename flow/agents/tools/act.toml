@@ -72,7 +72,7 @@ words = '''
 # at its limit before the batch, `{acts}` the earlier request acts counted from one), `go_on_off`, `not_merged`
 # (`{pull}` the pull request),
 # `answering_off` and `owners_only` (`{question}`),
-# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write), `long_tell`
+# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write or which has a list of values), `long_tell`
 # (`{bytes}` the bytes of its words, `{most}` the most one takes),
 # `pull_of_work` (`{pull}` is the pull request of `{item}`), `other_observation` and `taken_in` (`{observation}` its
 # number, `{item}` the item that took it in), `cancelled`; of what an earlier act names: `pull_twice` (`{pull}`),

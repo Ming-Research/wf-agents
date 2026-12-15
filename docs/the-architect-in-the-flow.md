@@ -179,21 +179,23 @@ policy changed: look at the items the change touches, and pause, let on or move 
 architects that each answered every word of the other would run each other's K1 without end, so an architect answers
 only where it was asked for something.
 
-An answer or release that clears a delivered owner wait breaks K1's streak of calls without progress. For a wait
-reserved to the owner or a block people write, and for a pause or a limit the architect leaves to the owner, a remark on
-its current question or a talk linked to its reference also counts; a question the architect may answer is answered,
-not explained. To confirm that a delivered wait has gone, use its reference in the `look` owner view. Each occurrence
+An answer, release or write that clears a delivered owner wait breaks K1's streak of calls without progress. For a
+question reserved to the owner, a block of words people write (which the architect may write: a block with a list of
+values is the owner's alone to write), and a pause or a limit the architect leaves to the owner, a remark on its current
+question or a talk linked to its reference also counts; a question the architect may answer is answered, not
+explained. What the architect can do to each kind of wait is read in one place, which the page's mark of who can end the
+wait and the check below both take. To confirm that a delivered wait has gone, use its reference in the `look` owner view. Each occurrence
 counts once, even if it was delivered again. K1 acknowledges its input with its usual outcome after it has handled the batch.
 
 The engine looks at that acknowledgement. Where the architects answer, a return that names `owner_waits` as dealt with
-while a wait it was given in this run still stands, with no such answer, release, remark or talk among the calls made since it last dealt with the block (the calls of the runs that asked for them end those runs, and the results go to the next),
+while a wait it was given in this run still stands, with no such answer, release, write, remark or talk among the calls made since it last dealt with the block (the calls of the runs that asked for them end those runs, and the results go to the next),
 is sent back, naming each standing wait by its reference: a batch refused as a whole makes none of its acts, so a K1 that
 only said in the talk that it answered has left the wait where it was. The check is of the declaration the block's file
 makes (`verifies_dispositions`), which also says that a verified disposition breaks the streak of calls, and it counts
 against the limit of returns sent back like any other thing wrong with a return. It is not made while the switch is off
 (the waits are the owner's then, and no act could clear one), for a wait of a work whose cell is running (whether it
 stands is not known), for a wait no act of the architect touches (a stop after a provider's safety refusal, which only the
-owner or the overseer cancels), or for a return that does not say what it dealt with. It does not read what K1 says in
+owner or the overseer cancels, and a choice such as a verdict, which only the owner writes), or for a return that does not say what it dealt with. It does not read what K1 says in
 a talk.
 
 Every cell's streak of calls without progress is also broken by a request new to the cell's row of calls. The row is the

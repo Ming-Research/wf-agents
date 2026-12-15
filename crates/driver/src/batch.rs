@@ -322,7 +322,8 @@ pub enum OutOfReach {
     },
     /// The item's work is cancelled, and an observation it took in would be lost with it.
     Cancelled(ItemNumber),
-    /// The block is not one people write, so the architect writes none of it.
+    /// The block is not one the architect writes (`flow::Block::architect_writes`): people do not write it, or it
+    /// has a list of values, which a write without a value cannot give.
     NotYours(BlockId),
     /// The named failure is not currently confirmed on the architect’s project.
     MainFailureNotCurrent,
@@ -1229,6 +1230,7 @@ impl OnCopies<'_> {
             BatchAct::Answer { item, .. }
             | BatchAct::GoOn { item }
             | BatchAct::Resume { item }
+            | BatchAct::Write { item, .. }
             | BatchAct::Remark { item, .. }
             | BatchAct::Talk {
                 item, wait: Some(_), ..
@@ -1252,13 +1254,14 @@ impl OnCopies<'_> {
                     return None;
                 }
                 // Whether the architect may leave the wait to the owner, saying why, as a disposition of it.
-                let left = owner::owed(&held.flow.owner_only_questions, &wait.ends) == owner::Owed::ActOrReason;
+                let left = owner::reach(held.kept(), self.driver.architect_answers(), &wait.ends).may_leave();
                 let explained = match (act, &wait.ends) {
                     // An act on a version that is not the question's latest, or a message that says nothing, is
                     // refused by the engine, and a batch with a refused act is refused whole: only the wait is matched.
                     (BatchAct::Answer { question, .. }, Ends::Answer { question: q, .. }) if question == q => false,
                     (BatchAct::GoOn { .. }, Ends::LetGo { .. } | Ends::GoOn { .. })
                     | (BatchAct::Resume { .. }, Ends::Resume) => false,
+                    (BatchAct::Write { block, .. }, Ends::Write { block: waited, .. }) if block == waited => false,
                     (BatchAct::Remark { question, .. }, Ends::Answer { question: q, .. }) if left && question == q => {
                         true
                     }
@@ -1372,12 +1375,13 @@ impl OnCopies<'_> {
             }
             BatchAct::Write { item, block, content } => {
                 let item = self.reached(copies, adds, item)?;
-                // Only a block people write is the architect's to write: one a source outside the work writes, the
-                // overseer's too, is not, whoever else may write it.
-                let people = (self.held_of(copies, item))
+                // Only a block the architect writes is its to write: one a source outside the work writes, the
+                // overseer's too, is not, and a choice is not, whoever else may write it. An undeclared block is
+                // refused by the engine as it takes the write.
+                let mine = (self.held_of(copies, item))
                     .and_then(|held| held.flow.blocks.get(&block))
-                    .is_none_or(|declared| declared.writers.people);
-                if !people {
+                    .is_none_or(flow::Block::architect_writes);
+                if !mine {
                     return Err(BatchRefused::OutOfReach(OutOfReach::NotYours(block)));
                 }
                 let wrote = Event::Wrote {
