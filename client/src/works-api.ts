@@ -204,6 +204,9 @@ export type Waited =
   | { kind: 'limit'; runs: number; by: string }
   /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing.
   | { kind: 'calls'; runs: number }
+  /// The cell's last returns, this many in a row, each asked for no call and left these blocks undealt with at the same
+  /// version, nothing new having come to the cell.
+  | { kind: 'left'; runs: number; blocks: string[] }
   /// A free slot of its project: as many rounds of agents of the project's works are under way as the project has slots,
   /// and the engine gives it the next that comes free in its order.
   | { kind: 'slot' }

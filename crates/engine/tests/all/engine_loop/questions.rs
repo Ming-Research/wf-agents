@@ -97,6 +97,7 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
         "#
     );
     let mut files = test_support::texts(&[
@@ -981,7 +982,7 @@ fn what_stands_for_the_questions_the_answers_and_the_words_is_the_engine_s_alone
 /// beside the flows, the engine writing each version of its questions in the words of that file; and the merge.
 fn ask_from_files() -> Compiled {
     let flow = "name = \"laid\"\norder = [\"ask\", \"merge\"]\ndata = [\"request\"]\n\
-                [limits]\nruns = 3\nreturns = 2\ncalls = 3\n";
+                [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
     let ask = "title = \"Ask\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Plan, and ask.\"\n\
                watches = [\"request\", \"ask_questions\", \"ask_words\"]\n\
                outputs = [\"plan\", \"ask_questions\", \"ask_words\"]\n\
@@ -1111,6 +1112,7 @@ fn asking_then_checked() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
         "#;
     let mut files = test_support::texts(&[
         ("lines/main.toml", ""),

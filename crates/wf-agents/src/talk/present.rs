@@ -52,7 +52,7 @@ fn describes_wait(raw: &Waited, at: &str, ends: &Ends) -> bool {
     match (raw, ends) {
         (Waited::Answer { question }, Ends::Answer { question: named, .. }) => question == named,
         (Waited::Halt { halt, .. }, Ends::GoOn { halt: named }) => halt == named,
-        (Waited::Limit { .. } | Waited::Calls { .. }, Ends::LetGo { cell }) => cell == at,
+        (Waited::Limit { .. } | Waited::Calls { .. } | Waited::Left { .. }, Ends::LetGo { cell }) => cell == at,
         (Waited::New { block, by }, Ends::Write { block: written, .. }) => {
             block == written && by.as_slice() == [Maker::Owner]
         }
@@ -243,6 +243,10 @@ fn waited(waited: &Waited, fit: Fit) -> String {
         }
         Waited::Calls { runs } => format!(
             "the owner to let it go on, its last {runs} runs having each asked for calls and dealt with nothing"
+        ),
+        Waited::Left { runs, blocks } => format!(
+            "the owner to let it go on, its last {runs} returns having each asked for no call and left {} undealt with at the same version",
+            blocks.join(", ")
         ),
         Waited::Slot {} => "a free slot".to_string(),
         Waited::Answer { question } => format!("the owner to answer the question {question}"),
@@ -886,6 +890,20 @@ mod tests {
         assert_eq!(
             waited(&gathering, Fit::Excerpt(4)),
             "the engine to run it at 2027-01-15 08:10 UTC, or once 20 versions of happened, architects are new (3 now)"
+        );
+    }
+
+    // A cell held for returns that each left the same versions is said as waiting for the owner, with how many returns
+    // and which blocks, so that `list`, `show` and `wait` say why it is held.
+    #[test]
+    fn a_cell_whose_returns_left_the_same_versions_is_said_with_how_many_and_which() {
+        let left = Waited::Left {
+            runs: 3,
+            blocks: vec!["owner_waits".to_string(), "happened".to_string()],
+        };
+        assert_eq!(
+            waited(&left, Fit::Excerpt(4)),
+            "the owner to let it go on, its last 3 returns having each asked for no call and left owner_waits, happened undealt with at the same version"
         );
     }
 

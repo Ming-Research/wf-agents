@@ -76,6 +76,7 @@ order = ["plan", "review", "merge"]
 runs = 3
 returns = 2
 calls = 40
+leaves = 3
 
 "#;
 
@@ -284,6 +285,7 @@ pub fn placing_flow() -> Source {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let merge_act = flow::act_file("merge");
     let parts = [

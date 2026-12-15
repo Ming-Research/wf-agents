@@ -18,8 +18,10 @@ data = ["background", "dependencies"]
 # of its own.
 card = ["background", "outside_step"]
 
-# The cells are acts of the engine's, which make no call, are no way round and hand in what the flow requires.
+# The cells are acts of the engine's, which make no call, are no way round and hand in what the flow requires, so that it
+# leaves nothing undealt with: `leaves` is as low as the others.
 [limits]
 runs = 1
 returns = 1
 calls = 1
+leaves = 1

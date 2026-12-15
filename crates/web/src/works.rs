@@ -1028,6 +1028,9 @@ pub enum Waited {
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, no request among them new
     /// to its row, and it would be entered again for their results: the owner lets it go on or cancels the work.
     Calls { runs: u32 },
+    /// The cell's last returns, this many in a row, each asked for no call and left these blocks, which run it,
+    /// undealt with at the same version, and nothing new has come to it: the owner lets it go on or cancels the work.
+    Left { runs: u32, blocks: Vec<String> },
     /// A free slot of its project: as many rounds of agents of the project's works are under way as the project has
     /// slots, and the engine gives it the first that comes free, in its order.
     Slot {},
@@ -4357,6 +4360,10 @@ impl Now {
                                 by: by.to_string(),
                             },
                             WaitedOf::Calls { runs } => Waited::Calls { runs: *runs },
+                            WaitedOf::Left { runs, blocks } => Waited::Left {
+                                runs: *runs,
+                                blocks: blocks.iter().map(|block| block.to_string()).collect(),
+                            },
                             WaitedOf::Slot => Waited::Slot {},
                             WaitedOf::Turn(turn) => turned(turn),
                             WaitedOf::Answer { question } => Waited::Answer {
@@ -7752,6 +7759,7 @@ pub(crate) mod tests {
             runs = 3
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let write = format!(
             "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n{own}\
@@ -7938,6 +7946,7 @@ pub(crate) mod tests {
             runs = 3
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let parts = [
             ("lines/main.toml", ""),
@@ -7998,6 +8007,7 @@ pub(crate) mod tests {
             runs = 3
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let parts = [
             ("lines/main.toml", ""),
@@ -10012,6 +10022,7 @@ pub(crate) mod tests {
             runs = 3
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let parts = [
             ("lines/main.toml", ""),
@@ -10262,6 +10273,7 @@ pub(crate) mod tests {
             runs = 3
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let parts = [
             ("lines/main.toml", ""),
@@ -11256,7 +11268,8 @@ pub(crate) mod tests {
     // waiting. Fails where the page gives no time, or a time other than the engine's, or leaves out the count.
     #[test]
     fn a_gathering_cell_is_said_with_when_the_engine_runs_it_and_at_what_count() {
-        let text = "name = \"gathering\"\norder = [\"write\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n";
+        let text =
+            "name = \"gathering\"\norder = [\"write\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
         let parts = [
             ("lines/main.toml", ""),
             ("blocks/main.toml", "from = \"main\"\n"),
@@ -11340,6 +11353,45 @@ pub(crate) mod tests {
                 on: vec![Waited::Limit {
                     runs: 3,
                     by: "merge".to_string()
+                }],
+            })
+        );
+    }
+
+    // A cell the work holds for leaving the same versions undealt with is said with how many returns left them and
+    // which blocks, in the order of the walk's wait. Fails where the count or the blocks are left out of the mapping.
+    #[test]
+    fn a_cell_held_for_leaving_the_same_versions_is_said_with_how_many_returns_and_which_blocks() {
+        let flow = flow_with("");
+        let work = Work::default();
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let outages = Outages {
+            agents: None,
+            host: None,
+            pinned: BTreeMap::new(),
+            in_use: None,
+            stopping: None,
+        };
+        let others = Others {
+            waited_for: Vec::new(),
+            paused_for: Vec::new(),
+            lot: Vec::new(),
+        };
+        let limit = Decision::Wait {
+            at: "write".into(),
+            on: vec![WaitedOf::Left {
+                runs: 3,
+                blocks: vec!["opinions".into(), "request".into()],
+            }],
+        };
+        assert_eq!(
+            Now::of(stored.kept(&flow, &on, &work), &limit, None, &outages, &[], &others),
+            Ok(Now::Waits {
+                at: "write".to_string(),
+                on: vec![Waited::Left {
+                    runs: 3,
+                    blocks: vec!["opinions".to_string(), "request".to_string()]
                 }],
             })
         );

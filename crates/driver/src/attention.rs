@@ -432,6 +432,7 @@ pub fn on_items(waited: &Waited) -> bool {
         Waited::Halt { .. }
         | Waited::Limit { .. }
         | Waited::Calls { .. }
+        | Waited::Left { .. }
         | Waited::Slot
         | Waited::Turn(_)
         | Waited::Answer { .. }
@@ -453,6 +454,7 @@ fn on_overseer(waited: &Waited) -> bool {
         Waited::Halt { .. }
         | Waited::Limit { .. }
         | Waited::Calls { .. }
+        | Waited::Left { .. }
         | Waited::Slot
         | Waited::Turn(_)
         | Waited::Answer { .. }
@@ -738,6 +740,7 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
+            leaves = 3
             "#
         );
         let write = r#"
@@ -799,6 +802,7 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let merge = r#"
             title = "Merge"
@@ -997,5 +1001,26 @@ mod tests {
             (Some(Time(8_000)), 1),
             "it stood otherwise when last read"
         );
+    }
+
+    // A wait for the owner to let a cell go on is the owner's alone: it is a wait for neither the items the work's item
+    // depends on nor the overseer, which would show it as one for them and keep the owner from being told.
+    #[test]
+    fn a_wait_for_the_owner_to_let_a_cell_go_on_is_a_wait_for_neither_the_items_nor_the_overseer() {
+        let waits = [
+            Waited::Limit {
+                runs: 3,
+                by: CellId::from("write"),
+            },
+            Waited::Calls { runs: 40 },
+            Waited::Left {
+                blocks: vec![decide::BlockId::from("waits")],
+                runs: 3,
+            },
+        ];
+        for waited in &waits {
+            assert!(!on_items(waited), "{waited:?} is not a wait for items");
+            assert!(!on_overseer(waited), "{waited:?} is not a wait for the overseer");
+        }
     }
 }

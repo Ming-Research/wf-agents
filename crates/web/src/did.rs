@@ -982,8 +982,9 @@ mod tests {
             "" => String::new(),
             names => format!("card = [{names}]\n"),
         };
-        let text =
-            format!("name = \"keeping\"\norder = [\"keep\"]\n{card}[limits]\nruns = 3\nreturns = 2\ncalls = 3\n");
+        let text = format!(
+            "name = \"keeping\"\norder = [\"keep\"]\n{card}[limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n"
+        );
         let talks = "from = \"talks\"\nrecords_entries = true\nnames_item = true\n[writes]\n\
                      text = \"The owner wrote message {message} in the talk of {item}.\"\n";
         let parts = [

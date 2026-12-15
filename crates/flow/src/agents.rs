@@ -288,6 +288,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "waited_precondition",
             "waited_limit",
             "waited_calls",
+            "waited_left",
             "waited_slot",
             "waited_agents",
             "waited_stopping",
@@ -907,6 +908,9 @@ pub struct OwnerWords {
     pub calls_own: String,
     /// `calls` where the line of `{samples}` rows of every cell of the flow gave it.
     pub calls_flow: String,
+    /// The cell's last `{runs}` returns in a row asked for no call and each left `{blocks}` undealt with at the same
+    /// version, with nothing new coming to it.
+    pub left: String,
     pub returns: String,
     pub made: String,
     pub ruling: String,

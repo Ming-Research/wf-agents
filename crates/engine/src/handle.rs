@@ -506,7 +506,9 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             // A cell is let go on only where the work waits at it past its limit.
             let at_its_limit = match decide(&flow.flow, &work.records) {
                 Decision::Wait { at, on } => {
-                    at == cell && (on.iter()).any(|w| matches!(w, Waited::Limit { .. } | Waited::Calls { .. }))
+                    at == cell
+                        && (on.iter())
+                            .any(|w| matches!(w, Waited::Limit { .. } | Waited::Calls { .. } | Waited::Left { .. }))
                 }
                 _ => false,
             };
@@ -2265,6 +2267,7 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Do it.\"\n\
                      watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";

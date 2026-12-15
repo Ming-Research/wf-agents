@@ -469,6 +469,7 @@ fn keeping() -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),
@@ -533,6 +534,7 @@ fn started() -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),

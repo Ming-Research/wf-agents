@@ -238,7 +238,7 @@ why = " Why: {why}"
         ];
         let source = Source {
             flow: "name = \"adopting\"\norder = [\"draft\", \"adopt\", \"keep\", \"end\"]\n[limits]\nruns = 3\n\
-                   returns = 2\ncalls = 3\n"
+                   returns = 2\ncalls = 3\nleaves = 3\n"
                 .to_string(),
             cells: [("draft", draft), ("adopt", adopt), ("keep", keep), ("end", end)]
                 .iter()

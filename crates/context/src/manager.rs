@@ -1266,8 +1266,7 @@ mod tests {
     /// A work of a flow of two cells: `talk`, on the line `one`, run by the owner's `request` and writing `said`; and
     /// `hear`, on the line `two`, run by `said`.
     fn talking() -> Sim {
-        let flow =
-            "name = \"talking\"\norder = [\"talk\", \"hear\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\n";
+        let flow = "name = \"talking\"\norder = [\"talk\", \"hear\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\nleaves = 1000\n";
         let files = test_support::texts(&[
             ("lines/one.toml", ""),
             ("lines/two.toml", ""),

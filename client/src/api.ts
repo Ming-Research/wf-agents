@@ -9,6 +9,9 @@ export interface Limits {
   returns: number;
   /// How many calls one run may make.
   calls: number;
+  /// How many returns in a row, each asking for no call, may leave the same versions of what runs a cell undealt with,
+  /// nothing new coming to it, before the work waits for the owner.
+  leaves: number;
 }
 
 /// The cells that share one session, and what its file writes of it.

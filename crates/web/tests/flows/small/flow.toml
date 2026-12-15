@@ -7,3 +7,4 @@ order = ["plan", "judge", "design", "answer", "check", "merge"]
 runs = 3
 returns = 2
 calls = 40
+leaves = 3

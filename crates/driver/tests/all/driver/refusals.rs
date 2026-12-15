@@ -367,6 +367,7 @@ fn what_a_source_outside_the_works_says_that_a_work_refuses_pauses_that_work_and
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),

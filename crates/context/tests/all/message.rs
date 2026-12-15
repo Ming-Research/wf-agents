@@ -2577,7 +2577,7 @@ fn a_datum_written_after_a_move_under_a_name_the_move_took_from_another_is_given
 /// judge's points are its dialogue with the maker, and the owner may rule in the judge's place.
 fn judged() -> flow::Compiled {
     let flow = "name = \"judged\"\norder = [\"make\", \"judge\", \"close\"]\n\n[limits]\nruns = 1000\nreturns = 1000\n\
-                calls = 1000\n";
+                calls = 1000\nleaves = 1000\n";
     let parts = [
         ("lines/one.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),

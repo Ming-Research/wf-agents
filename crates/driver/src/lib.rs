@@ -505,6 +505,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("owner.calls", &waits.owner.calls),
         ("owner.calls_own", &waits.owner.calls_own),
         ("owner.calls_flow", &waits.owner.calls_flow),
+        ("owner.left", &waits.owner.left),
         ("owner.returns", &waits.owner.returns),
         ("owner.made", &waits.owner.made),
         ("owner.ruling", &waits.owner.ruling),
@@ -8096,6 +8097,7 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"start\"]\noutputs = [\"text\"]\n[kinds]\nstart = \"last_and_latest\"\n";
@@ -8432,6 +8434,7 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                      requires = { deps = \"merged\" }\nwatches = [\"request\"]\noutputs = [\"text\"]\n\
@@ -8712,6 +8715,7 @@ mod tests {
             runs = 2
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";

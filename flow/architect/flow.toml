@@ -59,8 +59,13 @@ reads = ["{each}_questions", "{each}_words"]
 # answer or words between, show that the two do not agree, and the owner decides. `returns`, as in the other flows: a
 # return sent back three times in one run is a fault the agent does not see. `calls` stands only where too few rows of a
 # cell's runs asking for calls with no verified progress and no request new to their row are history to draw a line
-# from: the line of those rows, of the cell's own or of the flow's, is its limit otherwise. Chosen, not measured.
+# from: the line of those rows, of the cell's own or of the flow's, is its limit otherwise. `leaves` is how many of a
+# cell's returns in a row that ask for no call may each leave the same versions of what runs it undealt with, with
+# nothing new coming to it, before the work waits for the owner instead of entering the cell again: K1 is entered again
+# for what it left once or twice, as for the owner's words first, and not a fourth time
+# (`research/leaves-limit-measured.md`). Chosen, not measured.
 [limits]
 runs = 3
 returns = 3
 calls = 40
+leaves = 3

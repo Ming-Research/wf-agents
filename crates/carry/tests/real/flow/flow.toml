@@ -8,3 +8,4 @@ order = ["start", "build", "check", "merge"]
 runs = 3
 returns = 2
 calls = 4
+leaves = 3

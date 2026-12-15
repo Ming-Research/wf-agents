@@ -1,6 +1,6 @@
 //! The limits, through the loop: of returns within a run, at which the owner is called, and once the owner lets the run
-//! go on what was held is taken up and the count starts anew; of ways round and of runs that only ask, at which the
-//! work waits at the cell until the owner lets it go on. A cell the work does not wait at past its limit is not let go
+//! go on what was held is taken up and the count starts anew; of ways round, of runs that only ask and of returns that
+//! leave the same versions undealt with, at which the work waits at the cell until the owner lets it go on. A cell the work does not wait at past its limit is not let go
 //! on: the let-go is refused, and the count of its limit runs on.
 
 use super::*;
@@ -84,6 +84,53 @@ fn a_cell_entered_again_and_again_only_to_ask_waits_for_the_owner_at_its_limit_o
     assert!(matches!(given, Given::Results(_)));
     // The count starts anew from there.
     assert_eq!(asking_until_it_waits(&mut w, run), 3);
+}
+
+/// The writer's return deals with the request it was told of and leaves `main`.
+fn deals_with_the_request() -> Came {
+    Came::works(vec!["request".into()], Vec::new())
+}
+
+#[test]
+fn a_cell_whose_last_three_returns_each_left_the_same_version_undealt_with_waits_for_the_owner_and_runs_once_let_go_on()
+{
+    let (mut w, first, _) = W::requested();
+    // While the writer's first round is under way `main` is written and the request is written again: the writer is
+    // entered next for both, and each of its returns deals with the request alone, leaving `main`.
+    w.on(wrote("main", Outsider::Outside, true, None));
+    w.person_writes("request");
+    let (mut run, cell, ..) = round(&w.returns(first, deals_with_the_request()));
+    assert_eq!(cell, "write");
+    for left in 1..=2 {
+        // It is entered for `main` alone, asks for a call in that run, which no row of leavings counts, and is entered
+        // for the result and for a request written meanwhile.
+        let (alone, cell, ..) = round(&w.returns(run, deals_with_the_request()));
+        assert_eq!(cell, "write");
+        assert_eq!(
+            w.refused(Event::LetGo { cell: "write".into() }),
+            Refused::NotAtItsLimit("write".into()),
+            "{left} returns left `main`: one short of the limit, and the work waits at no cell"
+        );
+        let calls = calls_of(&w.returns(alone, Came::asks(vec![tool("a")])));
+        w.person_writes("request");
+        run = round(&w.done(calls[0].0)).0;
+    }
+    // The third return in a row that left `main`, with nothing new to the writer but `main`: it is not entered again.
+    assert_eq!(w.returns(run, deals_with_the_request()), vec![]);
+    let waits = decide::Decision::Wait {
+        at: "write".into(),
+        on: vec![decide::Waited::Left {
+            blocks: vec!["main".into()],
+            runs: 3,
+        }],
+    };
+    assert_eq!(w.decision(), waits);
+    // The owner lets it go on: it is entered for `main`, and the count of returns that left it starts anew.
+    let effects = w.on(Event::LetGo { cell: "write".into() });
+    let (_, cell, number, _) = round(&effects);
+    assert_eq!((cell.as_str(), number), ("write", 1));
+    let let_go: Vec<&str> = w.work.records.let_go.iter().map(|l| l.cell.as_str()).collect();
+    assert_eq!(let_go, ["write"]);
 }
 
 #[test]

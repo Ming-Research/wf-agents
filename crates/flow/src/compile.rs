@@ -277,6 +277,10 @@ pub struct Limits {
     /// How many runs of a cell in a row may each ask for calls and deal with nothing, before the work waits for the
     /// owner instead of entering the cell again for their results.
     pub calls: u32,
+    /// How many returns of a cell in a row, each asking for no call, may leave the same versions of what runs it
+    /// undealt with while nothing new comes to it, before the work waits for the owner instead of entering the cell
+    /// again.
+    pub leaves: u32,
 }
 
 /// The source of a cell's words, its dialogue with the owner: the engine writes a version of it each time the owner
@@ -380,6 +384,9 @@ pub struct CellSpec {
     /// How many of the cell's runs in a row may each ask for calls and deal with nothing, before the work waits for the
     /// owner instead of entering it again for their results.
     pub calls: u32,
+    /// How many of the cell's returns in a row may each ask for no call and leave the same versions of what runs it
+    /// undealt with, nothing new coming, before the work waits for the owner instead of entering it again.
+    pub leaves: u32,
     /// The reasoning effort an agent cell's rounds run at; an engine cell has none.
     pub effort: Option<Effort>,
     /// How many levels above its item's level its line's file writes, as written; none for an engine cell. It is not
@@ -968,6 +975,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         runs: limit("limits.runs", flow_file.limits.runs),
         returns: limit("limits.returns", flow_file.limits.returns),
         calls: limit("limits.calls", flow_file.limits.calls),
+        leaves: limit("limits.leaves", flow_file.limits.leaves),
     };
     faults.extend(parsed.faults.iter().cloned());
     for (field, what) in check_list(&parsed.tools, "tools", |tool| {
@@ -2580,6 +2588,7 @@ impl<'a> Definition<'a> {
             outputs: file.outputs.iter().map(|b| BlockId(b.clone())).collect(),
             limit: runs,
             calls: limits.calls,
+            leaves: limits.leaves,
             slot: file.kind == Kind::Agent && file.takes_slot,
             agent: file.kind == Kind::Agent,
             ends,
@@ -2623,6 +2632,7 @@ impl<'a> Definition<'a> {
                 .map_or_else(Vec::new, |line| line.rules.clone()),
             returns: limits.returns,
             calls: limits.calls,
+            leaves: limits.leaves,
             effort: file.effort,
             levels_above: (file.line.as_ref())
                 .and_then(|line| self.flow.lines.get(line))

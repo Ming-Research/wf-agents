@@ -619,6 +619,7 @@ fn a_work_waiting_for_a_precondition_the_owner_makes_hold_is_a_line() {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),
@@ -691,6 +692,7 @@ fn checked_flow(after_items: bool) -> flow::Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#
     .to_string();
     let mut parts = vec![

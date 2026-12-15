@@ -28,6 +28,7 @@ order = ["plan", "build", "review", "close"]
 runs = 1000
 returns = 1000
 calls = 1000
+leaves = 1000
 
 "#;
 

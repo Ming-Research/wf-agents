@@ -30,9 +30,9 @@ export function listed(names: string[]): string {
   return `[${names.join(', ')}]`;
 }
 
-/// The limits of a flow as a whole by their keys as `flow.toml` writes them: `runs 5, returns 2, calls 40`.
-export function limitsKeys({ runs, returns, calls }: Limits): string {
-  return `runs ${runs}, returns ${returns}, calls ${calls}`;
+/// The limits of a flow as a whole by their keys as `flow.toml` writes them: `runs 5, returns 2, calls 40, leaves 3`.
+export function limitsKeys({ runs, returns, calls, leaves }: Limits): string {
+  return `runs ${runs}, returns ${returns}, calls ${calls}, leaves ${leaves}`;
 }
 
 /// The word of the list of the flows' tools column for a flow whose definition names no tools of its own, which is

@@ -21,8 +21,7 @@ fn kinds() -> flow::Compiled {
 
 /// The small flow of these tests, `look` given `talk`'s words in this kind, as its file writes it.
 fn kinds_with(look_words: &str) -> flow::Compiled {
-    let flow =
-        "name = \"kinds\"\norder = [\"talk\", \"look\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\n";
+    let flow = "name = \"kinds\"\norder = [\"talk\", \"look\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\nleaves = 1000\n";
     let mut files = test_support::texts(&[
         ("lines/one.toml", ""),
         ("lines/two.toml", ""),

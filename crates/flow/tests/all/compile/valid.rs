@@ -54,6 +54,7 @@ fn a_valid_flow_compiles_to_its_cells_in_order_with_the_blocks_that_run_each_and
         assert_eq!(cell.outputs, expected.outputs, "{}", cell.id);
         assert_eq!(cell.limit, expected.limit, "{}", cell.id);
         assert_eq!(cell.calls, 40, "{}", cell.id);
+        assert_eq!(cell.leaves, 3, "{}", cell.id);
     }
 }
 
@@ -65,6 +66,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         runs: 3,
         returns: 2,
         calls: 40,
+        leaves: 3,
     };
     assert_eq!(compiled.limits, limits);
 
@@ -88,6 +90,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         system: Vec::new(),
         returns: 2,
         calls: 40,
+        leaves: 3,
         effort: None,
         levels_above: 0,
         takes_main: false,

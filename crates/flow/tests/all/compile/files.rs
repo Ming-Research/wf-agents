@@ -19,6 +19,9 @@ fn a_file_without_a_field_it_must_have_or_with_a_value_of_the_wrong_kind_cannot_
     unreadable(&source, "cells/judge.toml");
     let source = edit(valid(), FLOW_FILE, "[limits]\nruns = 3\n", "[limits]\n");
     unreadable(&source, FLOW_FILE);
+    let source = edit(valid(), FLOW_FILE, "\nleaves = 3", "");
+    let message = unreadable(&source, FLOW_FILE);
+    assert!(message.contains("leaves"), "{message}");
     let source = edit(valid(), "blocks/comments.toml", "from = \"owner\"", "from = 1");
     unreadable(&source, "blocks/comments.toml");
 }

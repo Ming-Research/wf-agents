@@ -3425,6 +3425,7 @@
         "kind": "engine",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -3532,6 +3533,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -3698,6 +3700,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -3916,6 +3919,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -4101,6 +4105,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -4319,6 +4324,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -4489,6 +4495,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -4652,6 +4659,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -4824,6 +4832,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -5046,6 +5055,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -5310,6 +5320,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -5467,6 +5478,7 @@
         "kind": "engine",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -5636,6 +5648,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -5857,6 +5870,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -6081,6 +6095,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -6263,6 +6278,7 @@
         "kind": "agent",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -6370,6 +6386,7 @@
         "kind": "engine",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -6473,6 +6490,7 @@
         "kind": "engine",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -6521,6 +6539,7 @@
         "kind": "engine",
         "limits": {
           "calls": 40,
+          "leaves": 3,
           "returns": 3,
           "runs": 3
         },
@@ -6605,6 +6624,7 @@
     ],
     "limits": {
       "calls": 40,
+      "leaves": 3,
       "returns": 3,
       "runs": 3
     },

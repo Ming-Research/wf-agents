@@ -630,9 +630,49 @@ impl Reading<'_> {
             .count()
     }
 
+    /// How many of the cell's last finished runs before this place, since the owner last let it go on, in a row, asked
+    /// for no call and left every one of these blocks, which run it, undealt with at the version a run would start from
+    /// now: each such run had the block among its reasons and was told a version that says what that one does, one
+    /// written over it that changes nothing in meaning being no new data. A run that asked for calls is passed over;
+    /// one told to hand in what it had ends the row.
+    pub fn left_in_a_row(&self, cell: &CellId, blocks: &[&BlockId], place: Seq) -> usize {
+        let mut row = 0;
+        for s in self.finished_since_let_go(cell, place).into_iter().rev() {
+            let f = self.finished[&s.run];
+            let ended = (self.records.returned.iter())
+                .filter(|e| e.run == s.run)
+                .map(|e| e.at)
+                .max();
+            let asked =
+                (self.records.halted.iter()).any(|c| c.run == s.run && c.at < f.at && ended.is_none_or(|e| c.at > e));
+            if asked {
+                continue;
+            }
+            if self.records.hurried.iter().any(|h| h.run == s.run) {
+                break;
+            }
+            let left = blocks.iter().all(|block| {
+                let version = self.current_before(block, place);
+                // The meaning of the version the run was told of, none where the run was told of no version of it.
+                let seen = (self.told(s.run, block))
+                    .and_then(|told| self.of(block).iter().find(|v| v.at == told))
+                    .map(|v| v.meaning);
+                version.is_some()
+                    && (s.because.iter()).any(|c| matches!(c, Cause::Changed { block: b, .. } if b == *block))
+                    && seen == version.map(|v| v.meaning)
+            });
+            if !left {
+                break;
+            }
+            row += 1;
+        }
+        row
+    }
+
     /// Whether the cell at place `i`, entered for these reasons, is at a limit: its next run would be a way round that a
     /// cell sent it back for as many times in a row as its limit, or would be for results after as many runs in a row
-    /// that only asked as its limit of calls.
+    /// that only asked as its limit of calls, or would be for nothing but versions that its last returns, as many in a
+    /// row as its limit of leaves, each asked for no call and left undealt with.
     pub fn at_limit(&self, flow: &Flow, i: usize, reasons: &[Reason]) -> bool {
         let now = Seq(u64::MAX);
         let cell = &flow.cells()[i];
@@ -651,7 +691,16 @@ impl Reading<'_> {
             && (senders.iter()).any(|sender| self.sent_back_in_a_row(flow, i, sender, now) >= cell.limit as usize);
         let calls = reasons.iter().any(|r| matches!(r, Reason::Results { .. }))
             && self.asked_in_a_row(&cell.id, now) >= cell.calls as usize;
-        ways || calls
+        let changed: Option<Vec<&BlockId>> = (reasons.iter())
+            .map(|r| match r {
+                Reason::Changed { block, .. } => Some(block),
+                Reason::Results { .. } => None,
+            })
+            .collect();
+        let leaves = changed.is_some_and(|blocks| {
+            !blocks.is_empty() && self.left_in_a_row(&cell.id, &blocks, now) >= cell.leaves as usize
+        });
+        ways || calls || leaves
     }
 
     /// Where the work stands ([`Rest`]), as the design tree says it. From the first cell in the order, a cell whose

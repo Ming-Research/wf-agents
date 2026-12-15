@@ -417,7 +417,7 @@ fn a_session_block_that_is_a_choice_is_a_fault_naming_it() {
                  watches = [\"session\"]\noutputs = [\"text\"]\n[kinds]\nsession = \"latest\"\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
     let source = flow::Source {
-        flow: "name = \"choosing\"\norder = [\"write\", \"merge\"]\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\n"
+        flow: "name = \"choosing\"\norder = [\"write\", \"merge\"]\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3\n"
             .to_string(),
         cells: test_support::texts(&[("write", write), ("merge", merge)]),
         files: super::beside_with(&parts),
@@ -467,7 +467,7 @@ fn a_pause_reason_the_words_beside_the_flows_lack_is_refused_as_the_flow_is_read
 
 #[test]
 fn a_flow_takes_the_words_beside_it_and_without_them_is_not_run() {
-    let flow = "name = \"small\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\n";
+    let flow = "name = \"small\"\norder = [\"merge\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\nleaves = 3\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"go\"]\n";
     let has = Has {
         acts: ["merge".to_string()].into(),

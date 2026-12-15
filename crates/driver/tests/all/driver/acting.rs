@@ -38,6 +38,7 @@ fn keeper_with_slot(slot: bool) -> Compiled {
         runs = 3
         returns = 8
         calls = 8
+        leaves = 3
     "#;
     let parts = [("lines/main.toml", ""), ("blocks/notes.toml", ""), START_BLOCK];
     let keep = r#"
@@ -98,6 +99,7 @@ fn splitting_with(extra: &[(&str, &str)]) -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),
@@ -170,7 +172,7 @@ fn under(h: &mut H, title: &str, under: ItemNumber) -> (ItemNumber, WorkNumber) 
 #[test]
 fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     let flow = compiled(
-        "name = 'slotless'\norder = ['write']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3",
+        "name = 'slotless'\norder = ['write']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3",
         &[("lines/main.toml", ""), START_BLOCK],
         &[(
             "write",
@@ -1638,6 +1640,7 @@ fn telling_keeper() -> Compiled {
         runs = 3
         returns = 8
         calls = 8
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),
@@ -2439,6 +2442,7 @@ fn limited_flow() -> Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let files = [
         ("lines/main.toml", ""),
@@ -2673,6 +2677,7 @@ fn limited_writers(closing: bool) -> Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#
     );
     let flow = flow.as_str();

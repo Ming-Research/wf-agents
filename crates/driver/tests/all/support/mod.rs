@@ -158,6 +158,7 @@ pub fn judged_as(ids: [&str; 3], earlier: &str) -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#,
         ids[0], ids[1], ids[2]
     );
@@ -231,6 +232,7 @@ pub fn short_as(ids: [&str; 2], earlier: &str) -> Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#,
         ids[0], ids[1]
     );
@@ -285,6 +287,7 @@ pub fn plain_as(ids: [&str; 2], earlier: &str) -> Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#,
         ids[0], ids[1]
     );
@@ -329,6 +332,7 @@ pub fn placing() -> Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),
@@ -364,6 +368,7 @@ pub fn choosing() -> Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),

@@ -466,3 +466,95 @@ fn a_cell_has_worked_from_the_latest_of_two_points_a_judge_wrote_before_the_owne
         }]
     );
 }
+
+/// One step of a history of a cell that two blocks run, which a person writes and its returns often leave one of undealt
+/// with, so that its row of returns toward the limit of leaves is long.
+fn step_of_the_keeper(w: &mut World, rng: &mut Rng) -> String {
+    match rng.below(12) {
+        0 => {
+            w.person_writes("happened");
+            "person writes happened".to_string()
+        }
+        1 => {
+            w.person_writes("waits");
+            "person writes waits".to_string()
+        }
+        // The owner lets the cell go on where the work waits at it for the returns that left what ran it.
+        2 => {
+            let held = matches!(w.decide(), Decision::Wait { ref on, .. }
+                if on.iter().any(|waited| matches!(waited, Waited::Left { .. })));
+            if held {
+                w.let_go("keep");
+            }
+            format!("the owner lets the cell go on, where it is held: {held}")
+        }
+        // The cell is entered and asks for a call, having dealt with nothing or with the happenings.
+        3 | 4 => {
+            let Decision::Run { .. } = w.decide() else {
+                return "no run".to_string();
+            };
+            w.start("keep");
+            let ran = w.ran_by("keep");
+            let dealt: Vec<&str> = (ran.iter())
+                .filter(|block| block.as_str() == "happened" && rng.chance(50))
+                .map(String::as_str)
+                .collect();
+            w.asks_dealing("keep", &dealt, None);
+            format!("keep asks for a call, dealing with {dealt:?}")
+        }
+        // The result of a call that is owed comes in.
+        5 => {
+            let owed: Vec<decide::HaltId> = (w.records.halted.iter())
+                .map(|h| h.halt)
+                .filter(|call| !w.records.done.iter().any(|d| d.halt == *call))
+                .collect();
+            match pick_of(&owed, rng) {
+                Some(call) => {
+                    w.done(call);
+                    "the result of a call comes in".to_string()
+                }
+                None => "no result".to_string(),
+            }
+        }
+        // The cell is entered and returns, dealing with all that ran it but the waits.
+        _ => {
+            let Decision::Run { .. } = w.decide() else {
+                return "no run".to_string();
+            };
+            w.start("keep");
+            let dealt: Vec<String> = w.ran_by("keep").into_iter().filter(|block| block != "waits").collect();
+            let dealt: Vec<&str> = dealt.iter().map(String::as_str).collect();
+            w.finish_dealing("keep", &dealt, &[]);
+            format!("keep returns, dealing with {dealt:?}")
+        }
+    }
+}
+
+// Where a cell often leaves one of the blocks that run it, the walk and the independent reading agree after every step on
+// whether anything runs, and on why, in histories that reach the work waiting at the cell for the returns that left what
+// runs it (the limit of leaves). Fails where the two disagree on that wait, and where too few histories reach it, which
+// leaves the agreement unproved.
+#[test]
+fn the_walk_and_the_independent_reading_agree_where_a_cell_leaves_what_runs_it_and_reach_the_limit_of_leaves() {
+    let mut reaching = 0;
+    for seed in 0..30 {
+        let mut rng = Rng::new(seed);
+        let mut w = World::unending(vec![cell("keep", &["happened", "waits"], &[])]);
+        w.person_writes("waits");
+        w.person_writes("happened");
+        let mut trace = Vec::new();
+        let mut reached = false;
+        for _ in 0..16 {
+            let done = step_of_the_keeper(&mut w, &mut rng);
+            trace.push(done);
+            agree(&mut w, &trace);
+            reached |= matches!(w.decide(), Decision::Wait { ref on, .. }
+                if on.iter().any(|waited| matches!(waited, Waited::Left { .. })));
+        }
+        reaching += usize::from(reached);
+    }
+    assert!(
+        reaching >= 10,
+        "only {reaching} of 30 histories reached the limit of leaves"
+    );
+}

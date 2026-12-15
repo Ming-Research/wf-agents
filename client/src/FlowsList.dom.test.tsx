@@ -68,10 +68,11 @@ describe('the list of the flows', () => {
       'Tools',
       'Limits',
     ]);
-    const { runs, returns, calls } = limits;
+    const { runs, returns, calls, leaves } = limits;
+    const shown = `runs ${runs}, returns ${returns}, calls ${calls}, leaves ${leaves}`;
     expect(cells(page)).toEqual([
-      ['zeta', '', 'R0 R1 R2', 'engineer', 'none', `runs ${runs}, returns ${returns}, calls ${calls}`],
-      ['alpha', '', 'V1', 'research, engineer', 'query, run_tests', `runs ${runs}, returns ${returns}, calls ${calls}`],
+      ['zeta', '', 'R0 R1 R2', 'engineer', 'none', shown],
+      ['alpha', '', 'V1', 'research, engineer', 'query, run_tests', shown],
     ]);
     // Nothing orders it, and nothing counts a running work.
     expect(page.querySelectorAll('thead button, .order-head')).toHaveLength(0);

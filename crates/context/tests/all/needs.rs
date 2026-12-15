@@ -53,7 +53,7 @@ fn covered(needs: &Needs, entries: &[Entered], tests: &str) {
 /// version an entry beside those before it, written from outside by `ci`, and given it in this kind, as its file writes
 /// it.
 fn checked(kind: &str) -> flow::Compiled {
-    let flow = "name = \"checked\"\norder = [\"look\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\n";
+    let flow = "name = \"checked\"\norder = [\"look\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\nleaves = 1000\n";
     let files = test_support::texts(&[
         ("lines/one.toml", ""),
         (

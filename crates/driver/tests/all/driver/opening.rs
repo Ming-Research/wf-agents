@@ -50,6 +50,7 @@ fn a_block_the_driver_writes_that_is_no_choice_of_waiting_and_merged_is_refused(
             runs = 2
             returns = 2
             calls = 3
+            leaves = 3
             "#;
         let deps = format!("values = {values}\nfrom = \"dependencies\"\n");
         let ready = format!("says = \"Ready\"\nkind = \"all\"\nreads = [\"deps\"]\nis = \"{is}\"\n");
@@ -300,6 +301,7 @@ fn with_blocks(blocks: &[(&str, &str)], tests: &[(&str, &str)], requires: &str, 
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
         "#;
     let parts = [&[("lines/main.toml", ""), ("blocks/text.toml", "")][..], blocks, tests].concat();
     // The named test it waits on, where it waits on one.

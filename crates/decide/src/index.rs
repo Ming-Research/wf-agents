@@ -266,6 +266,7 @@ impl Copies for CellAt {
             given,
             owed,
             owing,
+            unasked,
             held,
             wrote,
         } = self;
@@ -277,6 +278,7 @@ impl Copies for CellAt {
             + given.copies()
             + owed.copies()
             + owing.copies()
+            + unasked.copies()
             + held.copies()
             + wrote.copies()
     }
@@ -380,6 +382,9 @@ struct CellAt {
     /// Each change of `owed`, in the order of the finishes that made it, so that what the cell was owed before a place
     /// is what it is owed now with the changes from there on taken back.
     owing: SharedVec<Owing>,
+    /// Its runs that finished having asked for no call, by the position of each finish, in the order of their finishes:
+    /// the list the limit of leaves counts back along, which holds no run that asked, however many lie between.
+    unasked: SharedVec<usize>,
     /// The latest versions of the questions that are its and hold the work at it, by their positions, in the order of
     /// the questions' names.
     held: Vec<usize>,
@@ -430,8 +435,9 @@ impl CellAt {
     /// Takes in what a run of the cell that finished did, `start` and `finish` being its start and its finish, `run`
     /// what became of it and `did` what it asked and was given: the latest start that goes forward, the versions it
     /// consumed and saw, the calls whose results its start was given, owed no longer, and the calls it asked for as its
-    /// returns were taken, after its last round ended, owed where no run of the cell that finished was given them. The
-    /// runs of a cell are taken in in the order of their finishes.
+    /// returns were taken, after its last round ended, owed where no run of the cell that finished was given them, and
+    /// whether it asked for none, which puts it in the list of those that did not. The runs of a cell are taken in in
+    /// the order of their finishes.
     fn took(&mut self, records: &Records, start: &Started, finish: &Finished, run: &RunAt, did: &RunDid) {
         if start.because.iter().any(Cause::forward) {
             self.forward.raise(finish.at, start.at);
@@ -474,17 +480,24 @@ impl CellAt {
             }
         }
         let ended = run.returns.iter().map(|&i| records.returned.at(i).at).max();
+        let mut asked = false;
         for &i in did.halts.iter() {
             let c = records.halted.at(i);
-            if ended.is_none_or(|e| c.at > e) && c.at < finish.at && !self.given.contains_key(&c.halt) {
-                let k = self.owed.partition_point(|&j| records.halted.at(j).at < c.at);
-                self.owed.insert(k, i);
-                self.owing.push(Owing {
-                    at: finish.at,
-                    halt: i,
-                    owed: true,
-                });
+            if ended.is_none_or(|e| c.at > e) && c.at < finish.at {
+                asked = true;
+                if !self.given.contains_key(&c.halt) {
+                    let k = self.owed.partition_point(|&j| records.halted.at(j).at < c.at);
+                    self.owed.insert(k, i);
+                    self.owing.push(Owing {
+                        at: finish.at,
+                        halt: i,
+                        owed: true,
+                    });
+                }
             }
+        }
+        if !asked && let Some(position) = run.finish {
+            self.unasked.push(position);
         }
     }
 
@@ -1698,6 +1711,25 @@ impl<'a> Indexed<'a> {
     /// The place the owner last let the cell go on at.
     pub(crate) fn let_go(&self, cell: &CellId) -> Option<Seq> {
         self.lettings_go(cell).last().copied()
+    }
+
+    /// The runs of the cell that finished having asked for no call, in the order of their finishes: the finish supposed
+    /// last, where it is of the cell and its run asked for none. A run that asked is not in the list, so that reading
+    /// back along it reads each run it gives once, however many that asked lie between.
+    pub(crate) fn unasked_of(&self, cell: &CellId) -> impl DoubleEndedIterator<Item = RunView<'a>> + '_ {
+        // default: a cell no start names has no runs that asked for no call.
+        let all = self.cell(cell).map_or(Part::none(), |c| c.unasked.all());
+        let read = all.take(self.read_of(all, |&i| self.records.finished.at(i).at));
+        let supposed = (self.supposed_of(cell))
+            .filter(|s| {
+                let ended = self.last_return(s.start.run).map(|r| r.at);
+                !self
+                    .halts_of(s.start.run)
+                    .any(|c| ended.is_none_or(|e| c.at > e) && c.at < s.finish.at)
+            })
+            .and_then(|s| self.run(s.start.run));
+        let read = read.iter().filter_map(|&i| self.run(self.records.finished.at(i).run));
+        read.chain(supposed)
     }
 
     /// The place the engine last found the cell's gathering long enough at.

@@ -233,6 +233,7 @@ fn an_engine_cell_names_an_act_the_engine_has() {
 fn every_limit_is_a_positive_count() {
     let limits = "runs = 3\nreturns = 2\ncalls = 40";
     let source = edit(valid(), FLOW_FILE, limits, "runs = 0\nreturns = -1\ncalls = 4294967296");
+    let source = edit(source, FLOW_FILE, "leaves = 3", "leaves = 0");
     let source = edit(source, "cells/answer.toml", "limit = 5", "limit = 0");
     let out = |value| LimitOutOfRange { value };
     assert_eq!(
@@ -241,6 +242,7 @@ fn every_limit_is_a_positive_count() {
             at(FLOW_FILE, "limits.runs", out(0)),
             at(FLOW_FILE, "limits.returns", out(-1)),
             at(FLOW_FILE, "limits.calls", out(4_294_967_296)),
+            at(FLOW_FILE, "limits.leaves", out(0)),
             at("cells/answer.toml", "limit", out(0)),
         ]
     );

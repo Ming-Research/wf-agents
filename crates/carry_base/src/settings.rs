@@ -1932,6 +1932,7 @@ mod tests {
             system: Vec::new(),
             returns: 3,
             calls: 40,
+            leaves: 3,
             effort,
             levels_above,
             takes_main: false,

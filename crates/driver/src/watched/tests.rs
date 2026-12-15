@@ -420,6 +420,7 @@ fn keeper() -> flow::Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let keep = r#"
         title = "Keep the items"
@@ -462,6 +463,7 @@ fn plain() -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                  watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
@@ -501,6 +503,7 @@ fn told_main() -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                  watches = [\"request\", \"main\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n\

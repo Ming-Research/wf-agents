@@ -50,8 +50,14 @@ change = ["code", "title", "evidence", "tests", "head"]
 # stopped 58; 29 of those 58 do not stop at 3, and work 401, sent back five times by five different cells, runs on
 # (`research/send-back-per-judge-measured.md`). `returns` is chosen, not measured. `calls` stands only where too few
 # rows of a cell's runs asking for calls with no verified progress and no request new to their row are history to draw a
-# line from: the line of those rows, of the cell's own or of the flow's, is its limit otherwise.
+# line from: the line of those rows, of the cell's own or of the flow's, is its limit otherwise. `leaves` is how many
+# returns of a cell in a row that ask for no call may each leave the same versions of what runs it undealt with, with
+# nothing new coming to it, before the work waits for the owner instead of entering the cell again: one such return
+# is the cell dealing first with what it was asked first, as the owner's words, and the next entering is the way it
+# goes on. Chosen, not measured: of the 44,175 recorded runs, the entering after three such returns is the architect's
+# in one work and the deep research's in two, and none of the other cells (`research/leaves-limit-measured.md`).
 [limits]
 runs = 3
 returns = 3
 calls = 40
+leaves = 3

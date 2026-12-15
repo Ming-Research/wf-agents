@@ -12,6 +12,7 @@ fn forked() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let merge_act = flow::act_file("merge");
     let parts = [

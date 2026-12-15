@@ -471,6 +471,11 @@ impl World {
     /// engine makes (`None`): the call is made as the return is taken, and the run finishes, having dealt with
     /// nothing. The cell is entered again once the call has its result.
     pub fn asks(&mut self, cell: &str, on: Option<Who>) -> HaltId {
+        self.asks_dealing(cell, &[], on)
+    }
+
+    /// As `asks`, the run having dealt with these blocks of what ran it, with the return that asks for the call.
+    pub fn asks_dealing(&mut self, cell: &str, dealt_with: &[&str], on: Option<Who>) -> HaltId {
         let run = self.open(cell);
         self.returns(cell);
         let call = HaltId(self.id());
@@ -481,7 +486,7 @@ impl World {
             on,
             at,
         });
-        self.finish_dealing(cell, &[], &[]);
+        self.finish_dealing(cell, dealt_with, &[]);
         call
     }
 
@@ -561,6 +566,12 @@ impl World {
     /// The round under way of the cell's run was given the telling to hand in what it has, which was for this version
     /// of this block: it is put in to the round.
     pub fn given_the_hurry(&mut self, cell: &str, block: &str, version: Seq) {
+        self.put_in(cell, block, version);
+    }
+
+    /// A version of the block, written after the cell's run started, is put in to the round under way of the run, as
+    /// the engine does for a version that comes in while a round is under way.
+    pub fn put_in(&mut self, cell: &str, block: &str, version: Seq) {
         let run = self.open(cell);
         let at = self.tick();
         self.records.push_put_in(PutIn {

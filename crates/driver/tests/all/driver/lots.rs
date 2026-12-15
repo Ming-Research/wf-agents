@@ -40,6 +40,7 @@ fn lots_flow_watching(notice: bool) -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let check = format!(
         r#"
@@ -98,6 +99,7 @@ fn mending_flow() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let mend = r#"
         title = "Mend"

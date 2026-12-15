@@ -23,6 +23,7 @@ fn placing() -> Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let merge_act = flow::act_file("merge");
     let parts = [

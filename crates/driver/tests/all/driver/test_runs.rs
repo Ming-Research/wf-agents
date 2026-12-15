@@ -26,6 +26,7 @@ pub(super) fn runs_from(from: &str, writes: &str) -> Compiled {
         runs = 3
         returns = 8
         calls = 8
+        leaves = 3
     "#;
     let waits = flow::waits_file();
     let merge_act = flow::act_file("merge");

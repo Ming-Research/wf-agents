@@ -18,6 +18,7 @@ tools = ["version"]
 runs = 100
 returns = 100
 calls = 100
+leaves = 3
 
 [every_agent]
 reads = ["notes"]

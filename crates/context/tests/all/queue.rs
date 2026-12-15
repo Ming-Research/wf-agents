@@ -17,7 +17,7 @@ use crate::support;
 /// new entries, up to `most`.
 fn keeper(most: u32) -> flow::Compiled {
     let flow = "name = \"keeper\"\norder = [\"keep\"]\ndata = [\"talks\"]\n\n\
-                [limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\n";
+                [limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\nleaves = 1000\n";
     let mut files = test_support::texts(&[("lines/main.toml", ""), ("blocks/kept.toml", "shown = true\n")]);
     let path = support::root().join("data/talks.toml");
     let text = std::fs::read_to_string(&path).expect("the file beside the flows is read");

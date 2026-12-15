@@ -121,7 +121,7 @@ const KEEP: &str = r#"
 fn staged(table: &str, lines: &[&str], blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
     let order: Vec<String> = cells.iter().map(|(id, _)| format!("\"{id}\"")).collect();
     let flow = format!(
-        "name = \"staged\"\norder = [{}]\nearlier_ids = {table}\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n",
+        "name = \"staged\"\norder = [{}]\nearlier_ids = {table}\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n",
         order.join(", ")
     );
     let lines: Vec<(String, &str)> = lines.iter().map(|l| (format!("lines/{l}.toml"), "")).collect();
@@ -214,7 +214,7 @@ fn staged_with_handed_in(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -
     let order: Vec<String> = cells.iter().map(|(id, _)| format!("\"{id}\"")).collect();
     let flow = format!(
         "name = \"staged\"\norder = [{}]\ndata = [\"start\", \"request\"]\nearlier_ids = {table}\n\
-         [limits]\nruns = 3\nreturns = 2\ncalls = 3\n",
+         [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n",
         order.join(", ")
     );
     let mut files: BTreeMap<String, String> = [
@@ -378,7 +378,7 @@ fn a_work_that_merged_stays_ended_on_its_version_when_a_cell_follows_its_last_an
 /// A version of the flow `staged` none of whose cells ends its work: the writer, then the keeping, told this task.
 fn unending(task: &str) -> Compiled {
     let keep = KEEP.replace("{task}", task);
-    let flow = "name = \"staged\"\norder = [\"T1\", \"K1\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n";
+    let flow = "name = \"staged\"\norder = [\"T1\", \"K1\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
     let parts = [
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),

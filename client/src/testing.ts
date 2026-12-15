@@ -22,7 +22,7 @@ import { namesItself } from './matrix';
 import type { Outline, StateOf, Summary } from './works-api';
 import { callsWaited } from './works/words';
 
-const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
+const LIMITS: Limits = { runs: 3, returns: 2, calls: 40, leaves: 3 };
 
 /// The outline the engine keeps of the version a flow is, as a work's page gives it: each cell with its title, line,
 /// what it is given, watches and reads, and its own words where a source of the owner's words writes one of its

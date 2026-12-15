@@ -571,6 +571,10 @@ export function waitedWords(waited: Waited): string {
           ? 'its last run asked for calls and dealt with nothing'
           : `its last ${waited.runs} runs in a row each asked for calls and dealt with nothing`
       }`;
+    case 'left': {
+      const blocks = waited.blocks.join(', ');
+      return `the owner to let the cell go on: its last ${waited.runs} returns in a row each asked for no call and left ${blocks} undealt with at the same version`;
+    }
     case 'slot':
       return 'a free slot, which the engine gives in its order';
     case 'agents': {
@@ -1181,6 +1185,7 @@ function whoGives(w: Waited): string | null {
       return w.lot.length > 1 ? worksNamed(w.lot) : workName(w.holder);
     case 'limit':
     case 'calls':
+    case 'left':
     case 'answer':
     case 'new':
     case 'first':

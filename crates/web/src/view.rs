@@ -136,6 +136,9 @@ pub struct Limits {
     pub returns: u32,
     /// How many calls one run may make.
     pub calls: u32,
+    /// How many returns in a row, each asking for no call, may leave the same versions of what runs a cell undealt
+    /// with, nothing new coming to it, before the work waits for the owner.
+    pub leaves: u32,
 }
 
 /// A line: the cells that share one session, and what its file writes of it.
@@ -1120,6 +1123,7 @@ impl Flow {
             runs: compiled.limits.runs,
             returns: compiled.limits.returns,
             calls: compiled.limits.calls,
+            leaves: compiled.limits.leaves,
         };
         let mut lines: Vec<Line> = Vec::new();
         for spec in &compiled.cells {
@@ -1192,6 +1196,7 @@ impl Flow {
                     runs: cell.limit,
                     returns: spec.returns,
                     calls: spec.calls,
+                    leaves: spec.leaves,
                 },
             })
             .collect();

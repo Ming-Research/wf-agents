@@ -41,7 +41,7 @@ async fn each_flow_is_a_row_in_the_order_it_was_given_with_what_its_files_write(
             "cells": ["plan", "review", "merge"],
             "lines": ["engineer"],
             "tools": [],
-            "limits": { "runs": runs, "returns": 2, "calls": 40 },
+            "limits": { "runs": runs, "returns": 2, "calls": 40, "leaves": 3 },
         })
     };
     assert_eq!(

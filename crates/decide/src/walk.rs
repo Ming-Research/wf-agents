@@ -207,6 +207,10 @@ pub enum Waited {
     /// request that was new, nor a verified disposition made, and it would be entered again for their results: the
     /// owner lets it go on or cancels the work.
     Calls { runs: u32 },
+    /// The cell's last returns, this many in a row, each asked for no call and left every one of these blocks, which
+    /// run it, undealt with at the version the next run would start from, and nothing new has come to the cell: it
+    /// would be entered again for what it was told and left. The owner lets it go on or cancels the work.
+    Left { blocks: Vec<BlockId>, runs: u32 },
     /// A free slot: the cell takes one, and as many rounds that take one are under way as the engine has slots. The
     /// engine gives it the first that comes free, in its order.
     Slot,
@@ -2351,7 +2355,9 @@ impl<'a> Walk<'a> {
     /// The wait for the owner where the run these causes call for would be one too many: a way round, where a cell
     /// that wrote what is new to the cell has sent it back as many times in a row as the cell's limit allows (plan,
     /// D2); or an entering for the results of its calls, after as many of its runs in a row each asked for calls and
-    /// dealt with nothing as its limit of calls allows (plan, D1). Both count since the owner last let the cell go on.
+    /// dealt with nothing as its limit of calls allows (plan, D1); or an entering for nothing new, after as many of its
+    /// returns in a row that asked for no call left what it would be entered for as its limit of leaves allows. All
+    /// count since the owner last let the cell go on.
     fn at_limit(&self, cell: &Cell, because: &[Cause]) -> Option<Waited> {
         let let_go = self.ix().let_go(&cell.id);
         if way_round(because)
@@ -2385,7 +2391,78 @@ impl<'a> Walk<'a> {
                 return Some(Waited::Calls { runs: runs as u32 });
             }
         }
+        self.left_to_the_limit(cell, because, let_go)
+    }
+
+    /// The wait where the cell would be entered for nothing but versions of blocks that run it which its last returns
+    /// that asked for no call, as many in a row as its limit of leaves allows, were each told and left undealt with
+    /// (design document `data-and-context`, 6): the cell is not entered again for what it has left that many times
+    /// with nothing new to it. A run was told what the entering starts from where the version it was told of says what
+    /// that one does: a version written over it that changes nothing in meaning is no new data. A run that asked for
+    /// calls is passed over, as the limit of calls counts the rows of those; a run that was hurried to hand in what it
+    /// had ends the row, which it did not leave of its own accord. The runs count from the owner's last letting the
+    /// cell go on.
+    fn left_to_the_limit(&self, cell: &Cell, because: &[Cause], let_go: Option<Seq>) -> Option<Waited> {
+        // A reason other than a version new to the cell, the results of calls or a first run, is something new.
+        let blocks: Vec<&BlockId> = (because.iter())
+            .map(|cause| match cause {
+                Cause::Changed { block, .. } => Some(block),
+                Cause::NoRecord | Cause::Results { .. } => None,
+            })
+            .collect::<Option<_>>()?;
+        if blocks.is_empty() {
+            return None;
+        }
+        // The version each would start from; a block nothing is told of has none to have been left.
+        let basis = self.basis(cell);
+        // What the run was told is read before what woke it, so that the entries read of a run are the same whatever
+        // woke it: two histories that end alike but for what woke the cell's latest run are read alike.
+        let left = |run: &RunView<'a>| {
+            blocks.iter().all(|block| {
+                let version = basis.get(*block).copied().flatten();
+                let told_the_same = version.is_some() && self.say_the_same(block, self.ix().told(run, block), version);
+                told_the_same
+                    && (run.started.because.iter()).any(|c| matches!(c, Cause::Changed { block: b, .. } if b == *block))
+            })
+        };
+        let mut row = 0u32;
+        for run in self.ix().unasked_of(&cell.id).rev() {
+            if let_go.is_some_and(|at| run.started.at <= at) {
+                break;
+            }
+            if self.ix().hurried_of(run.started.run).next().is_some() || !left(&run) {
+                break;
+            }
+            row += 1;
+            if row >= cell.leaves {
+                return Some(Waited::Left {
+                    blocks: blocks.iter().map(|block| (*block).clone()).collect(),
+                    runs: row,
+                });
+            }
+        }
         None
+    }
+
+    /// Whether the version of the block at the place `told` and the one at the place `version` say the same: none
+    /// after the first up to the second changes the block's meaning, so that a cell told of the one is taken to have
+    /// the other ([`Meanings::same_meaning`], which reads the versions between them and no more). False where either is
+    /// none or is no version of the block, or the first is after the second, which no run's telling is.
+    fn say_the_same(&self, block: &BlockId, told: Option<Seq>, version: Option<Seq>) -> bool {
+        let (Some(told), Some(version)) = (told, version) else {
+            return false;
+        };
+        if told == version {
+            return true;
+        }
+        let Some(b) = self.ix().block(block) else {
+            return false;
+        };
+        let position = |place: Seq| self.ix().first_at(b, place, b.count());
+        let (Some(p), Some(q)) = (position(told), position(version)) else {
+            return false;
+        };
+        p <= q && self.meanings.same_meaning(block, b, p, q)
     }
 
     /// The wait where a cell that wrote what is new to the cell has sent it back, in a row, as many times as the

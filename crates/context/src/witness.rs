@@ -503,7 +503,7 @@ impl Node {
         };
         for waited in on {
             match waited {
-                Waited::Limit { .. } | Waited::Calls { .. } => {
+                Waited::Limit { .. } | Waited::Calls { .. } | Waited::Left { .. } => {
                     self.take(Event::LetGo { cell: at })?;
                     return Ok(true);
                 }

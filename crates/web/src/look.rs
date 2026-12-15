@@ -863,6 +863,10 @@ impl Said<'_> {
             ),
             Waited::Limit { runs, by } => self.text("waited_limit", &[("cell", by), ("runs", &runs.to_string())]),
             Waited::Calls { runs } => self.text("waited_calls", &[("runs", &runs.to_string())]),
+            Waited::Left { runs, blocks } => self.text(
+                "waited_left",
+                &[("runs", &runs.to_string()), ("blocks", &blocks.join(", "))],
+            ),
             Waited::Slot {} => self.text("waited_slot", &[]),
             Waited::Agents { outage } => self.text(
                 "waited_agents",
@@ -1007,6 +1011,30 @@ mod tests {
         assert_eq!(
             said.waited(&gathering, false),
             "the engine to run it at 2027-01-15T08:10:00Z, or once 20 versions of happened, architects are new (3 now)"
+        );
+    }
+
+    // A cell held for returns that each left the same versions is said, in the words of the tool's file, as waiting for
+    // the owner, with how many returns and which blocks. Fails where the count or the blocks are left out.
+    #[test]
+    fn a_cell_whose_returns_left_the_same_versions_is_said_with_how_many_and_which() {
+        let mut beside = repo_flows::beside();
+        let tool = beside.tools.remove("look").expect("the tool `look` has a file");
+        let bounds = tool.bounds.clone().expect("the file gives bounds");
+        let said = Said {
+            tool: &tool,
+            bounds: &bounds,
+            now: Time(1_800_000_000_000),
+            project: None,
+            host: None,
+        };
+        let left = Waited::Left {
+            runs: 3,
+            blocks: vec!["owner_waits".to_string(), "happened".to_string()],
+        };
+        assert_eq!(
+            said.waited(&left, false),
+            "the owner to let it go on, as its last 3 returns each asked for no call and left owner_waits, happened undealt with at the same version"
         );
     }
 }

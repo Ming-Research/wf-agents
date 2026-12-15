@@ -22,6 +22,7 @@ fn noted() -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),
@@ -64,6 +65,7 @@ fn spoken_to() -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),

@@ -357,6 +357,10 @@ pub struct Cell {
     /// line ([`crate::records::CallsLine`]); a line stops the cell past the runs it allows, not at them. A definition
     /// gives at least one.
     pub calls: u32,
+    /// How many returns of the cell in a row, each asking for no call, may leave the same versions of the blocks that
+    /// run it undealt with, nothing new coming to it, before the work waits for the owner instead of entering the cell
+    /// again ([`crate::Waited::Left`]). A definition gives at least one.
+    pub leaves: u32,
     /// Whether each round of the cell takes one of the slots of its work's project, which bound how many such rounds go
     /// on at once: an agent's rounds do unless its cell says they take none, and the engine's own acts do not.
     pub slot: bool,
@@ -424,6 +428,7 @@ impl Cell {
             outputs: Vec::new(),
             limit: 3,
             calls: 3,
+            leaves: 3,
             slot: true,
             agent: true,
             ends: false,

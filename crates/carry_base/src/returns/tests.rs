@@ -26,6 +26,7 @@ tools = ["query"]
 runs = 3
 returns = 2
 calls = 40
+leaves = 3
 "#;
 
 const WRITE: &str = r#"

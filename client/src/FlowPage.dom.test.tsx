@@ -1180,7 +1180,7 @@ describe('the panel and the widths', () => {
       {},
     );
     const page = draw({ state: 'compiled', flow: tooled });
-    const named = 'limits runs 3, returns 2, calls 40 · tools query, run_tests';
+    const named = 'limits runs 3, returns 2, calls 40, leaves 3 · tools query, run_tests';
     expect(page.querySelector('.view-facts')?.textContent).toBe(named);
     expect(texts(page, 'tbody.band .tool-row .block-name')).toEqual(['query', 'run_tests']);
     const query = bandRow(page, 'tool-row', 'query');
@@ -1253,7 +1253,7 @@ describe('the panel and the widths', () => {
     click(questions.querySelector('.head-button'));
     expect(page.querySelector('section[aria-label="every_agent"]')).not.toBeNull();
     // The view's line names it on both charts, and opens the same panel there.
-    const named = 'limits runs 3, returns 2, calls 40 · every_agent reads {each}_questions';
+    const named = 'limits runs 3, returns 2, calls 40, leaves 3 · every_agent reads {each}_questions';
     expect(page.querySelector('.view-facts')?.textContent).toBe(named);
     click([...page.querySelectorAll('button')].find((b) => b.textContent === 'Flowchart'));
     expect(page.querySelector('.view-facts')?.textContent).toBe(named);
@@ -1267,7 +1267,7 @@ describe('the panel and the widths', () => {
 
   it('says the flow’s limits once, in the view’s line, and a cell’s own limit in its panel, by their keys', () => {
     const page = draw({ state: 'compiled', flow: small() });
-    expect(page.querySelector('.view-facts')?.textContent).toBe('limits runs 3, returns 2, calls 40');
+    expect(page.querySelector('.view-facts')?.textContent).toBe('limits runs 3, returns 2, calls 40, leaves 3');
     click(page.querySelectorAll('thead .cell-head .head-button')[0]);
     const plan = page.querySelector('section[aria-label="Cell plan"]') as HTMLElement;
     expect(texts(plan, '.status-line').some((line) => line.startsWith('limits'))).toBe(false);
@@ -1404,7 +1404,7 @@ describe('the groups of rows and the view’s line, on both charts', () => {
   it('says the same in the view’s line on the matrix and on the flowchart, the arrows’ switch in its place, off on the matrix', () => {
     const page = draw({ state: 'compiled', flow: full() });
     const facts = () => page.querySelector('.view-facts')?.textContent;
-    const same = 'limits runs 3, returns 2, calls 40 · tools query · every_agent reads {each}_questions';
+    const same = 'limits runs 3, returns 2, calls 40, leaves 3 · tools query · every_agent reads {each}_questions';
     expect(facts()).toBe(same);
     const arrows = () => page.querySelector('.view-end .view-toggle input') as HTMLInputElement;
     expect(arrows().disabled).toBe(true);

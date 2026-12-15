@@ -43,6 +43,7 @@ fn drafting() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let draft = r#"
         title = "Draft"

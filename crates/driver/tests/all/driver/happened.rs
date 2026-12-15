@@ -33,6 +33,7 @@ fn asking_with_merge_gate(merge_gate: bool) -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#
     .to_string();
     let mut parts = vec![
@@ -1067,6 +1068,88 @@ fn consecutive_send_backs_wake_the_architect_without_gathering() {
     assert!(h.d().pending().iter().all(|todo| todo.work != ours));
 }
 
+// A cell whose last three returns each asked for no call and left the same version of what runs it undealt with, with
+// nothing new coming to it, is held: the work waits for the owner at it, the architect is told of the wait once, and its
+// `go_on` of the work lets the cell go on. Fails where the wait is not the owner's, is told again, or is not let go on.
+#[test]
+fn a_cell_that_left_the_same_version_three_times_in_a_row_wakes_the_architect_once_and_the_architect_lets_it_go_on() {
+    let (mut h, top, ours) = with_project_architect();
+    let (item, work) = h.add(under(top, "a cell that leaves what runs it", "judged"));
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    // While the first round is under way the owner's opinion is written and the request is written again. The cell is
+    // entered next for both and deals with the request alone, leaving the opinion; it is then entered for the opinion
+    // alone, asks for a call there, and is entered for the result and a request written meanwhile, again leaving it.
+    h.on(work, wrote("opinions", Outsider::Person, None));
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.returns(work, Came::hands_in(Vec::new()));
+    let deals_with_the_request = || Came::works(vec![BlockId::from("request")], Vec::new());
+    for _ in 0..2 {
+        h.returns(work, deals_with_the_request());
+        let todos = h.returns(work, Came::asks(vec![tool("test")]));
+        let call = (todos.iter())
+            .find_map(|todo| match &todo.effect {
+                Effect::Halt { halt, .. } => Some(*halt),
+                _ => None,
+            })
+            .expect("the tool is called");
+        h.on(work, wrote("request", Outsider::Person, None));
+        h.on(
+            work,
+            Event::Done {
+                halt: call,
+                result: "result".to_string(),
+            },
+        );
+    }
+    let todos = h.returns(work, deals_with_the_request());
+    assert_eq!(
+        h.decision(work),
+        Decision::Wait {
+            at: "write".into(),
+            on: vec![Waited::Left {
+                runs: 3,
+                blocks: vec![BlockId::from("opinions")]
+            }],
+        }
+    );
+    assert!(
+        waits_on_owner(&h, work)
+            .iter()
+            .any(|wait| wait.ends == driver::owner::Ends::LetGo { cell: "write".into() })
+    );
+    assert!(
+        rounds(&todos).contains(&(ours, "K1".to_string(), 1)),
+        "the architect is woken: {todos:?}"
+    );
+    was_told_wait(&h, ours, item, "undealt with");
+    let told_of_it = |h: &H| {
+        (entries(h, ours, "owner_waits").iter())
+            .filter(|entry| entry.contains("undealt with"))
+            .count()
+    };
+    assert_eq!(told_of_it(&h), 1);
+    // Its round asks for a batch that lets the work go on: the cell runs again, and the architect is told no more.
+    let call = asks_a_batch(&mut h, ours);
+    let acted = h.act_batch(
+        ours,
+        call,
+        "Nothing new is coming to it, and it may go on.",
+        vec![BatchAct::GoOn {
+            item: Named::Item(item),
+        }],
+    );
+    assert!(acted.made(), "{acted:?}");
+    assert!(
+        (h.d().pending().iter()).any(|todo| todo.work == work && matches!(&todo.effect, Effect::Round { .. })),
+        "the cell runs again: {:?}",
+        h.decision(work)
+    );
+    assert_eq!(told_of_it(&h), 1);
+}
+
 #[test]
 fn an_open_question_wakes_the_architect_when_it_blocks_the_merge() {
     let mut h = H::with_slots(vec![project_architect(true), asking_with_merge_gate(true)], SLOTS);
@@ -1560,6 +1643,7 @@ fn short_gated(gate: &[(&str, &str)]) -> flow::Compiled {
         runs = 2
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),
@@ -1735,6 +1819,7 @@ fn acting_keeper() -> flow::Compiled {
         runs = 3
         returns = 8
         calls = 8
+        leaves = 3
     "#;
     let parts = [
         ("lines/main.toml", ""),

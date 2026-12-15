@@ -287,7 +287,7 @@ pub(crate) fn ended_at(records: &Records, end: End) -> Option<Seq> {
 }
 
 /// What lets the work go on past this limit it waits at, with no words: the cell let go on, where the wait is a
-/// cell's limit of send-backs or of calls, and the run's halt given its result to go on, where the wait is a halt the
+/// cell's limit of send-backs, of calls or of leaves, and the run's halt given its result to go on, where the wait is a halt the
 /// run rests at its limit. None of any other wait, and of a halt that is not at its limit. [`waits`] says it in words,
 /// and a project's architect lets a work on past it by the same ([`limit_ends`]).
 pub fn limit_end(work: &work::Work, at: &CellId, waited: &Waited) -> Option<Ends> {
@@ -295,7 +295,7 @@ pub fn limit_end(work: &work::Work, at: &CellId, waited: &Waited) -> Option<Ends
         Waited::Halt { halt, .. } => {
             matches!(work.halts.get(halt), Some(Halt::AtLimit(_))).then_some(Ends::GoOn { halt: *halt })
         }
-        Waited::Limit { .. } | Waited::Calls { .. } => Some(Ends::LetGo { cell: at.clone() }),
+        Waited::Limit { .. } | Waited::Calls { .. } | Waited::Left { .. } => Some(Ends::LetGo { cell: at.clone() }),
         Waited::Precondition { .. }
         | Waited::Slot
         | Waited::Turn(_)
@@ -406,6 +406,18 @@ fn at_cell(
                     ("samples", samples.as_str()),
                     ("allowed", allowed.as_str()),
                 ],
+            );
+            if let Some(ends) = limit_end(kept.work, at, waited) {
+                push(waits, LIMIT.to_string(), why, ends);
+            }
+        }
+        Waited::Left { blocks, runs } => {
+            let runs = runs.to_string();
+            let blocks: Vec<&str> = blocks.iter().map(|block| block.as_str()).collect();
+            let blocks = blocks.join(", ");
+            let why = fill(
+                &words.left,
+                &[("cell", cell), ("runs", runs.as_str()), ("blocks", blocks.as_str())],
             );
             if let Some(ends) = limit_end(kept.work, at, waited) {
                 push(waits, LIMIT.to_string(), why, ends);
@@ -524,6 +536,7 @@ mod tests {
             runs = 3
             returns = 2
             calls = 3
+            leaves = 3
         "#;
         let write = r#"
             title = "Write"
@@ -905,6 +918,23 @@ mod tests {
             "no line was given: {}",
             calls[0].why
         );
+        let left = of(
+            &work,
+            &at(
+                "write",
+                vec![Waited::Left {
+                    runs: 3,
+                    blocks: vec!["happened".into(), "owner_waits".into()],
+                }],
+            ),
+        );
+        assert_eq!(keys(&left), [LIMIT]);
+        assert_eq!(
+            left[0].why,
+            "The cell returned 3 times in a row asking for no call and leaving happened, owner_waits undealt with at the same version, \
+             with nothing new coming to it, which is its limit."
+        );
+        assert_eq!(left[0].ends, Ends::LetGo { cell: "write".into() });
     }
 
     #[test]

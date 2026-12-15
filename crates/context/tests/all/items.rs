@@ -18,7 +18,7 @@ use crate::support;
 /// repository's file beside the flows and given as its latest twenty entries. Only the first names an item in each.
 fn keeper() -> flow::Compiled {
     let flow = "name = \"keeper\"\norder = [\"keep\"]\ndata = [\"talks\", \"architects\"]\n\n\
-                [limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\n";
+                [limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\nleaves = 1000\n";
     let mut files = test_support::texts(&[("lines/main.toml", ""), ("blocks/kept.toml", "shown = true\n")]);
     for datum in ["talks", "architects"] {
         let path = support::root().join(format!("data/{datum}.toml"));

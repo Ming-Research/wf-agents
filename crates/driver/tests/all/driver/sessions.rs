@@ -45,6 +45,7 @@ fn flow_source() -> flow::Source {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/engineer.toml", ""),
@@ -121,6 +122,7 @@ fn two_lines() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#
     .to_string();
     let parts = [
@@ -177,6 +179,7 @@ fn remarks() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#
     .to_string();
     let parts = [
@@ -686,6 +689,7 @@ fn at_limit_with(build_watches: &str, blocks: &[(&str, &str)]) -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let parts = [
         ("lines/engineer.toml", "anew_at_limit = true\n"),

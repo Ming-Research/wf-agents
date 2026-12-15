@@ -12,7 +12,7 @@ use crate::routes::{SHOWN, Shared, ask, edit, get_json, has, serve, set, tiny};
 #[tokio::test]
 async fn a_definition_that_compiles_is_given_whole_as_the_page_reads_it() {
     let router = serve(&Shared::new(Ok(tiny())));
-    let limits = |runs| json!({ "runs": runs, "returns": 2, "calls": 40 });
+    let limits = |runs| json!({ "runs": runs, "returns": 2, "calls": 40, "leaves": 3 });
     let may_merge = json!({
         "name": "may_merge",
         "words": "The owner let the work merge",

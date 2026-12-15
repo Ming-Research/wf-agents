@@ -590,3 +590,95 @@ fn a_cell_held_by_its_question_is_entered_for_a_thousand_new_versions_as_cheaply
         "{decision:?}"
     );
 }
+
+// A cell whose last three returns each left the same version is found held as cheaply after a thousand earlier runs as
+// after ten: its row of returns is read back to the third that left the version, and no further.
+#[test]
+fn a_cell_held_for_leaving_a_version_is_found_held_after_a_thousand_earlier_runs_as_cheaply_as_after_ten() {
+    let decision = reads_alike_after_writes(|earlier| {
+        let mut w = World::unending(vec![cell("keep", &["waits"], &["kept"])]);
+        runs_writing(&mut w, "keep", "kept", earlier);
+        w.person_writes("waits");
+        for _ in 0..3 {
+            w.start("keep");
+            w.finish_dealing("keep", &[], &[]);
+        }
+        w
+    });
+    assert!(
+        matches!(&decision, Decision::Wait { on, .. } if matches!(on[..], [Waited::Left { runs: 3, .. }])),
+        "{decision:?}"
+    );
+}
+
+// The same where a thousand runs that asked for calls, each a request new to the cell, lie between the returns that left
+// the version as where ten do: the row of returns is read along the runs that asked for no call.
+#[test]
+fn a_cell_held_for_leaving_a_version_is_found_held_through_a_thousand_runs_that_asked_for_calls_as_cheaply_as_through_ten()
+ {
+    let decision = reads_alike_after_writes(|asking| {
+        let mut w = World::unending(vec![cell("keep", &["waits"], &[])]);
+        w.person_writes("waits");
+        w.start("keep");
+        w.finish_dealing("keep", &[], &[]);
+        runs_asking(&mut w, "keep", asking);
+        for _ in 0..2 {
+            w.start("keep");
+            w.finish_dealing("keep", &[], &[]);
+        }
+        w
+    });
+    assert!(
+        matches!(&decision, Decision::Wait { on, .. } if matches!(on[..], [Waited::Left { runs: 3, .. }])),
+        "{decision:?}"
+    );
+}
+
+/// Runs of this cell that start, take their return, ask for a call that is a request new to the cell, finish having
+/// dealt with nothing and have the call's result, as many as `times`: written into the records directly, as
+/// [`runs_writing`] writes its runs.
+fn runs_asking(w: &mut World, cell: &str, times: usize) {
+    for _ in 0..times {
+        let run = RunId(w.id());
+        let at = w.tick();
+        w.records.push_started(Started {
+            run,
+            cell: cell.into(),
+            at,
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        let at = w.tick();
+        w.records.push_rounds(Round { run, at });
+        let at = w.tick();
+        w.records.push_returned(Returned {
+            run,
+            at,
+            calls_line: None,
+            ended: decide::Ending::CameBack,
+        });
+        let call = HaltId(w.id());
+        let at = w.tick();
+        w.records.push_halted(decide::Halted {
+            halt: call,
+            run,
+            on: None,
+            at,
+        });
+        let at = w.tick();
+        w.records.push_call_progress(decide::records::CallProgress {
+            at,
+            evidence: decide::records::CallEvidence::NewRequests { run, halts: vec![call] },
+        });
+        let at = w.tick();
+        w.records.push_finished(Finished {
+            run,
+            at,
+            writes: Vec::new(),
+            dealt_with: Some(Vec::new()),
+            waits_for: None,
+        });
+        let at = w.tick();
+        w.records.push_done(decide::Done { halt: call, at });
+    }
+}

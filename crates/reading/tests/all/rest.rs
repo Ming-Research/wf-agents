@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use decide::{Cell, CellId, Condition, Decision, Test, TestKind, TestName, Who};
 use reading::{Reading, Rest};
-use support::Says::{Matters, Nothing, Value};
+use support::Says::{DoesNotMatter, Matters, Nothing, Value};
 use support::{World, cell};
 
 /// The cell requires the named test.
@@ -458,6 +458,97 @@ fn a_cell_is_at_its_limit_of_ways_round_only_where_one_cell_sent_it_back_as_ofte
     assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
     w.let_go("implement");
     assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+}
+
+/// A cell kept by what happened and by waits, which writes nothing, and a person's version of each.
+fn keeping() -> World {
+    let mut w = World::unending(vec![cell("keep", &["happened", "waits"], &[])]);
+    w.person_writes("waits");
+    w.person_writes("happened");
+    w
+}
+
+/// The cell is entered for what is new to it, and its return deals with all of that but the waits.
+fn leaves_the_waits(w: &mut World) {
+    w.start("keep");
+    let dealt: Vec<String> = w.ran_by("keep").into_iter().filter(|block| block != "waits").collect();
+    let dealt: Vec<&str> = dealt.iter().map(String::as_str).collect();
+    w.finish_dealing("keep", &dealt, &[]);
+}
+
+// A version that another cell hands in as changing nothing in meaning over the one it was told of is no new data: the
+// returns that left the version before it still count as having left it, and the cell stays at its limit of leaves.
+#[test]
+fn a_version_a_run_hands_in_as_changing_nothing_does_not_end_the_row_of_returns_that_left_the_waits() {
+    let mut w = World::unending(vec![cell("other", &["go"], &["waits"]), cell("keep", &["waits"], &[])]);
+    w.person_writes("waits");
+    for _ in 0..3 {
+        w.start("keep");
+        w.finish_dealing("keep", &[], &[]);
+    }
+    assert_eq!(rest(&w), Rest::Waiting { at: id("keep") });
+    w.person_writes("go");
+    w.run("other", &[("waits", DoesNotMatter)]);
+    assert_eq!(
+        rest(&w),
+        Rest::Waiting { at: id("keep") },
+        "a version of what it left that changes nothing in meaning is no new data"
+    );
+}
+
+// A cell is at its limit of leaves where its last returns, as many in a row as the limit, each asked for no call and
+// left the same version of a block that runs it undealt with, and nothing else is new to it: a new version of what it
+// left or of another block that runs it ends the row, and the owner letting it go on counts the returns anew (decision
+// every-way-round-has-a-limit).
+#[test]
+fn a_cell_whose_last_returns_each_left_the_same_version_undealt_with_waits_for_the_owner_at_its_limit_of_leaves() {
+    let mut w = keeping();
+    for _ in 0..2 {
+        assert_eq!(rest(&w), Rest::Moving { at: id("keep") });
+        leaves_the_waits(&mut w);
+    }
+    assert_eq!(
+        rest(&w),
+        Rest::Moving { at: id("keep") },
+        "two returns are one short of the limit"
+    );
+    leaves_the_waits(&mut w);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("keep") });
+    w.person_writes("waits");
+    assert_eq!(
+        rest(&w),
+        Rest::Moving { at: id("keep") },
+        "a new version of what it left runs it"
+    );
+
+    let mut w = keeping();
+    for _ in 0..3 {
+        leaves_the_waits(&mut w);
+    }
+    assert_eq!(rest(&w), Rest::Waiting { at: id("keep") });
+    w.person_writes("happened");
+    assert_eq!(
+        rest(&w),
+        Rest::Moving { at: id("keep") },
+        "another block that runs it is new to it"
+    );
+
+    let mut w = keeping();
+    for _ in 0..3 {
+        leaves_the_waits(&mut w);
+    }
+    w.let_go("keep");
+    assert_eq!(rest(&w), Rest::Moving { at: id("keep") });
+    for _ in 0..2 {
+        leaves_the_waits(&mut w);
+    }
+    assert_eq!(
+        rest(&w),
+        Rest::Moving { at: id("keep") },
+        "two returns since the owner let the cell go on"
+    );
+    leaves_the_waits(&mut w);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("keep") });
 }
 
 // A point of a judge that the owner ruled on is no send back, and ends the judge's row: the cell's limit counts the

@@ -745,9 +745,10 @@ is given are in the data's table above; the page's are in part 2.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 - The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times
   in a run, a cell's runs in a row that only ask for calls with no verified progress and no request new to their row,
-  and three of K1's runs in a row
+  three of K1's runs in a row
   that each ask P1 for a change of the policy with no run of P1 for the owner's answer or words between, the flow's one
-  way round.
+  way round, and three of a cell's returns in a row that ask for no call and each leave the same versions of what runs
+  it undealt with, with nothing new coming to it (decision every-way-round-has-a-limit).
 
 ### The overseer
 

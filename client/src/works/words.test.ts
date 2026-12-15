@@ -289,6 +289,13 @@ describe('what a work does now, in words', () => {
     expect(nowWords(waiting)).toBe('Waiting for R1 or R2 · M1 · The plan is ready, which cell R1 or cell R2 can make hold');
   });
 
+  it('says the wait of a cell whose last returns each left the same versions undealt with, by the blocks and how many times', () => {
+    const left: Waited = { kind: 'left', runs: 3, blocks: ['owner_waits', 'happened'] };
+    expect(waitedWords(left)).toBe(
+      'the owner to let the cell go on: its last 3 returns in a row each asked for no call and left owner_waits, happened undealt with at the same version',
+    );
+  });
+
   it('names the cell a work is stopped at, for the owner or by the engine, and none while it is not so stopped', () => {
     expect(stoppedAt(doing({ kind: 'waits', at: 'merge', on: [precondition] }, [limit]))).toBe('merge');
     expect(stoppedAt(doing({ kind: 'stalled', at: 'I1', on: [], by: [], why: 'x' }))).toBe('I1');

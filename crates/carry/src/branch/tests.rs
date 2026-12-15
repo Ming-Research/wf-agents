@@ -37,6 +37,7 @@ order = [{order}]
 runs = 10
 returns = 10
 calls = 10
+leaves = 3
 "#
     );
     let files = [

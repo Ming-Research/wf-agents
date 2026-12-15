@@ -349,6 +349,9 @@ pub struct LimitsFile {
     pub returns: i64,
     /// How many calls one run may make.
     pub calls: i64,
+    /// How many returns in a row, each asking for no call, may leave the same versions of what runs a cell undealt
+    /// with, nothing new coming, before the work waits for the owner instead of entering the cell again.
+    pub leaves: i64,
 }
 
 /// The file of a line, `lines/<name>.toml`.

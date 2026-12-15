@@ -184,6 +184,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
                 runs: 3,
                 returns: 3,
                 calls: 3,
+                leaves: 3,
             },
             lines: Vec::new(),
             tests: Vec::new(),

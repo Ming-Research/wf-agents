@@ -41,6 +41,7 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#,
         order = if written {
             r#""write", "check", "land""#
@@ -587,6 +588,7 @@ fn turning_reviewed() -> Compiled {
         runs = 3
         returns = 2
         calls = 3
+        leaves = 3
     "#;
     let look = r#"
         title = "Look"

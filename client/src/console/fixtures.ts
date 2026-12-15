@@ -39,7 +39,7 @@ import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
 import { talkOf, talkPageOf } from './talk';
 
-const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
+const LIMITS: Limits = { runs: 3, returns: 2, calls: 40, leaves: 3 };
 
 type CellIn = {
   id: string;

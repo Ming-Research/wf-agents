@@ -51,7 +51,7 @@ fn following(line: &str) -> Compiled {
         ("blocks/tree.toml", "from = \"tree\"\nshown = true\n"),
     ];
     let source = Source {
-        flow: "name = \"following\"\norder = [\"make\", \"keep\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n"
+        flow: "name = \"following\"\norder = [\"make\", \"keep\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n"
             .to_string(),
         cells: [("make", make), ("keep", keep)]
             .iter()
