@@ -515,7 +515,7 @@ describe("the Settings view's Levels section", () => {
     expect(faint).toBeGreaterThan(0);
     const [, , third] = [...table.querySelectorAll('tbody tr')];
     const cells = [...third.querySelectorAll('td')];
-    expect(cells.map((c) => Number.parseFloat(getComputedStyle(c).opacity))).toEqual([faint, 1, 1, 1, 1, faint]);
+    expect(cells.map((c) => Number.parseFloat(getComputedStyle(c).opacity))).toEqual([faint, 1, 1, 1, 1, faint, 1]);
   });
 
   // Two programs stand side by side from 1200 pixels and one above the other below it, and the page stays in the window.
@@ -567,6 +567,13 @@ describe("the Settings view's Levels section", () => {
     const tag = [...head.querySelectorAll<HTMLElement>('.settings-tag')].find((t) => t.textContent === 'no table in the file')!;
     expect(tag.getBoundingClientRect().width).toBeGreaterThan(0);
     expect(tag.getBoundingClientRect().right).toBeLessThanOrEqual(head.getBoundingClientRect().right + 0.5);
+    const shared = [...section.querySelectorAll<HTMLInputElement>('[aria-label$=".new_session_at"]')];
+    expect(shared).toHaveLength(3);
+    for (const field of shared) {
+      expect(field.placeholder).toBe('Continue');
+      expect(field.getBoundingClientRect().width).toBeGreaterThan(0);
+      expect(field.getBoundingClientRect().right).toBeLessThanOrEqual(field.closest('td')!.getBoundingClientRect().right + 0.5);
+    }
     const rows = [...codex.querySelectorAll('tbody tr')];
     expect(rows).toHaveLength(3);
     for (const row of rows) {
@@ -575,7 +582,7 @@ describe("the Settings view's Levels section", () => {
         expect(box.getBoundingClientRect().right).toBeLessThanOrEqual(room.right + 0.5);
         expect(box.getBoundingClientRect().left).toBeGreaterThanOrEqual(room.left - 0.5);
       }
-      expect([...row.querySelectorAll<HTMLInputElement>('.session-limit')].map((box) => box.placeholder)).toEqual(['Model default', 'Continue']);
+      expect([...row.querySelectorAll<HTMLInputElement>('.session-limit')].map((box) => box.placeholder)).toEqual(['Model default']);
       expect(row.querySelector('select')?.selectedOptions[0].textContent).toBe('to give');
     }
     expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
@@ -588,7 +595,7 @@ describe("the Settings view's Levels section", () => {
     for (const program of section.querySelectorAll<HTMLElement>('.program-levels')) {
       const rows = [...program.querySelectorAll('tbody tr')];
       const widths = rows.map((r) => [...r.querySelectorAll('td')].map((c) => Math.round(c.getBoundingClientRect().width)));
-      expect(widths.every((w) => w.length === 5)).toBe(true);
+      expect(widths.every((w) => w.length === 4)).toBe(true);
       expect(new Set(widths.map((w) => w.join(','))).size).toBe(1);
       expect(rows.every((r) => r.querySelectorAll('td')[2].rowSpan === 1)).toBe(true);
     }

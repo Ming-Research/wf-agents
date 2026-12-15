@@ -83,7 +83,11 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const source = useSystemSource();
   const written = useMemo(() => changeables(page), [page]);
   const priced = useMemo(() => page.programs.filter((p) => p.priced).map((p) => p.name), [page.programs]);
-  const named = useMemo(() => ({ levels: page.levels, programs: page.programs }), [page.levels, page.programs]);
+  const named = useMemo(() => ({
+    levels: page.levels,
+    programs: page.programs,
+    configured: new Set(page.programs.filter((p) => page.tables.some((t) => t.name === `agents.programs.${p.name}` && !t.leftOut)).map((p) => p.name)),
+  }), [page.levels, page.programs, page.tables]);
   // What was typed is kept as it was typed, the file read anew under it: each key it changes stays changed. The keys a
   // model typed opens are among the keys while it stays typed.
   const [typed, setTyped] = useState<Draft>(keptDraft);

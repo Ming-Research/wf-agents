@@ -154,7 +154,10 @@ let_on_allowance_usd = 2.0
 # The levels of work, each a table named by the level: what work it is for. An item's level chooses the model of its
 # agents' rounds, which each program names for each level in its table; a line of the flow may run some levels above
 # its item's. The levels go in the order of their names, by number where they are numbers.
+# All programs share each level's optional new_session_at. Leave it out to keep the architect's session
+# through compaction. Set a token count to start fresh between runs on lines with `anew_at_limit`.
 [agents.levels.1]
+# new_session_at = 200000
 desc = "Easy work: small and clear, with little to work out"
 
 [agents.levels.2]
@@ -188,16 +191,7 @@ warm_minutes = 55
 3 = "claude-opus-5-5"
 4 = "claude-fable-5-1"
 
-# Only lines with `anew_at_limit` can start a fresh session at this many tokens. The engine checks between runs.
-# Leave out a level to keep its session through compaction. To preserve an earlier installation's restart policy,
-# copy its per-level compaction numbers to this table before upgrading.
-[agents.programs.claude.new_session_at]
-1 = 500_000
-2 = 500_000
-3 = 500_000
-4 = 500_000
-
-# Other lines keep their session. Omit a level to let the program choose when to compact it.
+# Omit a level to let the program choose when to compact it.
 # Claude accepts an override from 100000 to 1000000 tokens.
 [agents.programs.claude.compact_at]
 1 = 500000
@@ -221,9 +215,8 @@ warm_minutes = 55
 # 3 = "gpt-6.2-sol"
 # 4 = "gpt-6.2-astra"
 #
-## Codex uses each model's compaction policy and keeps the session. To ask for earlier compaction, set a
-## level in [agents.programs.codex.compact_at]. To start fresh between runs on lines with `anew_at_limit`,
-## set the level in [agents.programs.codex.new_session_at] instead. Both tables are optional.
+## Codex uses each model's compaction policy. To ask for earlier compaction, set a level in
+## [agents.programs.codex.compact_at].
 #
 ## `codex` reports no cost of its rounds, so each level's model has its prices here, in dollars a million tokens, as
 ## OpenAI's page of API prices gives them: a token sent fresh (`input`), one read from the prompt cache (`cached`) and

@@ -1475,8 +1475,10 @@ impl Inner {
         if anew_at_limit
             && self
                 .settings
-                .program_named(program.name())
-                .is_some_and(|table| table.new_session_at.contains_key(level))
+                .agents
+                .levels
+                .get(level)
+                .is_some_and(|entry| entry.new_session_at.is_some())
         {
             return Ok(program.deferred_compaction());
         }

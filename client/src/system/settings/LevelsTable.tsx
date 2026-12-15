@@ -6,8 +6,9 @@
 import { SETTINGS_CONTROL_WORDS, SETTINGS_LEVEL_WORDS as WORDS } from '../../works/words';
 import type { LevelSpent } from '../api';
 import { ViewTable } from '../parts';
+import { SessionLimit } from './KeyTable';
 import { groupsOf, highestAt, itemsOff, rangeOf, type Reach, roundsOff, runsAt } from './levels';
-import { type Changeable, keyText, type SectionProps } from './model';
+import { type Changeable, keyText, problem, type SectionProps } from './model';
 
 /// What the last 7 days gave, as the table says it of each level: the spend of each level that ran, or why none is known.
 export type Week = { kind: 'reading' } | { kind: 'read'; byLevel: LevelSpent[]; failed: string | null } | { kind: 'failed'; why: string };
@@ -30,7 +31,7 @@ function highestOf(c: Changeable | undefined, valueOf: (c: Changeable) => string
   return { c, value, at: highestAt(value, levels), file: highestAt(c.value, levels) };
 }
 
-export function LevelsTable({ page, keys, valueOf, set, week }: SectionProps & { week: Week }) {
+export function LevelsTable({ page, keys, valueOf, set, week, named }: SectionProps & { week: Week }) {
   const levels = page.levels;
   const byKey = new Map(keys.map((c) => [c.key, c]));
   const items = highestOf(byKey.get('items.highest_level'), valueOf, levels);
@@ -74,20 +75,23 @@ export function LevelsTable({ page, keys, valueOf, set, week }: SectionProps & {
       ),
     },
     WORDS.whatFor,
+    { head: WORDS.newSessionAt, title: WORDS.newSessionTip },
   ];
-  const shares = groups.length === 0 ? [6, 9, 10, 18, 57] : [5, 8, 9, 25, 15, 38];
+  const shares = groups.length === 0 ? [6, 9, 10, 18, 45, 12] : [5, 8, 9, 25, 15, 26, 12];
   return (
     <ViewTable heads={heads} shares={shares} label={WORDS.tableLabel}>
       {levels.map((level, at) => {
         const above = rounds.at >= 0 && at > rounds.at;
         const description = byKey.get(`agents.levels.${keyText(level)}.desc`);
+        const limit = byKey.get(`agents.levels.${keyText(level)}.new_session_at`);
         const said = description === undefined ? '' : valueOf(description);
         const itemsTaken = items.at === at;
         const roundsTaken = rounds.at === at;
         const moved =
           (itemsTaken && items.c !== undefined && items.value !== items.c.value) ||
           (roundsTaken && rounds.c !== undefined && rounds.value !== rounds.c.value) ||
-          (description !== undefined && said !== description.value);
+          (description !== undefined && said !== description.value) ||
+          (limit !== undefined && valueOf(limit) !== limit.value);
         return (
           <tr key={level} className={above ? 'above-rounds' : undefined}>
             <td
@@ -130,6 +134,18 @@ export function LevelsTable({ page, keys, valueOf, set, week }: SectionProps & {
                   title={said === description.value ? said : SETTINGS_CONTROL_WORDS.inTheFile(description.value, description.key)}
                   value={said}
                   onChange={(e) => set(description.key, e.target.value)}
+                />
+              )}
+            </td>
+            <td>
+              {limit !== undefined && (
+                <SessionLimit
+                  c={limit}
+                  value={valueOf(limit)}
+                  wrong={valueOf(limit) === limit.value ? null : problem(limit, valueOf(limit), named)}
+                  hint={WORDS.keepSession}
+                  help={WORDS.newSessionTip}
+                  onChange={(v) => set(limit.key, v)}
                 />
               )}
             </td>

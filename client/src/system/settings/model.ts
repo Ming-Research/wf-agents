@@ -113,7 +113,7 @@ export function opened(keys: Changeable[], valueOf: (c: Changeable) => string, p
 }
 
 /// What a key may be one of: the levels the file names.
-export type Named = { levels: string[]; programs?: SettingsPage['programs'] };
+export type Named = { levels: string[]; programs?: SettingsPage['programs']; configured?: Set<string> };
 
 /// The values a key that is one of what the file names may take, picked in a select; none for a key typed in a box.
 export function choicesOf(c: Changeable, named: Named): string[] | null {
@@ -135,11 +135,13 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
     case 'count': {
       if (value === '' && c.default?.kind === 'unset') return null;
       if (!/^\d+$/.test(value)) return keyWords.isCount(c.key);
-      const limits = /^agents\.programs\.([^.]+)\.(compact_at|new_session_at)\.[^.]+$/.exec(c.key);
-      const program = limits && named.programs?.find((p) => p.name === limits[1]);
-      if (program && (Number(value) < program.compactRange[0] || Number(value) > program.compactRange[1])) {
-        return `${c.key} — ${SETTINGS_PROGRAM_WORDS.contextRange(program.name, ...program.compactRange)}`;
-      }
+      const compact = /^agents\.programs\.([^.]+)\.compact_at\.[^.]+$/.exec(c.key);
+      const shared = c.key.endsWith('.new_session_at');
+      const outside = named.programs?.find((p) => {
+        const applies = shared ? named.configured?.has(p.name) : compact?.[1] === p.name;
+        return applies && (Number(value) < p.compactRange[0] || Number(value) > p.compactRange[1]);
+      });
+      if (outside) return `${c.key} — ${SETTINGS_PROGRAM_WORDS.contextRange(outside.name, ...outside.compactRange)}`;
       return c.least !== undefined && Number(value) < c.least ? keyWords.isCountLeast(c.key, c.least) : null;
     }
     case 'level':
@@ -253,7 +255,7 @@ export function sectionOf(key: string): SectionId {
     key === 'agents.highest_level' ||
     key === 'items.highest_level' ||
     key.startsWith('agents.levels.') ||
-    /^agents\.programs\.[^.]+\.(models\.|compact_at\.|new_session_at\.|prices\.)/.test(key)
+    /^agents\.programs\.[^.]+\.(models\.|compact_at\.|prices\.)/.test(key)
   ) {
     return 'levels';
   }
@@ -311,7 +313,7 @@ export function pendings(changed: Changeable[], valueOf: (c: Changeable) => stri
     seen.add(c.key);
     const display = (text: string) => {
       if (text === '' && c.key.includes('.compact_at.')) return SETTINGS_LEVEL_WORDS.modelDefault;
-      if (text === '' && c.key.includes('.new_session_at.')) return SETTINGS_LEVEL_WORDS.keepSession;
+      if (text === '' && c.key.endsWith('.new_session_at')) return SETTINGS_LEVEL_WORDS.keepSession;
       return shown(text);
     };
     const was = c.leftOut && c.default?.kind === 'value' && c.value !== '' ? `${c.value} (default)` : display(c.value);

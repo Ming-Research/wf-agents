@@ -2178,12 +2178,12 @@ export const SETTINGS_LEVEL_WORDS = {
   prices: 'Price in · cached · out ($ a million tokens)',
   compactsAt: 'Compact at',
   newSessionAt: 'New session',
-  newSessionWhat: 'new session at',
+  newSessionLabel: (level: string): string => `Level ${level} new session at`,
   modelDefault: 'Model default',
   keepSession: 'Continue',
-  sessionLimits: 'Both limits are in tokens. Clear Compact at to use the model default. Clear New session to let the architect continue after compaction.',
+  sessionLimits: 'New session applies to all programs. Leave it blank to keep the architect’s session after compaction. Compact at overrides each model’s default. Both use tokens.',
   compactTip: 'Ordinary sessions keep going after compaction. The model may compact earlier.',
-  newSessionTip: 'Only lines that allow a fresh session use this limit. They start fresh at the next safe round. The model may compact earlier.',
+  newSessionTip: 'All programs share this token limit. The architect starts fresh between runs after pending replies. Leave blank to continue.',
   /// What the head of the column of items' highest level says on pointing at it.
   itemsHead: 'items.highest_level: the highest level an item may be put at',
   /// What the head of the column of rounds' highest level says on pointing at it.
@@ -2421,6 +2421,7 @@ export const SETTINGS_CONTROL_WORDS = {
   more: 'More',
   leftOut: KEY_LEFT_OUT,
   /// What the column of what the engine runs with says on pointing, and what stands after the value.
+  untilRestart: (value: string): string => `The engine still uses ${value} tokens until it restarts.`,
   runsNow: 'The engine runs with this now: a save here gives it at once',
   runsLater: 'The engine reads the file as it starts, and runs with what it read until it starts again',
   writtenWithModel: 'written with the model',
