@@ -1112,6 +1112,179 @@ fn an_engine_pause_of_one_work_runs_the_architect_without_gathering() {
     was_told_wait(&h, ours, item, "paused");
 }
 
+fn engine_pause(why: &str) -> Event {
+    Event::Paused {
+        by: Pauser::Engine,
+        why: Some(why.to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    }
+}
+
+/// A project architect that answers, told of a work the engine paused while its round was under way, as it does when the
+/// work's spend passes its budget: the round ends sent back and the pause holds the next one, so that the work goes on
+/// once it is let on and waits on the owner for the pause until then. The architect's round for that entry is under way.
+/// Gives the project's root, the architect's work, the item and the work.
+fn a_pause_holds_a_sent_back_round() -> (H, ItemNumber, WorkNumber, ItemNumber, WorkNumber) {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "a work over its budget", "plain"));
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    h.on(work, engine_pause("It has spent more than its budget."));
+    h.returns(work, Came::asks(vec![]));
+    assert!(
+        matches!(h.decision(work), Decision::GoOn { .. }),
+        "the sent-back run goes on once the pause is lifted: {:?}",
+        h.decision(work)
+    );
+    assert!(
+        waits_on_owner(&h, work)
+            .iter()
+            .any(|wait| wait.ends == driver::owner::Ends::Resume),
+        "the work waits on the owner for the pause"
+    );
+    (h, top, ours, item, work)
+}
+
+/// Whether a round of the work is to be given or is under way.
+fn has_a_round(h: &H, work: WorkNumber) -> bool {
+    (h.d().pending().iter()).any(|todo| todo.work == work && matches!(todo.effect, Effect::Round { .. }))
+}
+
+// The engine pauses a work while its round is under way; the round ends, sent back, and the work's next round is held by
+// the pause. The work waits on the owner for the pause from then on, and the architect is told of it once, and is not
+// run again for it, whatever else the driver keeps afterwards. Fails where a later call that keeps something tells the
+// architect of the same pause again and runs it.
+#[test]
+fn an_engine_pause_that_holds_a_round_sent_back_tells_the_architect_once() {
+    let (mut h, top, ours, item, _) = a_pause_holds_a_sent_back_round();
+    let told = entries(&h, ours, "owner_waits");
+    assert_eq!(told.len(), 1, "told of the pause: {told:?}");
+    was_told_wait(&h, ours, item, "paused");
+    h.hands_in(ours, &[]);
+    assert!(!has_a_round(&h, ours), "the architect has nothing new to run on");
+    h.add(under(top, "one more item", "plain"));
+    assert_eq!(
+        entries(&h, ours, "owner_waits"),
+        told,
+        "the pause that stands is not told again by later calls"
+    );
+    assert!(
+        !has_a_round(&h, ours),
+        "the pause that stands does not run the architect again"
+    );
+}
+
+// The check of a wait the architect was given says a pause that holds a sent-back round stands, and that it is gone
+// once the work is let on and goes on by itself (when it says nothing of any wait). Fails where it says nothing while
+// the pause stands.
+#[test]
+fn the_check_of_a_delivered_wait_says_a_pause_that_holds_a_sent_back_round_stands() {
+    let (mut h, _, ours, _, work) = a_pause_holds_a_sent_back_round();
+    let reference = references_of_all(&h, ours, "owner_waits").remove(0);
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let now = h.now();
+    assert!(
+        matches!(
+            h.d().check_owner_wait(ours, call, &reference, now),
+            Some(driver::OwnerWaitStatus::Waiting(_))
+        ),
+        "the pause holds the work's next round, so the work waits on the owner"
+    );
+    h.let_on(work);
+    assert!(
+        h.d().check_owner_wait(ours, call, &reference, now).is_none(),
+        "the work's cell runs, and a work whose cell runs says nothing of its waits"
+    );
+}
+
+// A return that names the waits as dealt with while a pause that holds a sent-back round stands, and nothing was done
+// about it, is sent back naming the pause. Fails where the return is taken.
+#[test]
+fn a_return_that_deals_with_a_pause_that_holds_a_sent_back_round_is_sent_back_naming_it() {
+    let (mut h, _, ours, _, _) = a_pause_holds_a_sent_back_round();
+    let standing = references_of_all(&h, ours, "owner_waits");
+    assert_eq!(standing.len(), 1);
+    deals_with_everything(&mut h, ours);
+    assert!(!was_taken(&h, ours), "the pause stands, so the return is sent back");
+    assert_eq!(sent_back_for(&h, ours), standing);
+}
+
+// A pause the work gets after it was let on is another occurrence: the architect is told of it, with a reference of its
+// own, besides the first. Guards that a wait already told hides no later one.
+#[test]
+fn a_later_engine_pause_of_the_same_work_is_told_as_a_pause_of_its_own() {
+    let (mut h, _, ours, _, work) = a_pause_holds_a_sent_back_round();
+    h.let_on(work);
+    h.on(work, engine_pause("It has spent more than its budget again."));
+    h.returns(work, Came::asks(vec![]));
+    let references = references_of_all(&h, ours, "owner_waits");
+    assert_eq!(references.len(), 2, "told of both pauses: {references:?}");
+    assert_ne!(references[0], references[1]);
+}
+
+// A work with two questions has one answered, so that its cell runs; a person pauses the work and the cell's round is
+// sent back, the pause holding the next; the work is let on and hands in. The question that stands again is the same
+// wait and is not told again, though the work waited for no one while its cell ran and for the one who lifts the pause
+// in between. Fails where the architect is told of the question a second time.
+#[test]
+fn a_question_that_stands_again_after_a_person_paused_the_work_is_not_told_again() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (_, work) = h.add(under(top, "Two decisions for the owner", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true), question("timing", true)];
+    h.returns(work, came);
+    let notices = entries(&h, ours, "owner_waits");
+    assert_eq!(notices.len(), 2);
+    let version = waits_on_owner(&h, work)
+        .into_iter()
+        .find_map(|wait| match wait.ends {
+            driver::owner::Ends::Answer {
+                question,
+                version: Some(version),
+            } if question == "scope" => Some(version),
+            _ => None,
+        })
+        .expect("the scope question waits");
+    h.on(
+        work,
+        Event::Answer {
+            question: "scope".to_string(),
+            version,
+            option: 1,
+            why: None,
+        },
+    );
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Person,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    );
+    h.returns(work, Came::asks(vec![]));
+    assert!(
+        matches!(h.decision(work), Decision::GoOn { .. }),
+        "the pause holds the sent-back round: {:?}",
+        h.decision(work)
+    );
+    h.let_on(work);
+    h.hands_in(work, &[]);
+    assert_eq!(waits_on_owner(&h, work).len(), 1, "the other question stands");
+    assert_eq!(
+        entries(&h, ours, "owner_waits"),
+        notices,
+        "the question that stands again is not told again"
+    );
+}
+
 #[test]
 fn first_enabling_answers_gives_the_idle_architect_the_switch_and_existing_wait_together() {
     let (mut h, top, ours) = with_project_architect();

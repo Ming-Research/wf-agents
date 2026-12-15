@@ -158,8 +158,8 @@ pub struct Watched {
     /// times the work's cells were let go on, so that a stop after a letting go is another stop.
     pub at_limit: BTreeSet<(ItemNumber, String, usize)>,
     owner_waits: BTreeMap<(ItemNumber, WaitKey), String>,
-    /// The waits that stand, and those that stood when their work last waited, kept while it goes on by itself: a wait
-    /// that stands again once its work's cell has run is the same occurrence, not one to tell again.
+    /// Every wait that stood, of the works the set is worked out of, only added to: an occurrence of a wait is told
+    /// once, and one that stands again once its work's cell has run is the same occurrence.
     stood: BTreeSet<(ItemNumber, WaitKey)>,
     /// Each item whose work is stuck, and whether it is so because its records cannot be a work's.
     pub stuck: BTreeMap<ItemNumber, bool>,
@@ -421,7 +421,7 @@ pub(crate) struct OfWork {
     /// the work was let go on.
     limited: Option<(String, usize)>,
     owner_waits: BTreeMap<WaitKey, String>,
-    /// The keys of `owner_waits`, or, while the work goes on by itself, those that stood when it last waited.
+    /// The keys of every wait of the work that stood, only added to.
     stood: BTreeSet<WaitKey>,
     /// Whether the work is stuck, and whether it is so because its records cannot be a work's.
     stuck: Option<bool>,
@@ -1189,7 +1189,7 @@ impl Driver {
                     told.revision = held.revision;
                     ended_waits.remove(number);
                     if watches_wait() && decide::engine_hold(&held.work.records).is_some() {
-                        let (_, waits) = work_waits(held, decide::Room::FREE);
+                        let waits = work_waits(held, decide::Room::FREE);
                         if !waits.is_empty() {
                             ended_waits.insert(*number, waits);
                         }
@@ -1210,21 +1210,20 @@ impl Driver {
                 match held.standing {
                     Standing::Going => {
                         let at = at_once.get_or_insert_with(|| self.at_once());
-                        let (going_on, waits) = work_waits(held, self.room_at(*number, at));
-                        of.owner_waits = waits;
-                        // A work that goes on by itself waits for no one, though what it waited for stands: what stood
-                        // is kept until it waits again, and a wait that stands then is not told again.
-                        of.stood = match old {
-                            Some(old) if going_on => old.stood.clone(),
-                            _ => of.owner_waits.keys().cloned().collect(),
-                        };
+                        of.owner_waits = work_waits(held, self.room_at(*number, at));
                     }
                     Standing::Ended(_) if decide::engine_hold(&held.work.records).is_some() => {
-                        of.owner_waits = work_waits(held, decide::Room::FREE).1;
-                        of.stood = of.owner_waits.keys().cloned().collect();
+                        of.owner_waits = work_waits(held, decide::Room::FREE);
                     }
                     _ => {}
                 }
+                // A key names one occurrence of a wait, so the keys are only added to: the occurrence is told once,
+                // whatever the work does between (it waits for no one while its cell runs), and a wait that stands
+                // again once its cell has run is not told again.
+                if let Some(old) = old {
+                    of.stood.clone_from(&old.stood);
+                }
+                of.stood.extend(of.owner_waits.keys().cloned());
             }
             match old {
                 // No round of the work ended since: the rounds past their lines are those judged before.
@@ -1899,7 +1898,9 @@ pub(crate) fn current_waits(held: &Held, room: decide::Room) -> Option<Vec<(Wait
 }
 
 /// The same, with whether the work goes on by itself, a cell's round due or under way: it waits for no one then, so
-/// that a wait that stands is not among its waits, and neither is it cleared.
+/// that a wait that stands is not among its waits, and neither is it cleared. A run at rest whose next round the work's
+/// own pause holds back does not go on by itself: the work waits for the one who lifts the pause, as the owner's page
+/// says of it.
 pub(crate) fn current_state(held: &Held, room: decide::Room) -> Option<(bool, Vec<(WaitKey, owner::Waiting)>)> {
     let records = &held.work.records;
     let decision = match held.standing {
@@ -1910,17 +1911,21 @@ pub(crate) fn current_state(held: &Held, room: decide::Room) -> Option<(bool, Ve
     if matches!(decision, decide::Decision::Fault(_)) {
         return None;
     }
-    let going_on = matches!(
-        decision,
+    let holder = match decision {
+        decide::Decision::GoOn { .. } => engine::held(&held.flow, &held.work, room),
+        _ => None,
+    };
+    let going_on = match decision {
+        decide::Decision::GoOn { .. } => holder != Some(decide::Holder::Pause),
         decide::Decision::Run { .. }
-            | decide::Decision::Busy { .. }
-            | decide::Decision::GoOn { .. }
-            | decide::Decision::Hurry { .. }
-            | decide::Decision::Abandon { .. }
-    );
+        | decide::Decision::Busy { .. }
+        | decide::Decision::Hurry { .. }
+        | decide::Decision::Abandon { .. } => true,
+        _ => false,
+    };
     Some((
         going_on,
-        owner::waits(&held.kept(), records, None, &decision, None, owner::Shared::default())
+        owner::waits(&held.kept(), records, None, &decision, holder, owner::Shared::default())
             .into_iter()
             .filter_map(|wait| {
                 let key = match &wait.ends {
@@ -1943,12 +1948,12 @@ pub(crate) fn current_state(held: &Held, room: decide::Room) -> Option<(bool, Ve
     ))
 }
 
-/// What a work waits on the owner for, and whether it goes on by itself, so that what it waited for is not known now.
-fn work_waits(held: &Held, room: decide::Room) -> (bool, BTreeMap<WaitKey, String>) {
+/// What a work waits on the owner for, in the words an entry gives it.
+fn work_waits(held: &Held, room: decide::Room) -> BTreeMap<WaitKey, String> {
     // default: a work with no decision, its records at fault or its flow not installed, goes on by no cell and waits on
     // no one here.
-    let (going_on, waits) = current_state(held, room).unwrap_or_default();
-    let waits = waits
+    let (_, waits) = current_state(held, room).unwrap_or_default();
+    waits
         .into_iter()
         .map(|(key, wait)| {
             let why = first_words(&wait.why);
@@ -1958,8 +1963,7 @@ fn work_waits(held: &Held, room: decide::Room) -> (bool, BTreeMap<WaitKey, Strin
             };
             (key, why)
         })
-        .collect();
-    (going_on, waits)
+        .collect()
 }
 
 impl Watched {

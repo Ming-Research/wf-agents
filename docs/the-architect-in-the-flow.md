@@ -226,7 +226,7 @@ Unlike what happened, the owner's words and what the overseer or another archite
 | `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
 | `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
-| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; a wait that stands again once its work's cell has run is the same wait and is not handed again | those new to K1, the earliest twenty |
+| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a question's version, a limit) is handed once, and one that stands again once its work's cell has run, or while a pause holds its sent-back round, is the same wait and is not handed again, but at a handoff (the switch turned on, a flow installed) | those new to K1, the earliest twenty |
 | `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
