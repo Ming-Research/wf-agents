@@ -180,6 +180,9 @@ import {
   type BodySection,
   type Choice,
   heldAt,
+  heldWords,
+  inThreads,
+  latestNotTaken,
   type Message,
   type MessageCell,
   messagesAbout,
@@ -393,12 +396,6 @@ function useSending<T = Act>(act: (what: T) => Promise<unknown>) {
 /// Why what the owner did was refused, in words.
 const refusal = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/// Display names beside the composer’s mention suggestions.
-const MENTIONS: Record<string, string> = {
-  architect: 'Architect',
-  assistant: 'Assistant',
-};
-
 /// Who writes a message or is named in one, in words: a cell, such as one that asked a question, by its title in the
 /// work's flow.
 function writerOf(x: Who | MessageCell, page: WorkPage | null): string {
@@ -407,8 +404,6 @@ function writerOf(x: Who | MessageCell, page: WorkPage | null): string {
       return actorSaid('Owner');
     case 'architect':
       return projectArchitect(page?.project);
-    case 'assistant':
-      return actorSaid({ Session: x });
     default:
       return titleOf(page, x);
   }
@@ -1287,9 +1282,16 @@ function ItemView({
       return now === undefined || read === null ? [] : heldMessages(now, read, w, w.cell);
     });
     const readSo = held.length === 0 ? body.messages : [...body.messages, ...held].sort((a, b) => a.at - b.at);
-    return said.length === 0 ? readSo : [...readSo, ...said];
+    return inThreads(said.length === 0 ? readSo : [...readSo, ...said]);
   }, [paged, words, read, body, said]);
   const keys = useMemo(() => messageKeys(messages), [messages]);
+  // Under the owner's latest words to each cell that it has not taken, why it has not: which cell takes them, and what
+  // the work does now.
+  const notTaken = useMemo(() => latestNotTaken(messages), [messages]);
+  const heldNote = (i: number): string | null => {
+    const cell = messages[i].to.find((c) => notTaken.get(c) === i);
+    return cell === undefined ? null : heldWords(work, cell, titleOf(read, cell));
+  };
   const about = (c: Choice) => messagesAbout(messages, c);
   // Whether a message is a reply the engine says the owner has not read.
   const isUnread = (m: Message): boolean => m.reply !== undefined && replyIsUnread(unread, m.reply);
@@ -1957,6 +1959,7 @@ function ItemView({
             followed={followed}
             mark={markReply}
             pointers={pointersOf(messages[i].who === 'owner' ? null : keys[i])}
+            held={heldNote(i)}
           />
         ))}
         <div className="write-box cw-compose">
@@ -1968,8 +1971,6 @@ function ItemView({
               key={draftKey(work.number, d.block)}
               work={work}
               draft={d.block}
-              // default: a cell on no line is offered by its id where `@` is typed.
-              line={read?.outline.cells.find((c) => c.id === cell)?.line ?? cell}
               to={to}
               reaches={reaches}
               title={(c) => titleOf(read, c)}
@@ -2326,6 +2327,7 @@ function ItemView({
                       : undefined
                   }
                   pointers={(i) => pointersOf(messages[i]?.who === 'owner' ? null : keys[i])}
+                  held={heldNote}
                   setMessageTo={setMessageTo}
                   quote={quoteTo?.to === 'agents' ? quote : null}
                   unquote={() => takeQuote(quoteHeld)}
@@ -3109,7 +3111,7 @@ function RulingBox({ ruling, act, links }: {
 /// picked at first is the line the work stands at, else the one it reached last; where none takes them, none is picked,
 /// no box is drawn, and why is said once, under the lines. The line under the box names the cell the words reach by its
 /// title.
-function Agents({ work, page, messages, keys, elsewhere, aim, earlier = 0, above, isUnread, followed, mark, section, shut, onTurn, pointers, setMessageTo, quote, unquote, box, act, sent }: {
+function Agents({ work, page, messages, keys, elsewhere, aim, earlier = 0, above, isUnread, followed, mark, section, shut, onTurn, pointers, held, setMessageTo, quote, unquote, box, act, sent }: {
   work: Summary;
   /// Where the owner's words go (`aimOf`), worked out by the window once for every box that takes them.
   aim: Aim;
@@ -3137,6 +3139,8 @@ function Agents({ work, page, messages, keys, elsewhere, aim, earlier = 0, above
   onTurn: (open: boolean) => void;
   /// What a message, by its place, draws at its pointers to the questions.
   pointers: (at: number) => Pointers;
+  /// What a message, by its place, says of why the cell has not taken it, where it is the latest the cell has not.
+  held: (at: number) => string | null;
   /// The line the owner chose the message goes to; it is set here.
   setMessageTo: (line: string) => void;
   quote: string | null;
@@ -3171,6 +3175,7 @@ function Agents({ work, page, messages, keys, elsewhere, aim, earlier = 0, above
             followed={followed}
             mark={mark}
             pointers={pointers(i)}
+            held={held(i)}
           />
         ),
       )}
@@ -3208,7 +3213,6 @@ function Agents({ work, page, messages, keys, elsewhere, aim, earlier = 0, above
               key={draftKey(work.number, `${target.line}_spoken_to`)}
               work={work}
               draft={`${target.line}_spoken_to`}
-              line={target.line}
               to={target.to}
               reaches={reaches}
               title={(cell) => titleOf(read, cell)}
@@ -3235,7 +3239,7 @@ const sameTo = (a: SpokenTo, b: SpokenTo): boolean =>
 /// its first line its writer, the word Unread after a reply the owner has not read, to whom, when, and of the owner's
 /// words whether the cell has taken them; the owner's on the accent's tint, a reply not read on the ground of what is
 /// unread, a click on a reply turning it read or not read; then the passage it quotes and what it says.
-function MessageRow({ name, work, page, message, at, unread, followed, mark, pointers }: {
+function MessageRow({ name, work, page, message, at, unread, followed, mark, pointers, held }: {
   /// Its key (`messageKeys`), by which the window finds it to keep it where it stands.
   name: string;
   work: number;
@@ -3251,6 +3255,8 @@ function MessageRow({ name, work, page, message, at, unread, followed, mark, poi
   mark: (m: Message, read: boolean) => void;
   /// What it draws at its pointers to the questions.
   pointers: Pointers;
+  /// Why the cell the owner's words went to has not taken them, said under them; none where it has, or took later ones.
+  held: string | null;
 }) {
   const m = message;
   const to = m.to.map((x) => writerOf(x, page)).join(', ');
@@ -3275,6 +3281,7 @@ function MessageRow({ name, work, page, message, at, unread, followed, mark, poi
       </div>
       {m.quote !== null ? <blockquote className="cw-quote">{m.quote}</blockquote> : null}
       <Markdown text={m.text} pointers={pointers} />
+      {held !== null && <p className="muted small cw-held">{held}</p>}
     </div>
   );
 }
@@ -3577,12 +3584,11 @@ function QuotedBlock({ quote, unquote }: { quote: string; unquote: () => void })
 }
 
 /// The box for what the owner says to one cell of one work, its draft kept as it is typed under the name `draft`, with
-/// the passage quoted into it over it, and the names one can write to offered when `@` is typed.
-function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, act, sent }: {
+/// the passage quoted into it over it. The words go to the cell the engine chooses, and no name typed with them reaches
+/// anyone.
+function Compose({ work, draft, to, reaches, title, quote, unquote, box, act, sent }: {
   work: Summary;
   draft: string;
-  /// The line the message goes to.
-  line: string;
   /// What the message is said to.
   to: SpokenTo;
   /// The cell it reaches, as the engine chooses it.
@@ -3595,20 +3601,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
   sent: (message: Message) => void;
 }) {
   const message = useDraft(draftKey(work.number, draft));
-  const { text, type, waiting, refused } = message;
-  const working = !ended(work);
-  // Typing `@` offers the names one can write to: the line the message goes to, only while a work goes on, then the
-  // architect and the assistant.
-  const naming = /(^|\s)@(\w*)$/.exec(text);
-  const others: Who[] = ['architect', 'assistant'];
-  const offered = [...(working ? [line] : []), ...others].filter((x) =>
-    // default: no name typed is the empty prefix, which every line begins with.
-    x.startsWith((naming?.[2] ?? '').toLowerCase()),
-  );
-  const name = (x: string) => {
-    type(text.replace(/@(\w*)$/, `@${x} `));
-    box.current?.focus();
-  };
+  const { text, waiting, refused } = message;
   const submit = () => {
     void message.send((words) => act({ kind: 'say', to, words: quote === null ? words : withQuote(quote, words) })).then((done) => {
       if (done === null) return;
@@ -3630,17 +3623,7 @@ function Compose({ work, draft, line, to, reaches, title, quote, unquote, box, a
         placeholder={MESSAGE_BOX.empty}
         onKeyDown={sendsOnKey(submit)}
       />
-      {naming !== null && offered.length > 0 ? (
-        <div className="cw-names">
-          {offered.map((x) => (
-            <button key={x} type="button" className="button" onClick={() => name(x)}>
-              {Object.hasOwn(MENTIONS, x) ? `@${x} · ${MENTIONS[x]}` : `@${x}`}
-            </button>
-          ))}
-        </div>
-      ) : null}
       <div className="write-line">
-        {/* Only the cell the engine chooses: a name written with `@` is the owner's words, and reaches no one of itself. */}
         <span className="muted small write-readers">Goes to {title(reaches)}</span>
         <Button disabled={waiting || text.trim() === ''} title={waiting ? MESSAGE_BOX.waiting : SEND_KEYS} keys={MESSAGE_BOX.key} onClick={submit}>
           {MESSAGE_BOX.send}

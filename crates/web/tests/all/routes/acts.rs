@@ -555,6 +555,13 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
         (json!(true), json!(1)),
         "{one}"
     );
+    // The reply says which of the owner's words it answers, by their number among the block's versions, the run having
+    // begun from them; the owner's words answer none, and a page of the reply alone says it as the whole page does.
+    let answered: Vec<Value> = (words["versions"].as_array().unwrap().iter())
+        .map(|v| v["version"]["repliesTo"].clone())
+        .collect();
+    assert_eq!(answered, [Value::Null, json!(1)], "{words}");
+    assert_eq!(one["versions"][0]["version"]["repliesTo"], json!(1), "{one}");
     // Held where it stands, so that nothing but a clear changes what the items say.
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     pass(20_000).await;
@@ -618,6 +625,54 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     assert_eq!(post(router, ACTS, &json!({ "kind": "unfollow" })).await, done);
     let (given, followed, ..) = items_since(cursor).await;
     assert_eq!((given, followed), (vec![2], json!(false)));
+}
+
+// The owner's words to a line of a work that has run nothing, as one added and not let on yet, are taken: the page's
+// reading of where they would go names the line's first cell with words, with no reason refused; they are kept as a
+// version of that cell's own words, taken by none while the work is paused, and the cell is told them as it first runs
+// once the work is let on. Fails where the engine refuses words to a line no cell of which has run, as it once did.
+#[tokio::test(start_paused = true)]
+async fn words_to_a_line_of_a_work_not_let_on_are_taken_and_the_first_run_of_the_cell_is_told_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let (flow, script) = trial_with_words();
+    let (running, _, _) = running_compiled(
+        Box::new(store),
+        dir,
+        Scripted::new(script).carriers(&crate::routes::projects()),
+        flow,
+        crate::routes::levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let done = (StatusCode::NO_CONTENT, Value::Null);
+    added_followed(router).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let engineer = (page["speaking"].as_array().unwrap().iter())
+        .find(|s| s["to"] == json!({ "kind": "line", "line": "engineer" }))
+        .unwrap_or_else(|| panic!("the page says nothing of the engineer's line: {page}"));
+    assert_eq!(
+        (engineer["cell"].clone(), engineer["refused"].clone()),
+        (json!("plan"), Value::Null),
+        "{page}"
+    );
+    let say = json!({ "kind": "say", "to": { "kind": "line", "line": "engineer" }, "words": "Keep it short." });
+    assert_eq!(
+        post(router, ACTS, &say).await,
+        (StatusCode::OK, json!({ "reached": "plan" }))
+    );
+    // The work is paused and has run nothing, so no run of the plan has been told the words, however long it waits.
+    pass(20_000).await;
+    assert_eq!(taken_words(router).await, [false]);
+    assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
+    for _ in 0..100 {
+        pass(250).await;
+        if taken_words(router).await.len() == 2 {
+            break;
+        }
+    }
+    // The plan began from the words and answered them.
+    assert_eq!(taken_words(router).await, [true, false]);
 }
 
 // An item added with `follow` set is followed, and one added without it is not: the command line sets it for the

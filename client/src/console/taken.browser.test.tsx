@@ -126,5 +126,7 @@ describe("the owner's words to a cell, in the item's window", () => {
     await expect.poll(() => marks().length).toBe(2);
     expect(marks().every((words) => words.startsWith('Taken by'))).toBe(true);
     expect(container.querySelectorAll('.cw-message svg.cw-waiting').length).toBe(0);
+    // Nothing waits, so no message says why it does.
+    expect(container.querySelectorAll('.cw-held').length).toBe(0);
   });
 });

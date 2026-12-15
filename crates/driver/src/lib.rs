@@ -413,7 +413,6 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
             "refused_why.no_one_none_of_the_line",
             &waits.refused_why.no_one_none_of_the_line,
         ),
-        ("refused_why.no_one_not_reached", &waits.refused_why.no_one_not_reached),
         (
             "refused_why.no_one_not_spoken_to",
             &waits.refused_why.no_one_not_spoken_to,

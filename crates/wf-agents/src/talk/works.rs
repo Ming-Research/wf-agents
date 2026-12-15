@@ -2006,6 +2006,7 @@ mod tests {
             reply: false,
             read,
             taken: false,
+            replies_to: None,
         };
         let block = |name: &str, count: u64, versions: Vec<Version>| Block {
             name: name.to_string(),
@@ -2408,6 +2409,7 @@ mod tests {
                 reply: false,
                 read: false,
                 taken: false,
+                replies_to: None,
             }],
         };
         let mut page = work(0, 0, 0, 0, 0);

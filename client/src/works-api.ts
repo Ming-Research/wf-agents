@@ -867,6 +867,10 @@ export interface Version {
   /// version, or that had it put into its round, as the engine says. Absent from an engine that does not give it yet,
   /// as not taken.
   taken?: boolean;
+  /// Of a cell's reply, the number among the block's versions of the owner's words it answers: the latest of them the
+  /// run that wrote it was told of, which the replies before it did not answer already. Absent of any other version, of a
+  /// reply that answers none, and from an engine that does not give it yet.
+  repliesTo?: number | null;
 }
 
 export interface Block {

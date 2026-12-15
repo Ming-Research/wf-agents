@@ -1008,7 +1008,8 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
 /// The cell of these, the cells of one line that count, that the line has reached: the one with a run neither finished
 /// nor abandoned, the one whose run started last where more than one has; with none, the one the work waits or stalls
 /// at; else the one whose run started last; none where no run of any of them started and the work stands at none of
-/// them (design document `data-and-context`, 32). Which cells count, as those the owner's words run, the caller says.
+/// them, which the caller answers as it needs (design document `data-and-context`, 32). Which cells count, as those the
+/// owner's words run, the caller says.
 pub fn reached(flow: &Flow, records: &Records, cells: &[CellId]) -> Option<CellId> {
     records.with_index(|index, checked, _| {
         let walk = Walk::new(flow, Indexed::new(records, index));

@@ -4,9 +4,10 @@
 //! block among its outputs that the engine's source of the owner's words writes ([`flow::WORDS`], [`words_of`]). The
 //! owner speaks to a cell, or to a line of the work's flow, and the engine alone chooses the cell the words reach
 //! ([`receiver`]): words to a cell go to that cell; words to a line go to the cell the line has reached
-//! (`decide::reached`), of those of it that have words of their own. Where that cell cannot take them, as one with no
-//! words of its own or one that does not apply now, or where the work has ended, the words are refused, saying why,
-//! and go to no other cell.
+//! (`decide::reached`), of those of it that have words of their own, and, where no run of the line has started and the
+//! work stands at none of it, to the first of them that applies now, which takes them as it first runs. Where that cell
+//! cannot take them, as one with no words of its own or one that does not apply now, or where the work has ended, the
+//! words are refused, saying why, and go to no other cell.
 //!
 //! The words are the next version of the cell's words, in the words of that datum's `owner`, which name no cell, and
 //! which runs the cell, tells a round under way of a later cell to hand in what it has and enters the cell while it
@@ -69,8 +70,6 @@ pub enum NoOne {
     NoSuchCell(CellId),
     /// No cell of the line has words of its own.
     NoneOfTheLine(String),
-    /// No cell of the line that has words of its own has run, and the work stands at none of them.
-    NotReached(String),
     /// The words would go to this cell, and it has no words of its own.
     NotSpokenTo(CellId),
     /// The words would go to this cell, and its condition is not met now: what runs it would not run it.
@@ -113,7 +112,17 @@ pub fn receiver(flow: &Compiled, work: &Work, to: &To) -> Result<CellId, NoOne> 
             if can.is_empty() {
                 return Err(NoOne::NoneOfTheLine(line.clone()));
             }
-            decide::reached(&flow.flow, records, &can).ok_or_else(|| NoOne::NotReached(line.clone()))?
+            // A line no run of which started and the work stands at none of, as a work not let on yet, takes the words at
+            // its first cell that applies, which runs on them when the work gets there.
+            match decide::reached(&flow.flow, records, &can) {
+                Some(cell) => cell,
+                None => {
+                    let applies = can.iter().find(|c| decide::applies(&flow.flow, records, c));
+                    // default: where no cell of the line applies, its first takes the words and is refused as skipped
+                    // below, so that the refusal names a cell of the line.
+                    applies.unwrap_or(&can[0]).clone()
+                }
+            }
         }
     };
     if words_of(flow, &cell).is_none() {

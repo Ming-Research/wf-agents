@@ -653,7 +653,6 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
             no_one(NoOne::NoneOfTheLine(line.clone())),
             &["`planner`", "words of its own"],
         ),
-        (no_one(NoOne::NotReached(line.clone())), &["`planner`", "has run"]),
         (
             no_one(NoOne::NotSpokenTo(cell.clone())),
             &["`R9`", "no words of its own"],

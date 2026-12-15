@@ -361,12 +361,16 @@ new session lacks it.
     - Every agent's cell reads every cell's words, so that what the owner says once is known to the whole work: all of
       them, or, in the architect's flow, the latest twenty (45). Only the cell spoken to watches its own, and runs.
     - The owner speaks to a cell, or to a line, whose words reach the cell that line has reached: the one running or
-      holding the work on that line, or else the one of that line that ran last. The page shows the cell the words will
+      holding the work on that line, or else the one of that line that ran last; of a line no run of which started and
+      at which the work does not stand, as with a work not yet let on, the first of its cells with words of their own
+      that applies now, which takes them as it first runs. The page shows the cell the words will
       reach, as the engine decides it; where no cell can take them they are not sent, and the page says so: they never
       go to another cell unsaid.
     - The cell answers at once and goes on with its work, its answer written as the next version of its words. What
       else ran the cell and was not dealt with is still new, so the cell is entered again and goes on with the rest
-      (8). A round that says it has dealt with the owner's words and writes no answer has its return sent back.
+      (8). A round that says it has dealt with the owner's words and writes no answer has its return sent back. The
+      engine says of each answer which of the owner's words it answers: the latest of those its run was told of, at its
+      start or in its round, that no answer before it answered; the page draws the answer under them.
     - While a round of the cell spoken to is under way, the words are put into its session right after its next use of
       one of its program's own tools, so that they do not wait for the round's end. This is done for the owner's words
       and answers and for nothing else. Words that did not reach the round before it ended are still new to the cell,

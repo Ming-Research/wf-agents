@@ -1061,6 +1061,14 @@ export const SPEAKING_WORDS = {
   noOne: (why: string): string => `No cell takes the words: ${why}`,
   unsaid: 'the engine does not say which cell the words would reach',
   noReason: 'the engine does not say why',
+  /// Under the owner's latest words to a cell that it has not taken: which cell takes them, and why the work is not at
+  /// it now, as the work's state says.
+  held: (cell: string, why: string): string => `Not taken yet: ${cell} takes it as it next runs · ${why}`,
+  /// The same where a round of that cell is under way: the words are handed to it as it goes on.
+  heldInRound: (cell: string): string =>
+    `Not taken yet: the round of ${cell} under way takes it after its next use of a tool`,
+  /// The same where the work has ended: no cell runs again.
+  heldEnded: (cell: string): string => `Not taken: the work ended before ${cell} ran on it`,
 } as const;
 
 /// What the bar says of a tab that runs a page older than the one the engine serves, which reading it again did not

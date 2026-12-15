@@ -190,7 +190,6 @@ pub fn no_one_clause(waits: &Waits, why: &NoOne) -> String {
         NoOne::NoSuchLine(line) => fill(&w.no_such_line, &[("line", line)]),
         NoOne::NoSuchCell(cell) => fill(&w.no_such_cell, &[("cell", &cell.to_string())]),
         NoOne::NoneOfTheLine(line) => fill(&w.no_one_none_of_the_line, &[("line", line)]),
-        NoOne::NotReached(line) => fill(&w.no_one_not_reached, &[("line", line)]),
         NoOne::NotSpokenTo(cell) => fill(&w.no_one_not_spoken_to, &[("cell", &cell.to_string())]),
         NoOne::Skipped(cell) => fill(&w.no_one_skipped, &[("cell", &cell.to_string())]),
     }

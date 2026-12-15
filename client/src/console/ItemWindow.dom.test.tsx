@@ -420,6 +420,10 @@ describe('the panel of the item selected', () => {
     // What was said stands as the owner's message, marked as not yet taken by the cell; no line under the box says it.
     const mine = [...el.querySelectorAll('.cw-message-owner')].at(-1);
     expect(mine?.querySelector('.cw-waiting')?.getAttribute('aria-label')).toContain('Not taken yet');
+    // And under it, why: which cell takes it, and what the work does now, as the work's line says it.
+    expect(mine?.querySelector('.cw-held')?.textContent).toBe(
+      'Not taken yet: Initial research takes it as it next runs · Waiting · review_plan · judge sent the cell back, 3 in a row, which is its limit. Waiting for the owner.',
+    );
   });
 
   it('says words to the line of the cell the work waits at for an answer to its question, which the engine says they reach', async () => {
@@ -467,7 +471,7 @@ describe('the panel of the item selected', () => {
     ]);
   });
 
-  it('offers, as `@` is typed, the line the message goes to while the work goes on, and names no line of its own', () => {
+  it('offers no name as `@` is typed: the words go to the cell the engine chooses, and a name typed reaches no one', () => {
     const speaking: Speaking[] = [
       { to: { kind: 'line', line: 'builder' }, cell: 'implement', refused: null },
       { to: { kind: 'line', line: 'deep_research' }, cell: 'deep_research', refused: null },
@@ -476,7 +480,8 @@ describe('the panel of the item selected', () => {
     const el = draw(i, answered([]), pageOf(i, speaking));
     act(() => button(el, 'deep_research · deep_research').click());
     type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Look at @');
-    expect(text(el, '.cw-names .button')).toEqual(['@deep_research', '@architect · Architect', '@assistant · Assistant']);
+    expect(el.querySelector('.cw-names')).toBeNull();
+    expect(text(el, 'button').filter((words) => words.startsWith('@'))).toEqual([]);
   });
 
   it("draws a section for each datum the flow's card names, in its order and by its name, saying where one has nothing yet", async () => {

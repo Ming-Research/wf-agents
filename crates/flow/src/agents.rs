@@ -617,7 +617,6 @@ pub struct RefusedWhy {
     pub already_stopped: String,
     pub no_one_ended: String,
     pub no_one_none_of_the_line: String,
-    pub no_one_not_reached: String,
     pub no_one_not_spoken_to: String,
     pub no_one_skipped: String,
     pub not_installed: String,

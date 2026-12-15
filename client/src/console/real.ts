@@ -130,7 +130,8 @@ export function messageOf(entry: string, v: Version, block: WordsBlock, cell: st
     // default: an entry that does not read as the places of the text is shown whole.
     const answer = placesOf(entry, text('reply'))?.get('reply') ?? entry;
     const reply = v.reply === true ? { reply: { block: block.name, version: v.number, at: v.at } } : {};
-    return { who: cell, at: v.time, to: ['owner'], quote: null, text: answer, place: v.at, of, ...reply };
+    const repliesTo = v.repliesTo == null ? {} : { repliesTo: { block: block.name, version: v.repliesTo } };
+    return { who: cell, at: v.time, to: ['owner'], quote: null, text: answer, place: v.at, of, ...reply, ...repliesTo };
   }
   // default: an entry that does not read as the places of the text is shown whole.
   const { quote, text: said } = quoted(placesOf(entry, text('owner'))?.get('words') ?? entry);
@@ -149,7 +150,7 @@ export const isConversation = (m: Message): boolean => (m.who === 'owner' ? m.te
 export function inOrder(said: (Message & { place: number })[]): Message[] {
   return [...said]
     .sort((a, b) => a.at - b.at || a.place - b.place)
-    .map(({ who, author, at, to, quote, text, taken, reply, of }) => ({
+    .map(({ who, author, at, to, quote, text, taken, reply, repliesTo, of }) => ({
       who,
       ...(author === undefined ? {} : { author }),
       at,
@@ -158,6 +159,7 @@ export function inOrder(said: (Message & { place: number })[]): Message[] {
       text,
       ...(taken === undefined ? {} : { taken }),
       ...(reply === undefined ? {} : { reply }),
+      ...(repliesTo === undefined ? {} : { repliesTo }),
       ...(of === undefined ? {} : { of }),
     }));
 }

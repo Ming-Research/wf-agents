@@ -784,13 +784,6 @@
   background: var(--accent-tint);
 }
 
-/* Typing `@` offers the names one can write to, each a button. */
-.cw-names {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
 /* Whom a message goes to: one of a few, side by side, as the page's switch; one that cannot be chosen is greyed. */
 .cw-to {
   align-self: flex-start;

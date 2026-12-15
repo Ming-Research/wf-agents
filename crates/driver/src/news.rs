@@ -456,6 +456,14 @@ pub struct Said {
     /// The latest version any run of its cell was told of ([`taken`]): a version a person or the outside wrote at or
     /// before it is taken.
     pub told: Option<Seq>,
+    /// The owner's words with something in them, in the order of their places.
+    owners: Vec<Seq>,
+    /// The owner's words each reply answers, by the places of both: of the owner's words the run that wrote the reply
+    /// was told of, the latest, where it stands after the words the replies before it answered. A reply of a run told of
+    /// no words not answered yet answers none.
+    replies_to: BTreeMap<Seq, Seq>,
+    /// The latest of the owner's words a reply answers so far.
+    replied_to: Option<Seq>,
 }
 
 impl Said {
@@ -467,6 +475,11 @@ impl Said {
     /// Whether a version a person or the outside wrote at this place was taken by its cell ([`taken`]).
     pub fn takes(&self, at: Seq) -> bool {
         self.told.is_some_and(|told| at <= told)
+    }
+
+    /// The place of the owner's words the reply at this place answers; none where it answers none, or is no reply.
+    pub fn replies_to(&self, reply: Seq) -> Option<Seq> {
+        self.replies_to.get(&reply).copied()
     }
 }
 
@@ -578,6 +591,7 @@ impl Words {
                     // The owner wrote it: a person, or the outside as the owner's words.
                     if w.by == decide::Outsider::Person || declared.owners {
                         said.messages.push(at);
+                        said.owners.push(at);
                     }
                 }
                 WordsWrite::Run(k, j) => {
@@ -593,6 +607,16 @@ impl Words {
                     if after && !w.empty && says {
                         said.replies.push(at);
                         said.messages.push(at);
+                        // The latest of the owner's words the run was told of before it finished, if the replies before
+                        // this one did not answer it.
+                        let told =
+                            (r.started_of(finished[k].run)).and_then(|started| r.told(started, &w.block, Some(at)));
+                        let before = said.owners.partition_point(|owner| Some(*owner) <= told);
+                        let answered = before.checked_sub(1).map(|i| said.owners[i]);
+                        if let Some(owner) = answered.filter(|owner| said.replied_to.is_none_or(|was| *owner > was)) {
+                            said.replies_to.insert(at, owner);
+                            said.replied_to = Some(owner);
+                        }
                     }
                 }
             }
@@ -2184,6 +2208,76 @@ mod tests {
         assert_eq!(said_kept(&kept, &words), said_whole(&kept));
         let said = words.of(&block("write_words")).expect("the words are kept");
         assert_eq!(said.replies, [Seq(5)]);
+    }
+
+    /// A run of the writer finished with this answer, written at this place.
+    fn answered(work: &mut Work, run: u64, at: u64) {
+        work.records.push_finished(Finished {
+            run: RunId(run),
+            at: Seq(at),
+            writes: vec![Write {
+                block: block("write_words"),
+                meaning_unchanged: false,
+                value: None,
+                empty: false,
+            }],
+            dealt_with: None,
+            waits_for: None,
+        });
+        work.contents
+            .insert((block("write_words"), Seq(at)), "An agent:\n\nDone.".into());
+    }
+
+    // Reference: decision each-cell-that-asks-has-a-dialogue-with-the-owner: a cell is given the owner's words whole, so a
+    // reply answers the latest words its run was told of, and words said while the round ran and not put into it wait for
+    // the next run. Fails where a reply is tied to the latest words said before it (the second saying, which its run
+    // never saw, would then be the one it answers), where words a run was told are answered twice, where a run told of
+    // nothing new answers some words, or where catching up differs from reading the work whole.
+    #[test]
+    fn a_reply_answers_the_latest_of_the_owners_words_its_run_was_told_that_no_reply_before_it_answered() {
+        let flow = asking();
+        let (head, item) = asking_head();
+        let on = crate::On::installed_flow(&flow);
+        let by = (on.version(), 0);
+        let mut work = Work::default();
+        let mut words = Words::default();
+        type Step = Box<dyn Fn(&mut Work)>;
+        let steps: Vec<Step> = vec![
+            // The first saying, a run begun from it, and a second saying while its round runs, put into no round.
+            Box::new(|work| spoken(work, "write_words", 1, false)),
+            Box::new(|work| began(work, 2, "write", "write_words", Some(1))),
+            Box::new(|work| spoken(work, "write_words", 3, false)),
+            // The run answers: its reply answers the first saying only.
+            Box::new(|work| answered(work, 2, 5)),
+            // A later run begun from the second saying answers that.
+            Box::new(|work| began(work, 6, "write", "write_words", Some(3))),
+            Box::new(|work| answered(work, 6, 8)),
+            // A run begun from the cell's own reply, told of no words not answered yet: it answers none.
+            Box::new(|work| began(work, 9, "write", "write_words", Some(8))),
+            Box::new(|work| answered(work, 9, 11)),
+            // A third saying put into the round of a run begun from the first: the run was told of it.
+            Box::new(|work| spoken(work, "write_words", 12, false)),
+            Box::new(|work| began(work, 13, "write", "write_words", Some(8))),
+            Box::new(|work| put_in(work, 13, "write_words", 12, 14)),
+            Box::new(|work| answered(work, 13, 15)),
+        ];
+        for (n, step) in steps.iter().enumerate() {
+            step(&mut work);
+            let kept = kept_of(&flow, &on, &work, &item, &head);
+            words.catch_up(&kept, by);
+            assert_eq!(
+                words.of(&block("write_words")),
+                Words::whole(&kept, by).of(&block("write_words")),
+                "after step {n}"
+            );
+        }
+        let said = words.of(&block("write_words")).expect("the words are kept");
+        let replies_to = |reply: u64| said.replies_to(Seq(reply)).map(|at| at.0);
+        assert_eq!(replies_to(5), Some(1), "the run was told of the first saying alone");
+        assert_eq!(replies_to(8), Some(3), "the run began from the second saying");
+        assert_eq!(replies_to(11), None, "the run was told of no words not answered yet");
+        assert_eq!(replies_to(15), Some(12), "the third saying was put into the round");
+        assert_eq!(replies_to(3), None, "the owner's words answer none");
     }
 
     /// Whether the owner has read the message, read from every entry of the work as the conversation was read before the

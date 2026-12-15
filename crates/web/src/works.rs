@@ -1755,6 +1755,11 @@ pub struct Version {
     /// of a version that is no words to a cell, and of one no run has been told of.
     #[serde(default)]
     pub taken: bool,
+    /// Of a cell's reply, the number of the owner's words among the block's versions that it answers: the latest of them
+    /// the run that wrote it was told of, which the replies before it did not answer already
+    /// ([`driver::news::Said::replies_to`]). None of any other version, and of a reply that answers none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replies_to: Option<u64>,
 }
 
 /// What the owner's page is told of a version of a work beside its record: whether it is a cell's reply to the owner,
@@ -1788,6 +1793,13 @@ impl<'k> Told<'k> {
     fn taken(&self, block: &BlockId, version: &VersionView) -> bool {
         matches!(version.by, decide::Writer::Person | decide::Writer::Outside)
             && self.words.of(block).is_some_and(|said| said.takes(version.at))
+    }
+
+    /// The number of the owner's words among the block's versions that the reply at this place answers
+    /// ([`driver::news::Said::replies_to`]).
+    fn replies_to(&self, records: &Records, block: &BlockId, at: Seq) -> Option<u64> {
+        let owner = self.words.of(block)?.replies_to(at)?;
+        records.number(block, owner)
     }
 
     /// Whether the owner has not read the reply at this place of the block: the item is followed and the reply not read,
@@ -1846,6 +1858,7 @@ fn version_numbered(
         empty: version.empty,
         reply,
         taken: told.taken(block, version),
+        replies_to: told.replies_to(&work.records, block, version.at),
     })
 }
 
@@ -12506,6 +12519,7 @@ pub(crate) mod tests {
             reply: false,
             read: true,
             taken: false,
+            replies_to: None,
         };
         let versions = [at(3, false), at(5, true)];
         let content = |place: u64| (place == 3).then_some("one\n\nthree\n\n");
@@ -12532,6 +12546,7 @@ pub(crate) mod tests {
             reply: false,
             read: true,
             taken: false,
+            replies_to: None,
         };
         let run = |cell: &str| Writer::Run {
             run: 1,

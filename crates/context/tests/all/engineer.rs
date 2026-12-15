@@ -222,6 +222,32 @@ fn names_a_cell(flow: &Compiled, text: &str) -> bool {
 }
 
 #[test]
+fn words_to_a_line_the_work_has_not_reached_go_to_its_first_cell_that_applies_and_are_kept_for_it() {
+    // A work with nothing run, as one not let on: the engineer's line has run no cell and the work stands at none.
+    let mut sim = support::sim_of(engineer(), support::words());
+    assert_eq!(receiver(&sim, To::Line("engineer".into())), Ok(CellId::from("R1")));
+    // The deep research applies only where the research asked for it, and its line has none that applies now.
+    assert_eq!(
+        receiver(&sim, To::Line("deep_researcher".into())),
+        Err(NoOne::Skipped(CellId::from("D1")))
+    );
+    sim.take(Event::Said {
+        to: To::Line("engineer".into()),
+        words: "Keep the greeting short.".to_string(),
+    });
+    assert_eq!(
+        sim.versions("r1_words").len(),
+        1,
+        "the words are kept as a version of R1's own"
+    );
+    assert!(
+        last_entry(&sim, "r1_words").contains("Keep the greeting short."),
+        "{}",
+        last_entry(&sim, "r1_words")
+    );
+}
+
+#[test]
 fn words_to_r1_while_its_question_waits_reach_it_and_its_message_holds_them_under_its_words() {
     let (mut sim, round) = until("R1");
     tried(&mut sim, &round);
@@ -253,11 +279,12 @@ fn words_to_r1_while_its_question_waits_reach_it_and_its_message_holds_them_unde
     sim.returns(&round, came, 0);
     assert_eq!(sim.round(), None, "the work waits for the answer at R1");
     // Words to the cell that asked go to it, and words to its line to it as well, which holds the work; a line no cell
-    // of which ran, and that the work stands at none of, takes none; nor does a cell the flow does not have.
+    // of which ran, and that the work stands at none of, gives them to its first cell that applies, and none where no
+    // cell of it applies now; a cell the flow does not have takes none.
     assert_eq!(receiver(&sim, To::Cell("R1".into())), Ok(CellId::from("R1")));
     assert_eq!(receiver(&sim, To::Line("engineer".into())), Ok(CellId::from("R1")));
     let deep = To::Line("deep_researcher".into());
-    assert_eq!(receiver(&sim, deep), Err(NoOne::NotReached("deep_researcher".into())));
+    assert_eq!(receiver(&sim, deep), Err(NoOne::Skipped(CellId::from("D1"))));
     assert_eq!(
         receiver(&sim, To::Cell("none".into())),
         Err(NoOne::NoSuchCell("none".into()))
