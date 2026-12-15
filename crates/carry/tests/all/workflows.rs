@@ -1831,7 +1831,7 @@ fn each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads
         .get("measure")
         .and_then(toml::Value::as_table)
         .expect("the declaration declares measurements");
-    for declared in ["rust-build", "cold-build", "cold-build-ci"] {
+    for declared in ["rust-build", "cold-build", "test-instructions"] {
         assert!(
             measure.contains_key(declared),
             "{declared} is not declared: {:?}",
@@ -1849,6 +1849,12 @@ fn each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads
     };
     let mut longest: std::collections::BTreeMap<String, u64> = Default::default();
     for (name, declared) in measure {
+        // The installer checks every declared machine for availability, even for an idle measurement.
+        let runners = declared["runners"].as_array().expect("measurement runners");
+        assert!(
+            !runners.iter().any(|runner| runner.as_str() == Some("14900k")),
+            "{name} makes installation depend on the former CI machine"
+        );
         let text_of = |key: &str| -> String {
             (declared.get(key).and_then(toml::Value::as_str))
                 .unwrap_or_else(|| panic!("{name}: no {key}"))
