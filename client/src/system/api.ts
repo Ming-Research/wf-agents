@@ -897,7 +897,7 @@ export interface SystemSource {
   loadWorksSpent(days: number): Promise<WorksSpent | null>;
   loadSettings(): Promise<SettingsPage>;
   saveSettings(change: SettingsChange): Promise<Saved>;
-  /// The engine stops once the rounds under way have ended, for the system to start it again, with the owner's choice for
+  /// The engine stops after current rounds and queued merges finish, for the system to start it again, with the owner's choice for
   /// the works going on kept with the stop.
   restart(works: OnRestart): Promise<void>;
   loadAccounts(): Promise<AccountsPage>;

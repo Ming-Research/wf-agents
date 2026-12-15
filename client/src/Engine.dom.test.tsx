@@ -106,7 +106,7 @@ describe("the bar's engine part", () => {
     const words = stopping.querySelector('.engine-words')?.textContent;
     expect(words).toBe(`Stopping: ${running} ${running === 1 ? 'round' : 'rounds'} finishing`);
     expect(stopping.querySelector('.engine-dot-pausing')).not.toBeNull();
-    expect(stopping.querySelector('.engine-state')?.getAttribute('title')).toContain('asked to stop');
+    expect(stopping.querySelector('.engine-state')?.getAttribute('title')).toContain('can still merge into main');
     const controls = [...stopping.querySelectorAll('button')].map((b) => b.textContent ?? '');
     expect(controls).toContain('Pause all');
     expect(controls.filter((c) => /stop/i.test(c))).toEqual([]);

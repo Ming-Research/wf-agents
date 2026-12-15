@@ -208,7 +208,7 @@ export type Waited =
   | { kind: 'slot' }
   /// The wait every work shares: the cell's agent's round does not begin until it is over.
   | { kind: 'agents'; outage: Outage }
-  /// The engine was asked to stop at this time, and no round of any work begins until it has started again.
+  /// The engine was asked to stop at this time, and no new agent round begins until it has started again.
   | { kind: 'stopping'; since: number }
   /// The owner's answer to the latest version of this question, which the cell asked and waits for.
   | { kind: 'answer'; question: string }
@@ -1696,7 +1696,7 @@ export interface Engine {
   /// Whether the architects answer the questions put to the owner, as their rules say: the engine's own state, which the
   /// owner switches.
   architectAnswers: boolean;
-  /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
+  /// The stop the engine was asked for on the command line, while it stands: no new agent round begins, and the engine
   /// ends once what is under way has, or at once.
   stopping?: Stopping | null;
 }

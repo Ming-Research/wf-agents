@@ -516,7 +516,7 @@ CREATE TABLE switches (
 
 -- The engine was asked to stop at `time` (`what`: `Asked`, once what is under way has ended, or `Now`, at once), or
 -- started again after a stop (`Over`), `n` counting from one: the latest row says whether a stop stands, which it does
--- while that row is `Asked` or `Now`, and none that none does. While a stop stands no round of any work begins. It is
+-- while that row is `Asked` or `Now`, and none that none does. While a stop stands no new agent round begins. It is
 -- the installation's, not a work's. `works` is what the owner chose for the works going on when the engine starts again:
 -- `Held`, which the start does for every start that follows no such choice, pauses them in a batch of the engine's for
 -- the owner to let on, and `GoOn` leaves them going on; the latest row's choice is the one the next start reads, a row

@@ -401,7 +401,7 @@ describe('the System view', () => {
     await settle();
     const now = part(container, 'Now');
     expect(texts(now, 'dd')[0]).toMatch(
-      /^Stopping since [^:]+:\d\d: no round begins, and the engine ends once the rounds under way have ended, expected in about 12m 0s$/,
+      /^Stopping since [^:]+:\d\d\. Queued works can still merge\. Current rounds expected to finish in about 12m 0s$/,
     );
     const under = now.querySelectorAll('table')[0];
     expect(texts(under, 'thead th')).toEqual(['Work', 'Item', 'Project', 'Cell', 'Since', 'To go', ...CALLS]);

@@ -527,19 +527,15 @@ fn a_work_of_another_project_is_not_held_by_the_turn_of_this_one() {
     assert_eq!(h.d().held(b), None);
 }
 
-// A pause of a batch holds no other work up: Pause all and Start all leave the turn with the work that held it, which
-// goes on to its merge, and the other work does not begin its check. Fails where a pause of a batch lets the holder
-// go: the other work then begins its check at Start all and the holder waits behind it.
 #[test]
-fn pause_all_keeps_the_work_that_holds_the_turn_its_turn() {
+fn pause_all_allows_the_merge_but_starts_no_new_agent_check() {
     let (mut h, works, _) = due(2);
     let (a, b) = (works[0], works[1]);
     h.pause_all();
-    // What the round under way hands in is taken, and the merge does not begin while the pause holds.
-    assert_eq!(finishes(&mut h, a, "verdict"), []);
-    // Let on, the holder goes on to its merge and the other work does not begin its check.
-    assert_eq!(begun(&h.start_all()), [(a, "land".to_string(), 1)]);
-    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(finishes(&mut h, a, "verdict"), [(a, "land".to_string(), 1)]);
+    assert_eq!(finishes(&mut h, a, "merged"), []);
+    assert_eq!(h.d().held(b), Some(Holder::Pause));
+    assert_eq!(begun(&h.start_all()), [(b, "check".to_string(), 1)]);
 }
 
 // Main moves while a check runs, and the act of the engine's own before the check (the look at whether the work merges)
@@ -718,22 +714,19 @@ fn a_work_that_waits_for_the_turn_keeps_its_place_through_the_engines_look_and_g
     assert_eq!(cells(&finishes(&mut h, a, "merged")), [(c, "check")]);
 }
 
-// A work let on alone while the holder stands paused in a batch waits for the turn, and begins its check once the
-// holder is let on and has merged. A pause of the holder by hand lets go (the tests below and above).
+// A check finished after a restart pause. The owner lets another work on alone.
 #[test]
-fn a_work_let_on_alone_waits_for_the_turn_while_the_holder_stands_paused_in_a_batch() {
+fn a_check_that_finished_under_a_batch_pause_cannot_block_the_next_work() {
     let (mut h, works, _) = due(2);
     let (a, b) = (works[0], works[1]);
-    h.pause_all();
+    h.reopen();
     assert_eq!(finishes(&mut h, a, "verdict"), []);
-    assert_eq!(
-        begun(&h.let_on(b)),
-        [],
-        "the holder keeps the turn while it stands paused"
-    );
-    assert_eq!(kept_from(&h, b), Some(a));
-    assert_eq!(begun(&h.let_on(a)), [(a, "land".to_string(), 1)]);
-    assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
+    assert_eq!(begun(&h.let_on(b)), [(b, "check".to_string(), 1)]);
+    assert_eq!(h.d().held(a), Some(Holder::Pause));
+    assert_eq!(begun(&h.let_on(a)), []);
+    assert_eq!(kept_from(&h, a), Some(b));
+    assert_eq!(finishes(&mut h, b, "verdict"), [(b, "land".to_string(), 1)]);
+    assert_eq!(finishes(&mut h, b, "merged"), [(a, "land".to_string(), 1)]);
 }
 
 #[test]

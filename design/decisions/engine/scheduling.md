@@ -8,7 +8,8 @@ An item and its one work are added in one transaction, with the work paused, and
 - rejected: an agent proposed starting an item as it is added when whoever adds it says so; the owner rejected it, because a work that starts by itself is a defect.
 
 ### decision pause-all-is-a-pause-of-each-work
-Pause all and the engine's pause at start, left out after a go-on stop, pause each work going on as one batch; Start all lets on works whose latest pause is a batch's; the installation has none.
+Pause all and the usual pause at start each use one batch, but Pause all and a normal stop first let queued works check and merge until they need an agent or a person.
+- replaced: Stopping the queue between a check and its merge and leaving the turn with a work paused in a batch was on main; the owner changed it, because letting another work on alone left it waiting indefinitely for a work still paused.
 - replaced: A pause of every work kept as one record of the installation, apart from each work's own pause, was on main; the owner changed it, because two stops laid over each other had arrangements no one could state or check, and he could not let one work go on without letting all go.
 - replaced: The engine's pause of every work going on at every start, whatever the stop before it, was on main; the owner changed it, because an owner who restarts the engine on the page and chooses there that the works go on has seen the state.
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
@@ -25,7 +26,7 @@ A round of a cell that takes a slot, an agent's unless its file says `takes_slot
 - replaced: One number of slots for every project was on main; the owner changed it, because the projects then competed for the slots, and with a number for each project none waits for another's.
 
 ### decision a-project-checks-and-merges-a-lot-at-a-time
-A project's works take the turn at the cells that take it as a lot of up to `lot_most`, each holding it while its walk stays at them or at an engine act; the next lot is those that waited longest.
+A project checks and merges up to `lot_most` works together in order of waiting, and a pause releases a work's turn once its round ends.
 - replaced: One work of a project at a time at the cells that take the turn was on main; the owner changed it, because each check and merge takes 8 to 9 minutes, so a project merged at most about 7 works an hour however many slots ran.
 - rejected: an agent proposed naming the works checked together a train, as GitLab's merge train; the owner rejected it, because a merge train usually means a queue run ahead of time, which was decided against, and it would be taken for one.
 - rejected: an agent proposed naming them a batch, and the batch of Pause all something else; the owner rejected it, because the tables and records named for that batch would need renaming, a migration outside this work.

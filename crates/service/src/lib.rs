@@ -946,7 +946,7 @@ impl Service {
                 n,
                 reply,
             } => {
-                // No fork begins once the engine is to stop, as no round does: what it would take may go unrecorded.
+                // No fork begins once the engine is to stop: what it would take may go unrecorded.
                 if self.driver.stopping().is_some() {
                     // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                     let _ = reply.send(Err("The engine is to stop: no fork begins.".to_string()));
@@ -1309,9 +1309,10 @@ impl Service {
             Message::Stop { at_once, works, reply } => {
                 let now = self.now()?;
                 match self.driver.ask_to_stop(now, at_once, works) {
-                    Ok(()) => {
+                    Ok(todos) => {
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
+                        self.hand(now, todos)?;
                         // What every work does now may have changed, though no record of one grew.
                         let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
                         // default: nobody may be listening to the notice.

@@ -136,7 +136,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
         className="engine-state"
         title={
           stopping
-            ? 'The engine was asked to stop: no round begins, and it ends once the rounds under way have finished. The System view says how long that is expected to take.'
+            ? 'The engine is stopping. Rounds in progress finish and queued works can still merge into main.'
             : together > 0
               ? togetherTitle
               : undefined
@@ -150,7 +150,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
         <>
           {going > 0 && (
             <Button
-              title="Pauses each work that is going on, together; none begins a round, except to answer a note, until it is let on. A round under way finishes."
+              title="Pauses all active works. Rounds in progress finish. Works already in the merge queue can still check and merge into main until they need an agent or a person."
               onClick={() => act('pause')}
             >
               Pause all

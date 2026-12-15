@@ -8,8 +8,8 @@
 //!    commit.
 //! 3. That program checks the installation's settings, the flows it carries, the works of the store and the
 //!    declarations, as the engine reads them as it starts; the old engine runs on meanwhile.
-//! 4. Where an engine runs on the data directory, it is asked to stop, which ends it once the rounds under way have
-//!    ended; the command then waits for the lock the engine holds on the data directory, which is let go when its
+//! 4. Where an engine runs on the data directory, it is asked to stop, after the current rounds and queued merges
+//!    finish. The command then waits for the lock the engine holds on the data directory, which is let go when its
 //!    process has ended, however that came. It holds the lock from then until the new program is in place, so that an
 //!    engine the system's restart starts at once is refused as one already running, and tries again.
 //! 5. The new program is copied beside this one, this one is linked as `<program>.before-<its commit>`, and the copy is
@@ -49,7 +49,7 @@ pub(crate) trait Outside {
     /// found any.
     fn check(&self, program: &Path) -> Result<(), Vec<String>>;
 
-    /// Asks the engine to stop once the rounds under way have ended, and says what it waits for.
+    /// Asks the engine to stop after the current rounds and queued merges finish, and says what it waits for.
     fn stop(&self) -> Result<String, String>;
 
     /// The rounds the engine has under way, each in a line that names it.

@@ -89,13 +89,15 @@ fn stop_said(system: &System, stopped: Stopped) -> String {
         ),
         Stopped::AtOnce if n == 0 => return "The engine stopped at once; no round was under way.".to_string(),
         Stopped::AtOnce => format!("The engine stopped at once, cutting off {these}:"),
-        Stopped::Once if n == 0 => return "The engine stopped; no round was under way.".to_string(),
+        Stopped::Once if n == 0 => {
+            return "Stop requested. No round was under way. Queued works can still merge.".to_string();
+        }
         Stopped::Once => {
             let ends = match latest {
                 Rest::Expected { ms } => format!("expected in about {}", duration(ms)),
                 Rest::Longer {} => "once a round that has taken longer than any before has ended".to_string(),
             };
-            format!("The engine is stopping: no round begins, and it ends once {these} have ended, {ends}:")
+            format!("The engine will drain the merge queue and finish {these}, {ends}:")
         }
     };
     std::iter::once(head).chain(listed).collect::<Vec<_>>().join("\n")
@@ -469,14 +471,14 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
         let how = if stop.at_once {
             "at once"
         } else {
-            "once what is under way has ended"
+            "after draining the merge queue"
         };
         let ends = match stop.rest {
             Rest::Expected { ms } => format!("expected to end in about {}", duration(ms)),
             Rest::Longer {} => "to end once a round that has taken longer than any before has ended".to_string(),
         };
         lines.push(format!(
-            "The engine was asked {} to stop {how}: no round begins, and it is {ends}.",
+            "The engine was asked {} to stop {how}. The current rounds are {ends}.",
             utc(stop.since)
         ));
     }
@@ -1525,14 +1527,14 @@ mod tests {
         assert_eq!(
             stop_said(&system, Stopped::Once),
             format!(
-                "The engine is stopping: no round begins, and it ends once these 2 rounds have ended, expected in about \
+                "The engine will drain the merge queue and finish these 2 rounds, expected in about \
                  5m 00s:\n{listed}"
             )
         );
         system.under_way[0] = round(1, 0, Some(Rest::Longer {}));
         assert!(
             stop_said(&system, Stopped::Once).starts_with(
-                "The engine is stopping: no round begins, and it ends once these 2 rounds have ended, once a round \
+                "The engine will drain the merge queue and finish these 2 rounds, once a round \
                  that has taken longer than any before has ended:\n  W1 of #11 at I1: 10m 00s so far, longer than any \
                  round of its history\n"
             ),
@@ -1547,8 +1549,8 @@ mod tests {
         let said = system_said(&system, &[], 7, 10);
         assert!(
             said.contains(
-                "The engine was asked 1970-01-01 00:00 UTC to stop once what is under way has ended: no round begins, \
-                 and it is to end once a round that has taken longer than any before has ended.\nUnder way"
+                "The engine was asked 1970-01-01 00:00 UTC to stop after draining the merge queue. \
+                 The current rounds are to end once a round that has taken longer than any before has ended.\nUnder way"
             ),
             "{said}"
         );

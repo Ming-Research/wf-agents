@@ -297,40 +297,22 @@ fn a_pause_after_the_round_ended_lets_go_and_lifting_it_does_not_take_the_turn_b
     assert_eq!(stands(&w), (true, false));
 }
 
-// A pause written in a batch (Pause all, or the engine's at start) holds no other work up, so it does not let go of the
-// turn, whether it was set after the round ended or held the work as the round ended. Fails where `keeps_turn` reads
-// the pauses of a batch as the work's own.
+// A restart or an older Pause all can leave a check done and only a different work let on.
 #[test]
-fn a_pause_written_in_a_batch_does_not_let_go_of_the_turn_and_one_of_the_work_alone_does() {
+fn a_batch_pause_releases_the_turn_after_the_round_ends() {
     let mut w = planned();
     w.start("check");
     w.finish("check", &[("verdict", Matters)]);
     assert_eq!(stands(&w), (true, true));
     w.pause_in_batch(1);
-    assert_eq!(
-        stands(&w),
-        (true, true),
-        "its merge is next, held by the batch, and the turn stays"
-    );
+    assert_eq!(stands(&w), (false, true));
     w.resume();
-    assert_eq!(stands(&w), (true, true), "let on again, it merges in the same hold");
-    w.pause();
-    assert_eq!(stands(&w), (false, true), "a pause of its own lets go");
+    assert_eq!(stands(&w), (false, true), "the merge still wants the turn");
 
-    // The round ends while the work stands paused in a batch.
     let mut w = planned();
     w.start("check");
     w.pause_in_batch(1);
     assert_eq!(stands(&w), (true, false), "the round under way runs to its end");
-    w.returns("check");
-    assert!(
-        stands(&w).0,
-        "the batch held it as the round ended, and it keeps the turn"
-    );
-    // The same with a pause of the work alone lets go (a_work_paused_while_its_round_is_under_way_...).
-    let mut w = planned();
-    w.start("check");
-    w.pause();
     w.returns("check");
     assert!(!stands(&w).0);
 }
@@ -435,22 +417,13 @@ fn a_work_that_the_act_finds_not_mergeable_lets_go_of_the_turn() {
     assert_eq!(stands(&w), (false, false));
 }
 
-// A stop of the engine, or a restart, leaves the work at the act with no round begun, and the pause of the engine at
-// start is written in a batch: the turn stays with the work, as it does at the check or the merge. A pause of the work
-// alone lets go, as it does there.
 #[test]
-fn a_batch_pause_while_the_work_stands_at_the_act_keeps_the_turn_and_a_pause_of_its_own_lets_go() {
+fn a_batch_pause_at_the_act_lets_go_of_the_turn() {
     let mut w = passed_and_main_moved();
     w.pause_in_batch(1);
-    assert_eq!(
-        stands(&w),
-        (true, false),
-        "the engine's pause at start holds it at the look"
-    );
+    assert_eq!(stands(&w), (false, false));
     w.resume();
-    assert_eq!(stands(&w), (true, false));
-    w.pause();
-    assert_eq!(stands(&w), (false, false), "a pause of its own lets go");
+    assert_eq!(stands(&w), (false, false));
 }
 
 // A work that lets go of the turn and later comes to the act takes no turn back from it: only a round of a cell that

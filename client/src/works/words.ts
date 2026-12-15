@@ -1660,9 +1660,11 @@ export const NOW_WORDS = {
   longerThanAny: 'longer than any before',
   aboutWords: (ms: number): string => `about ${duration(ms)}`,
   stopping: (since: number, atOnce: boolean, ends: string): string =>
-    `Stopping since ${clock(since)}${atOnce ? ', at once' : ''}: no round begins, and the engine ends once the rounds under way have ended${ends}`,
-  endsExpected: (ms: number): string => `, expected in about ${duration(ms)}`,
-  endsLonger: ', one of them having taken longer than any round of its cell before',
+    atOnce
+      ? `Stopping at once since ${clock(since)}`
+      : `Stopping since ${clock(since)}. Queued works can still merge. Current rounds${ends}`,
+  endsExpected: (ms: number): string => ` expected to finish in about ${duration(ms)}`,
+  endsLonger: ' include one that has taken longer than any round of its cell before',
   engineSaid: (going: number, paused: number, byEngine: number, since: number | null): string => {
     const goes = `${going} ${going === 1 ? 'work goes' : 'works go'} on`;
     if (paused === 0) return goes;

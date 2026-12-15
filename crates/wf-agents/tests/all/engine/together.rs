@@ -72,7 +72,10 @@ fn a_stop_at_once_waits_for_its_yes_and_a_stop_with_nothing_under_way_ends_the_e
         plain(&engine.says(&["list"])).starts_with("Works go on; "),
         "the engine still answers"
     );
-    assert_eq!(engine.says(&["stop"]), "The engine stopped; no round was under way.\n");
+    assert_eq!(
+        engine.says(&["stop"]),
+        "Stop requested. No round was under way. Queued works can still merge.\n"
+    );
     assert!(engine.ended().success(), "a stop ends the engine with status 0");
     // The stop the owner asked for is how the first launch ended.
     let first = launches(&place.data());

@@ -1,4 +1,4 @@
-//! A stop of the engine, as for installing a new build: from when it is asked for, no round of any work begins, a round
+//! A stop of the engine, as for installing a new build: from when it is asked for, no new agent round begins, a round
 //! under way goes on to its end, which is kept, and the engine may end once nothing is under way; asked at once, it
 //! may end at once. It is kept, and the next start ends it, keeping that too, so that the stretch it stood is known.
 

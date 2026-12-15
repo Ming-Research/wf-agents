@@ -377,7 +377,7 @@ pub enum OnRestart {
 /// What a stop of the engine came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StopAct {
-    /// Asked to stop once what is under way has ended: from then no round of any work begins.
+    /// Asked to stop once what is under way has ended: from then no new agent round begins.
     Asked,
     /// Asked to stop at once, cutting off what is under way.
     Now,
