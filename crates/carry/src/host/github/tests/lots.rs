@@ -588,12 +588,29 @@ async fn the_whole_check_judges_a_step_whose_run_gave(results: &str) {
             call_of(&hub, asking, &commits[0], runs, workflow, named),
         )
     };
+    // The run again of the whole check runs the test that failed beside the checks the fast workflow runs by name, which
+    // the project declares as `lint`; the step's own run names the test alone.
+    let lint = ["lint"];
     assert_eq!(
         on_first,
         [
             call(Runs::Search, "fast.yml", Some(fast::named(&["tools::tests::b"], &[]))),
             call(Runs::Own, "ci.yml", None),
-            call(Runs::Own, "fast.yml", Some(fast::named(&["tools::tests::b"], &[])))
+            call(Runs::Own, "fast.yml", Some(fast::named(&["tools::tests::b"], &lint)))
+        ]
+    );
+    // What those runs were asked to run, read from the dispatches themselves and not from the call's own builder.
+    let asked: Vec<(String, String, String)> = (runs(&hub).into_iter())
+        .filter(|(_, commit, ..)| *commit == commits[0])
+        .map(|(workflow, _, tests, checks)| (workflow, tests, checks))
+        .collect();
+    let b = "tools::tests::b\n".to_string();
+    assert_eq!(
+        asked,
+        [
+            ("fast.yml".to_string(), b.clone(), String::new()),
+            ("ci.yml".to_string(), String::new(), String::new()),
+            ("fast.yml".to_string(), b, "[\"lint\"]".to_string()),
         ]
     );
 }
