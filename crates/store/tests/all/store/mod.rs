@@ -214,7 +214,11 @@ fn first(title: &str, level: &str, depends_on: &[store::ItemNumber]) -> store::F
 /// Every row of every table of the database, each table's rows in a fixed order: what the file holds, however the
 /// rows came to be written.
 fn dump(path: &Path) -> BTreeMap<String, Vec<Vec<String>>> {
-    let db = Connection::open(path).expect("the database opens");
+    dump_of(&Connection::open(path).expect("the database opens"))
+}
+
+/// As [`dump`], of a database already open.
+fn dump_of(db: &Connection) -> BTreeMap<String, Vec<Vec<String>>> {
     let mut tables = db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .expect("the tables are listed");
