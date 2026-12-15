@@ -2413,14 +2413,29 @@ impl Inner {
             &fork.limits,
             now,
         );
+        // An item pinned to an account that was removed runs under that account alone: no other would serve, whichever
+        // is in use, so the fork says so and not that none is in use.
+        if account.is_none()
+            && let Some(pin) = &fork.item.account
+        {
+            return Err(no_session(format!(
+                "The item is pinned to the account `{}`, which was removed, and its work runs under that account alone: \
+                 no fork of its session can be run.",
+                pin.account
+            )));
+        }
         // A session another program made is that program's: the program the fork's account was added for can neither
         // read it nor go on in it. With no account, the fork fails below, as no token can be given.
         if let Some(expected) = account.as_deref().and_then(|name| fork.accounts.holder(name))
             && made.on.program != expected
         {
+            let removed = match &instead {
+                Some(Instead::Removed(name)) => format!(" The account the session ran under, `{name}`, was removed."),
+                _ => String::new(),
+            };
             return Err(no_session(format!(
                 "The session was made by the agents' program {}, and the account the fork runs under was added for {}: \
-                 no fork of it can be run.",
+                 no fork of it can be run.{removed}",
                 made.on.program, expected
             )));
         }
@@ -5709,6 +5724,58 @@ mod tests {
             !data.join("token").exists(),
             "nothing was run under the account of another program"
         );
+        // The session's account was removed and the account in use was added for another program: the fork is refused
+        // for that, and no token of the account in use is given to the program that made the session.
+        let mut removed = accounts(&[
+            ("home", AccountAct::Added),
+            ("gpt", AccountAct::Added),
+            ("gpt", AccountAct::Taken),
+            ("home", AccountAct::Removed),
+        ]);
+        removed[1].program = Some("codex".to_string());
+        let gone = Fork {
+            kept: Arc::new(kept.clone()),
+            accounts: driver::Accounts::new(removed, &["claude", "codex"]),
+            ..fork.clone()
+        };
+        let refused = agents
+            .inner
+            .fork(&gone)
+            .await
+            .expect_err("the session's account was removed and the one in use is of another program");
+        assert!(
+            refused.why.contains("was added for codex"),
+            "the program that made the session is not the account's: {}",
+            refused.why
+        );
+        assert!(
+            refused.why.contains("`home`, was removed"),
+            "the removed account of the session is said: {}",
+            refused.why
+        );
+        assert_eq!(refused.took, None, "nothing was run, and nothing cost");
+        assert!(
+            !data.join("token").exists(),
+            "nothing was run under the account of another program"
+        );
+        // An item pinned to an account that was removed: the fork says that, not that no account is in use, while one is.
+        let mut pinned = gone.clone();
+        pinned.item.account = Some(store::Pin {
+            account: "home".to_string(),
+            program: "claude".to_string(),
+        });
+        let refused = agents
+            .inner
+            .fork(&pinned)
+            .await
+            .expect_err("the account the item is pinned to was removed");
+        assert!(
+            refused.why.contains("pinned to the account `home`, which was removed"),
+            "the removed pin is said: {}",
+            refused.why
+        );
+        assert_eq!(refused.took, None, "nothing was run, and nothing cost");
+        assert!(!data.join("token").exists(), "nothing was run");
     }
 
     // A fork that meets the usage limit of its session's account, which no limit standing told of, is asked once more
