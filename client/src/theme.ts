@@ -1,4 +1,4 @@
-// Light or dark: the page is dark, or the one the owner picked with the bar's switch, kept in this browser. The
+// Light or dark: the page starts dark and keeps the owner's choice in Settings in this browser. The
 // tokens (styles/tokens.css) follow the root element's `data-theme`, and the system's appearance where it has none,
 // which is what the switch's `auto` leaves it to.
 

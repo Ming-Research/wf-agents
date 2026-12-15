@@ -11,7 +11,9 @@ import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { TABS } from './App';
 import { Engine } from './Engine';
+import { Bar } from './parts';
 import type { Engine as EngineState } from './works-api';
 import { fixtureItems } from './works/fixtures';
 import { type Source, SourceContext } from './works/source';
@@ -44,7 +46,6 @@ async function drawn(engine: EngineState, width: number): Promise<HTMLElement> {
     changes: () => () => undefined,
   } as unknown as Source;
   host = document.createElement('div');
-  host.className = 'bar';
   host.style.width = `${width}px`;
   document.body.append(host);
   root = createRoot(host);
@@ -52,7 +53,12 @@ async function drawn(engine: EngineState, width: number): Promise<HTMLElement> {
   flushSync(() =>
     r.render(
       <SourceContext.Provider value={source}>
-        <Engine items={fixtureItems()} failed={null} />
+        <Bar
+          name="wf-agents"
+          views={[{ ...TABS[0], unread: 18, ahead: 3, count: 7 }, ...TABS.slice(1)]}
+          current={TABS[0].href}
+          end={<Engine items={fixtureItems()} failed={null} />}
+        />
       </SourceContext.Provider>,
     ),
   );
@@ -68,6 +74,26 @@ describe("the bar's engine part with works stopped together and one let on", () 
     keepWarm: true,
     architectAnswers: false,
   };
+
+  it('keeps the name whole and every control in view beside the full set of tabs and counts', async () => {
+    const engine = await drawn({ ...after, slots: [{ project: 'wf', slots: 24, taken: 11 }] }, 1470);
+    const bar = engine.closest('.bar') as HTMLElement;
+    const name = bar.querySelector('.bar-name') as HTMLElement;
+    const letters = document.createRange();
+    letters.selectNodeContents(name);
+    for (const width of [1470, 1280, 768, 390]) {
+      (host as HTMLElement).style.width = `${width}px`;
+      expect(letters.getClientRects()).toHaveLength(1);
+      expect(bar.scrollWidth).toBeLessThanOrEqual(bar.clientWidth);
+      const bounds = bar.getBoundingClientRect();
+      for (const control of bar.querySelectorAll('button, a, .bar-name, .engine-words')) {
+        const box = control.getBoundingClientRect();
+        expect(box.right).toBeLessThanOrEqual(bounds.right + 0.5);
+        expect(box.bottom).toBeLessThanOrEqual(bounds.bottom + 0.5);
+      }
+      if (width >= 1280) expect(bar.offsetHeight).toBe(parseFloat(getComputedStyle(bar).minHeight));
+    }
+  });
 
   it('stands in one row that fits a window of a thousand pixels, with Pause all and Start all side by side and looking alike', async () => {
     const engine = await drawn(after, 1000);
@@ -98,7 +124,7 @@ describe("the bar's engine part with works stopped together and one let on", () 
     const engine = await drawn(after, 1000);
     const words = engine.querySelector('.engine-words') as HTMLElement;
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
-    expect(words.textContent).toBe(`Running: ${running} ${running === 1 ? 'round' : 'rounds'}, 93 paused together`);
+    expect(words.textContent).toBe(`${running} ${running === 1 ? 'round' : 'rounds'} · 93 paused`);
     // The words are on one line.
     expect(words.getBoundingClientRect().height).toBeLessThan(2 * parseFloat(getComputedStyle(words).lineHeight));
     const dot = getComputedStyle(engine.querySelector('.engine-dot') as HTMLElement);

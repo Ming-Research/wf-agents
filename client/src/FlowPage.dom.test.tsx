@@ -1016,7 +1016,7 @@ describe('the page round the view', () => {
     localStorage.clear();
   });
 
-  it('shows the views in the bar, the one shown marked, and switches light and dark, drawn dark until it is picked', () => {
+  it('marks the current view and leaves the theme to Settings', () => {
     // The bar reads the items and the engine; this test has none to give it, and what the bar says of them is not its.
     vi.stubGlobal(
       'fetch',
@@ -1035,13 +1035,8 @@ describe('the page round the view', () => {
     unmount = () => act(() => root.unmount());
     expect(texts(container, '.bar-tab')).toEqual(['Console', 'Works', 'Flow', 'Observations', 'System', 'Settings']);
     expect(texts(container, '.bar-tab[aria-current="page"]')).toEqual(['Works']);
-    // The page is dark while the owner has picked nothing; `auto`, the system's, is a pick of its own.
-    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
-    click([...container.querySelectorAll('.switch-choice')].find((b) => b.textContent === 'Light'));
-    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
-    click([...container.querySelectorAll('.switch-choice')].find((b) => b.textContent === 'Auto'));
-    expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
-    expect(localStorage.getItem('wf-agents.theme')).toBe('auto');
+    expect(container.querySelector('.bar [aria-label="Theme"]')).toBeNull();
+    expect(texts(container, '.bar .switch-choice')).not.toContain('Dark');
   });
 });
 

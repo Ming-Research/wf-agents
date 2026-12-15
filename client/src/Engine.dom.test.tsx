@@ -104,7 +104,7 @@ describe("the bar's engine part", () => {
     expect(running).toBeGreaterThan(0);
     const stopping = await drawn(engineWith({ stopping: { since: Date.now(), atOnce: false } }));
     const words = stopping.querySelector('.engine-words')?.textContent;
-    expect(words).toBe(`Stopping: ${running} ${running === 1 ? 'round' : 'rounds'} finishing`);
+    expect(words).toBe(`Stopping · ${running} ${running === 1 ? 'round' : 'rounds'}`);
     expect(stopping.querySelector('.engine-dot-pausing')).not.toBeNull();
     expect(stopping.querySelector('.engine-state')?.getAttribute('title')).toContain('can still merge into main');
     const controls = [...stopping.querySelectorAll('button')].map((b) => b.textContent ?? '');
@@ -112,7 +112,7 @@ describe("the bar's engine part", () => {
     expect(controls.filter((c) => /stop/i.test(c))).toEqual([]);
 
     const going = await drawn(engineWith());
-    expect(going.querySelector('.engine-words')?.textContent).toMatch(/^Running/);
+    expect(going.querySelector('.engine-words')?.textContent).toBe(`${running} ${running === 1 ? 'round' : 'rounds'}`);
   });
 
   const buttons = (bar: HTMLElement) => [...bar.querySelectorAll('button')].map((b) => b.textContent ?? '');
@@ -125,7 +125,7 @@ describe("the bar's engine part", () => {
   it('offers Pause all while a work goes on and Start all while a work stands paused together, each by its own condition', async () => {
     const none = await drawn(engineWith());
     expect(buttons(none).filter((b) => /all$/.test(b))).toEqual(['Pause all']);
-    expect(none.querySelector('.engine-words')?.textContent).not.toContain('paused together');
+    expect(none.querySelector('.engine-words')?.textContent).not.toContain('paused');
     expect(none.querySelector('.engine-dot-run')).not.toBeNull();
 
     const stopped = await drawn(
@@ -144,9 +144,9 @@ describe("the bar's engine part", () => {
   // the latest batch, the grey of the owner's own where only theirs stand. Fails where the dot follows the latest batch.
   it('says how many works stand paused together, by who, and its dot is red while the engine\'s batch stands', async () => {
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
-    const base = `Running: ${running} ${running === 1 ? 'round' : 'rounds'}`;
+    const base = `${running} ${running === 1 ? 'round' : 'rounds'}`;
     const owners = await drawn(engineWith({ going: 0, pausedTogether: { byOwner: 3, byEngine: 0, since: Date.now() } }));
-    expect(owners.querySelector('.engine-words')?.textContent).toBe(`${base}, 3 paused together`);
+    expect(owners.querySelector('.engine-words')?.textContent).toBe(`${base} · 3 paused`);
     expect(owners.querySelector('.engine-dot-paused')).not.toBeNull();
     expect(owners.querySelector('.engine-dot-held')).toBeNull();
     expect(owners.querySelector('.engine-state')?.getAttribute('title')).toContain(
@@ -154,13 +154,13 @@ describe("the bar's engine part", () => {
     );
 
     const engines = await drawn(engineWith({ going: 1, pausedTogether: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 } }));
-    expect(engines.querySelector('.engine-words')?.textContent).toMatch(/, 93 paused together$/);
+    expect(engines.querySelector('.engine-words')?.textContent).toMatch(/· 93 paused$/);
     expect(engines.querySelector('.engine-dot-held')).not.toBeNull();
     expect(engines.querySelector('.engine-state')?.getAttribute('title')).toContain('93 by the engine as it started again');
 
     // The owner pressed Pause all after the engine's batch, and the engine's works still stand: the dot stays red.
     const mixed = await drawn(engineWith({ going: 0, pausedTogether: { byOwner: 2, byEngine: 90, since: 1_700_000_000_000 } }));
-    expect(mixed.querySelector('.engine-words')?.textContent).toBe(`${base}, 92 paused together`);
+    expect(mixed.querySelector('.engine-words')?.textContent).toBe(`${base} · 92 paused`);
     expect(mixed.querySelector('.engine-dot-held')).not.toBeNull();
     const title = mixed.querySelector('.engine-state')?.getAttribute('title') ?? '';
     expect(title).toContain('2 by the owner, a session or an architect of a project');

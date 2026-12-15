@@ -112,10 +112,10 @@ and those of its look.
 
 22. Others holds what is set once for the installation, in groups whose names are in the colour of the text, semibold,
     side by side as the width allows, each column at least as wide as a label and its control need: Items, Agents, Waits,
-    Backup, GitHub App, Commits and the engine, Machines, and Look. Look is the page's accent, which is no setting of the
-    file: four colours, each a mark of the colour it gives, named on pointing at it, kept in this browser, taken as they
-    are picked, and never in the bar of what is not saved. The accent is one of the four or the default; a colour kept
-    by an earlier page that is none of them is dropped.
+    Backup, GitHub App, Commits and the engine, Machines, and Look. In Look the owner picks the theme (Auto follows
+    the system, Light or Dark) and the accent (four colours, each named on pointing at it). Both take effect at once
+    and stay in this browser, outside the settings file and the bar of unsaved changes. The page starts dark and
+    drops an accent kept by an earlier page if it is no longer offered.
 
 23. Nothing runs past the window's right edge at the widths of the owner's windows (1280, 1512 and 1920 pixels), whatever
     the length of a path, a name or the number of projects: a table is laid out in shares of its room with each cell on

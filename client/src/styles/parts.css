@@ -98,9 +98,10 @@ button {
 .bar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: stretch;
-  gap: var(--space-16);
-  height: var(--bar);
+  column-gap: var(--space-12);
+  min-height: var(--bar);
   padding: 0 var(--space-12);
   border-bottom: var(--hairline) solid var(--line);
   background: var(--ground);
@@ -108,6 +109,9 @@ button {
 
 .bar-name {
   display: flex;
+  flex: none;
+  min-height: calc(var(--bar) - var(--hairline));
+  white-space: nowrap;
   align-items: center;
   font-size: var(--size-title);
   font-weight: var(--weight-strong);
@@ -115,8 +119,14 @@ button {
 
 .bar-tabs {
   display: flex;
-  align-items: stretch;
-  gap: var(--space-12);
+  flex-wrap: wrap;
+  column-gap: var(--space-12);
+  min-width: 0;
+}
+
+.bar-tab {
+  min-height: calc(var(--bar) - var(--hairline));
+  white-space: nowrap;
 }
 
 /* A view of the bar, and a tab of what a window shows (`Tabs`), drawn alike: muted, the one shown in the text's colour
@@ -160,7 +170,7 @@ button {
 .bar-end {
   display: flex;
   align-items: center;
-  gap: var(--space-16);
+  max-width: 100%;
   margin-left: auto;
 }
 
@@ -186,7 +196,7 @@ button {
   background: var(--accent);
 }
 
-/* The engine's part of the bar: its state, the switch of every work, Keep warm and the slots, in one row. */
+/* Keep navigation together. When the engine needs another row, break between controls. */
 .engine,
 .engine-state,
 .engine-warm {
@@ -195,7 +205,11 @@ button {
 }
 
 .engine {
-  gap: var(--space-12);
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  min-width: 0;
+  min-height: calc(var(--bar) - var(--hairline));
+  padding-block: var(--space-2);
   font-size: var(--size-small);
   white-space: nowrap;
 }
@@ -203,6 +217,15 @@ button {
 .engine-state,
 .engine-warm {
   gap: var(--space-4);
+}
+
+.engine .switch-choice {
+  padding-inline: var(--space-4);
+}
+
+.engine .failed {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .engine-dot {

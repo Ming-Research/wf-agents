@@ -30,7 +30,6 @@ import { WIDTH_KEYS } from './sizes';
 import { BlockPanel, CellPanel, EveryAgentPanel, Faults, GroupPanel, LinePanel, TestPanel, ToolPanel } from './Side';
 import { SettingsView } from './system/SettingsView';
 import { SystemView } from './system/SystemView';
-import { type Theme, useTheme } from './theme';
 import { WorkView } from './works/WorkView';
 import { WorksList } from './works/WorksList';
 import { APP_WORDS, SIDE_WORDS, limitsKeys } from './words';
@@ -229,7 +228,7 @@ export const TABS = [
 
 /// The page round a view: the bar with the views as tabs, the one shown marked and the console saying how many things
 /// wait for the owner and how many questions he may answer ahead, as the cards count them; at its right the engine's
-/// part and the switch of light and dark. The engine's part, and the items read for the counts, are there only where
+/// part. The engine's part and the items read for the counts are there only where
 /// the server gives everything: `wf-agents flow page` gives the flow alone, and has no engine to show.
 export function Shell({ route, serves = 'all', children }: {
   route: Route;
@@ -237,7 +236,6 @@ export function Shell({ route, serves = 'all', children }: {
   serves?: Serves | null;
   children: ReactNode;
 }) {
-  const [theme, setTheme] = useTheme();
   const [bar, setBar] = useState<BarItems>({ items: null, failed: null });
   // What waits on the owner, told of by the browser as it comes, on the engine's own page only.
   useNotifications(bar.items, serves === 'all' && !usesFixtures(window.location.search));
@@ -276,21 +274,7 @@ export function Shell({ route, serves = 'all', children }: {
         name="wf-agents"
         views={views}
         current={here}
-        end={
-          <>
-            {serves === 'all' && <BarEngine onRead={setBar} />}
-            <Switch<Theme>
-            label={APP_WORDS.lightOrDark}
-            value={theme}
-            onChange={setTheme}
-            choices={[
-              { value: 'auto', name: APP_WORDS.auto, title: APP_WORDS.autoTitle },
-              { value: 'light', name: APP_WORDS.light },
-              { value: 'dark', name: APP_WORDS.dark },
-            ]}
-            />
-          </>
-        }
+        end={serves === 'all' ? <BarEngine onRead={setBar} /> : undefined}
       />
       {/* The items the bar reads give every view the titles for the numbers of items in its texts. */}
       <ItemTitlesProvider items={bar.items}>{children}</ItemTitlesProvider>

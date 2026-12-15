@@ -7,6 +7,7 @@ import { type CSSProperties, useMemo } from 'react';
 
 import { DEFAULT_ACCENT, pickAccent, PRESETS, tones, useAccent } from '../../accent';
 import { Switch } from '../../parts';
+import { type Theme, useTheme } from '../../theme';
 import { SETTINGS_OTHERS_WORDS as words } from '../../works/words';
 import type { ProgramFacts, SettingsPage } from '../api';
 import { Choices, DefaultTag, Field, NameTags, SelectBox, Stepper, TextBox, Unit } from './controls';
@@ -254,10 +255,9 @@ function RowControl({ row, c, value, keys, valueOf, set, page }: {
   }
 }
 
-/// The accent the page is drawn in, which is no setting of the file: four colours to choose from, each a mark of the
-/// accent it gives in the theme in force, named on pointing at it and for a reader that does not see the colour, kept in
-/// this browser and taken as it is picked, with no word of the draft or the bar of what is not saved.
+/// Theme and accent apply as soon as the owner picks them. This browser keeps both outside the installation's draft.
 export function Look() {
+  const [theme, setTheme] = useTheme();
   const accent = useAccent();
   // default: no accent picked is the default accent, by definition.
   const inForce = accent.colour ?? DEFAULT_ACCENT;
@@ -265,6 +265,21 @@ export function Look() {
   return (
     <section className="settings-group" aria-label={words.look}>
       <h4 className="settings-group-name">{words.look}</h4>
+      <div className="settings-field">
+        <div className="settings-field-label">{words.theme}</div>
+        <div className="settings-field-control">
+          <Switch<Theme>
+            label={words.theme}
+            value={theme}
+            onChange={setTheme}
+            choices={[
+              { value: 'auto', name: words.auto, title: words.autoTitle },
+              { value: 'light', name: words.light, title: words.light },
+              { value: 'dark', name: words.dark, title: words.dark },
+            ]}
+          />
+        </div>
+      </div>
       <div className="settings-field">
         <div className="settings-field-label">{words.accent}</div>
         <div className="settings-field-control accent-choices">

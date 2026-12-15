@@ -123,7 +123,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   // that waits for the owner is.
   const [dot, base] = stopping
     ? ['pausing', running > 0 ? ENGINE_BAR_WORDS.stoppingRounds(rounds) : ENGINE_BAR_WORDS.stopping]
-    : [byEngine > 0 ? 'held' : byOwner > 0 ? 'paused' : 'run', running === 0 ? ENGINE_BAR_WORDS.running : ENGINE_BAR_WORDS.runningRounds(rounds)];
+    : [byEngine > 0 ? 'held' : byOwner > 0 ? 'paused' : 'run', running === 0 ? ENGINE_BAR_WORDS.running : rounds];
   const words = together > 0 ? ENGINE_BAR_WORDS.pausedTogether(base, together) : base;
   const mine = byOwner > 0 ? ENGINE_BAR_WORDS.byOwner(byOwner, PERSON_KINDS) : null;
   const engines = byEngine > 0 ? ENGINE_BAR_WORDS.byEngine(byEngine) : null;
@@ -141,7 +141,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
             ? ENGINE_BAR_WORDS.stoppingTitle
             : together > 0
               ? togetherTitle
-              : undefined
+              : ENGINE_BAR_WORDS.runningTitle
         }
       >
         <span className={`engine-dot engine-dot-${dot}`} />
@@ -150,6 +150,12 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
       {old}
       {(mocks || real !== null) && (
         <>
+          <span className="muted" title={slotsTitle(mocks ? null : real)}>
+            {ENGINE_BAR_WORDS.slots}{' '}
+            {mocks || real === null
+              ? `${running}/${mock.slots}`
+              : `${sum(real.slots.map((s) => s.taken))}/${sum(real.slots.map((s) => s.slots))}`}
+          </span>
           {going > 0 && (
             <Button
               title={ENGINE_BAR_WORDS.pauseAllTitle}
@@ -199,12 +205,6 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
                 { value: 'off', name: ENGINE_BAR_WORDS.off, title: ARCHITECT_ANSWERS_WORDS.offTitle },
               ]}
             />
-          </span>
-          <span className="muted" title={slotsTitle(mocks ? null : real)}>
-            {ENGINE_BAR_WORDS.slots}{' '}
-            {mocks || real === null
-              ? `${running}/${mock.slots}`
-              : `${sum(real.slots.map((s) => s.taken))}/${sum(real.slots.map((s) => s.slots))}`}
           </span>
           {refused !== null && <span className="failed small">{refused}</span>}
         </>

@@ -41,6 +41,20 @@ const pressed = (root: ParentNode) =>
     .map((b) => b.textContent);
 
 describe("the Settings view's Look group", () => {
+  it('sets the theme in this browser without an installation change', async () => {
+    const page = draw(settingsSource().source);
+    await settle();
+    const buttons = [...page.querySelectorAll<HTMLButtonElement>('[aria-label="Look"] [aria-label="Theme"] button')];
+    expect(buttons.map((b) => b.textContent)).toEqual(['Auto', 'Light', 'Dark']);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    act(() => buttons[1].click());
+    expect(document.documentElement.dataset.theme).toBe('light');
+    act(() => buttons[0].click());
+    expect(document.documentElement.hasAttribute('data-theme')).toBe(false);
+    expect(localStorage.getItem('wf-agents.theme')).toBe('auto');
+    expect(dock(page)).toBeNull();
+  });
+
   it('offers four colours, in the default at first with nothing set on the root, each with a mark of the accent it gives in light and in dark', async () => {
     const page = draw(settingsSource().source);
     await settle();
