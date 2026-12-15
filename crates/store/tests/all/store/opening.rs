@@ -437,10 +437,11 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
             // `observations_read` is dropped by a migration, which nothing ever wrote a row to; the tables of the three
             // switches kept before `switches` are replaced
             // by `switches`, which a new file holds no row of either. `called` and `calls` are `halted` and `halts` in a
-            // new file, which holds the same rows.
+            // new file, which holds the same rows, and `test_names` is `tests_ever_reported`.
             let now = match table.as_str() {
                 "called" => "halted",
                 "calls" => "halts",
+                "test_names" => "tests_ever_reported",
                 other => other,
             };
             // The rows of the tables that index the observations are made by the triggers of the old file as the rows

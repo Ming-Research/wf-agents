@@ -70,7 +70,8 @@ of each part.
    workflow the declaration names in `ci.nightly.tests` (this repository's `nightly.yml`), the engine also keeps the
    list of the tests of each whole run, with each test's result, seconds and machine, in `nightly_lists` and
    `nightly_tests`: it is the only record of how long the tests of the groups take on a night no merge touched them, and
-   it is what tells the tests main has now from the names `test_names` keeps for ever (decision
+   it is what tells the tests main has now, which the view `tests_on_main` gives, from the names `tests_ever_reported`
+   keeps for ever, runs of the works' branches included; a name for `run_tests` is taken from the view (decision
    the-names-of-tests-that-are-gone-stay-and-the-latest-nightly-list-tells-the-tests-main-has). A run that left a unit
    unbuilt, or a job red with no test to say why, has no list; the whole rebuild's cases are measurements and no list.
    Nightly seconds are kept apart from `timed_tests`, whose times the limit above is drawn from.

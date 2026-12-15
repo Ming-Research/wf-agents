@@ -46,10 +46,14 @@ pub const PART: &str = "part";
 /// store, and what the connection allows (a select of what is not hidden) lets a query read it and nothing write it.
 pub const DESCRIPTIONS: &str = "table_descriptions";
 
-/// A table of the store, as `db/schema.sql` says it.
+/// A table of the store, or a view of it, as `db/schema.sql` says it. A view is written with the list of its columns
+/// (`CREATE VIEW name (` and a column to a line, then `) AS` and its select), and is described to agents as a table is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table {
     pub name: String,
+    /// Whether it is a view: a view has no row id, and what it reads is read through the authorizer of a query, which
+    /// [`PART`] has none of, so that [`PART`] reads no view.
+    pub view: bool,
     /// Its comment, the lines joined by a space.
     pub comment: String,
     pub columns: Vec<Column>,
@@ -83,10 +87,11 @@ fn hides(comment: &str) -> bool {
     comment.to_lowercase().contains(HIDDEN)
 }
 
-/// The tables of a schema, with the comment above each and above and after each of its columns. A comment is the
-/// lines of `--` directly above what it is of, with no blank line between. A column is a line that starts outside any
-/// parenthesis of the table's body and does not start a constraint, so that the lines of a constraint that goes over
-/// several lines are no columns, and the table ends at the `)` that closes its body.
+/// The tables and views of a schema, with the comment above each and above and after each of its columns. A comment is
+/// the lines of `--` directly above what it is of, with no blank line between. A column is a line that starts outside
+/// any parenthesis of the table's body and does not start a constraint, so that the lines of a constraint that goes over
+/// several lines are no columns, and the table ends at the `)` that closes its body. A view ends there too: what follows
+/// its `) AS` is its select, read as no part of the schema's tables.
 pub fn tables(schema: &str) -> Vec<Table> {
     let mut found = Vec::new();
     let mut comment: Vec<String> = Vec::new();
@@ -113,7 +118,8 @@ pub fn tables(schema: &str) -> Vec<Table> {
                 if depth == 0 && !name.is_empty() && !constraint {
                     comment.extend(after.map(str::to_string));
                     table.columns.push(Column {
-                        name: name.to_string(),
+                        // A column of a view has no type, so that its name is the end of its line, with a comma.
+                        name: name.trim_end_matches(',').to_string(),
                         // default: a line with no word is no column, a column with no type has an empty type as SQLite
                         // allows, and the schema is the engine's own text.
                         kind: words.next().unwrap_or_default().trim_end_matches(',').to_string(),
@@ -128,7 +134,11 @@ pub fn tables(schema: &str) -> Vec<Table> {
         }
         if let Some(said) = line.strip_prefix("--") {
             comment.push(said.trim().to_string());
-        } else if let Some(rest) = line.strip_prefix("CREATE TABLE ") {
+        } else if let Some((rest, view)) = line
+            .strip_prefix("CREATE TABLE ")
+            .map(|rest| (rest, false))
+            .or_else(|| line.strip_prefix("CREATE VIEW ").map(|rest| (rest, true)))
+        {
             let name = rest
                 .split(|c: char| c.is_whitespace() || c == '(')
                 .next()
@@ -137,6 +147,7 @@ pub fn tables(schema: &str) -> Vec<Table> {
                 .unwrap_or_default();
             open = Some(Table {
                 name: name.to_string(),
+                view,
                 comment: comment.join(" "),
                 columns: Vec::new(),
             });
@@ -659,7 +670,7 @@ fn read_part(
     at: [i64; 3],
 ) -> Result<Option<String>, String> {
     let readable = (open.tables.iter())
-        .filter(|t| t.name == table && !t.hidden())
+        .filter(|t| t.name == table && !t.view && !t.hidden())
         .any(|t| t.columns.iter().any(|c| c.name == column && !c.hidden()));
     if !readable {
         // The names are given as escaped text: a NUL in one would end the error's text in SQLite, and the agent would be

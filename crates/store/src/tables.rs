@@ -1400,7 +1400,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         query!(
             part,
             "SELECT t.at, n.unit, n.name, t.passed, t.millis, m.name, t.over_line FROM timed_tests t \
-             JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
+             JOIN tests_ever_reported n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
              WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
             End::at("timed"),
         ),
@@ -2393,7 +2393,7 @@ pub(crate) fn save(
         for test in &r.tests {
             execute(
                 db,
-                "INSERT OR IGNORE INTO test_names (unit, name) VALUES (?1, ?2)",
+                "INSERT OR IGNORE INTO tests_ever_reported (unit, name) VALUES (?1, ?2)",
                 params![test.unit, test.name],
             )?;
             if let Some(machine) = &test.machine {
@@ -2407,7 +2407,7 @@ pub(crate) fn save(
             execute(
                 db,
                 "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
-                 VALUES (?1, ?2, (SELECT test FROM test_names WHERE unit = ?3 AND name = ?4), ?5, ?6, \
+                 VALUES (?1, ?2, (SELECT test FROM tests_ever_reported WHERE unit = ?3 AND name = ?4), ?5, ?6, \
                          (SELECT machine FROM machines WHERE name = ?7), ?8)",
                 params![
                     w,

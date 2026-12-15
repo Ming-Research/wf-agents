@@ -77,7 +77,7 @@ pub(crate) fn keep(db: &Connection, list: &NightlyList) -> Result<bool, Fault> {
     for test in &list.tests {
         execute(
             db,
-            "INSERT OR IGNORE INTO test_names (unit, name) VALUES (?1, ?2)",
+            "INSERT OR IGNORE INTO tests_ever_reported (unit, name) VALUES (?1, ?2)",
             params![test.unit, test.name],
         )?;
         if let Some(machine) = &test.machine {
@@ -90,7 +90,7 @@ pub(crate) fn keep(db: &Connection, list: &NightlyList) -> Result<bool, Fault> {
         execute(
             db,
             "INSERT OR IGNORE INTO nightly_tests (listing, test, outcome, millis, machine) \
-             VALUES (?1, (SELECT test FROM test_names WHERE unit = ?2 AND name = ?3), ?4, ?5, \
+             VALUES (?1, (SELECT test FROM tests_ever_reported WHERE unit = ?2 AND name = ?3), ?4, ?5, \
                      (SELECT machine FROM machines WHERE name = ?6))",
             params![
                 listing,

@@ -986,15 +986,16 @@ CREATE TABLE pulls (
     PRIMARY KEY (work, at)
 );
 
--- A test of a project, named by the unit it is in and its own name, kept once for every run that reported it. Its
--- number is given by the store, counting from one. A name is never taken out, so a test that is gone keeps its name and
--- the times it ran in, and a test whose name changed is two rows. A Rust test's unit is its test program as nextest
--- names it (`carry::all`) and its name the test's path in the program; a page test's unit is its file
--- (`src/console/X.dom.test.tsx`) and its name its describes and its title joined by ` > `, so that `name LIKE '%a word
--- of the title%'` finds it. A test whose program was moved or renamed is under two units (`driver::driver` and
--- `driver::all`), each with the times it ran in under that unit. Which names main has now is the query written under
--- `nightly_lists`. The times of a test are looked for by `timed_tests.test`, which is indexed.
-CREATE TABLE test_names (
+-- Every test name that any run of the CI of a project reported, runs of the works' branches included, so that most rows
+-- are not tests of main: take the name of a test for `run_tests` from `tests_on_main`, not from here. A test is named by
+-- the unit it is in and its own name, kept once for every run that reported it. Its number is given by the store,
+-- counting from one. A name is never taken out, so a test that is gone keeps its name and the times it ran in, and a
+-- test whose name changed is two rows. A Rust test's unit is its test program as nextest names it (`carry::all`) and
+-- its name the test's path in the program; a page test's unit is its file (`src/console/X.dom.test.tsx`) and its name
+-- its describes and its title joined by ` > `, so that `name LIKE '%a word of the title%'` finds it. A test whose
+-- program was moved or renamed is under two units (`driver::driver` and `driver::all`), each with the times it ran in
+-- under that unit. The times of a test are looked for by `timed_tests.test`, which is indexed.
+CREATE TABLE tests_ever_reported (
     test INTEGER PRIMARY KEY,
     unit TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -1121,7 +1122,7 @@ CREATE TABLE timed_jobs (
 CREATE TABLE timed_tests (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    test INTEGER NOT NULL REFERENCES test_names (test),
+    test INTEGER NOT NULL REFERENCES tests_ever_reported (test),
     passed INTEGER NOT NULL,
     millis INTEGER,
     machine INTEGER REFERENCES machines (machine),
@@ -1151,18 +1152,7 @@ CREATE TABLE timed_steps (
 -- installation's, no work's. `run` is the number GitHub gives the run, `head` the commit it ran on and `run_at` when it
 -- began, in milliseconds since 1970 (null where the host gave none). A run that left a unit unbuilt, or whose job
 -- failed with no test to say why, is no whole list and has no row. Its tests are in `nightly_tests`. The names main has
--- now are those of the latest list of the project's workflow, and those of the full workflows of the project's works
--- merged since, which the query below gives (put the project's and the workflow's name where PROJECT and WORKFLOW
--- stand); a test a merge removed since the latest list is still given until the next list:
---   WITH latest AS (SELECT listing, run FROM nightly_lists
---                   WHERE project = 'PROJECT' AND workflow = 'WORKFLOW' ORDER BY run DESC LIMIT 1)
---   SELECT n.unit, n.name FROM test_names n
---   WHERE n.test IN (SELECT test FROM nightly_tests WHERE listing = (SELECT listing FROM latest))
---      OR n.test IN (SELECT tt.test FROM timed r JOIN timed_tests tt ON tt.work = r.work AND tt.at = r.at
---                    WHERE r.source = 'full' AND r.run_id > (SELECT run FROM latest)
---                      AND r.work IN (SELECT work FROM merges)
---                      AND r.work IN (SELECT w.number FROM works w JOIN items i ON i.number = w.item
---                                     WHERE i.project = 'PROJECT'))
+-- now are in `tests_on_main`.
 CREATE TABLE nightly_lists (
     listing INTEGER PRIMARY KEY,
     project TEXT NOT NULL,
@@ -1179,13 +1169,45 @@ CREATE TABLE nightly_lists (
 -- no merge touched has its seconds here and nowhere else.
 CREATE TABLE nightly_tests (
     listing INTEGER NOT NULL REFERENCES nightly_lists (listing),
-    test INTEGER NOT NULL REFERENCES test_names (test),
+    test INTEGER NOT NULL REFERENCES tests_ever_reported (test),
     outcome TEXT NOT NULL CHECK (outcome IN ('passed', 'failed', 'skipped')),
     millis INTEGER,
     machine INTEGER REFERENCES machines (machine),
     PRIMARY KEY (listing, test)
 );
 CREATE INDEX nightly_tests_by_test ON nightly_tests (test, listing);
+
+-- The tests main has now, for each workflow of each project that lists its tests (`ci.nightly.tests`): take the name of
+-- a test for `run_tests` from here, not from `tests_ever_reported`. They are the tests of the workflow's latest list in
+-- `nightly_lists` and the tests of the full workflows' runs, made after that list's run, of the project's works merged
+-- since, each by its `unit` and `name` as `tests_ever_reported` gives them. A test a merge removed since the latest list
+-- is still here until the next list. A test that a work adds or renames on its own branch is not here until the work
+-- merges.
+CREATE VIEW tests_on_main (
+    project, -- The project's name, as `nightly_lists` has it.
+    workflow, -- The nightly workflow that lists the project's tests, by its file's name.
+    unit, -- The unit the test is in, as `tests_ever_reported` has it.
+    name -- The test's name in its unit, as `tests_ever_reported` has it.
+) AS
+-- Each join is a CROSS JOIN so that the tables are read in the order written: the merges are few and the times of their
+-- runs are looked for by the work, where a plan that began with the names would read the times of every test of every run.
+WITH latest AS (
+    SELECT l.project, l.workflow, l.listing, l.run FROM nightly_lists l
+    WHERE l.run = (SELECT max(m.run) FROM nightly_lists m WHERE m.project = l.project AND m.workflow = l.workflow)
+)
+SELECT latest.project, latest.workflow, n.unit, n.name
+FROM latest
+CROSS JOIN nightly_tests t ON t.listing = latest.listing
+CROSS JOIN tests_ever_reported n ON n.test = t.test
+UNION
+SELECT latest.project, latest.workflow, n.unit, n.name
+FROM latest
+CROSS JOIN merges g
+CROSS JOIN timed r ON r.work = g.work AND r.source = 'full' AND r.run_id > latest.run
+CROSS JOIN works w ON w.number = r.work
+CROSS JOIN items i ON i.number = w.item AND i.project = latest.project
+CROSS JOIN timed_tests tt ON tt.work = r.work AND tt.at = r.at
+CROSS JOIN tests_ever_reported n ON n.test = tt.test;
 
 -- A step that became slower on a machine from a commit of main, which the engine said in an observation: the commit
 -- (`base`), the command, the step, the unit and the machine's name, and the observation that said it. Kept once for each,

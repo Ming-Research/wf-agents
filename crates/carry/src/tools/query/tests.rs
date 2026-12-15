@@ -860,8 +860,11 @@ CREATE TABLE b (
 fn the_real_schema_is_read_table_by_table() {
     let all = tables(store::SCHEMA);
     let names: Vec<&str> = all.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names.len(), store::SCHEMA.matches("CREATE TABLE ").count());
-    assert!(names.contains(&"items") && names.contains(&"results"));
+    assert_eq!(
+        names.len(),
+        store::SCHEMA.matches("CREATE TABLE ").count() + store::SCHEMA.matches("CREATE VIEW ").count()
+    );
+    assert!(names.contains(&"items") && names.contains(&"results") && names.contains(&"tests_on_main"));
     let items = all.iter().find(|t| t.name == "items").unwrap();
     assert!(
         items.comment.starts_with("An item: a thing to be done"),
@@ -870,9 +873,9 @@ fn the_real_schema_is_read_table_by_table() {
     );
 }
 
-// SQLite's own `PRAGMA table_info` of each table of a store made from the schema is the oracle of what the parser reads
-// of it: the same tables, and for each the same columns in the same order. Fails where a line of a constraint is read
-// as a column, or a table ends before its end.
+// SQLite's own `PRAGMA table_info` of each table and view of a store made from the schema is the oracle of what the
+// parser reads of it: the same tables and views, and for each the same columns in the same order. Fails where a line of
+// a constraint is read as a column, a table ends before its end, or a view is left out or read with a comma in a name.
 #[test]
 fn every_tables_columns_are_read_as_sqlite_keeps_them() {
     let dir = tempfile::tempdir().unwrap();
@@ -880,7 +883,9 @@ fn every_tables_columns_are_read_as_sqlite_keeps_them() {
     let _store = store::Store::open(&file).unwrap();
     let conn = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let mut names = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' ORDER BY name")
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite%' ORDER BY name",
+        )
         .unwrap();
     let kept: Vec<String> = names
         .query_map([], |row| row.get(0))
@@ -904,6 +909,159 @@ fn every_tables_columns_are_read_as_sqlite_keeps_them() {
             "{}",
             table.name
         );
+    }
+}
+
+const WITH_VIEWS: &str = "-- The test store.
+
+-- The things.
+CREATE TABLE things (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    -- Where it is kept. Hidden from agents.
+    place TEXT
+);
+
+-- What the things are called.
+CREATE VIEW names_of_things (
+    id, -- Which it is.
+    name -- What it is called.
+) AS
+SELECT id, name FROM things
+WHERE name IS NOT NULL;
+-- A comment that is no table's.
+CREATE TABLE after (
+    x INTEGER
+);
+
+-- Where the things are kept, which the table hides.
+CREATE VIEW places_of_things (
+    id,
+    place
+) AS
+SELECT id, place FROM things;
+";
+
+// SQLite's own `PRAGMA table_info` of a view is the oracle of what the parser reads of it: the same columns in the same
+// order, with no comma in a name; the lines of the view's select are read as no table, and a table after a view is read.
+// Fails where a view is left out, its columns are read with their commas, or its select swallows the table after it.
+#[test]
+fn a_view_is_read_as_a_table_with_its_columns_and_its_select_is_no_part_of_the_schema() {
+    let sqlite = Connection::open_in_memory().unwrap();
+    sqlite.execute_batch(WITH_VIEWS).unwrap();
+    let found = tables(WITH_VIEWS);
+    assert_eq!(
+        found.iter().map(|t| (t.name.as_str(), t.view)).collect::<Vec<_>>(),
+        [
+            ("things", false),
+            ("names_of_things", true),
+            ("after", false),
+            ("places_of_things", true)
+        ]
+    );
+    for table in &found {
+        let mut info = sqlite.prepare(&format!("PRAGMA table_info({})", table.name)).unwrap();
+        let columns: Vec<String> = info
+            .query_map([], |row| row.get(1))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let read: Vec<String> = table.columns.iter().map(|c| c.name.clone()).collect();
+        assert_eq!(read, columns, "{}", table.name);
+    }
+    assert_eq!(found[1].comment, "What the things are called.");
+    assert_eq!(found[1].columns[0].comment, "Which it is.");
+    assert_eq!(found[1].columns[1].comment, "What it is called.");
+    assert_eq!(found[2].comment, "A comment that is no table's.");
+}
+
+// A view is told to agents as a table is: listed with its columns and described with its comment and its columns' words,
+// answers a select, and is read by what its select reads, so that a view of a column the schema hides is refused as the
+// column is, and `part` reads no view. Fails where a view is left out of what agents are told, where one that reads a
+// hidden column is answered, or where `part` is given a view's column.
+#[test]
+fn a_view_is_listed_described_and_read_as_a_table_with_what_it_reads_held_to_what_agents_may_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(store::FILE);
+    let db = Connection::open(&file).unwrap();
+    db.pragma_update(None, "journal_mode", "wal").unwrap();
+    db.execute_batch(WITH_VIEWS).unwrap();
+    db.execute("INSERT INTO things (name, place) VALUES ('one', '/home/somebody')", [])
+        .unwrap();
+    let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), WITH_VIEWS);
+    let said = querying.words();
+    assert!(said.contains("### names_of_things: id, name"), "{said}");
+    assert!(said.contains("### places_of_things: id, place"), "{said}");
+    assert_eq!(
+        rows(&ask(
+            &querying,
+            "SELECT description FROM table_descriptions WHERE name = 'names_of_things'"
+        )),
+        [json!({"description": "What the things are called.\n- id : Which it is.\n- name : What it is called."})]
+    );
+    assert_eq!(
+        rows(&ask(&querying, "SELECT id, name FROM names_of_things")),
+        [json!({"id": 1, "name": "one"})]
+    );
+    for sql in [
+        "SELECT place FROM places_of_things",
+        "SELECT * FROM places_of_things",
+        "SELECT count(*) FROM places_of_things",
+    ] {
+        let said = ask(&querying, sql);
+        assert!(said.starts_with("The query failed: "), "{sql}: {said}");
+        assert!(!said.contains("/home"), "{said}");
+    }
+    let said = ask(&querying, "SELECT part('names_of_things', 'name', 1, 1, 3)");
+    assert!(said.contains("is no column that can be read"), "{said}");
+}
+
+// The tests main has now are told to the agents as a view of the real store and answer a query, as the schema's words
+// for the view say, and the table of every name ever reported is under its new name; a query of its old name is refused
+// as no table. Each view of the real schema that agents may read is answered by the tool's connection, so that none reads
+// a column the schema hides. Fails where the view reads a hidden column, is missing from what agents are told, or where
+// the table is still told by its old name.
+#[test]
+fn the_view_of_the_tests_main_has_is_told_to_agents_and_answers_a_query_of_the_real_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+    let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), store::SCHEMA);
+    let said = querying.words();
+    assert!(
+        said.contains("### tests_on_main: project, workflow, unit, name"),
+        "{said}"
+    );
+    assert!(said.contains("### tests_ever_reported: test, unit, name"), "{said}");
+    assert!(!said.contains("test_names"), "{said}");
+    let described = rows(&ask(
+        &querying,
+        "SELECT description FROM table_descriptions WHERE name = 'tests_ever_reported'",
+    ));
+    let first = described[0]["description"].as_str().unwrap();
+    assert!(
+        first.starts_with("Every test name that any run of the CI of a project reported")
+            && first.contains(
+                "most rows are not tests of main: take the name of a test for `run_tests` from `tests_on_main`"
+            ),
+        "{first}"
+    );
+    assert_eq!(
+        rows(&ask(
+            &querying,
+            "SELECT name FROM table_descriptions WHERE name = 'test_names'"
+        )),
+        Vec::<Value>::new()
+    );
+    let gone = ask(&querying, "SELECT * FROM test_names");
+    assert!(
+        gone.starts_with("The query failed: ") && gone.contains("no such table"),
+        "{gone}"
+    );
+    for view in tables(store::SCHEMA).iter().filter(|t| t.view && !t.hidden()) {
+        let columns: Vec<&str> = view.columns.iter().map(|c| c.name.as_str()).collect();
+        let sql = format!("SELECT {} FROM {} LIMIT 1", columns.join(", "), view.name);
+        let answered = ask(&querying, &sql);
+        assert!(answered.starts_with("{\"rows\""), "{sql}: {answered}");
     }
 }
 
@@ -1082,9 +1240,9 @@ fn real_tool() -> Tool {
 
 // What a query of the table of descriptions gives of the real store, set against what the schema's text and SQLite say:
 // SQLite's `PRAGMA table_info` is the reference of each column's name, order and declared type; the lines of `--` directly
-// above a table or a column, and the one after a column on its line, joined by a space, are the reference of its comment
-// (the rule `db/schema.sql` is written by); a table or column whose comment says it is hidden from agents is left out.
-// Fails where a table has no row, a row is not its comment and its visible columns, or a type is not the declared one.
+// above a table or view or a column, and the one after a column on its line, joined by a space, are the reference of its
+// comment (the rule `db/schema.sql` is written by); a table or column whose comment says it is hidden from agents is
+// left out; a view's columns are told with no type. Fails where a table or a view has no row, a row is not its comment and its visible columns, or a type is not the declared one.
 #[test]
 fn the_description_of_each_table_of_the_real_store_is_its_comment_and_each_visible_column_as_sqlite_declares_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -1104,12 +1262,15 @@ fn the_description_of_each_table_of_the_real_store_is_its_comment_and_each_visib
         said
     };
     let starts: Vec<usize> = (0..lines.len())
-        .filter(|&at| lines[at].starts_with("CREATE TABLE "))
+        .filter(|&at| lines[at].starts_with("CREATE TABLE ") || lines[at].starts_with("CREATE VIEW "))
         .collect();
     let mut expected: BTreeMap<String, String> = BTreeMap::new();
     for (n, &start) in starts.iter().enumerate() {
         let end = starts.get(n + 1).copied().unwrap_or(lines.len());
-        let name = lines[start]["CREATE TABLE ".len()..]
+        let name = lines[start]
+            .splitn(3, ' ')
+            .nth(2)
+            .unwrap()
             .split(|c: char| c.is_whitespace() || c == '(')
             .next()
             .unwrap();
@@ -1124,9 +1285,13 @@ fn the_description_of_each_table_of_the_real_store_is_its_comment_and_each_visib
             .collect::<Result<_, _>>()
             .unwrap();
         let mut described: Vec<String> = Vec::new();
+        // A view's column list writes no type: SQLite infers one from the view's select, which the description of a view
+        // does not say, so that a view's column is told with none.
+        let view = lines[start].starts_with("CREATE VIEW ");
         for (column, kind) in declared {
+            let kind = if view { String::new() } else { kind };
             let at = (start + 1..end)
-                .find(|&j| lines[j].starts_with(&format!("{column} ")))
+                .find(|&j| lines[j].starts_with(&format!("{column} ")) || lines[j].starts_with(&format!("{column},")))
                 .unwrap_or_else(|| panic!("{name}.{column} is on no line of the schema"));
             let mut said = above(at);
             if let Some((_, after)) = lines[at].split_once("--") {
