@@ -518,6 +518,11 @@ fn hosted_checks_read_the_build_of_their_role_and_only_the_warm_workflow_saves_i
     assert!(action.contains("actions/cache/restore@"));
     assert!(!action.contains("actions/cache/save@"));
     assert!(action.contains("$ROLE-${SETTINGS:?}") && action.contains("git rev-parse HEAD^{tree}"));
+    assert!(action.contains("hashFiles('rust-toolchain.toml', '.cargo/config.toml')"));
+    assert!(action.contains("hashFiles('Cargo.lock', 'Cargo.toml')"));
+    assert!(action.contains("inputs.warm != 'true' && steps.build.outputs.base"));
+    assert!(action.contains("git rev-parse HEAD:client") && action.contains("target/page-inputs"));
+    assert!(action.contains("target\n          client/dist"));
     assert!(action.contains("npm ci") && action.contains("steps.packages.outputs.cache-hit != 'true'"));
     for file in ["ci.yml", "fast.yml", "work-builds.yml"] {
         let text = workflow(file);
@@ -530,6 +535,7 @@ fn hosted_checks_read_the_build_of_their_role_and_only_the_warm_workflow_saves_i
             assert_eq!(children(&block(&text, "on")), ["push", "workflow_dispatch"]);
             assert!(text.contains("branches: [main]") && !text.contains("inputs.commit"));
             assert!(text.contains("actions/cache/save@") && text.contains("steps.tools.outputs.key"));
+            assert!(text.contains("warm: 'true'") && text.contains("target\n            client/dist"));
             assert!(text.contains("role: [test, lint]") && text.contains("python3 -I ci/fast_lint.py"));
             assert!(text.contains("cargo nextest run --workspace --locked --cargo-profile ci --profile ci --no-run"));
         } else {
@@ -538,6 +544,9 @@ fn hosted_checks_read_the_build_of_their_role_and_only_the_warm_workflow_saves_i
                 let job = under(&jobs, role).join("\n");
                 assert!(job.contains("ref: ${{ inputs.commit }}") && job.contains("uses: ./.github/actions/hosted"));
                 assert!(job.contains(&format!("role: {role}")), "{file}: {role}");
+                if file == "ci.yml" {
+                    assert!(job.contains("ci/fast_lint.py --page-for page"), "{file}: {role}");
+                }
             }
         }
     }

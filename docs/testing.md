@@ -34,6 +34,12 @@ of each part.
    default branch (decision hosted-checks-restore-builds-by-role). The workflow `work-builds.yml` warms those builds
    after a push to main. Running it by hand warms the selected ref from its own head. Only that workflow saves
    the builds. The requested commit can differ from the branch on which the engine dispatches a check.
+   Checks prefer the same workspace manifest and lock. When these change, they can reuse a build of the same
+   role, platform, Rust toolchain and Cargo settings. Cargo checks which inputs changed. A warm build skips
+   that fallback so old dependencies do not accumulate in the archives.
+   Each Rust archive also holds `client/dist`. The hosted action keeps it only for the same Git tree of
+   `client/` and Node package key. The Rust jobs check the page's source stamp before reusing it. The separate
+   page job always builds from source.
    Cargo still uses file times for the directory watched by the store's build script. Before building, the
    hosted action records the names and content hashes of the migrations in the build directory. Only an
    exact match lets it give the directory and its files the cached record's time on a fresh checkout.

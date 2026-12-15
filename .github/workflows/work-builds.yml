@@ -29,6 +29,7 @@ jobs:
         id: tools
         with:
           role: ${{ matrix.role }}
+          warm: 'true'
       - name: Build what the checks use
         if: steps.tools.outputs.hit != 'true'
         shell: bash
@@ -40,7 +41,7 @@ jobs:
             python3 -I ci/fast_lint.py
             echo "$GITHUB_SHA" > target/lint-base
           else
-            npm --prefix client run build
+            python3 -I ci/fast_lint.py --page-for page
             cargo nextest run --workspace --locked --cargo-profile ci --profile ci --no-run
           fi
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -50,6 +51,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
+            client/dist
           key: ${{ steps.tools.outputs.key }}
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: matrix.role == 'test' && steps.tools.outputs.node-hit != 'true'
