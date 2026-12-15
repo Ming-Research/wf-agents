@@ -1326,6 +1326,99 @@ fn a_pause_is_explained_only_by_a_talk_that_gives_its_reference_and_cleared_by_r
     assert!(was_taken(&h, ours));
 }
 
+/// The architect's round under way, told of a work of its project that waits on the owner for a block that people write,
+/// on the short flow with this gate: the architect's work, and the item and the work that wait. The request is written,
+/// so that only the gate holds the work.
+fn a_work_waits_on_a_block_people_write(flow: flow::Compiled) -> (H, WorkNumber, ItemNumber, WorkNumber) {
+    let mut h = H::with_slots(vec![project_architect(true), flow, plain()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "a work that waits on the owner", "short"));
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    assert_eq!(references_of_all(&h, ours, "owner_waits").len(), 1, "told of the wait");
+    (h, ours, item, work)
+}
+
+/// Whether the work waits on the owner for a write of this block.
+fn waits_for_a_write_of(h: &H, work: WorkNumber, block: &str) -> bool {
+    waits_on_owner(h, work)
+        .iter()
+        .any(|wait| matches!(&wait.ends, driver::owner::Ends::Write { block: waited, .. } if waited.as_str() == block))
+}
+
+// A choice that people write, the owner's approval, is no block the architect writes, and no act of it touches the wait
+// for it: a return that names the waits as dealt with and does nothing about it is taken, and the work still waits on the
+// owner. Fails where the return is sent back for the approval, for which the architect can do nothing.
+#[test]
+fn a_return_that_deals_with_a_wait_for_the_owners_choice_nothing_was_done_about_is_taken() {
+    let (mut h, ours, _, work) = a_work_waits_on_a_block_people_write(short_with_approval());
+    assert!(waits_for_a_write_of(&h, work, "approval"));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours), "sent back for {:?}", sent_back_for(&h, ours));
+    assert!(
+        waits_for_a_write_of(&h, work, "approval"),
+        "the owner's approval still stands"
+    );
+}
+
+// A block of words that people write is the architect's to write: a return that deals with the waits and does nothing
+// about the wait for it is sent back naming it, and a talk that gives its reference, which leaves it to the owner, is
+// taken. Guards the choice the architect has of clearing or leaving it, and that the wait stays the owner's when left.
+#[test]
+fn a_wait_for_words_the_architect_may_write_is_left_to_the_owner_by_a_talk_that_gives_its_reference() {
+    let (mut h, ours, item, work) = a_work_waits_on_a_block_people_write(short_with_go_ahead());
+    assert!(waits_for_a_write_of(&h, work, "go"));
+    let standing = references_of_all(&h, ours, "owner_waits");
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_for(&h, ours), standing);
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Say why the owner writes it.",
+        vec![talk_about(item, WORDS, Some(standing[0].clone()))]
+    ));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours), "sent back for {:?}", sent_back_for(&h, ours));
+    assert!(waits_for_a_write_of(&h, work, "go"), "the wait is still the owner's");
+}
+
+// The architect clears a wait for words it may write by writing them: the engine keeps the write as the disposition of
+// that wait, the one it was given, and the return that deals with the waits is taken, the work going on. Fails where
+// the write is kept as no disposition of the wait, or the return is sent back.
+#[test]
+fn a_write_of_the_words_a_work_waits_for_is_progress_and_clears_the_wait() {
+    let (mut h, ours, item, work) = a_work_waits_on_a_block_people_write(short_with_go_ahead());
+    let standing = references_of_all(&h, ours, "owner_waits");
+    let disposed = |h: &H| {
+        h.d()
+            .work(ours)
+            .unwrap()
+            .work
+            .records
+            .dispositions_since(decide::Seq(0))
+    };
+    assert!(disposed(&h).is_empty());
+    let write = BatchAct::Write {
+        item: Named::Item(item),
+        block: BlockId::from("go"),
+        content: "Go ahead.".to_string(),
+    };
+    assert!(one_batch(&mut h, ours, "Write the go-ahead.", vec![write]));
+    assert!(!waits_for_a_write_of(&h, work, "go"), "the wait is cleared");
+    let disposed: Vec<String> = disposed(&h)
+        .into_iter()
+        .map(|disposition| disposition.reference)
+        .collect();
+    assert_eq!(
+        disposed, standing,
+        "the write disposed of the wait the architect was given"
+    );
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours), "sent back for {:?}", sent_back_for(&h, ours));
+}
+
 // A work with two questions has one answered, so that its cell runs; a person pauses the work and the cell's round is
 // sent back, the pause holding the next; the work is let on and hands in. The question that stands again is the same
 // wait and is not told again, though the work waited for no one while its cell ran and for the one who lifts the pause
@@ -1468,6 +1561,28 @@ fn installing_the_wait_watch_with_answers_on_hands_on_an_old_wait_once() {
 
 /// The short flow after its first cell gains an owner's approval as its precondition.
 fn short_with_approval() -> flow::Compiled {
+    short_gated(&[
+        ("blocks/approval.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        (
+            "tests/may_draft.toml",
+            "says = \"The owner let the work draft its plan\"\nkind = \"all\"\nreads = [\"approval\"]\nis = \"yes\"\n",
+        ),
+    ])
+}
+
+/// The short flow after its first cell gains the owner's go-ahead, which people write in words, as its precondition.
+fn short_with_go_ahead() -> flow::Compiled {
+    short_gated(&[
+        ("blocks/go.toml", "from = \"owner\"\n"),
+        (
+            "tests/may_draft.toml",
+            "says = \"The owner wrote the go-ahead\"\nkind = \"any_content\"\nreads = [\"go\"]\n",
+        ),
+    ])
+}
+
+/// The short flow whose first cell requires the test `may_draft`, as these files of the gate make it.
+fn short_gated(gate: &[(&str, &str)]) -> flow::Compiled {
     let flow = r#"
         name = "short"
         order = ["draft", "merge"]
@@ -1483,12 +1598,8 @@ fn short_with_approval() -> flow::Compiled {
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
         DEPENDENCIES_BLOCK,
-        ("blocks/approval.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
-        (
-            "tests/may_draft.toml",
-            "says = \"The owner let the work draft its plan\"\nkind = \"all\"\nreads = [\"approval\"]\nis = \"yes\"\n",
-        ),
     ];
+    let parts: Vec<(&str, &str)> = parts.iter().chain(gate).copied().collect();
     let draft = r#"
         title = "Draft"
         kind = "agent"

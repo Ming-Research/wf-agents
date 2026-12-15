@@ -72,50 +72,72 @@ pub enum Ends {
     Outside { what: String },
 }
 
+/// What an act of a project's architect can do to a wait of the owner's: the one reading that the page's mark of who
+/// can end the wait and the check of a return that deals with the waits both take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// An act of the architect clears it, and saying why it stays is no disposition: a question the architect may
+    /// answer.
+    Clear,
+    /// An act of the architect clears it, or a remark or a talk that gives its reference says why it is left to the
+    /// owner: a pause, a limit, a block of words the architect may write.
+    ClearOrLeave,
+    /// No act clears it, and a remark or a talk that gives its reference says why it is left to the owner: a question
+    /// the owner reserved.
+    Leave,
+    /// No act of the architect touches it, so that nothing is owed: a stop after a provider's safety refusal, the
+    /// agents' program that cannot run, a choice only the owner writes, a wait of the project's root or of a work
+    /// with no project, and, while the owner has not switched on that the architect answers, a question, a pause and a
+    /// limit (a write of words the architect may write does not depend on the switch).
+    Untouched,
+}
+
+impl Reach {
+    /// An act of the architect can end the wait.
+    pub(crate) fn ends(self) -> bool {
+        matches!(self, Self::Clear | Self::ClearOrLeave)
+    }
+
+    /// The architect may leave the wait to the owner, saying why.
+    pub(crate) fn may_leave(self) -> bool {
+        matches!(self, Self::ClearOrLeave | Self::Leave)
+    }
+
+    /// A return that names the waits as dealt with owes an act or a reason for the wait.
+    pub(crate) fn owes(self) -> bool {
+        self != Self::Untouched
+    }
+}
+
+/// What an act of the architect can do to this wait of the work, where `answers` says whether the owner has switched on
+/// that the architect answers. Defined here once: [`architect_for_wait`] and the check of a return read it.
+pub(crate) fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
+    if kept.item.project.is_none() || kept.on.stands_at_root() {
+        return Reach::Untouched;
+    }
+    match ends {
+        Ends::Answer { question, .. } => match architect_answer(kept.flow, answers, question) {
+            Ok(()) => Reach::Clear,
+            Err(AnswerRefusal::OwnersOnly) => Reach::Leave,
+            Err(AnswerRefusal::SwitchOff) => Reach::Untouched,
+        },
+        Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume if answers => Reach::ClearOrLeave,
+        Ends::Write { block, .. } if kept.flow.blocks.get(block).is_some_and(flow::Block::architect_writes) => {
+            Reach::ClearOrLeave
+        }
+        Ends::GoOn { .. }
+        | Ends::LetGo { .. }
+        | Ends::Resume
+        | Ends::Write { .. }
+        | Ends::Cancel
+        | Ends::Outside { .. } => Reach::Untouched,
+    }
+}
+
 /// The project's architect can end this wait if it can act on the work and the act follows the flow and switch.
 pub fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, ends: &Ends) -> Option<&'a str> {
     let project = kept.item.project.as_deref()?;
-    if kept.on.stands_at_root() {
-        return None;
-    }
-    let can_end = match ends {
-        Ends::Answer { question, .. } => architect_answer(kept.flow, answers, question).is_ok(),
-        Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume => answers,
-        Ends::Write { block, value } => {
-            value.is_none()
-                && kept
-                    .flow
-                    .blocks
-                    .get(block)
-                    .is_some_and(|block| block.writers.people && block.values.is_none())
-        }
-        Ends::Cancel | Ends::Outside { .. } => false,
-    };
-    can_end.then_some(project)
-}
-
-/// What a return that names a block of the architect's waits as dealt with owes for one wait that stands, read once for
-/// the batch that disposes of it and the check that sends the return back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Owed {
-    /// An act of the architect clears it, and saying why it stays is no disposition: a question the architect may answer.
-    Act,
-    /// An act of the architect clears it, or a remark or a talk that gives its reference says why it is left to the
-    /// owner: a question the owner reserved, a block people write, a pause, a limit.
-    ActOrReason,
-    /// No act of the architect touches it, so that nothing is owed: a stop after a provider's safety refusal, the
-    /// agents' program that cannot run.
-    Nothing,
-}
-
-/// What a return owes for a wait that ends this way, on this flow.
-pub(crate) fn owed(owner_only_questions: &[String], ends: &Ends) -> Owed {
-    match ends {
-        Ends::Answer { question, .. } if owner_only_questions.iter().any(|name| name == question) => Owed::ActOrReason,
-        Ends::Answer { .. } => Owed::Act,
-        Ends::Write { .. } | Ends::Resume | Ends::GoOn { .. } | Ends::LetGo { .. } => Owed::ActOrReason,
-        Ends::Cancel | Ends::Outside { .. } => Owed::Nothing,
-    }
+    reach(kept, answers, ends).ends().then_some(project)
 }
 
 /// Why the project's architect cannot answer this question. The flow names both exceptions to the switch.
@@ -1157,38 +1179,94 @@ mod tests {
         assert_eq!(waits[0].since, Time(4000));
     }
 
-    // What a return owes for a wait is told by how it ends and, for a question, by whether the owner reserved it. Fails
-    // where a kind owes what another does: a safety stop that is asked about, a pause that cannot be left to the owner,
-    // or a question the architect may answer that can be explained away.
+    /// What an act of the architect can do to a wait that ends this way, of a work of a project (or of none) on the
+    /// flow of `flow()` with the owner-only questions and the root as given, the switch as given.
+    fn reach_of(project: Option<&str>, root: bool, answers: bool, only: &[&str], ends: &Ends) -> (Reach, bool) {
+        let mut flow = flow();
+        flow.owner_only_questions = only.iter().map(|name| name.to_string()).collect();
+        let (head, work) = (head(), Work::default());
+        let mut item = item();
+        item.project = project.map(str::to_string);
+        let installed = crate::On::installed_flow(&flow);
+        let on = if root {
+            // The flow of this test says no root, so the root is the outline of the same flow marked as one.
+            let mut outline = installed.outline().expect("an outline").clone();
+            outline.root = true;
+            crate::On::Installed {
+                version: "root".to_string(),
+                outline: std::sync::Arc::new(outline),
+            }
+        } else {
+            installed
+        };
+        let kept = Kept {
+            head: &head,
+            item: &item,
+            flow: &flow,
+            on: &on,
+            accounts: None,
+            passed: &[],
+            work: &work,
+        };
+        let reach = reach(kept, answers, ends);
+        (reach, architect_for_wait(kept, answers, ends).is_some())
+    }
+
+    // What an act of the architect can do to a wait is told once, by how the wait ends, the block it asks for, whether
+    // the owner reserved the question, the switch, and where the work stands; the page's mark of who can end the wait
+    // is read from it. Fails where a choice only the owner writes is owed an act or a reason, or a block the architect
+    // writes is not told as one it can clear, or the mark and the reading differ.
     #[test]
-    fn what_a_return_owes_for_a_wait_is_told_by_how_it_ends() {
-        let reserved = ["scope".to_string()];
+    fn what_an_act_of_the_architect_can_do_to_a_wait_is_told_by_how_it_ends() {
         let answer = |question: &str| Ends::Answer {
             question: question.to_string(),
             version: Some(1),
         };
-        let owed = |ends: Ends| owed(&reserved, &ends);
-        assert_eq!(owed(answer("other")), Owed::Act);
-        assert_eq!(owed(answer("scope")), Owed::ActOrReason);
-        let write = Ends::Write {
-            block: decide::BlockId::from("verdict"),
+        let write = |block: &str| Ends::Write {
+            block: decide::BlockId::from(block),
             value: None,
         };
-        assert_eq!(owed(write), Owed::ActOrReason);
-        assert_eq!(owed(Ends::Resume), Owed::ActOrReason);
-        assert_eq!(owed(Ends::GoOn { halt: HaltId(1) }), Owed::ActOrReason);
-        assert_eq!(
-            owed(Ends::LetGo {
-                cell: CellId::from("write")
-            }),
-            Owed::ActOrReason
-        );
-        assert_eq!(owed(Ends::Cancel), Owed::Nothing);
-        assert_eq!(
-            owed(Ends::Outside {
-                what: "mend it".to_string()
-            }),
-            Owed::Nothing
-        );
+        let go_on = Ends::GoOn { halt: HaltId(1) };
+        let let_go = Ends::LetGo {
+            cell: CellId::from("write"),
+        };
+        let outside = Ends::Outside {
+            what: "mend it".to_string(),
+        };
+        let here = |answers: bool, ends: &Ends| reach_of(Some("one"), false, answers, &["scope"], ends);
+        // A question the architect may answer must be answered, one the owner reserved is only explained, and neither
+        // is the architect's while the switch is off.
+        assert_eq!(here(true, &answer("other")), (Reach::Clear, true));
+        assert_eq!(here(true, &answer("scope")), (Reach::Leave, false));
+        assert_eq!(here(false, &answer("other")), (Reach::Untouched, false));
+        // A pause or a limit is cleared by the architect or left to the owner with the switch on, and is the owner's
+        // alone with it off.
+        for ends in [Ends::Resume, go_on.clone(), let_go.clone()] {
+            assert_eq!(here(true, &ends), (Reach::ClearOrLeave, true));
+            assert_eq!(here(false, &ends), (Reach::Untouched, false));
+        }
+        // A block of words people write is the architect's to write, with the switch on or off; a choice (a verdict,
+        // the request's text being no choice) is the owner's alone, and no act of the architect touches it.
+        for answers in [true, false] {
+            assert_eq!(here(answers, &write("request")), (Reach::ClearOrLeave, true));
+            assert_eq!(here(answers, &write("verdict")), (Reach::Untouched, false));
+            // A block no cell or person writes is not the architect's, nor is an undeclared one.
+            assert_eq!(here(answers, &write("text")), (Reach::Untouched, false));
+            assert_eq!(here(answers, &write("unknown")), (Reach::Untouched, false));
+        }
+        // A stop no act of the architect touches, and what the work of no project or of a root waits for, is not asked.
+        assert_eq!(here(true, &Ends::Cancel), (Reach::Untouched, false));
+        assert_eq!(here(true, &outside), (Reach::Untouched, false));
+        let none = |ends: &Ends| reach_of(None, false, true, &["scope"], ends);
+        let root = |ends: &Ends| reach_of(Some("one"), true, true, &["scope"], ends);
+        for ends in [answer("other"), Ends::Resume, write("request")] {
+            assert_eq!(none(&ends), (Reach::Untouched, false));
+            assert_eq!(root(&ends), (Reach::Untouched, false));
+        }
+        // What may be left to the owner is owed an act or a reason; only what no act touches is owed nothing.
+        assert!(Reach::Clear.owes() && !Reach::Clear.may_leave());
+        assert!(Reach::ClearOrLeave.owes() && Reach::ClearOrLeave.may_leave());
+        assert!(Reach::Leave.owes() && Reach::Leave.may_leave() && !Reach::Leave.ends());
+        assert!(!Reach::Untouched.owes() && !Reach::Untouched.may_leave() && !Reach::Untouched.ends());
     }
 }

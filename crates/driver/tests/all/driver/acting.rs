@@ -928,6 +928,36 @@ fn the_architect_writes_no_block_that_only_the_overseer_and_the_owner_write() {
     );
 }
 
+// A choice that people write, such as the owner's confirmation that a step is done, is not the architect's to write
+// either: its write is refused with the block's name, here and not by the engine's check of the value, the work left as
+// it was. Fails where the write is passed on and refused for another reason, or taken.
+#[test]
+fn the_architect_writes_no_choice_even_where_people_write_it() {
+    let mut h = H::with(vec![plain(), deliver(), keeper(), outside()]);
+    let (root, keeper) = root(&mut h);
+    let (step_item, step) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Make the runner group", &[], "outside")
+    });
+    h.let_on(step);
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::Write {
+        item: Named::Item(step_item),
+        block: BlockId::from("owner_done"),
+        content: "done".to_string(),
+    }];
+    let batched = h.act_batch(keeper, call, "Say it is done.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [out(0, OutOfReach::NotYours(BlockId::from("owner_done")))]
+    );
+    let records = &h.d().work(step).expect("the step").work.records;
+    assert!(
+        (records.written.iter()).all(|written| written.block != BlockId::from("owner_done")),
+        "the block was written"
+    );
+}
+
 // No item is added on a flow whose items stand at a root: a project's root is the owner's to add.
 #[test]
 fn no_item_is_added_on_a_flow_whose_items_stand_at_a_root() {
