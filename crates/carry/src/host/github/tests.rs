@@ -483,11 +483,8 @@ fn passed(name: &str) -> Check {
     check(name, Outcome::Passed)
 }
 
-#[tokio::test]
-async fn main_is_fetched_from_github() {
-    let hub = Hub::new();
-    let local = run(&hub.repo.project.repo, &["rev-parse", "main"]);
-    // Main moves on GitHub, and not in the local repository.
+/// Moves main on GitHub by a commit of `weather.txt` made in a clone of its own, and gives the commit.
+fn moved_on_github(hub: &Hub) -> String {
     let other = hub.repo.data.join("other");
     run(
         &hub.repo.data,
@@ -497,14 +494,68 @@ async fn main_is_fetched_from_github() {
     run(&other, &["config", "user.email", "someone@example.com"]);
     let moved = commit(&other, "weather.txt", "Sunny.\n");
     run(&other, &["push", "-q", "origin", "main"]);
+    moved
+}
+
+// Main moves on GitHub and not in the local repository: the fetch gives main's new head, keeps it where the host keeps
+// main, and moves the local main branch and the repository's clean checkout on to it.
+#[tokio::test]
+async fn main_is_fetched_from_github_and_the_local_main_follows_it() {
+    let hub = Hub::new();
+    let moved = moved_on_github(&hub);
     assert_eq!(hub.host.main().await, Ok(moved.clone()));
-    let tracked = run(&hub.repo.project.repo, &["rev-parse", "refs/remotes/origin/main"]);
-    assert_eq!(tracked, moved);
+    let repo = &hub.repo.project.repo;
+    assert_eq!(run(repo, &["rev-parse", "refs/remotes/origin/main"]), moved);
+    assert_eq!(run(repo, &["rev-parse", "main"]), moved, "the local main follows");
     assert_eq!(
-        run(&hub.repo.project.repo, &["rev-parse", "main"]),
-        local,
-        "the local main is let be"
+        std::fs::read_to_string(repo.join("weather.txt")).unwrap(),
+        "Sunny.\n",
+        "the checkout moves with it"
     );
+}
+
+// A work that took main in, once main moved again on GitHub and the host read it, is read by `main...HEAD` in its
+// worktree as what the work itself changed, as agents read it; with the local main left old, that range holds all that
+// main gained meanwhile.
+#[tokio::test]
+async fn a_works_range_from_the_local_main_is_the_works_own_after_main_moved() {
+    let hub = Hub::new();
+    hub.committed().await;
+    let dir = hub.place().dir;
+    // The repository's checkout is on another branch, as where no directory holds main.
+    run(&hub.repo.project.repo, &["switch", "-q", "--detach"]);
+    let moved = moved_on_github(&hub);
+    assert_eq!(hub.host.main().await, Ok(moved));
+    // The engine takes main into the work's branch as a run starts.
+    run(
+        &dir,
+        &[
+            "-c",
+            "user.name=Engine",
+            "-c",
+            "user.email=engine@example.com",
+            "merge",
+            "-q",
+            "--no-edit",
+            "refs/remotes/origin/main",
+        ],
+    );
+    assert_eq!(run(&dir, &["diff", "--name-only", "main...HEAD"]), "farewell.txt");
+}
+
+// Where the repository's checkout holds a change not committed, the local main stays where it was, with the checkout,
+// and the read of main still gives the head GitHub holds.
+#[tokio::test]
+async fn a_checkout_with_a_change_not_committed_keeps_its_main_where_the_host_reads_main() {
+    let hub = Hub::new();
+    let repo = &hub.repo.project.repo;
+    let was = run(repo, &["rev-parse", "main"]);
+    std::fs::write(repo.join("greeting.txt"), "Mine.\n").unwrap();
+    let moved = moved_on_github(&hub);
+    assert_eq!(hub.host.main().await, Ok(moved.clone()));
+    assert_eq!(run(repo, &["rev-parse", "refs/remotes/origin/main"]), moved);
+    assert_eq!(run(repo, &["rev-parse", "main"]), was);
+    assert_eq!(std::fs::read_to_string(repo.join("greeting.txt")).unwrap(), "Mine.\n");
 }
 
 #[tokio::test]
@@ -1535,15 +1586,7 @@ async fn the_merge_refuses_a_main_that_moved_on_github_since_the_check() {
     let checked = hub.landing().await;
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
-    let other = hub.repo.data.join("other");
-    run(
-        &hub.repo.data,
-        &["clone", "-q", &hub.github().bare.display().to_string(), "other"],
-    );
-    run(&other, &["config", "user.name", "Someone"]);
-    run(&other, &["config", "user.email", "someone@example.com"]);
-    let moved = commit(&other, "weather.txt", "Sunny.\n");
-    run(&other, &["push", "-q", "origin", "main"]);
+    let moved = moved_on_github(&hub);
     let refused = hub.merging(&checked).await.expect_err("refused");
     assert_eq!(
         refused,
