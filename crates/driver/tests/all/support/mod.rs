@@ -2,22 +2,25 @@
 //! everything outside the driver and checks, after every call, what must always hold.
 //!
 //! What the harness checks after every call that the driver took:
-//! - a store opened on the same file, apart from the driver's, holds every item the driver shows, and every work it
-//!   shows that a call changed since a check last found it equal (the driver's revision of the work is not the one
-//!   found equal then), exactly (principle `state-from-records`), and the main dependencies the driver shows: one of
-//!   each item some item depends on, of an item that depends on it, and of a cancelled one only where every item that
-//!   depends on it is cancelled, and none of any other item;
+//! - a separate SQLite connection to the same file sees the same items and main dependencies as the driver. An item
+//!   with dependents has one of them as its main. A cancelled dependent is chosen only where every dependent is
+//!   cancelled. Only items with dependents have a main.
+//! - for each new work or changed revision, the harness compares the driver's work with a copy loaded from SQLite
+//!   after applying the driver's flow readings (principle `state-from-records`). It fills missing result text in
+//!   the copy from memory only when the store policy allows that text to be omitted. Every result the store must
+//!   keep has to be present in SQLite and match the driver's result.
 //! - no call leaves a main dependency going round that did not before, by walking what each item depends on apart from
 //!   the store's own working out;
-//! - what the driver gives to be done, that store already says is to be done;
-//! - no round and no call is given twice, and nothing answered is given again;
-//! - what was given and not yet answered is exactly what the driver says is pending;
+//! - the store already holds the basis for what the driver gives to be done;
+//! - a batch gives each call and round at most once; a later step can reissue a call whose result is still missing,
+//!   and after a restart a recorded round can be given again once it has its results;
+//! - outstanding dispatches match [`Driver::pending`] plus the calls the records show are needed before a round can
+//!   begin; a call already dispatched can still await its result while the work is paused;
 //! - no work has two rounds under way (property `one-round-of-a-work-at-a-time`);
-//! - what each work does next, as the driver shows it, agrees with what is to be done for it: after a call no run is
-//!   left to start or to abandon, a run goes on with its round held only while the work is paused, a work is busy
-//!   with a run exactly when a round of that run is given to be done, and a work paused began no round after the
-//!   pause but of a run for what the owner said to its cell (a note a person wrote, or the owner's words or answer as the
-//!   engine writes them), and none given again after it failed;
+//! - what each work does next agrees with what is to be done for it. After a call no run is left to abandon. A run
+//!   can be left to start if a gate holds it. A work can be `Busy` while a recorded round is out, is being stopped or
+//!   is waiting for results lost at restart. A paused work begins only rounds for what the owner said to its cell
+//!   and gives none of those rounds again after they failed;
 //! - the latest time the items of each project stopped depending on each item, as the driver keeps it, is what a pass
 //!   over every change of every item gives;
 //! - the dependencies block of every work that has not ended says whether the items its item depends on have all
@@ -30,9 +33,8 @@
 //!   is free; and the driver counts the works that stand paused in a batch, by who pressed it, as the store's records
 //!   give them, which are the works' records the driver holds, found equal to the store's as above.
 //!
-//! When the test ends, the harness reads every work whole from the store once more and holds it equal to the driver's,
-//! so that a work no call changed is held to the store too; it does not, where the test turned `checking` off (a
-//! driver another opened on the same file leaves behind on purpose), or the driver stopped, or the test failed.
+//! When a test ends normally with checking on and the driver still running, the harness repeats the same
+//! comparison for every work, including those at the same revision as their last check.
 //!
 //! When the driver says it stopped, the harness checks that what it says was kept is what the store holds.
 
@@ -45,7 +47,7 @@ use driver::{
     Asked, Check, Children, Crowded, DEPENDENCIES, Driver, Failed, Fault, FirstWrite, Found, MERGED, NewItem, Todo,
     WAITING,
 };
-use engine::{Ask, Back, Came, Effect, Event, Given, Handed, Moment, Spent, Time, Took, Work};
+use engine::{Ask, Back, Came, Effect, Event, Given, Halt, Handed, Moment, Spent, Time, Took, Work};
 use flow::{Compiled, Has, Kind, Source, compile};
 use rusqlite::Connection;
 use rusqlite::types::Value;
@@ -1168,6 +1170,14 @@ pub fn sorted(todos: &[Todo]) -> Vec<Todo> {
     todos
 }
 
+/// Checks that an invariant rejects a deliberately wrong input for the expected reason.
+pub fn assert_check_fails(expected: &str, check: impl FnOnce()) {
+    let panic =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).expect_err("the check accepted the input");
+    let message = panic.downcast_ref::<String>().expect("the check gives a message");
+    assert!(message.contains(expected), "unexpected check failure: {message}");
+}
+
 /// The project the tests' items belong to where a test names none.
 pub const PROJECT: &str = "one";
 
@@ -1225,6 +1235,10 @@ pub struct H {
     pub ended: u64,
     /// What the driver gave to be done and was not yet answered.
     pub outstanding: Vec<Todo>,
+    /// The outstanding reads whose reissue this process gave and whose saved basis was checked.
+    reissued: BTreeSet<(WorkNumber, HaltId)>,
+    /// The recorded rounds held back at opening until the reads they were given have results again.
+    rounds_waiting_for_reads: BTreeMap<(WorkNumber, RunId), usize>,
     /// Every round and call the driver ever gave.
     pub ever: BTreeSet<String>,
     /// Every round and call answered.
@@ -1329,8 +1343,8 @@ pub enum Outcome<T> {
     Stopped { kept: bool },
 }
 
-/// The end of a test: where the checks stood after each call, what the store holds of every work, not only of those a
-/// call changed, is what the driver holds ([`H::verified`] reads the others only where a call changed them).
+/// Repeats [`H::holds_what_the_driver_does`] for every work when the test ends, including works at the same
+/// revision as their last check.
 impl Drop for H {
     fn drop(&mut self) {
         let Some(driver) = &self.driver else {
@@ -1417,6 +1431,8 @@ impl H {
             clock: START,
             ended: 0,
             outstanding: Vec::new(),
+            reissued: BTreeSet::new(),
+            rounds_waiting_for_reads: BTreeMap::new(),
             ever: BTreeSet::new(),
             answered: BTreeSet::new(),
             undone: BTreeSet::new(),
@@ -1875,11 +1891,7 @@ impl H {
         let (driver, todos) = opened.expect("the driver opens on the flows installed");
         self.driver = Some(driver);
         self.calls = calls;
-        self.begun = self.beginning(&todos);
-        self.outstanding = (todos.iter())
-            .filter(|t| !matches!(t.effect, Effect::Tell { .. } | Effect::Ping { .. }))
-            .cloned()
-            .collect();
+        self.given_at_opening(&todos);
         if self.checking {
             self.check();
         }
@@ -1907,16 +1919,18 @@ impl H {
         let (driver, todos) = opened.expect("the driver opens again");
         self.driver = Some(driver);
         self.calls = calls;
-        self.begun = self.beginning(&todos);
+        self.given_at_opening(&todos);
+        if self.checking {
+            self.check();
+        }
         todos
     }
 
     /// The process stops and starts again: the driver is dropped and opened anew on a new store on the same file. It
-    /// gives what was given and not yet answered, and nothing answered; opened after a stop at which nothing was
-    /// left half done, it gives exactly what it said was pending. Opened while a work is going on, it pauses each such
-    /// work itself, as it opens, all in one batch, and gives nothing more than what was pending: no work began a round
-    /// after it was paused, which the checks hold. Where the installation kept a pause of everything that stands, the
-    /// batch is that pause, by whoever set it and at the time it was set, and the pause is turned off.
+    /// gives what was pending, with reads for results lost at the stop in place of any round already under way that
+    /// needs them. It pauses each work that was going on as it opens, all in one batch. Where the installation kept a
+    /// pause of everything that stands, the batch is that pause, by whoever set it and at the time it was set, and the
+    /// pause is turned off.
     pub fn reopen(&mut self) -> Vec<Todo> {
         let whole = self.d().fault().is_none() && !self.dead();
         let before = self.d().pending();
@@ -1959,23 +1973,53 @@ impl H {
         let (driver, todos) = opened.expect("the driver opens again");
         self.driver = Some(driver);
         self.calls = calls;
-        self.begun = self.beginning(&todos);
         let opened = self.kept_by_number();
+        let as_opened = |todo: &Todo, run: RunId| {
+            let work = &opened[&todo.work].1;
+            // A lot's check or merge can be stopped as the list is written again at opening.
+            if work.records.run_abandoned(run) && !kept[&todo.work].1.records.run_abandoned(run) {
+                return vec![Todo {
+                    effect: Effect::Stop { run },
+                    ..todo.clone()
+                }];
+            }
+            let lost = work.lost(run);
+            if lost.is_empty() {
+                return vec![todo.clone()];
+            }
+            lost.into_iter()
+                .map(|halt| Todo {
+                    work: todo.work,
+                    effect: self
+                        .reissued_halt(work, halt)
+                        .expect("the round lost a result of a recorded read"),
+                })
+                .collect()
+        };
         if whole {
-            // A round of a lot's check or merge that the driver stopped as it opened, writing the list anew where another
-            // work of the lot was past its check (decision a-lot-is-a-datum-the-engine-writes), is given as stopped:
-            // nothing else that was pending changes.
-            let stopped_as_opened = |todo: &Todo, run: RunId| {
-                let abandoned = |work: &Work| (work.records.abandoned.iter()).any(|abandoned| abandoned.run == run);
-                abandoned(&opened[&todo.work].1) && !abandoned(&kept[&todo.work].1)
-            };
-            let pending: Vec<Todo> = (before.iter())
-                .map(|todo| match &todo.effect {
-                    Effect::Round { run, .. } if stopped_as_opened(todo, *run) => Todo {
-                        effect: Effect::Stop { run: *run },
-                        ..todo.clone()
-                    },
-                    _ => todo.clone(),
+            let mut compared = BTreeSet::new();
+            let pending: Vec<Todo> = before
+                .iter()
+                .flat_map(|todo| {
+                    let run = match todo.effect {
+                        Effect::Round { run, .. } => Some(run),
+                        Effect::Halt { halt, .. } => {
+                            let work = &kept[&todo.work].1;
+                            // This halt may have stood in for an already recorded round before the stop.
+                            work.records.done_at(halt).and_then(|_| {
+                                work.records
+                                    .unended_runs()
+                                    .into_iter()
+                                    .find(|run| work.records.run_open(*run) && work.given_results(*run).contains(&halt))
+                            })
+                        }
+                        _ => None,
+                    };
+                    match run {
+                        Some(run) if compared.insert((todo.work, run)) => as_opened(todo, run),
+                        Some(_) => Vec::new(),
+                        None => vec![todo.clone()],
+                    }
                 })
                 .collect();
             assert_eq!(
@@ -2035,9 +2079,13 @@ impl H {
                 .is_none_or(|pause| !pause.paused),
             "opened again, the driver left the retired pause of everything standing"
         );
-        // A ping under way is lost in a stop: the time gives it again where it is still due.
-        self.outstanding.retain(|t| !matches!(t.effect, Effect::Ping { .. }));
         for todo in &self.outstanding {
+            // The old process's pings and reissued reads end with it. The new process only reissues the reads it needs.
+            if matches!(todo.effect, Effect::Ping { .. })
+                || matches!(todo.effect, Effect::Halt { halt, .. } if self.reissued.contains(&(todo.work, halt)))
+            {
+                continue;
+            }
             // A round or a call given before may be to be stopped or withdrawn now, by what was kept as it stopped.
             let undone = todos.iter().any(|t| {
                 t.work == todo.work
@@ -2047,12 +2095,17 @@ impl H {
                         _ => false,
                     }
             });
-            assert!(
-                todos.contains(todo) || undone,
-                "opened again, the driver no longer gives {todo:?}"
-            );
+            let given = match todo.effect {
+                Effect::Round { run, .. } => as_opened(todo, run).iter().all(|expected| todos.contains(expected)),
+                _ => todos.contains(todo),
+            };
+            assert!(undone || given, "opened again, the driver no longer gives {todo:?}");
         }
+        self.given_at_opening(&todos);
         for todo in &todos {
+            if matches!(todo.effect, Effect::Halt { halt, .. } if self.reissued.contains(&(todo.work, halt))) {
+                continue;
+            }
             assert!(
                 !self.answered.contains(&self.once(todo)),
                 "opened again, the driver gives what was answered: {todo:?}"
@@ -2076,31 +2129,127 @@ impl H {
                  {pending:?}"
             );
         }
-        self.outstanding = todos.clone();
         if self.checking {
             self.check();
         }
         todos
     }
 
-    /// What the store holds as to be done for the work: what is pending of the work as the store keeps it.
-    fn kept_pending(&self, work: WorkNumber) -> Vec<Effect> {
+    /// Replaces the old process's dispatches with the new process's actual dispatches. A read that already had an
+    /// answer must be justified before it can count as outstanding, including when a later pause holds its round.
+    pub fn given_at_opening(&mut self, todos: &[Todo]) {
+        let mut reissued = BTreeSet::new();
+        let mut waiting = BTreeMap::new();
+        if !self.reader.results_not_kept().is_empty() {
+            for todo in todos {
+                let Effect::Halt { halt, .. } = todo.effect else {
+                    continue;
+                };
+                let kept = self.saved_work(todo.work);
+                if kept.records.done_at(halt).is_none() {
+                    continue;
+                }
+                let pending = self.kept_pending(todo.work, &kept);
+                assert!(
+                    self.is_reissue(todo, &kept, &pending),
+                    "opened again, the store does not justify reissuing {todo:?}"
+                );
+                assert!(reissued.insert((todo.work, halt)), "given twice in one batch: {todo:?}");
+                for run in kept.records.unended_runs() {
+                    if kept.records.run_open(run) && kept.lost(run).contains(&halt) {
+                        waiting.insert((todo.work, run), kept.records.rounds_of(run).0);
+                    }
+                }
+            }
+        }
+        self.begun = self.beginning(todos);
+        self.reissued = reissued;
+        self.rounds_waiting_for_reads = waiting;
+        self.outstanding = todos
+            .iter()
+            .filter(|t| !matches!(t.effect, Effect::Tell { .. } | Effect::Ping { .. }))
+            .cloned()
+            .collect();
+    }
+
+    /// What the store holds, read through the driver's moves and with only the texts the store intentionally omits.
+    fn saved_work(&self, work: WorkNumber) -> Work {
         let mut kept = self.reader.load(work).expect("the work loads");
         if let Some(held) = self.d().work(work) {
             kept.read_through(&held.work.readings);
+            if !self.reader.results_not_kept().is_empty() || !held.work.brought.is_empty() {
+                for (&halt, text) in &held.work.results {
+                    if held.work.brought.contains_key(&halt) {
+                        // The mark is live only. The text it required the store to keep must already match.
+                        if kept.results.get(&halt) == Some(text) {
+                            kept.brought.insert(halt, ());
+                        }
+                    } else if !kept.results.contains_key(&halt) && self.result_stays_in_memory(&kept, halt) {
+                        kept.results.insert(halt, text.clone());
+                    }
+                }
+            }
         }
+        kept
+    }
+
+    fn result_stays_in_memory(&self, work: &Work, halt: HaltId) -> bool {
+        work.records.done_at(halt).is_some()
+            && !work.brought.contains_key(&halt)
+            && matches!(work.halts.get(&halt), Some(Halt::Asked(Ask::Tool { name, .. }))
+                if self.reader.results_not_kept().contains(name))
+    }
+
+    /// What is pending of the saved work with the results available to its rounds.
+    fn kept_pending(&self, work: WorkNumber, kept: &Work) -> Vec<Effect> {
         let head = (self.reader.works().expect("the works are read").into_iter())
             .find(|head| head.number == work)
             .expect("the work is kept");
         let flow = (self.flows.iter())
             .find(|f| f.name == head.flow)
             .expect("the work's flow");
-        engine::pending(flow, &kept)
+        engine::pending(flow, kept)
     }
 
-    /// Whether the store holds that the todo is to be done.
-    fn kept_as_pending(&self, todo: &Todo) -> bool {
-        self.kept_pending(todo.work).contains(&todo.effect)
+    /// The original call as recorded, where its result was answered and the work now lacks its text.
+    fn reissued_halt(&self, work: &Work, halt: HaltId) -> Option<Effect> {
+        if work.results.contains_key(&halt) || !self.result_stays_in_memory(work, halt) {
+            return None;
+        }
+        Some(Effect::Halt {
+            halt,
+            run: work.records.halted_of(halt)?.run,
+            what: work.halts.get(&halt)?.clone(),
+        })
+    }
+
+    /// A run at rest whose next round the driver would start if it had its results.
+    fn ready_run(&self, number: WorkNumber, flow: &Compiled, shown: &Decision) -> Option<RunId> {
+        let Decision::GoOn { cell, run } = shown else {
+            return None;
+        };
+        let driver = self.d();
+        (!driver.gate_of(number).holds(flow, cell) && driver.held(number).is_none()).then_some(*run)
+    }
+
+    fn is_reissue(&self, todo: &Todo, kept: &Work, pending: &[Effect]) -> bool {
+        let Effect::Halt { halt, .. } = todo.effect else {
+            return false;
+        };
+        if self.reissued_halt(kept, halt).as_ref() != Some(&todo.effect) || !kept.lacks(halt) {
+            return false;
+        }
+        let driver = self.d();
+        let live = driver.work(todo.work).expect("the driver shows the work");
+        if live.work.results.contains_key(&halt) {
+            return false;
+        }
+        if pending.contains(&todo.effect) {
+            return true;
+        }
+        let shown = driver.view(todo.work).expect("the work is shown").decision;
+        self.ready_run(todo.work, live.flow, &shown)
+            .is_some_and(|run| kept.lost(run).contains(&halt))
     }
 
     /// Takes what a start gave to be done as `reopen` takes it: a round, a call or a letting go is among what was given,
@@ -2142,7 +2291,9 @@ impl H {
                         Effect::Round { run: r, .. } | Effect::Stop { run: r },
                     ) => r == run,
                     (
-                        Event::Done { halt: call, .. } | Event::Verified { halt: call, .. },
+                        Event::Done { halt: call, .. }
+                        | Event::Brought { halt: call, .. }
+                        | Event::Verified { halt: call, .. },
                         Effect::Halt { halt: c, .. } | Effect::Withdraw { halt: c },
                     ) => c == call,
                     (Event::Released | Event::NotReleased { .. }, Effect::Release { .. }) => true,
@@ -2173,10 +2324,12 @@ impl H {
     fn beginning(&self, todos: &[Todo]) -> BTreeMap<Option<String>, usize> {
         let mut begun = BTreeMap::new();
         for todo in todos {
-            let Effect::Round { cell, .. } = &todo.effect else {
+            let Effect::Round { cell, run, number, .. } = &todo.effect else {
                 continue;
             };
-            if self.ever.contains(&self.once(todo)) {
+            if self.ever.contains(&self.once(todo))
+                || self.rounds_waiting_for_reads.get(&(todo.work, *run)) == Some(number)
+            {
                 continue;
             }
             if let Some(kept) = self.d().work(todo.work)
@@ -2188,25 +2341,52 @@ impl H {
         begun
     }
 
-    /// Takes what the driver gave to be done. A round or a call is given once; a stop replaces the round it stops, and
-    /// a withdrawal the call it withdraws. Each is kept before it is given.
-    fn given(&mut self, todos: &[Todo]) {
+    /// Abandoning the last run that needed a reissued result ends the harness's wait for it. The original call was
+    /// already answered, so the driver has no new withdrawal to give for it.
+    fn retire_reissues(&mut self) {
+        if self.reissued.is_empty() {
+            return;
+        }
+        let driver = self.driver.as_ref().expect("the driver is open");
+        let mut retired = BTreeSet::new();
+        self.reissued.retain(|&(number, halt)| {
+            let unused = driver.work(number).is_some_and(|kept| !kept.work.lacks(halt));
+            if unused {
+                retired.insert((number, halt));
+            }
+            !unused
+        });
+        if !retired.is_empty() {
+            self.outstanding.retain(
+                |todo| !matches!(todo.effect, Effect::Halt { halt, .. } if retired.contains(&(todo.work, halt))),
+            );
+        }
+    }
+
+    /// Takes what the driver gave to be done. A call for a lost result can be given again between batches while the
+    /// result is still needed. A stop replaces the round it stops, and a withdrawal the call it withdraws.
+    pub fn given(&mut self, todos: &[Todo]) {
+        self.retire_reissues();
         self.begun = self.beginning(todos);
+        let mut reissued = BTreeSet::new();
         for todo in todos {
             match &todo.effect {
                 // Words told to a round are handed to it, and no one answers them: nothing is kept of them.
                 Effect::Tell { .. } => continue,
-                Effect::Round { .. } | Effect::Halt { .. } | Effect::Release { .. } => {
-                    let once = self.once(todo);
-                    assert!(self.ever.insert(once), "given twice: {todo:?}");
-                }
+                Effect::Round { .. } | Effect::Halt { .. } | Effect::Release { .. } => {}
                 Effect::Stop { run } => {
                     self.undone.insert(key(todo));
                     let at = (self.outstanding.iter()).position(|t| {
                         t.work == todo.work && matches!(t.effect, Effect::Round { run: r, .. } if r == *run)
                     });
-                    self.outstanding
-                        .remove(at.expect("a round stopped was given and not yet answered"));
+                    if let Some(at) = at {
+                        self.outstanding.remove(at);
+                    } else {
+                        assert!(
+                            self.rounds_waiting_for_reads.remove(&(todo.work, *run)).is_some(),
+                            "a round stopped was outstanding or waiting for reads: {todo:?}"
+                        );
+                    }
                 }
                 Effect::Withdraw { halt: call } => {
                     self.undone.insert(key(todo));
@@ -2239,11 +2419,42 @@ impl H {
                     continue;
                 }
             }
+            let kept = self.saved_work(todo.work);
+            let pending = self.kept_pending(todo.work, &kept);
+            let again = self.is_reissue(todo, &kept, &pending);
+            if let Effect::Halt { halt, .. } = todo.effect
+                && again
+            {
+                assert!(reissued.insert((todo.work, halt)), "given twice in one batch: {todo:?}");
+                self.reissued.insert((todo.work, halt));
+            }
             assert!(
-                self.kept_as_pending(todo),
-                "given before the store holds that it is to be done: {todo:?}; the store holds {:?}",
-                self.kept_pending(todo.work)
+                again
+                    || pending.contains(&todo.effect)
+                        && !matches!(todo.effect, Effect::Halt { halt, .. } if kept.records.done_at(halt).is_some()),
+                "given before the store holds that it is to be done: {todo:?}; the store holds {pending:?}"
             );
+            if matches!(
+                todo.effect,
+                Effect::Round { .. } | Effect::Halt { .. } | Effect::Release { .. }
+            ) {
+                let once = self.once(todo);
+                let round_restored = if let Effect::Round { run, number, .. } = todo.effect
+                    && self.rounds_waiting_for_reads.get(&(todo.work, run)) == Some(&number)
+                {
+                    self.rounds_waiting_for_reads.remove(&(todo.work, run));
+                    true
+                } else {
+                    false
+                };
+                assert!(
+                    self.ever.insert(once) || again || round_restored,
+                    "given twice: {todo:?}"
+                );
+            }
+            if again && self.outstanding.contains(todo) {
+                continue;
+            }
             self.outstanding.push(todo.clone());
         }
     }
@@ -2378,7 +2589,7 @@ impl H {
         }
         // What is pending, and what holds every work at once, as the driver says them, and what each work does next
         // in that room: each worked out once for the check, which changes nothing of the driver, and read for each work.
-        let pending = d.pending();
+        let mut pending = d.pending();
         let at_once = d.at_once();
         let mut decisions: BTreeMap<WorkNumber, Decision> = (d.works())
             .map(|k| {
@@ -2461,8 +2672,7 @@ impl H {
         for kept in d.works() {
             let number = kept.head.number;
             let shown = decisions.remove(&number).expect("the work is shown");
-            // What the store holds, read through the moves as the driver read the work: read of a work that is new or
-            // changed since it was last found equal to what the driver holds.
+            // Compare with the saved work when this revision has yet to be checked.
             let revision = d.revision(number).expect("the driver shows the work");
             if self.verified.borrow().get(&number) != Some(&revision) {
                 self.holds_what_the_driver_does(number, "the store holds otherwise than the driver of work");
@@ -2487,7 +2697,7 @@ impl H {
                 continue;
             }
             if !self.faulty.contains(&number) {
-                self.agrees_with_what_is_pending(&pending, number, (kept.flow, kept.work), &shown);
+                self.agrees_with_what_is_pending(&mut pending, number, (kept.flow, kept.work), &shown);
             }
             if !kept.work.records.started.is_empty() {
                 assert!(
@@ -2568,23 +2778,20 @@ impl H {
             sorted(&outstanding),
             "what is pending is not what was given and not yet answered"
         );
-        // The rounds of cells that take a slot given out and not yet answered ([`takes_slot`]), a round to be stopped
-        // among them until it has ended, counted from what was given and not by the driver's own count; a work at fault
-        // takes none, as nothing more is decided of it.
+        // Count rounds from what was given, including those stopped or waiting to recover reads after opening.
+        // A work at fault takes no slot, as nothing more is decided of it.
         let mut taking: BTreeMap<Option<String>, usize> = BTreeMap::new();
-        for todo in &self.outstanding {
-            let Some(kept) = d.work(todo.work) else {
+        let rounds = self.outstanding.iter().filter_map(|todo| match todo.effect {
+            Effect::Round { run, .. } | Effect::Stop { run } => Some((todo.work, run)),
+            _ => None,
+        });
+        for (number, run) in rounds.chain(self.rounds_waiting_for_reads.keys().copied()) {
+            let Some(kept) = d.work(number) else {
                 continue;
             };
-            let cell = match &todo.effect {
-                Effect::Round { cell, .. } => Some(cell.clone()),
-                Effect::Stop { run } => (kept.work.records.started.iter())
-                    .find(|s| s.run == *run)
-                    .map(|s| s.cell.clone()),
-                _ => None,
-            };
+            let started = kept.work.records.started_of(run).expect("the round's run was recorded");
             let at_fault = matches!(decide::decide(&kept.flow.flow, &kept.work.records), Decision::Fault(_));
-            if cell.is_some_and(|cell| takes_slot(kept.flow, cell.as_str())) && !at_fault {
+            if takes_slot(kept.flow, started.cell.as_str()) && !at_fault {
                 *taking.entry(kept.item.project.clone()).or_default() += 1;
             }
         }
@@ -2628,25 +2835,25 @@ impl H {
         );
     }
 
-    /// What the store holds of the work is what the driver holds, read through the moves as the driver read it. The
-    /// message says how it differs, before the work's number.
+    /// Compares the driver's work with the copy from [`Self::saved_work`], which applies the driver's flow readings
+    /// and supplies only missing result texts that the store can omit. Required result text must come from SQLite
+    /// and match the driver's text. The assertion labels a difference with `otherwise` and the work number.
     fn holds_what_the_driver_does(&self, number: WorkNumber, otherwise: &str) {
         let kept = self.d().work(number).expect("the driver shows the work");
-        let mut stored = self.reader.load(number).expect("the work loads");
-        stored.read_through(&kept.work.readings);
+        let stored = self.saved_work(number);
         assert_eq!(&stored, kept.work, "{otherwise} {}", number.0);
     }
 
-    /// What the work does next agrees with what is to be done for it: after a call, no run is left to start and none
-    /// left to be abandoned, and a run goes on with its round held only while the work is paused, unless a wait every
-    /// work shares holds the rounds of the cell's agent, or a keep-warm ping of a line of the work every round of the
-    /// line's cells; a work is busy with a run exactly when a round of that run is given to be done or, the run
-    /// abandoned, being stopped; and a work paused began no round after the pause but of a run for what the owner said
-    /// to its cell ([`for_the_owner_s_word`]), and none given again after it failed. `pending` is what the driver says
-    /// is to be done, worked out once by the check that asks.
+    /// Checks that the work's decision agrees with its pending dispatches. `pending` starts with [`Driver::pending`].
+    /// This check adds the reissued calls a run needs before its next round can begin and accounts for reissued calls
+    /// still awaiting results while a pause or gate holds the round.
+    ///
+    /// A `Busy` run has a recorded round that was dispatched, is being stopped or needs results lost at restart.
+    /// The driver gives a round held for those results again once it has them. A paused work begins rounds only for
+    /// what the owner said to its cell ([`for_the_owner_s_word`]) and gives none of those rounds again after they fail.
     fn agrees_with_what_is_pending(
         &self,
-        pending: &[Todo],
+        pending: &mut Vec<Todo>,
         number: WorkNumber,
         (flow, work): (&Compiled, &Work),
         shown: &Decision,
@@ -2672,22 +2879,54 @@ impl H {
         // work under way the rounds of the line's cells.
         let hold = self.d().gate_of(number);
         let agents = |cell: &decide::CellId| hold.holds(flow, cell);
+        let driver_pending = pending.len();
+        let reissues = if let Some(run) = self.ready_run(number, flow, shown) {
+            let reissues = work.lost(run);
+            assert!(
+                !reissues.is_empty(),
+                "work {} goes on with no round given and nothing holding it: {shown:?}",
+                number.0
+            );
+            reissues
+        } else {
+            // A pause or gate holds the round, but a verified dispatch still awaits its answer if the run needs it.
+            self.reissued
+                .range((number, HaltId(0))..=(number, HaltId(u64::MAX)))
+                .map(|&(_, halt)| halt)
+                .filter(|&halt| work.lacks(halt))
+                .collect()
+        };
+        for halt in reissues {
+            let effect = self
+                .reissued_halt(work, halt)
+                .expect("the missing result is of a recorded read");
+            let todo = Todo { work: number, effect };
+            if !pending.contains(&todo) {
+                pending.push(todo);
+            }
+        }
         match shown {
             Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if agents(cell) => {}
             Decision::Run { .. } | Decision::Hurry { .. } | Decision::Abandon { .. } | Decision::Fault(_) => {
                 panic!("after a call work {} is left deciding {shown:?}", number.0)
             }
-            Decision::GoOn { .. } => assert!(
-                self.d().held(number).is_some(),
-                "work {} goes on with no round given and nothing holding it: {shown:?}",
-                number.0
-            ),
+            Decision::GoOn { .. } => {}
             Decision::Paused { .. } => assert!(paused, "work {} shows paused and is not", number.0),
             Decision::Busy { run, .. } => {
                 // A run abandoned is busy while its round is being stopped, which no round given says.
                 let stopped = rounds.is_empty() && stopping.contains(run);
+                // On opening, a round already recorded waits for missing results before it is dispatched again.
+                let restoring = rounds.is_empty() && self.rounds_waiting_for_reads.contains_key(&(number, *run)) && {
+                    let lost = work.lost(*run);
+                    !lost.is_empty()
+                        && lost.into_iter().all(|halt| {
+                            self.reissued_halt(work, halt).is_some_and(|effect| {
+                                pending[..driver_pending].contains(&Todo { work: number, effect })
+                            })
+                        })
+                };
                 assert!(
-                    stopped || rounds == [*run],
+                    stopped || restoring || rounds == [*run],
                     "work {} is busy with no round of its run given or being stopped: {rounds:?}",
                     number.0
                 );
@@ -3012,12 +3251,16 @@ impl H {
                     };
                     self.answered(work, &done);
                 }
-                // A call the batch gave its result, as a run's call at its limit, is answered for the checks.
+                // A call the batch gave its result, such as a run's call at its limit, is answered for the checks.
+                // A reissued read already had a done record. It waits until it gets a reply or no run needs its result.
                 let finished: Vec<(WorkNumber, HaltId)> = (self.outstanding.iter())
                     .filter_map(|todo| match &todo.effect {
                         Effect::Halt { halt, .. }
-                            if (self.d().work(todo.work))
-                                .is_some_and(|kept| kept.work.records.done.iter().any(|done| done.halt == *halt)) =>
+                            if !self.reissued.contains(&(todo.work, *halt))
+                                && self
+                                    .d()
+                                    .work(todo.work)
+                                    .is_some_and(|kept| kept.work.records.done_at(*halt).is_some()) =>
                         {
                             Some((todo.work, *halt))
                         }

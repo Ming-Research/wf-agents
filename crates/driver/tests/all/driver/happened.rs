@@ -2591,10 +2591,10 @@ fn a_run_waiting_for_a_lost_look_result_has_not_received_the_slot_notice() {
     let (mut h, ours, busy) = busy_slot(db);
     h.set_architect_answers(true);
     let asks = h.returns(ours, Came::asks(vec![tool("look")]));
-    let look = asks
+    let (look, asked) = asks
         .iter()
         .find_map(|todo| match &todo.effect {
-            Effect::Halt { halt, .. } if todo.work == ours => Some(*halt),
+            Effect::Halt { halt, .. } if todo.work == ours => Some((*halt, todo.clone())),
             _ => None,
         })
         .expect("the architect asked to look");
@@ -2608,26 +2608,16 @@ fn a_run_waiting_for_a_lost_look_result_has_not_received_the_slot_notice() {
             waits_on_owner: false,
         },
     );
-    // The harness normally compares the live work with the store. A result of look is held only in memory.
-    h.checking = false;
     h.answer(ours, look);
     let busy_call = frees_the_slot(&mut h, busy);
     h.answer(busy, busy_call);
     stop_with_the_works_going_on(&mut h);
     h.reopen_with_the_works_going_on();
 
-    // The Driver returns the reissued call directly. The harness's pending check expects a call with no answer
-    // recorded, or a round already under way waiting for the result.
-    let now = h.now();
-    let resumed = h
-        .dm()
-        .happened(now, ours, Event::Resumed)
-        .expect("the architect resumes");
-    assert!(
-        resumed
-            .iter()
-            .any(|todo| matches!(todo.effect, Effect::Halt { halt, .. } if halt == look))
-    );
+    let stored = h.reader.load(ours).expect("the architect's work reloads");
+    assert!(stored.records.done_at(look).is_some(), "the first answer was recorded");
+    assert!(!stored.results.contains_key(&look), "its text was lost at restart");
+    assert_eq!(h.let_on(ours), [asked], "only the same call is reissued");
     let kept = h.d().work(ours).unwrap();
     let start = kept.work.records.started.last().unwrap();
     let version = start.basis[&block("happened")].expect("the run includes the notice");
@@ -2638,9 +2628,7 @@ fn a_run_waiting_for_a_lost_look_result_has_not_received_the_slot_notice() {
         "the round is still waiting"
     );
 
-    h.slots.insert(PROJECT.to_string(), 2);
-    let now = h.now();
-    let reopened = h.dm().set_slots(now, PROJECT, 2).expect("a slot becomes free");
+    let reopened = h.set_slots(2);
     assert!(
         rounds(&reopened).is_empty(),
         "the architect still waits for the look result"
@@ -2648,34 +2636,30 @@ fn a_run_waiting_for_a_lost_look_result_has_not_received_the_slot_notice() {
     assert_eq!(h.d().slots()[PROJECT].taken, 1);
     let notice = h.reader.latest_slot_notice(ours).unwrap().unwrap();
     assert!(!notice.deferred, "the first notice has not reached a round");
-    let now = h.now();
-    let ready = h
-        .dm()
-        .happened(
-            now,
-            ours,
-            Event::Done {
-                halt: look,
-                result: "New startable list.".to_string(),
-            },
-        )
-        .expect("the look result is taken");
+    let ready = h.on(
+        ours,
+        Event::Done {
+            halt: look,
+            result: "New startable list.".to_string(),
+        },
+    );
     assert_eq!(rounds(&ready), [(ours, "K1".to_string(), 1)]);
-    let (run, cell, ..) = h.round(ours);
-    let now = h.now();
-    let spent = h.spent();
-    let returned = Event::Returned {
-        run,
-        came: Came::works(vec![block("happened")], Vec::new()),
-        spent,
+    let Effect::Round { cell, given, .. } = &ready[0].effect else {
+        panic!("the architect's first round was expected");
     };
-    h.dm()
-        .happened(now, ours, returned)
-        .expect("the acknowledgment is taken");
-    let stored = h.reader.load(ours).expect("the architect's work reloads");
-    let consumed = decide::view::consumed_version(&stored.records, &cell.as_str().into(), &block("happened"));
-    assert_eq!(consumed, Some(version));
-    h.checking = true;
+    assert_eq!(given, &Given::Results(vec![look]));
+    let kept = h.d().work(ours).expect("the architect's work is held");
+    assert_eq!(kept.work.result_text(look).as_deref(), Some("New startable list."));
+    let consumed = |h: &H| {
+        let stored = h.reader.load(ours).expect("the architect's work reloads");
+        decide::view::consumed_version(&stored.records, cell, &block("happened"))
+    };
+    assert!(
+        consumed(&h).is_none_or(|seen| seen < version),
+        "the round has not acknowledged the notice yet"
+    );
+    h.returns(ours, Came::works(vec![block("happened")], Vec::new()));
+    assert_eq!(consumed(&h), Some(version));
     assert_eq!(slot_entries(&h, ours).len(), 1);
 }
 

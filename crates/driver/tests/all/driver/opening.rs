@@ -1,10 +1,9 @@
 //! Opening the driver: on an empty store there is nothing to do; what it cannot go on from is refused with the fault
 //! its documentation names; and a store that holds works gives exactly what was to be done and is not known as done.
 
+use engine::Ask;
 use rusqlite::{Connection, params};
 use store::Storage;
-
-use engine::Ask;
 
 use super::*;
 
@@ -113,6 +112,355 @@ fn a_store_holding_an_item_with_two_works_is_refused() {
     .expect("a work is added behind the driver's back");
     let opened = open_with(&h.db, support::with_homes(flows()));
     assert_eq!(opened.err(), Some(Fault::NotOneWork(ItemNumber(3))));
+}
+
+fn reader(takes_slot: bool) -> H {
+    let flow = compiled(
+        "name = 'reader'\norder = ['read']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3",
+        &[("lines/main.toml", ""), START_BLOCK],
+        &[(
+            "read",
+            &format!(
+                r#"
+                title = "Read"
+                kind = "agent"
+                line = "main"
+                effort = "high"
+                task = "Read."
+                takes_slot = {takes_slot}
+                watches = ["start"]
+                kinds = {{ start = "latest" }}
+                "#
+            ),
+        )],
+    );
+    let mut db = Db::new();
+    db.results_not_kept.extend(["look".into(), "query".into()]);
+    H::with_db(db, vec![flow], slots_of(SLOTS), None)
+}
+
+fn paused_with_read_results(takes_slot: bool) -> (H, WorkNumber, Vec<Todo>) {
+    let mut h = reader(takes_slot);
+    let (_, work) = h.add(new_item("two reads", &[], "reader"));
+    h.let_on(work);
+    let calls = h.returns(work, Came::asks(vec![tool("look"), tool("query")]));
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Person,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+
+    assert!(h.answer(work, read_halt(&calls[0])).is_empty());
+    assert!(h.answer(work, read_halt(&calls[1])).is_empty());
+    (h, work, calls)
+}
+
+fn recorded_round_with_read_results(takes_slot: bool) -> (H, WorkNumber, Vec<Todo>, Vec<Todo>) {
+    let mut h = reader(takes_slot);
+    let (_, work) = h.add_let_on(new_item("two reads", &[], "reader"));
+    let reads = h.returns(work, Came::asks(vec![tool("look"), tool("query")]));
+    assert!(h.answer(work, read_halt(&reads[0])).is_empty());
+    let round = h.answer(work, read_halt(&reads[1]));
+    assert_eq!(rounds(&round), [(work, "read".into(), 1)]);
+    (h, work, reads, round)
+}
+
+fn read_halt(todo: &Todo) -> HaltId {
+    match todo.effect {
+        Effect::Halt { halt, .. } => halt,
+        ref other => panic!("a read was expected: {other:?}"),
+    }
+}
+
+#[test]
+fn a_resumed_run_reissues_each_read_whose_result_is_still_missing() {
+    let (mut h, work, calls) = paused_with_read_results(false);
+    let [first, second] = calls.as_slice() else {
+        panic!("the work asked for two reads: {calls:?}");
+    };
+    let (first_halt, second_halt) = (read_halt(first), read_halt(second));
+    assert!(h.reopen().is_empty());
+    let stored = h.reader.load(work).expect("the work loads after opening");
+    for halt in [first_halt, second_halt] {
+        assert!(stored.records.done_at(halt).is_some());
+        assert!(!stored.results.contains_key(&halt));
+    }
+
+    assert_check_fails("given before the store holds", || h.given(std::slice::from_ref(first)));
+    assert_eq!(h.let_on(work), calls);
+    for omitted in &calls {
+        let at = h
+            .outstanding
+            .iter()
+            .position(|todo| todo == omitted)
+            .expect("the read is outstanding");
+        h.outstanding.remove(at);
+        assert_check_fails("what is pending is not what was given", || h.check());
+        h.outstanding.insert(at, omitted.clone());
+    }
+    // Test a duplicate in a fresh batch without using the already outstanding dispatch to establish it.
+    h.outstanding.retain(|todo| todo != second);
+    assert_check_fails("given twice in one batch", || {
+        h.given(&[second.clone(), second.clone()])
+    });
+    let Effect::Halt {
+        run,
+        what: Halt::Asked(Ask::Tool { name, input }),
+        ..
+    } = &second.effect
+    else {
+        panic!("the second read was expected");
+    };
+    for (halt, run, name, input) in [
+        (first_halt, *run, name.as_str(), input.as_str()),
+        (second_halt, RunId(0), name.as_str(), input.as_str()),
+        (second_halt, *run, "wrong tool", input.as_str()),
+        (second_halt, *run, name.as_str(), "wrong input"),
+    ] {
+        let wrong = Todo {
+            work,
+            effect: Effect::Halt {
+                halt,
+                run,
+                what: Halt::Asked(Ask::Tool {
+                    name: name.into(),
+                    input: input.into(),
+                }),
+            },
+        };
+        assert_check_fails("given before the store holds", || h.given(&[wrong]));
+    }
+
+    let after_first = h.on(
+        work,
+        Event::Done {
+            halt: first_halt,
+            result: "first read after opening".into(),
+        },
+    );
+    assert_eq!(
+        after_first.as_slice(),
+        std::slice::from_ref(second),
+        "only the still-missing read is given again"
+    );
+    let waiting = h.reader.load(work).expect("the waiting work loads");
+    let run = waiting.records.started.last().expect("the run was started").run;
+    assert_eq!(waiting.records.rounds_of(run).0, 0, "the first round still waits");
+    assert_check_fails("given before the store holds", || h.given(std::slice::from_ref(first)));
+
+    let ready = h.on(
+        work,
+        Event::Done {
+            halt: second_halt,
+            result: "second read after opening".into(),
+        },
+    );
+    assert_eq!(rounds(&ready), [(work, "read".into(), 1)]);
+    assert_eq!(h.round(work).3, Given::Results(vec![first_halt, second_halt]));
+    assert!(
+        h.on(
+            work,
+            Event::Done {
+                halt: second_halt,
+                result: "a later answer to the second read".into(),
+            },
+        )
+        .is_empty()
+    );
+    let restored = h.d().work(work).expect("the work is held");
+    assert_eq!(
+        restored.work.result_text(first_halt).as_deref(),
+        Some("first read after opening")
+    );
+    assert_eq!(
+        restored.work.result_text(second_halt).as_deref(),
+        Some("second read after opening")
+    );
+}
+
+#[test]
+fn a_restart_holds_outstanding_reads_until_the_work_is_let_on() {
+    let (mut h, work, reads) = paused_with_read_results(false);
+    assert!(h.reopen().is_empty());
+    assert_eq!(h.let_on(work), reads);
+    assert!(h.reopen().is_empty(), "the new process pauses the work");
+    assert!(h.outstanding.is_empty(), "the old dispatches ended with the process");
+    assert_check_fails("the store does not justify reissuing", || h.given_at_opening(&reads));
+    assert_eq!(h.let_on(work), reads);
+
+    let now = h.now();
+    h.dm()
+        .ask_to_stop(now, true, store::OnRestart::GoOn)
+        .expect("the next start lets works go on");
+    let reopened = h.reopen_with_the_works_going_on();
+    assert_eq!(reopened, reads);
+    assert_eq!(h.outstanding, reads, "only the new dispatches are outstanding");
+    h.given_at_opening(&reopened[..1]);
+    assert_check_fails("what is pending is not what was given", || h.check());
+    h.given_at_opening(&reopened);
+    h.check();
+}
+
+#[test]
+fn a_pause_does_not_hide_a_missing_outstanding_read() {
+    let (mut h, work, reads) = paused_with_read_results(false);
+    assert!(h.reopen().is_empty());
+    assert_eq!(h.let_on(work), reads);
+    assert!(
+        h.on(
+            work,
+            Event::Paused {
+                by: Pauser::Person,
+                why: None,
+                waits_for: Vec::new(),
+                batch: None,
+                waits_on_owner: false,
+            },
+        )
+        .is_empty()
+    );
+    assert_eq!(h.outstanding, reads);
+    assert!(h.d().pending().is_empty(), "no recorded round needs redelivery");
+
+    h.outstanding.remove(0);
+    assert_check_fails("what is pending is not what was given", || h.check());
+}
+
+#[test]
+fn opening_reissues_reads_before_the_first_round_takes_a_slot() {
+    let (mut h, work, reads) = paused_with_read_results(true);
+    assert!(h.set_slots(0).is_empty());
+    assert!(h.reopen().is_empty());
+    assert!(h.let_on(work).is_empty(), "the work has no slot");
+
+    let now = h.now();
+    h.dm()
+        .ask_to_stop(now, true, store::OnRestart::GoOn)
+        .expect("the next start lets works go on");
+    h.slots.insert(PROJECT.into(), 1);
+    assert_eq!(h.reopen_with_the_works_going_on(), reads);
+    assert_eq!(h.outstanding, reads);
+    let stored = h.reader.load(work).expect("the work loads after opening");
+    let run = stored
+        .records
+        .started
+        .last()
+        .expect("the receiving run was started")
+        .run;
+    assert_eq!(stored.records.rounds_of(run).0, 0);
+    assert_eq!(h.d().slots()[PROJECT].taken, 0, "no round has taken a slot yet");
+}
+
+#[test]
+fn a_recorded_round_recovers_all_lost_reads_after_each_restart() {
+    let (mut h, work, reads, round) = recorded_round_with_read_results(false);
+    assert_eq!(h.reopen(), reads);
+    assert!(h.answer(work, read_halt(&reads[0])).is_empty());
+    assert_eq!(h.outstanding.as_slice(), std::slice::from_ref(&reads[1]));
+    assert_eq!(h.reopen(), reads, "the first result was lost again");
+    assert!(h.answer(work, read_halt(&reads[0])).is_empty());
+    assert_eq!(h.answer(work, read_halt(&reads[1])), round);
+    assert_check_fails("given twice", || h.given(&round));
+}
+
+#[test]
+fn stopping_a_round_waiting_for_reads_keeps_its_slot_until_it_ends() {
+    let (mut h, work, reads, _) = recorded_round_with_read_results(true);
+    let run = h.round(work).0;
+    assert_eq!(h.reopen(), reads);
+    assert_eq!(h.d().slots()[PROJECT].taken, 1);
+    assert_eq!(
+        h.on(work, Event::Cancelled { why: None }),
+        [Todo {
+            work,
+            effect: Effect::Stop { run }
+        }]
+    );
+    assert_eq!(h.d().slots()[PROJECT].taken, 1);
+    let stopped = h.stops(work);
+    assert!(h.released(stopped).is_empty());
+    assert_eq!(h.d().slots()[PROJECT].taken, 0);
+}
+
+#[test]
+fn cancelling_a_work_retires_its_reissued_reads() {
+    let (mut h, work, reads) = paused_with_read_results(false);
+    assert!(h.reopen().is_empty());
+    assert_eq!(h.let_on(work), reads);
+    let todos = h.on(work, Event::Cancelled { why: None });
+    assert!(h.released(todos).is_empty());
+    assert!(h.outstanding.is_empty());
+    assert_check_fails("given before the store holds", || h.given(&reads));
+}
+
+#[test]
+fn a_missing_or_changed_saved_result_fails_the_store_check() {
+    let mut db = Db::new();
+    db.results_not_kept.insert("look".into());
+    let mut h = H::with_db(db, vec![plain()], slots_of(SLOTS), None);
+    let (_, work) = h.add_let_on(new_item("read from outside", &[], "plain"));
+    let calls = h.returns(work, Came::asks(vec![tool("look"), tool("search")]));
+    let [look, search] = calls.as_slice() else {
+        panic!("the work asked for two reads: {calls:?}");
+    };
+    let (halt, search) = (read_halt(look), read_halt(search));
+    let result = "the result from outside";
+    h.on(
+        work,
+        Event::Brought {
+            halt,
+            result: result.into(),
+        },
+    );
+    h.answer(work, search);
+
+    let db = Connection::open(&h.db.path).expect("the database opens");
+    let changed = db
+        .execute(
+            "UPDATE results SET result = 'changed' WHERE work = ?1 AND halt = ?2",
+            params![work.0, halt.0],
+        )
+        .expect("the saved result is changed");
+    assert_eq!(changed, 1);
+    h.verified.borrow_mut().remove(&work);
+    assert_check_fails("the store holds otherwise than the driver of work", || h.check());
+    let deleted = db
+        .execute(
+            "DELETE FROM results WHERE work = ?1 AND halt = ?2",
+            params![work.0, halt.0],
+        )
+        .expect("the saved result is removed");
+    assert_eq!(deleted, 1);
+    assert_check_fails("the store holds otherwise than the driver of work", || h.check());
+    db.execute(
+        "INSERT INTO results (work, halt, result) VALUES (?1, ?2, ?3)",
+        params![work.0, halt.0, result],
+    )
+    .expect("the saved result is restored");
+    h.check();
+
+    let ordinary = h.reader.load(work).expect("the work loads");
+    let text = ordinary.result_text(search).expect("the search result is kept");
+    let deleted = db
+        .execute(
+            "DELETE FROM results WHERE work = ?1 AND halt = ?2",
+            params![work.0, search.0],
+        )
+        .expect("the saved search result is removed");
+    assert_eq!(deleted, 1);
+    h.verified.borrow_mut().remove(&work);
+    assert_check_fails("the store holds otherwise than the driver of work", || h.check());
+    db.execute(
+        "INSERT INTO results (work, halt, result) VALUES (?1, ?2, ?3)",
+        params![work.0, search.0, text.as_ref()],
+    )
+    .expect("the saved search result is restored");
+    h.check();
 }
 
 #[test]

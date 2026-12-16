@@ -170,6 +170,47 @@ fn under(h: &mut H, title: &str, under: ItemNumber) -> (ItemNumber, WorkNumber) 
 }
 
 #[test]
+fn an_act_batch_leaves_a_reissued_read_waiting_for_its_answer() {
+    let mut db = Db::new();
+    db.results_not_kept.insert("look".into());
+    let mut h = H::with_db(db, vec![keeper(), plain()], slots_of(SLOTS), None);
+    let (root, keeper) = root(&mut h);
+    let (_, work) = under(&mut h, "Read the project", root);
+    let pause = || Event::Paused {
+        by: Pauser::Person,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+        waits_on_owner: false,
+    };
+    h.let_on(work);
+    let calls = h.returns(work, Came::asks(vec![tool("look")]));
+    let [
+        Todo {
+            effect: Effect::Halt { halt, .. },
+            ..
+        },
+    ] = calls.as_slice()
+    else {
+        panic!("expected one look call: {calls:?}");
+    };
+    h.on(work, pause());
+    assert!(h.answer(work, *halt).is_empty());
+    let act = asks(&mut h, keeper);
+
+    h.reopen();
+    assert_eq!(h.let_on(work), calls);
+    assert!(h.on(work, pause()).is_empty());
+
+    let batch = h.act_batch(keeper, act, "No item needs a change.", vec![]);
+    assert!(batch.made(), "{batch:?}");
+    assert_eq!(h.outstanding, calls);
+    assert!(h.answer(work, *halt).is_empty());
+    h.let_on(work);
+    assert_eq!(h.round(work).3, Given::Results(vec![*halt]));
+}
+
+#[test]
 fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     let flow = compiled(
         "name = 'slotless'\norder = ['write']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3",
