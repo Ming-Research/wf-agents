@@ -598,6 +598,7 @@ impl Trial {
             | Message::Tick { .. }
             | Message::Looked { .. }
             | Message::Usage { .. }
+            | Message::UsageRead { .. }
             | Message::ForkBegins { .. }
             | Message::HostRead { .. }
             | Message::PullsClosed { .. }) => {

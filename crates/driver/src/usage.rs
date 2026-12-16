@@ -9,13 +9,18 @@
 //! one, taken when the owner opens the accounts, under each account
 //! whose usage was last heard of more than [`LOOK_AFTER_MS`] before, or never; all at once, none twice at a time, with
 //! none in use as well, that being when the owner chooses one. Each look that ends says whether it failed, and why.
+//! Where the program says nothing of the usage in its stream, as Codex's does not, its own read is also made alone, with
+//! no short request, once a try of a round has ended under the account and its usage was last heard of more than
+//! [`LOOK_AFTER_MS`] before ([`Usages::read_due`]): the usage changes as rounds run.
 //!
-//! No record holds it: it is what the outside says at a moment, kept only in memory, as where a round stands is
-//! ([`crate::along`]), and nothing that decides what a work does reads it: only the engine's choice of the account to
-//! move to at a usage limit does, by when the window a quota lapses at resets ([`Usages::resets_of`]). Lost in a stop,
-//! it is said again at the next call under the account, or the next look, and every account is checked again before
-//! one is moved to, which says it. What a look found of the outside, that it was well, is no usage: the driver takes
-//! it as it takes any check's, and it ends the account's usage limit ([`crate::Driver::look_found`]).
+//! What it says is kept only in memory, as where a round stands is ([`crate::along`]), and nothing that decides what a
+//! work does reads it but the engine's choice of the account to move to at a usage limit, by when the window a quota
+//! lapses at resets ([`Usages::resets_of`]). Lost in a stop, it is said again at the next call under the account, or
+//! the next look or read, and every account is checked again before one is moved to, which says it. Whether a window
+//! runs out before it resets ([`crate::runout`]) is worked out from the account's latest reading, as
+//! [`crate::Driver::runouts`] gives it, and kept nowhere: the browser keeps which cycles it told the owner of. What a look
+//! found of the outside, that it was well, is no usage: the driver takes it as it takes any check's, and it ends
+//! the account's usage limit ([`crate::Driver::look_found`]).
 
 use std::collections::BTreeMap;
 
@@ -46,7 +51,14 @@ pub struct Window {
     /// Whether it is the window an unused quota is lost at, as the program says it: the one the accounts are compared
     /// by where the engine chooses the account to move to.
     pub lapses: bool,
+    /// How long one cycle of the window is, as the program says it: its reset names when the cycle ends, and this when
+    /// it began ([`crate::runout`]).
+    pub length: Option<u64>,
 }
+
+/// What a read of an account's usage by the program's own start found: the usage, or why it could not be read; none
+/// where the program has no such read for the account.
+pub type ProgramRead = Option<Result<Said, String>>;
 
 /// What the service said of an account's usage in one rate limit event that said anything of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +79,9 @@ pub struct Usage {
     pub looking: bool,
     /// When the latest look under the account ended, whatever it found.
     pub looked: Option<Time>,
+    /// When the latest read of its usage by the program's own start alone ended, whatever it found: made after a try of
+    /// a round, for a program whose stream says nothing of the usage, apart from a look.
+    pub read: Option<Time>,
     /// Why the latest look under the account failed, where it did.
     pub failed: Option<String>,
     /// Why the program's own read of the account's usage in the latest look could not be made or read, where the look
@@ -78,10 +93,17 @@ pub struct Usage {
 }
 
 impl Usage {
-    /// When the account's usage was last heard of, by a call that said it or by a look that ended.
+    /// When the account's usage was last heard of, by a call that said it, a look that ended or a read that did.
     fn last(&self) -> Option<Time> {
         let seen = self.seen.as_ref().map(|(at, _)| *at);
-        seen.max(self.looked)
+        seen.max(self.looked).max(self.read)
+    }
+
+    /// Whether a look or a read is due at `now`: the usage was last heard of more than [`LOOK_AFTER_MS`] before, or
+    /// never, and none is under way.
+    fn due(&self, now: Time) -> bool {
+        let stale = self.last().is_none_or(|at| now.0.saturating_sub(at.0) > LOOK_AFTER_MS);
+        stale && !self.looking
     }
 }
 
@@ -148,13 +170,51 @@ impl Usages {
         let mut names = Vec::new();
         for live in accounts.live() {
             let usage = self.0.entry(live.name.clone()).or_default();
-            let stale = (usage.last()).is_none_or(|at| now.0.saturating_sub(at.0) > LOOK_AFTER_MS);
-            if stale && !usage.looking {
+            if usage.due(now) {
                 usage.looking = true;
                 names.push(live.name);
             }
         }
         names
+    }
+
+    /// Whether a read of the usage of the account of this name by the program's own start is due at `now`: the account is
+    /// added, and its usage was last heard of more than [`LOOK_AFTER_MS`] before, or never, and no look or read is under
+    /// way. Where it is due, the account is marked as being looked at.
+    pub fn read_due(&mut self, accounts: &Accounts, now: Time, name: &str) -> bool {
+        if !accounts.is_held(name) {
+            return false;
+        }
+        let usage = self.0.entry(name.to_string()).or_default();
+        let due = usage.due(now);
+        usage.looking |= due;
+        due
+    }
+
+    /// Takes what a read of the usage of the account of this name by the program's own start found at `now`: the usage
+    /// it said, or why it could not be read, none where the program has no such read for the account. Gives whether
+    /// what is known of the usage changed.
+    pub fn read(&mut self, accounts: &Accounts, now: Time, name: &str, read: ProgramRead) -> bool {
+        if !accounts.is_held(name) {
+            return self.0.remove(name).is_some();
+        }
+        let usage = self.0.entry(name.to_string()).or_default();
+        let (seen, not_read) = (
+            usage.seen.as_ref().map(|(_, said)| said.clone()),
+            usage.not_read.clone(),
+        );
+        usage.looking = false;
+        usage.read = Some(now);
+        match read {
+            Some(Ok(said)) => {
+                usage.seen = Some((now, said));
+                usage.not_read = None;
+            }
+            Some(Err(why)) => usage.not_read = Some(why),
+            None => {}
+        }
+        let now_seen = usage.seen.as_ref().map(|(_, said)| said);
+        seen.as_ref() != now_seen || not_read != usage.not_read
     }
 
     /// Takes what a look under the account of this name found at `now`, with what the service said of its usage, where
@@ -209,6 +269,11 @@ impl Usages {
         }
     }
 
+    /// What is known of each account, by its name in the order of the names.
+    pub fn each(&self) -> impl Iterator<Item = (&str, &Usage)> {
+        self.0.iter().map(|(name, usage)| (name.as_str(), usage))
+    }
+
     /// Lets go of what is known of every account that is no longer added.
     pub fn keep_only(&mut self, accounts: &Accounts) {
         self.0.retain(|name, _| accounts.is_held(name));
@@ -244,6 +309,7 @@ mod tests {
             utilization: Some(utilization),
             resets: Some(Time(9_000_000)),
             allowed,
+            length: None,
             lapses: true,
             refused: !allowed,
         }])
@@ -400,6 +466,7 @@ mod tests {
             resets: resets.map(Time),
             allowed: how == "allowed",
             refused: how == "rejected",
+            length: None,
             lapses: name == "seven_day",
         }
     }
@@ -545,6 +612,7 @@ mod tests {
             resets: Some(Time(resets)),
             allowed: true,
             refused: false,
+            length: None,
             lapses,
         }
     }
@@ -590,5 +658,51 @@ mod tests {
         assert_eq!(usages.resets_of("away", Time(1_000)), None, "a limit names no window");
         assert_eq!(usages.resets_of("gone", Time(1_000)), None, "nothing was said of it");
         assert_eq!(usages.resets_of("nobody", Time(1_000)), None, "no such account");
+    }
+
+    // Microseconds, nothing run: a read of the usage by the program's own start is due under an account added whose usage
+    // was last heard of, by a call, a look or a read, more than the spacing before, or never, and none is under way; a
+    // read that failed holds the next off as one that found the usage does, and what it found is kept as a look's is.
+    // Fails where a second read is due while one is under way, the spacing is counted from nothing a read ended, an
+    // account not added is read, or the same said again is news.
+    #[test]
+    fn a_read_by_the_programs_own_start_is_due_after_the_spacing_and_none_is_under_way() {
+        let accounts = accounts(&["work"]);
+        let mut usages = Usages::default();
+        assert!(usages.read_due(&accounts, Time(1_000), "work"), "never heard of");
+        assert!(!usages.read_due(&accounts, Time(1_000), "work"), "one is under way");
+        assert!(!usages.read_due(&accounts, Time(1_000), "gone"), "no such account");
+        assert!(usages.read(&accounts, Time(2_000), "work", Some(Err("no answer".to_string()))));
+        assert_eq!(usages.of("work").unwrap().not_read.as_deref(), Some("no answer"));
+        assert!(
+            !usages.read_due(&accounts, Time(2_000 + LOOK_AFTER_MS), "work"),
+            "a failed read holds the next off as well"
+        );
+        assert!(usages.read_due(&accounts, Time(2_001 + LOOK_AFTER_MS), "work"));
+        let at = Time(2_001 + LOOK_AFTER_MS);
+        assert!(usages.read(&accounts, at, "work", Some(Ok(week(0.04, true)))));
+        let kept = usages.of("work").unwrap();
+        assert_eq!(
+            (kept.seen.clone(), kept.not_read.clone()),
+            (Some((at, week(0.04, true))), None)
+        );
+        assert!(!kept.looking, "the read ended");
+        assert!(
+            !usages.read(&accounts, Time(at.0 + 1), "work", Some(Ok(week(0.04, true)))),
+            "the same said again is no news"
+        );
+        assert!(
+            !usages.read(&accounts, Time(at.0 + 2), "work", None),
+            "a program with no such read says nothing"
+        );
+        assert!(
+            !usages.read_due(&accounts, Time(at.0 + LOOK_AFTER_MS), "work"),
+            "heard of at the latest read"
+        );
+        assert!(usages.heard(&accounts, Time(at.0 + 3 * LOOK_AFTER_MS), "work", week(0.2, true)));
+        assert!(
+            !usages.read_due(&accounts, Time(at.0 + 4 * LOOK_AFTER_MS), "work"),
+            "a call under the account is a hearing of its usage too"
+        );
     }
 }

@@ -30,7 +30,7 @@ use service::{Handle, Levels, OfWork, Refusal, Seen};
 use store::WorkNumber;
 use work::Time;
 
-use crate::works::{Broken, EveryWork, InstallationWait, Item, Items, Now, Others, Outages, Summary, asked};
+use crate::works::{Broken, EveryWork, InstallationWait, Item, Items, Now, Others, Outages, Runout, Summary, asked};
 
 /// How long a summary of a work with something under way is kept before it is worked out again, for its time bar: the
 /// page reads again at this interval while such a work is on its screen. What git says of the work is not kept by it.
@@ -135,6 +135,8 @@ struct Inner {
     architect_answers: bool,
     /// What the whole installation waits on the owner for as the last check found it.
     waits: Vec<InstallationWait>,
+    /// The accounts' usage windows that run out before they reset, as the last check found them.
+    runouts: Vec<Runout>,
     /// The time at which the pages are to be told to read the items again, where a wait for it is under way: the
     /// earliest time an item is due ([`Entry::due`]).
     waking: Option<Time>,
@@ -171,6 +173,7 @@ impl ItemsCache {
                 outages: None,
                 architect_answers: false,
                 waits: Vec::new(),
+                runouts: Vec::new(),
                 waking: None,
             }),
             looked: tokio::sync::Notify::new(),
@@ -288,6 +291,7 @@ impl ItemsCache {
         inner.waits = (driver.installation_waits(&at_once).into_iter())
             .map(InstallationWait::of)
             .collect();
+        inner.runouts = driver.runouts(now).into_iter().map(Runout::of).collect();
         let due = inner.entries.values().filter_map(|entry| entry.due).min();
         if let Some(due) = due
             && inner.waking.is_none_or(|waking| due < waking)
@@ -427,12 +431,13 @@ impl ItemsCache {
         let cursor = format!("{}.{}", inner.boot, inner.rev);
         let again = bar.is_none_or(|item| inner.entries.get(&item).is_some_and(|entry| entry.live_bar));
         Ok(format!(
-            "{{\"cursor\":{},\"full\":{},\"items\":[{}],\"outage\":{},\"waits\":{},\"againAfterMs\":{}}}",
+            "{{\"cursor\":{},\"full\":{},\"items\":[{}],\"outage\":{},\"waits\":{},\"runouts\":{},\"againAfterMs\":{}}}",
             quoted(&cursor),
             after.is_none(),
             changed.join(","),
             serde_json::to_string(&outage).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
             serde_json::to_string(&inner.waits).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
+            serde_json::to_string(&inner.runouts).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
             if again {
                 self.bound.to_string()
             } else {
@@ -455,6 +460,7 @@ impl ItemsCache {
             items: inner.entries.values().map(shown).collect(),
             outage: inner.outages.as_ref().and_then(|outages| outages.agents.clone()),
             waits: inner.waits.clone(),
+            runouts: inner.runouts.clone(),
         })
     }
 

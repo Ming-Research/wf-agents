@@ -37,9 +37,16 @@ The agents' program runs under no credential except the owner's accounts: with n
 - replaced: Running on the sign-in of the program's own directory when no account was added was on main; the owner changed it, because he wanted no default.
 
 ### decision an-accounts-usage-is-read-where-the-program-can-say-it
-An account's usage is read from the program's stream, and, for a Codex account of a login, by the program's app-server, started beside each check's short request.
+An account's usage is read from the program's stream and, for a Codex login, by its app-server, beside each check's short request and after a round, at most every five minutes.
 - replaced: Showing an account's usage only where the program's stream says it was on main; the architect changed it for the owner, because Codex's stream says none, so the page showed no Codex plan's windows and the engine could not move by their resets.
+- replaced: Reading a Codex account's usage only beside a check's short request was on main; the architect changed it for the owner, because a Codex account then had no reading while it worked, so it could not be warned about before it ran out.
 - rejected: an agent proposed reading a Codex account's usage windows from the program's session file; the owner rejected it, because its format is the program's own and undocumented, which decision a-call-the-stream-does-not-tell-is-a-line-its-hook-appends rejected.
+
+### decision an-accounts-usage-running-out-is-told-once-from-its-own-pace
+The engine judges an account's weekly window by its own pace; the console tells once a cycle, by a browser notification, that it runs out before it resets, and the row shows it while that holds.
+- rejected: an agent proposed warning about every window of an account; the architect rejected it for the owner, because a busy account fills its five-hour windows in nearly every cycle, so the notices would lose their meaning and bury the weekly one.
+- rejected: an agent proposed telling the owner only by a browser notification; the architect rejected it for the owner, because nothing would show if the browser refuses notifications or the owner is looking at the page, since the console then tells nothing.
+- rejected: an agent proposed telling only the project's architect and the assistant, by the existing waiting list, with nothing new on the owner's page; the architect rejected it for the owner, because the owner would learn only if they were told, which is the gap this item is about.
 
 ### decision an-account-the-owner-took-is-checked-before-its-limit-is-read
 An account the owner takes is checked at once by a short request, whatever its record of a usage limit says, and the engine moves off it only after that check.

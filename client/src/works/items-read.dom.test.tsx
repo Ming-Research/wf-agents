@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useNotifications } from '../notify';
 import { keyed } from '../testing';
-import type { Changed, Engine, InstallationWait, Item, Items, ItemsRead, Wait, WorkPage } from '../works-api';
+import type { Changed, Engine, InstallationWait, Item, Items, ItemsRead, Runout, Wait, WorkPage } from '../works-api';
 import { fixtureItems } from './fixtures';
 import {
   fixturesOf,
@@ -297,6 +297,31 @@ describe('the items the page holds', () => {
     w.tell(notice([b.work.number]));
     await settle();
     expect((held.latest.value as Items).waits).toEqual([]);
+  });
+
+  // The windows that run out come to the page with each read, as the engine says them now. Fails where a read drops them,
+  // draws again for a list that is the same, or keeps one the engine no longer says.
+  it("carry the windows that run out as the last read gave them, the same list while it is the same, and none once they are gone", async () => {
+    const [a, b] = base;
+    const runs: Runout = { account: 'work', window: 'seven_day', usedPercent: 50, runsOut: 9000, resets: 12_000 };
+    const w = wire((since) =>
+      since === undefined
+        ? { cursor: 'p.1', full: true, items: [a, b], outage: null, runouts: [runs], againAfterMs: AGAIN }
+        : since === 'p.1'
+          ? { cursor: 'p.2', full: false, items: [retitled(b)], outage: null, runouts: [{ ...runs }], againAfterMs: AGAIN }
+          : { cursor: 'p.3', full: false, items: [], outage: null, runouts: [], againAfterMs: AGAIN },
+    );
+    const { held, onHeld } = holder();
+    draw(<Bar onHeld={onHeld} />, w.source);
+    await settle();
+    const first = held.latest.value as Items;
+    expect(first.runouts).toEqual([runs]);
+    w.tell(notice([b.work.number]));
+    await settle();
+    expect((held.latest.value as Items).runouts).toBe(first.runouts);
+    w.tell(notice([b.work.number]));
+    await settle();
+    expect((held.latest.value as Items).runouts).toEqual([]);
   });
 
   it('are the whole list where the engine says so, and a read that failed keeps what was shown and the cursor', async () => {

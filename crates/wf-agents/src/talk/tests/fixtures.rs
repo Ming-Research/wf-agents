@@ -92,6 +92,7 @@ pub(super) fn items(items: Vec<Item>) -> Items {
         items,
         outage: None,
         waits: Vec::new(),
+        runouts: Vec::new(),
     }
 }
 

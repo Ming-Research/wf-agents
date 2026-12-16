@@ -16,7 +16,7 @@ import {
   waitList,
 } from './notify';
 import { keyed } from './testing';
-import type { InstallationWait, Item, Items, Now, Wait } from './works-api';
+import type { InstallationWait, Item, Items, Now, Runout, Wait } from './works-api';
 import { fixtureItems } from './works/fixtures';
 import { NOTIFY, waitCount } from './works/words';
 
@@ -77,6 +77,21 @@ function drawn(items: Items | null, on = true) {
   unmounts.push(() => act(() => root.unmount()));
   return (next: Items | null) => act(() => root.render(<Notifying items={next} on={on} />));
 }
+
+/// Where the browser keeps the cycles of usage windows it told of, and the reset of the cycle the tests tell of, far
+/// from now, and the length of a week.
+const TOLD = 'wf-agents.runouts-told';
+const CYCLE = 4_000_600_000_000;
+const WEEK = 7 * 24 * 3_600_000;
+
+/// A cycle of an account's seven-day window that runs out before it resets, at this reset.
+const runout = (resets: number, account = 'work'): Runout => ({
+  account,
+  window: 'seven_day',
+  usedPercent: 52,
+  runsOut: CYCLE - 300_000_000,
+  resets,
+});
 
 /// A wait in the engine's list.
 const wait = (key: string, why: string, ends: Wait['ends'] = { kind: 'resume' }): Wait => ({ key, why, ends });
@@ -350,6 +365,121 @@ describe("the browser's notifications", () => {
     expect(newlyDone(before, merged).map((i) => i.number)).toEqual([142]);
     // A work the page did not read before is not taken as having merged since.
     expect(newlyDone(new Map([...before].filter(([n]) => n !== work)), merged)).toEqual([]);
+  });
+
+  // The cycles of an account's usage window that run out are told of once each in a browser, by one notification each, at
+  // the first reading too, and are kept as told only once shown. Fails where a cycle is told of twice (after it left the
+  // list and came back, or after the page was loaded again), not told of at the first reading, or told of with the wrong
+  // words or a click that does not open the Settings view.
+  it('tell once of each cycle of an account\'s window that comes to run out before it resets, at the first reading too, opening the Settings view, and of no cycle told of before, whether it left the list and came back or the page was loaded again', () => {
+    const week = (...runouts: Runout[]): Items => ({ ...fixtureItems(), runouts });
+    const draw = drawn(week(runout(CYCLE)));
+    expect(Told.made.map((n) => [n.title, n.options.tag, n.options.renotify])).toEqual([
+      ['Account work is on pace to use up its seven_day window', `wf-agents-runout-work/seven_day@${CYCLE}`, true],
+    ]);
+    expect(Told.made[0].options.body).toMatch(/^52% used; at this pace it runs out about \d\d-\d\d \d\d:\d\d, and resets \d\d-\d\d \d\d:\d\d$/);
+    act(() => Told.made[0].onclick?.());
+    expect(window.location.hash).toBe('#/settings');
+    draw(week());
+    draw(week(runout(CYCLE)));
+    expect(Told.made, 'a cycle that left the list and came back is told of no more').toHaveLength(1);
+    draw(week(runout(CYCLE), runout(CYCLE, 'home')));
+    expect(Told.made.map((n) => n.title)).toEqual([
+      'Account work is on pace to use up its seven_day window',
+      'Account home is on pace to use up its seven_day window',
+    ]);
+    drawn(week(runout(CYCLE), runout(CYCLE, 'home')));
+    expect(Told.made, 'a page loaded again tells of no cycle told of before').toHaveLength(2);
+    draw(week(runout(CYCLE + WEEK)));
+    expect(Told.made, 'the next cycle of the same window is another').toHaveLength(3);
+  });
+
+  // What the owner could not see is told of when they leave the page, once, and a cycle is kept as told only then.
+  // Fails where a cycle read while the owner looks is lost, told while they look, or told of again when they leave twice.
+  it('hold a cycle back while the owner looks at the page, and tell it once when they leave, by the page hidden or by its losing focus', () => {
+    const week = (...runouts: Runout[]): Items => ({ ...fixtureItems(), runouts });
+    looking = true;
+    const draw = drawn(week(runout(CYCLE)));
+    expect(Told.made).toEqual([]);
+    looking = false;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(Told.made).toHaveLength(1);
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(Told.made, 'told of once').toHaveLength(1);
+    looking = true;
+    draw(week(runout(CYCLE), runout(CYCLE, 'home')));
+    expect(Told.made).toHaveLength(1);
+    looking = false;
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(Told.made.map((n) => n.title.split(' ')[1])).toEqual(['work', 'home']);
+  });
+
+  // Where the browser gives no leave nothing is told and nothing is kept as told, so a cycle is told of once leave is
+  // given; a list without it tells nothing. Fails where a cycle is kept as told that was not shown.
+  it('keep no cycle as told that was not shown, as where leave to notify is not given, and tell nothing of a list without it', () => {
+    const week = (...runouts: Runout[]): Items => ({ ...fixtureItems(), runouts });
+    Told.permission = 'denied';
+    const draw = drawn(week(runout(CYCLE)));
+    expect(Told.made).toEqual([]);
+    expect(localStorage.getItem(TOLD)).toBeNull();
+    draw(week());
+    Told.permission = 'granted';
+    draw(week());
+    expect(Told.made, 'a list without the cycle').toEqual([]);
+    draw(week(runout(CYCLE)));
+    expect(Told.made).toHaveLength(1);
+  });
+
+  // A browser that keeps nothing cannot keep which cycles it told of, so the page holds them for as long as it is open.
+  // Fails where a cycle is told of again at each reading of the items.
+  it('tell a cycle once in a page whose browser keeps nothing', () => {
+    const refuse = () => {
+      throw new Error('the browser keeps nothing here');
+    };
+    vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse, removeItem: refuse, clear: refuse, key: refuse, length: 0 });
+    const week = (...runouts: Runout[]): Items => ({ ...fixtureItems(), runouts });
+    const draw = drawn(week(runout(CYCLE)));
+    expect(Told.made).toHaveLength(1);
+    draw(week(runout(CYCLE)));
+    expect(Told.made, 'the same cycle at the next reading').toHaveLength(1);
+    draw(week(runout(CYCLE), runout(CYCLE, 'home')));
+    expect(Told.made.map((n) => n.title.split(' ')[1])).toEqual(['work', 'home']);
+  });
+
+  // The cycles kept as told are let go of once their reset has passed, so that what is kept does not grow. Fails where an
+  // ended cycle stays among them.
+  it('let go of the cycles told of whose reset has passed', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(CYCLE - WEEK);
+    const week = (...runouts: Runout[]): Items => ({ ...fixtureItems(), runouts });
+    const draw = drawn(week(runout(CYCLE)));
+    expect(JSON.parse(localStorage.getItem(TOLD) ?? 'null')).toEqual([`work/seven_day@${CYCLE}`]);
+    vi.setSystemTime(CYCLE + 1000);
+    draw(week(runout(CYCLE + WEEK)));
+    expect(JSON.parse(localStorage.getItem(TOLD) ?? 'null')).toEqual([`work/seven_day@${CYCLE + WEEK}`]);
+    expect(Told.made).toHaveLength(2);
+  });
+
+  it('count no window that runs out among what is left in the reminder each hour, which counts only what waits', () => {
+    vi.useFakeTimers();
+    const none = (runouts: Runout[]): Items => ({
+      items: fixtureItems().items.map((i): Item => ({ ...i, work: keyed({ ...i.work, waits: [] }) })),
+      outage: null,
+      runouts,
+    });
+    const draw = drawn(none([]));
+    draw(none([{ account: 'work', window: 'seven_day', usedPercent: 52, runsOut: 2, resets: 3 }]));
+    expect(Told.made).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(AGAIN_MS);
+    });
+    expect(Told.made, 'only the notice of the window, no reminder of what waits').toHaveLength(1);
   });
 
   it('ask the browser for leave once, at the first click on the page', () => {

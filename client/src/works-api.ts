@@ -788,6 +788,24 @@ export interface Items {
   /// waits on the owner says: the bar's count and the browser's notifications read it beside each work's own. A page's
   /// own made-up items may leave it out, as none.
   waits?: InstallationWait[];
+  /// The accounts' usage windows that run out before they reset, as each account's latest reading says it now, which no
+  /// wait counts: the browser tells the owner of each once, and the Settings view marks the account's row. A page's own
+  /// made-up items may leave it out, as none.
+  runouts?: Runout[];
+}
+
+/// An account's usage window that runs out before it resets, at the pace the account has used it in this cycle. Its
+/// account, window and reset name it: a cycle is told once.
+export interface Runout {
+  account: string;
+  /// The window, by the name its program gives it.
+  window: string;
+  /// How much of it is used, in whole percent, as the latest reading says.
+  usedPercent: number;
+  /// When it runs out, in milliseconds since 1970.
+  runsOut: number;
+  /// When it resets, in milliseconds since 1970.
+  resets: number;
 }
 
 /// One thing the whole installation waits on the owner for: a wait of no work, and since when it has, in milliseconds

@@ -115,6 +115,11 @@
   color: var(--orange-text);
 }
 
+/* The mark on an account whose week runs out before it resets: on one line, so that it makes no row taller. */
+.runs-out {
+  white-space: nowrap;
+}
+
 /* What was saved: in the green of what is done. */
 .said {
   color: var(--green-text);

@@ -438,6 +438,7 @@ mod tests {
             utilization: Some(0.04),
             resets: Some(Time(NOW.0 + 7_200_000)),
             allowed: true,
+            length: None,
             lapses: true,
             refused: false,
         };
@@ -446,6 +447,7 @@ mod tests {
             utilization: Some(0.9),
             resets: None,
             allowed: false,
+            length: None,
             lapses: false,
             refused: false,
         };

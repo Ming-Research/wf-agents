@@ -142,6 +142,44 @@ describe("the Settings view's accounts", () => {
     expect(cell(rows[4], 4).querySelector('[role="meter"]')).toBeNull();
   });
 
+  // An account whose week the items the page reads say runs out before it resets is marked beside its share, in the warning
+  // colour; on pointing it says why, and no other row is marked. That an account the items say nothing of has no mark is
+  // held by the test of the table above, whose cell of the week is the share alone. Fails where a row without an entry is
+  // marked or the mark has no words.
+  it('marks the account whose week runs out before it resets beside its share, says why on pointing, and marks no other', async () => {
+    const s = settingsSource();
+    const base = fixtureAccounts();
+    s.accounts = base;
+    const name = base.accounts[0].name;
+    const runouts = [{ account: name, window: 'seven_day', usedPercent: 67, runsOut: base.now + 3 * DAY, resets: base.now + 4 * DAY }];
+    const page = draw(s.source, s.works, runouts);
+    await settle();
+    const rows = accountRows(page);
+    const mark = cell(rows[0], 3).querySelector('.warn-text') as HTMLElement;
+    expect(mark.textContent).toBe(' runs out');
+    expect(mark.title).toMatch(
+      /^At the pace of this cycle the seven_day window, 67% used, is used up about \d{4}-\d\d-\d\d \d\d:\d\d:\d\d, before it resets at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.$/,
+    );
+    expect([cell(rows[1], 3).textContent, cell(rows[2], 3).textContent].join(' ')).not.toContain('runs out');
+  });
+
+  // The items may still say a week runs out when the page's clock says it has reset, or that it was to run out by now, which
+  // no reading has yet said otherwise of; no mark is drawn then. Fails where a mark outlives the reset or the time it gave.
+  it.each([
+    ['whose cycle has reset', -1000, DAY],
+    ['that was to run out by now', DAY, -1000],
+  ])('marks no account for a window %s, though the items still say it', async (_why, resetsIn, runsOutIn) => {
+    const s = settingsSource();
+    const base = fixtureAccounts();
+    s.accounts = base;
+    const runouts = [
+      { account: base.accounts[0].name, window: 'seven_day', usedPercent: 67, runsOut: base.now + runsOutIn, resets: base.now + resetsIn },
+    ];
+    const page = draw(s.source, s.works, runouts);
+    await settle();
+    expect(cell(accountRows(page)[0], 3).textContent).toBe('67%');
+  });
+
   it('says in words, never as an empty bar, what is known where the service named no week, and says a week that is not said and one that has reset', async () => {
     const s = settingsSource();
     const base = fixtureAccounts();

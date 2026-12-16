@@ -1241,6 +1241,11 @@ impl Inner {
                     let priced = got_enough || (ran_to_its_end && kept.stream.estimated());
                     let measures = kept.measures(given, before, crossed.is_some(), priced);
                     tell_try(teller, line, n, compactions, measures);
+                    // The usage of the account changed as the try ran, which a program whose stream says none of it says
+                    // by a start of its own, once the loop finds it due.
+                    if let Some(account) = usage_due(using.program.as_ref(), account::named(round.account.as_ref())) {
+                        teller.usage_due(account);
+                    }
                     // The session the program said it runs in, by its own id, which a program that names its sessions
                     // is gone on in under at the line's next round.
                     if let Some(id) = kept.stream.session() {
@@ -3961,6 +3966,14 @@ struct Left {
     guarded: Option<Carried>,
 }
 
+/// The account whose usage the loop is to read by the program's own start now that a try ended under it: the account
+/// the round was handed out with, where the program says nothing of the usage in its stream and has a start of its own that
+/// reads it ([`program::Program::usage_start`]); none otherwise.
+fn usage_due(program: &dyn Program, account: Option<&str>) -> Option<String> {
+    program.usage_start()?;
+    account.map(str::to_string)
+}
+
 /// Says to the loop what came of the try of this number: each of these compactions of the session during it as the
 /// session reopened, while the round is still under way, and what its calls came to, where they are said.
 fn tell_try(teller: &Teller, line: &str, n: usize, compactions: u32, measures: Option<Measures>) {
@@ -5640,6 +5653,7 @@ mod tests {
                 utilization: Some(0.67),
                 resets: Some(work::Time(1_795_129_200_000)),
                 allowed: true,
+                length: Some(604_800_000),
                 lapses: true,
                 refused: false,
             }]))
@@ -8391,6 +8405,17 @@ mod tests {
                 return found;
             }
         }
+    }
+
+    // The loop is asked to read the usage of the account a try ended under only where the program says none of it in its
+    // stream and has a start of its own to read it: Codex's, not Claude's, whose stream says it with each call, and not for
+    // a round handed out with no account. Fails where Claude's try asks for a read, Codex's does not, or no account is
+    // named. Well under a millisecond; no other test holds the choice.
+    #[test]
+    fn a_try_asks_for_a_read_of_the_usage_only_under_an_account_of_a_program_that_has_a_start_to_read_it() {
+        assert_eq!(usage_due(&codex::Codex, Some("plan")).as_deref(), Some("plan"));
+        assert_eq!(usage_due(&codex::Codex, None), None);
+        assert_eq!(usage_due(&claude::Claude, Some("work")), None);
     }
 
     // A round stopped after the process of the engine that gave it ended, whose left try printed its result, takes

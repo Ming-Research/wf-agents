@@ -88,7 +88,7 @@ pub use carriers::{
     ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
-pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
+pub use driver::{Along, Children, Crowded, Going, Instead, ProgramRead, Queued, Said, Under, Window};
 pub use fork_tool::written as fork_written;
 pub use levels::{Level, Levels, LevelsFault, ordered as ordered_levels};
 pub use projects::Projects;
@@ -143,6 +143,9 @@ pub struct Service {
     adding: Arc<tokio::sync::Mutex<()>>,
     /// The usage limit of each account that stands, as last told to whoever listens: told again once it changed.
     limits: BTreeMap<String, driver::Limit>,
+    /// The accounts' usage windows that run out before they reset, as last told to whoever listens: the items are told
+    /// again once they changed, since the items hold them ([`driver::Driver::runouts`]).
+    runouts: Vec<driver::runout::Standing>,
     /// Each project whose main is red or could not be read, and since when, as last told to whoever listens: told again
     /// once it changed.
     mains: Mains,
@@ -403,6 +406,18 @@ pub enum Message {
     Usage {
         account: String,
         said: Said,
+    },
+    /// A try of a round ended under the account of this name, whose program says nothing of the usage in its stream: the
+    /// loop reads the usage by the program's own start where it was last heard of long enough ago, and none is under
+    /// way.
+    UsageDue {
+        account: String,
+    },
+    /// What the program's own read of the usage of the account of this name found: the usage, or why it could not be
+    /// read, none where the program has no such read for it.
+    UsageRead {
+        account: String,
+        read: ProgramRead,
     },
     /// The owner opens the accounts: a look is taken under each whose usage was last heard of long enough ago, and the
     /// reply names them.
@@ -789,6 +804,7 @@ impl Service {
             acted: false,
             adding: Arc::default(),
             limits,
+            runouts: Vec::new(),
             mains,
             main_looked: false,
             forking: Arc::default(),
@@ -1274,10 +1290,32 @@ impl Service {
                 self.hand(now, todos)?;
             }
             Message::Usage { account, said } => {
-                // No record grew, and nothing that decides reads it: only the accounts are told again.
+                // No record of a work grew, and nothing that decides a work's next step reads it: the accounts are told
+                // again, and the items where the windows that run out before they reset changed with it.
                 let now = self.now()?;
                 if self.driver.heard_usage(now, &account, said) {
-                    self.tell_accounts();
+                    self.tell_accounts(now);
+                }
+                return Ok(());
+            }
+            Message::UsageDue { account } => {
+                let now = self.now()?;
+                if self.driver.read_due(now, &account)
+                    && let Some(checked) = self.account_named(&account)
+                {
+                    let (to, outside) = (self.to.clone(), self.carriers.outside.clone());
+                    tokio::spawn(async move {
+                        let read = outside.read_usage(checked).await;
+                        // default: the send fails only where the loop has ended, and no one is left to hear the read.
+                        let _ = to.send(Message::UsageRead { account, read });
+                    });
+                }
+                return Ok(());
+            }
+            Message::UsageRead { account, read } => {
+                let now = self.now()?;
+                if self.driver.usage_read(now, &account, read) {
+                    self.tell_accounts(now);
                 }
                 return Ok(());
             }
@@ -1301,7 +1339,7 @@ impl Service {
                     });
                 }
                 if !looks.is_empty() {
-                    self.tell_accounts();
+                    self.tell_accounts(now);
                 }
                 // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                 let _ = reply.send(Ok(looks));
@@ -1763,6 +1801,9 @@ impl Service {
         }
         self.set_wake();
         self.note_looped(&before)?;
+        // The items the pages read hold the accounts' windows that run out before they reset: they are told to read
+        // again where those changed, not at every change of the accounts.
+        let items = items || (accounts && self.runouts_changed(self.now()?));
         self.tell(&before, items, accounts, answered, engine);
         Ok(())
     }
@@ -2906,12 +2947,23 @@ impl Service {
             .map_err(Fault::Driver)
     }
 
-    /// Tells whoever listens that the accounts or their usage changed, and nothing else.
-    fn tell_accounts(&self) {
+    /// Whether the accounts' usage windows that run out before they reset, as the driver says them at this time, are not
+    /// what whoever listens was last told; they are then taken as told.
+    fn runouts_changed(&mut self, now: Time) -> bool {
+        let runouts = self.driver.runouts(now);
+        let changed = runouts != self.runouts;
+        self.runouts = runouts;
+        changed
+    }
+
+    /// Tells whoever listens that the accounts or their usage changed, and that the items did where the usage windows
+    /// that run out before they reset, which they hold, changed with it; nothing else.
+    fn tell_accounts(&mut self, now: Time) {
+        let items = self.runouts_changed(now);
         // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
-            items: false,
+            items,
             copies: false,
             accounts: true,
             observations: false,

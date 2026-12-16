@@ -176,7 +176,10 @@ A login's calls are counted in dollars at API prices, as an API key's are: a sub
 so the figure is a conversion and not what was spent. Codex's stream says nothing of the usage of an account, but a ChatGPT
 plan has two usage windows, five hours and a week, which the engine reads for an account of a login: each check under
 it, the owner's look included, starts the program's app-server beside its short request, with the same sign-in, and asks
-it for the windows (`account/rateLimits/read`), so that the row shows them as it does Claude's. A read that cannot be
+it for the windows (`account/rateLimits/read`), so that the row shows them as it does Claude's. The engine reads them
+once more after each round that ended under the account, by the app-server alone, with no short request and no use of
+the account's quota, and at most once in five minutes for an account, so that a running account has a reading to warn
+from (see below). A read that cannot be
 made or read says why on the row and in `look`, and the check's finding stands: so does one whose values a window
 cannot have, such as a share outside 0 to 100, a window with no length, or a reset that is not within the window's
 length from now, which is how a wrong unit of the reset shows. An API key has no windows, so the row of
@@ -202,6 +205,22 @@ for it, and the Settings view and `wf-agents wait` say the limit no more. The lo
 when the owner opens the Settings view is such a check, so an account whose usage the owner reset before the reset its
 record says is no longer held to it. A limit otherwise lapses once a round under the
 account comes back.
+
+An account's weekly window, the one an unused quota is lost at, is judged by the account's own pace: where its latest
+reading says that the share used, over the time since the cycle began, would use all of the window before it resets (a
+reading that says the cycle's length, which both programs do, and a share of more than one step of its whole percent),
+the engine gives that window with the items the console reads, with when it runs out at that pace. Nothing of it is
+stored: it is worked out from the account's latest reading, so a later reading at a slower pace, a window the service
+refuses, the reset or the account's removal takes it away. The short windows are not judged: a busy account fills them
+many times a week, and the engine moves to another account where one is full. The console tells the owner once for each
+cycle, named by the account, the window and its reset, by a browser notification that names the account and the window,
+says about when it runs out at that pace and when it resets, and opens the Settings view. The browser keeps the cycles
+it told of (until their reset has passed), and keeps one only once a notification of it was shown, so a cycle is told
+of at most once in a browser, whether the page is loaded again, the engine restarts or the window left the list and
+came back; a cycle that arose while no page was open is told of when one is, one that arose while the owner looked at
+the page is told of when they leave it, and none is told of where the browser gives no leave to notify. The row of
+the account in the Settings view shows the same, "runs out" beside its share, and about when on pointing, for as long as
+the items say it. It is no wait: it is not in the count of what waits, and `wf-agents wait` says nothing of it.
 
 ### Running an item under an account, and holding it before its merge
 

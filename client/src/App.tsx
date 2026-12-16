@@ -25,6 +25,7 @@ import { ObservationsView } from './observations/ObservationsView';
 import { Bar, Drawer, Panel, ReadFailed, Switch } from './parts';
 import { CHOICE_KEYS, read, useKept, write } from './kept';
 import { type Route, goBack, hashOf, periodOf, replaceHash, tabOf, useRoute } from './route';
+import { RunoutsProvider } from './runouts';
 import { type Serves, opensOnFlow, useServes } from './serves';
 import { WIDTH_KEYS } from './sizes';
 import { BlockPanel, CellPanel, EveryAgentPanel, Faults, GroupPanel, LinePanel, TestPanel, ToolPanel } from './Side';
@@ -277,8 +278,11 @@ export function Shell({ route, serves = 'all', children }: {
         current={here}
         end={serves === 'all' ? <BarEngine onRead={setBar} /> : <ThemeChoice />}
       />
-      {/* The items the bar reads give every view the titles for the numbers of items in its texts. */}
-      <ItemTitlesProvider items={bar.items}>{children}</ItemTitlesProvider>
+      {/* The items the bar reads give every view the titles for the numbers of items in its texts, and the Settings view
+          the windows that run out before they reset. */}
+      <ItemTitlesProvider items={bar.items}>
+        <RunoutsProvider runouts={bar.items?.runouts}>{children}</RunoutsProvider>
+      </ItemTitlesProvider>
     </div>
   );
 }

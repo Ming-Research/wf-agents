@@ -11,8 +11,9 @@
 //! ([`Check::check_token`]). What the short request's stream says of the account's usage is heard with what was found.
 //! Where the program reads the usage of an account of a login by a start of its own
 //! ([`program::Program::usage_start`]), that start is made beside the short request, and what it says of the usage is
-//! heard too, or why it cannot be read. The owner's look at the accounts is this check, under each account looked
-//! under. An account of a login directory is checked the same way before it is added ([`Check::check_login`]), its
+//! heard too, or why it cannot be read. The same start is made alone ([`Check::read_usage`]) once a try of a round has
+//! ended under such an account, where the usage was last heard of long enough ago. The owner's look at the accounts is
+//! this check, under each account looked under. An account of a login directory is checked the same way before it is added ([`Check::check_login`]), its
 //! directory made and the program found with no sign-in in it, or with what would change the rounds, as a command line
 //! that cannot run.
 
@@ -23,7 +24,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use driver::{Found, Said};
+use driver::{Found, ProgramRead, Said};
 use service::{Account, Clock, Heard, Network, Outside, SystemClock, Token, Tokens};
 use tokio::process::Command;
 use work::Time;
@@ -474,6 +475,13 @@ impl Outside for Checks {
             None => Checks::no_table(program),
         }
     }
+
+    fn read_usage(&self, account: Account) -> Pin<Box<dyn Future<Output = ProgramRead> + Send + '_>> {
+        match self.of(&account.program) {
+            Some(check) => check.read_usage(account),
+            None => Box::pin(async { None }),
+        }
+    }
 }
 
 impl Outside for Check {
@@ -487,6 +495,17 @@ impl Outside for Check {
 
     fn check_login(&self, _: &str, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(self.under_login(account))
+    }
+
+    fn read_usage(&self, account: Account) -> Pin<Box<dyn Future<Output = ProgramRead> + Send + '_>> {
+        Box::pin(async move {
+            let credential = match account::credential_of(&self.tokens, Some(&account), &self.said.no_account).await {
+                Ok(credential) => credential,
+                Err(why) => return Some(Err(why)),
+            };
+            let start = self.usage_start(&credential)?;
+            Some(self.read(&credential, &start).await.map(cli::usage))
+        })
     }
 }
 
@@ -677,6 +696,7 @@ mod tests {
             utilization: Some(0.04),
             resets: Some(Time(1_795_399_200_000)),
             allowed: true,
+            length: Some(604_800_000),
             lapses: true,
             refused: false,
         }
@@ -788,6 +808,7 @@ mod tests {
                 utilization: None,
                 resets: Some(Time(1_793_394_000_000)),
                 allowed: false,
+                length: Some(604_800_000),
                 lapses: true,
                 refused: true,
             }]))
@@ -1147,6 +1168,8 @@ mod tests {
             utilization: Some(used),
             resets: Some(Time(resets)),
             allowed: true,
+            // The windows of the script's answer are of 300 and 10080 minutes.
+            length: Some(if lapses { 604_800_000 } else { 18_000_000 }),
             lapses,
             refused: false,
         };
@@ -1177,6 +1200,50 @@ mod tests {
         let made = calls(dir.path());
         assert_eq!(made.len(), 1, "{made:?}");
         assert!(made[0].starts_with("exec "), "{made:?}");
+    }
+
+    // The usage of an account of a login is read by the program's own start alone, with no short request: the windows it
+    // printed, each with its share, its reset and the length of its cycle, and the program run once, as `app-server`; why
+    // it could not be read where it printed no answer; and none where the program has no such read, with no program run.
+    // Fails where the short request is made as well, a window or its length is wrong, a read that failed is taken for none,
+    // or a program with no read is started. A few milliseconds: a shell script run once.
+    #[tokio::test]
+    async fn the_usage_of_a_login_is_read_by_the_programs_own_start_alone_and_a_program_with_no_such_read_is_started_not_at_all()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = check_plan(
+            dir.path(),
+            &codex_script(&answering(CODEX_ANSWERED), &answering(APP_ANSWER)),
+        );
+        let read = plan.read_usage(login_account("plan")).await;
+        let window = |name: &str, used: f64, resets: u64, lapses: bool, length: u64| Window {
+            name: name.to_string(),
+            utilization: Some(used),
+            resets: Some(Time(resets)),
+            allowed: true,
+            length: Some(length),
+            lapses,
+            refused: false,
+        };
+        assert_eq!(
+            read,
+            Some(Ok(Said::Windows(vec![
+                window("five_hour", 0.23, 1_792_968_400_000, false, 18_000_000),
+                window("seven_day", 0.04, 1_793_458_400_000, true, 604_800_000),
+            ])))
+        );
+        assert_eq!(calls(dir.path()), ["app-server"], "no short request is made");
+        let failing = tempfile::tempdir().unwrap();
+        let app = "echo 'error: unrecognized subcommand app-server' >&2\nexit 2";
+        let plan = check_plan(failing.path(), &codex_script(&answering(CODEX_ANSWERED), app));
+        let Some(Err(why)) = plan.read_usage(login_account("plan")).await else {
+            panic!("a read that failed says why");
+        };
+        assert!(why.contains("unrecognized subcommand"), "{why}");
+        let claude = tempfile::tempdir().unwrap();
+        let work = check(claude.path(), &answering(ANSWERED), true);
+        assert_eq!(work.read_usage(token_account("work")).await, None);
+        assert_eq!(calls(claude.path()), Vec::<String>::new(), "no program is started");
     }
 
     // The read is made beside the short request and not after it: each of two scripts waits for the other to have begun,

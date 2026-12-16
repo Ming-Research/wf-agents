@@ -49,25 +49,45 @@ const REPLY: &str = "reply";
 struct StandIn {
     reports: bool,
     login: bool,
+    /// Whether it says nothing of an account's usage in its stream and has a start of its own that reads it, as Codex's
+    /// program does.
+    usage: bool,
 }
 
 /// The program that says it reports its cost.
 const STAND_IN: StandIn = StandIn {
     reports: true,
     login: false,
+    usage: false,
 };
 
 /// The program that reports no cost, priced from the settings.
 const PRICED: StandIn = StandIn {
     reports: false,
     login: false,
+    usage: false,
 };
 
 /// The program whose accounts are login directories, and that reports no cost, priced from the settings.
 const SIGNED: StandIn = StandIn {
     reports: false,
     login: true,
+    usage: false,
 };
+
+/// The program that reports its cost and has a start of its own that reads an account's usage, which the script answers
+/// with the one line `{"usage":0.4}` and keeps a line of in the file `usages` of the calls' directory.
+const READING: StandIn = StandIn {
+    reports: true,
+    login: false,
+    usage: true,
+};
+
+/// The share of its week the script says an account has used.
+const USED_OF_WEEK: f64 = 0.4;
+
+/// A week, in milliseconds.
+const WEEK_MS: u64 = 7 * 24 * 3_600_000;
 
 impl program::Program for StandIn {
     fn name(&self) -> &str {
@@ -115,6 +135,38 @@ impl program::Program for StandIn {
             files: files(round),
             messages: 1,
         }
+    }
+
+    fn usage_start(&self) -> Option<Start> {
+        self.usage.then(|| Start {
+            args: vec!["--usage".to_string()],
+            stdin: Vec::new(),
+            files: Vec::new(),
+            messages: 0,
+        })
+    }
+
+    fn usage_answered(&self, line: &[u8]) -> bool {
+        self.usage && line.starts_with(br#"{"usage""#)
+    }
+
+    fn usage_read(&self, output: &[u8], now: u64) -> Result<program::UsageSaid, String> {
+        let line = (output.split(|byte| *byte == b'\n'))
+            .find(|line| !line.is_empty())
+            .ok_or_else(|| "the program printed no usage".to_string())?;
+        let value: Value = serde_json::from_slice(line).map_err(|e| e.to_string())?;
+        let used = value["usage"]
+            .as_f64()
+            .ok_or_else(|| "the line says no usage".to_string())?;
+        Ok(program::UsageSaid::Windows(vec![program::Window {
+            name: "week".to_string(),
+            utilization: Some(used),
+            resets: Some(now + WEEK_MS / 2),
+            allowed: true,
+            refused: false,
+            lapses: true,
+            length: Some(WEEK_MS),
+        }]))
     }
 
     fn check(&self, check: &CheckStart) -> Start {
@@ -472,6 +524,12 @@ impl Reader for Read {
 fn script(dir: &Path, calls: &Path) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
+# The short start that reads the account's usage keeps a line of its own and prints the share used, apart from the starts.
+if [ "$1" = --usage ]; then
+    echo usage >> '{calls}/usages'
+    printf '{{"usage":{used}}}\n'
+    exit 0
+fi
 # The short request that checks the outside, which no test here is about, is answered and kept apart from the starts.
 if [ "$1" = --check ]; then
     cat > /dev/null
@@ -550,6 +608,7 @@ esac
 printf '{{"return":{{"reply":{{"outcome":{{"dealt_with":[%s],"meaning_unchanged":[],"outputs":{{%s}}}}}}}}}}\n' "$dealt" "$out"
 "#,
         calls = calls.display(),
+        used = USED_OF_WEEK,
     );
     let path = dir.join("stand-in");
     std::fs::write(&path, script).expect("the script is written");
@@ -605,6 +664,17 @@ fn starts_that_run_at_once_each_take_a_number_of_their_own() {
 fn stand_in() -> Real {
     Real::open_as(On::Trial, Fake::default(), None, "true", |before| {
         beside_claude(before);
+        before.program = NAME.to_string();
+    })
+}
+
+/// The trial flow's loop as [`stand_in`] opens it, its rounds run with the stand-in that has a start of its own to read
+/// an account's usage ([`READING`]).
+fn reading() -> Real {
+    Real::open_as(On::Trial, Fake::default(), None, "true", |before| {
+        beside_claude(before);
+        *before.programs = carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(READING)], claude::NAME)
+            .expect("two programs");
         before.program = NAME.to_string();
     })
 }
@@ -1467,4 +1537,26 @@ async fn a_round_under_a_login_whose_directory_is_gone_fails_saying_to_sign_in_a
         "{why}"
     );
     assert_eq!(starts(&real), 0, "the program was run");
+}
+
+// A try that ended under an account of a program that says nothing of its usage in its stream and has a start of its own
+// to read it makes the loop read the usage by that start, once, and keeps what it said under the account. Fails where
+// the carrier does not ask the loop for the read as a try ends (the usage is then never read), where the read is made
+// more than once, or where what the start printed is not kept under the account. About a second, with git; no other test holds the carrier's asking for
+// the read, the loop's test of it being given the ask by hand.
+#[tokio::test]
+async fn a_try_that_ended_under_an_account_of_a_program_with_a_start_to_read_its_usage_has_it_read_once_and_kept() {
+    let mut real = reading();
+    let work = real.add().await;
+    real.act(work, Act::Resume { why: None });
+    let_on_until_finished(&mut real, work, "plan").await;
+    let kept = |real: &Real| (real.service.driver().usage().of(ACCOUNT)).and_then(|usage| usage.seen.clone());
+    real.until(|real| kept(real).is_some()).await;
+    let Some((_, driver::Said::Windows(windows))) = kept(&real) else {
+        panic!("the usage the start printed is kept under the account");
+    };
+    let shares: Vec<(&str, Option<f64>)> = windows.iter().map(|w| (w.name.as_str(), w.utilization)).collect();
+    assert_eq!(shares, [("week", Some(USED_OF_WEEK))]);
+    let reads = std::fs::read_to_string(calls(&real).join("usages")).unwrap_or_default();
+    assert_eq!(reads.lines().count(), 1, "one read for the round's try: {reads:?}");
 }

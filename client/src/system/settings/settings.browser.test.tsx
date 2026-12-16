@@ -17,8 +17,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
 
+import { RunoutsProvider } from '../../runouts';
 import { type Source, SourceContext, sourceOf } from '../../works/source';
-import type { Engine } from '../../works-api';
+import type { Engine, Runout } from '../../works-api';
 import { type ProjectSettings, type SettingsPage, type SystemSource, SystemSourceContext } from '../api';
 import {
   fixtureAccounts,
@@ -63,7 +64,11 @@ function column(): HTMLDivElement {
   return host;
 }
 
-async function drawn(width: number, settings: SettingsPage = fixtureSettings()): Promise<HTMLElement> {
+async function drawn(
+  width: number,
+  settings: SettingsPage = fixtureSettings(),
+  runouts: Runout[] = [],
+): Promise<HTMLElement> {
   await browserPage.viewport(width, 800);
   const source: SystemSource = {
     loadSystem: async (weeks) => fixtureSystem(weeks),
@@ -81,7 +86,9 @@ async function drawn(width: number, settings: SettingsPage = fixtureSettings()):
   root!.render(
     <SourceContext.Provider value={works}>
       <SystemSourceContext.Provider value={source}>
-        <SettingsView />
+        <RunoutsProvider runouts={runouts}>
+          <SettingsView />
+        </RunoutsProvider>
       </SystemSourceContext.Provider>
     </SourceContext.Provider>,
   );
@@ -169,6 +176,34 @@ describe('the Settings view', () => {
       expect(getComputedStyle(fill).backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
       expect(off.getAttribute('aria-pressed')).toBe('false');
     }
+  });
+
+  // The mark of an account whose week runs out before it resets stands inside the cell of its share, after the share, in the
+  // warning colour of the page, and makes no row taller than the rest, in the narrowest window the owner uses and the widest.
+  // Only a browser lays out the cells and computes the colour.
+  it.each([1024, 1280, 1920])('draws the mark of a week that runs out inside the share\'s cell, in the warning colour, in a window %i wide', async (width) => {
+    const accounts = fixtureAccounts();
+    const runsOut: Runout = {
+      account: accounts.accounts[0].name,
+      window: 'seven_day',
+      usedPercent: 67,
+      runsOut: accounts.now + 3 * 86_400_000,
+      resets: accounts.now + 4 * 86_400_000,
+    };
+    const page = await drawn(width, fixtureSettings(), [runsOut]);
+    const rows = [...page.querySelectorAll<HTMLElement>('table[aria-label="The accounts"] tbody tr')];
+    const cell = rows[0].children[3] as HTMLElement;
+    const mark = cell.querySelector<HTMLElement>('.warn-text')!;
+    expect(mark.textContent).toContain('runs out');
+    const room = cell.getBoundingClientRect();
+    const at = mark.getBoundingClientRect();
+    expect(at.width).toBeGreaterThan(0);
+    expect(at.left).toBeGreaterThanOrEqual(room.left - 0.5);
+    expect(at.right).toBeLessThanOrEqual(room.right + 0.5);
+    expect(getComputedStyle(mark).color).toBe(computed('color', 'var(--orange-text)'));
+    expect(rows[1].querySelector('.warn-text')?.textContent ?? '').not.toContain('runs out');
+    const heights = rows.map((r) => r.getBoundingClientRect().height);
+    expect(Math.max(...heights) - Math.min(...heights), `row heights ${heights.join(', ')}`).toBeLessThanOrEqual(1);
   });
 
   it.each([1280, 1512, 1920])('stays inside a window %i wide with a long path, long names and twelve projects', async (width) => {

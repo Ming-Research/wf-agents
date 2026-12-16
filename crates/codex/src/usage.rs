@@ -138,6 +138,7 @@ pub fn read(output: &[u8], now: u64) -> Result<UsageSaid, String> {
                 allowed: !full,
                 refused: full,
                 lapses: false,
+                length: Some(minutes.unsigned_abs().saturating_mul(60_000)),
             },
         ));
     }
@@ -224,9 +225,9 @@ mod tests {
         assert!(!answered(b"not json"));
     }
 
-    // Both windows are read, each by its length, with the share used, the reset in milliseconds and the weekly window
-    // marked as the one a quota lapses at. Fails where seconds are read as milliseconds, the names or the shares differ,
-    // or the wrong window lapses.
+    // Both windows are read, each by its length, with the share used, the reset in milliseconds, the length of a cycle in
+    // milliseconds and the weekly window marked as the one a quota lapses at. Fails where seconds are read as
+    // milliseconds, the names, the shares or the lengths differ, or the wrong window lapses.
     #[test]
     fn both_windows_are_read_by_their_length_with_the_weekly_one_lapsing() {
         let read = windows(read(&printed(BOTH), NOW).unwrap());
@@ -240,6 +241,7 @@ mod tests {
                     allowed: true,
                     refused: false,
                     lapses: false,
+                    length: Some(18_000_000),
                 },
                 Window {
                     name: "seven_day".to_string(),
@@ -248,6 +250,7 @@ mod tests {
                     allowed: true,
                     refused: false,
                     lapses: true,
+                    length: Some(604_800_000),
                 },
             ]
         );

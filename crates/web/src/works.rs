@@ -57,6 +57,38 @@ pub struct Items {
     /// the works' own.
     #[serde(default)]
     pub waits: Vec<InstallationWait>,
+    /// The accounts' usage windows that run out before they reset, as each account's latest reading says it now
+    /// ([`driver::Driver::runouts`]): what the browser's notification of one and the mark on the account's row in the
+    /// Settings view read. None of them is a wait, and none is in the count of what waits.
+    #[serde(default)]
+    pub runouts: Vec<Runout>,
+}
+
+/// An account's usage window that runs out before it resets, at the pace the account has used it in this cycle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Runout {
+    pub account: String,
+    /// The window, by the name its program gives it.
+    pub window: String,
+    /// How much of it is used, in whole percent, as the reading says.
+    pub used_percent: u64,
+    /// When it runs out, in milliseconds since 1970.
+    pub runs_out: u64,
+    /// When it resets, in milliseconds since 1970, which names the cycle.
+    pub resets: u64,
+}
+
+impl Runout {
+    pub(crate) fn of(standing: driver::runout::Standing) -> Runout {
+        Runout {
+            account: standing.account,
+            window: standing.window,
+            used_percent: (standing.used * 100.0).round() as u64,
+            runs_out: standing.runs_out.0,
+            resets: standing.resets.0,
+        }
+    }
 }
 
 /// What waits on the owner in one project, from the one list the page counts (principle one-count-of-what-waits): each

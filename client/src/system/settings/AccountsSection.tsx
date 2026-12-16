@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { Button, Coded, Meter, Switch } from '../../parts';
+import { useRunouts } from '../../runouts';
 import { useChanges, useReading } from '../../works/source';
 import { useNow } from '../../works/marks';
 import { clock, duration, fullTime, SETTINGS_ACCOUNT_WORDS as WORDS } from '../../works/words';
@@ -553,12 +554,17 @@ function moveTitle(says: string, moving: boolean): string {
   return moving ? says : `${says}. ${WORDS.openIdle}`;
 }
 
-/// How much of the account's week is used: a bar and the share, in red where the account is at its limit; and where the
-/// service named no week, what is known instead, in words, never an empty bar: that a look is under way, or that none was
-/// seen or the program reports none, or that the account is at its limit. A look that failed says so, and why on pointing.
-/// On pointing, every window the service named, and what a warning's look means.
+/// How much of the account's week is used: a bar and the share, in red where the account is at its limit, and, where the
+/// items the page reads say the week runs out before it resets at the pace of this cycle, a mark in the warning colour
+/// that says why on pointing; and where the service named no week, what is known instead, in words, never an empty bar:
+/// that a look is under way, or that none was seen or the program reports none, or that the account is at its limit. A
+/// look that failed says so, and why on pointing. On pointing, every window the service named, and what a warning's look
+/// means.
 function UsedCell({ account: a, now, reported }: { account: Account; now: number; reported: boolean }) {
   const week = weekOf(a);
+  // A window that has reset, or that was to run out by now, is no longer one that runs out: the page's clock says so
+  // before the engine's next reading does.
+  const runsOut = useRunouts().find((r) => r.account === a.name && r.resets > now && r.runsOut > now);
   // default: a week whose share the service did not say has no share used, and the cell says so in words, never as an empty bar.
   const used = week?.utilization ?? null;
   const percent = used === null ? null : Math.round(used * 100);
@@ -583,6 +589,20 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
         <>
           <Meter share={used} tone={limited ? 'red' : 'neutral'} label={WORDS.weekUsed(percent)} />
           <span className={warned(week) ? 'mono num warn-text' : 'mono num'}>{percent}%</span>
+          {runsOut !== undefined && (
+            <span
+              className="warn-text runs-out"
+              title={WORDS.runsOutTitle(
+                runsOut.window,
+                runsOut.usedPercent,
+                fullTime(runsOut.runsOut),
+                fullTime(runsOut.resets),
+              )}
+            >
+              {' '}
+              {WORDS.runsOut}
+            </span>
+          )}
         </>
       ) : limited ? (
         <>

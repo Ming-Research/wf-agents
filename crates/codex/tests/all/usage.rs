@@ -59,6 +59,11 @@ fn one_window_alone_is_read_and_a_length_of_neither_kind_is_named_by_its_minutes
     let odd = windows(read(answer(odd, "null", "true").as_bytes(), NOW));
     assert_eq!(odd[0].name, "60_minute");
     assert_eq!(odd[0].utilization, Some(0.5));
+    assert_eq!(
+        odd[0].length,
+        Some(3_600_000),
+        "a cycle is as long as the window's minutes say"
+    );
 }
 
 // What a window says of what it uses is exact at the ends: 0 and 100 are read, 100 is full and refused where the

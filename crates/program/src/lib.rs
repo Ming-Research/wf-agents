@@ -293,6 +293,9 @@ pub struct Window {
     /// Whether it is the window an unused quota is lost at, which resets last of the account's windows: the one the
     /// engine compares the accounts by. The program says it, by what it knows of its service's windows.
     pub lapses: bool,
+    /// How long one cycle of the window is, in milliseconds, where the program knows it: its reset names when the cycle
+    /// ends, and this when it began.
+    pub length: Option<u64>,
 }
 
 /// What a line of the program's stream says of the usage of the account it runs under.
@@ -572,7 +575,8 @@ pub trait Program: Send + Sync {
         true
     }
     /// The short start that asks the service for the usage of the account the program runs under, for a program whose
-    /// stream does not say it; none where the stream does, or where the program has none to ask.
+    /// stream does not say it; none where the stream does, or where the program has none to ask. It is made beside the
+    /// check's short request, and alone once a try of a round has ended under the account.
     fn usage_start(&self) -> Option<Start> {
         None
     }

@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { vi } from 'vitest';
 
 import { pickAccent, startAccent } from '../../accent';
+import { RunoutsProvider } from '../../runouts';
 import { type Source, SourceContext, sourceOf } from '../../works/source';
-import type { Changed, Engine } from '../../works-api';
+import type { Changed, Engine, Runout } from '../../works-api';
 import type {
   AccountAsked,
   AccountDone,
@@ -212,7 +213,9 @@ export async function settle() {
   });
 }
 
-export function draw(source: SystemSource, works?: Source): HTMLElement {
+/// Draws the Settings view over this source, with the windows the items the bar reads say run out before they reset, none
+/// where a test says none.
+export function draw(source: SystemSource, works?: Source, runouts: Runout[] = []): HTMLElement {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -223,7 +226,9 @@ export function draw(source: SystemSource, works?: Source): HTMLElement {
     root.render(
       <SourceContext.Provider value={reading}>
         <SystemSourceContext.Provider value={source}>
-          <SettingsView />
+          <RunoutsProvider runouts={runouts}>
+            <SettingsView />
+          </RunoutsProvider>
         </SystemSourceContext.Provider>
       </SourceContext.Provider>,
     ),

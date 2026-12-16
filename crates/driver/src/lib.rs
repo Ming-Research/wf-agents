@@ -153,6 +153,7 @@ pub mod red_main;
 pub mod requests;
 
 mod refused;
+pub mod runout;
 
 pub mod sessions;
 
@@ -207,7 +208,7 @@ pub use held_all::{HeldAll, HeldChanged};
 pub use history::HISTORY_SAMPLES;
 pub use sessions::{Policy, SESSION, SESSION_WORDS, Warm};
 pub use store::Detour;
-pub use usage::{LOOK_AFTER_MS, Limited, Said, Usage, Usages, Window};
+pub use usage::{LOOK_AFTER_MS, Limited, ProgramRead, Said, Usage, Usages, Window};
 
 /// The source of the blocks the driver writes: whether the items the work's item depends on have merged or were
 /// cancelled. Such a block is a choice of [`WAITING`] and [`MERGED`].
@@ -3980,11 +3981,55 @@ impl Driver {
         self.usage.looked(&self.accounts, now, account, found, said)
     }
 
+    /// Whether a read of the usage of this account by the program's own start is due at the time the caller's clock
+    /// gives ([`usage::Usages::read_due`]); the account is then marked as being looked at.
+    pub fn read_due(&mut self, now: Time, account: &str) -> bool {
+        self.usage.read_due(&self.accounts, now, account)
+    }
+
+    /// Takes what a read of the usage of this account by the program's own start found, at the time the caller's clock
+    /// gives; gives whether what is known changed ([`usage::Usages::read`]).
+    pub fn usage_read(&mut self, now: Time, account: &str, read: ProgramRead) -> bool {
+        self.usage.read(&self.accounts, now, account, read)
+    }
+
     /// Takes why the program's own read of the usage of the account of this name failed in the look that ended, at the
     /// time the caller's clock gives, none where the look made no read or it was read; gives whether what is known
     /// changed.
     pub fn usage_not_read(&mut self, account: &str, why: Option<String>) -> bool {
         self.usage.not_read(&self.accounts, account, why)
+    }
+
+    /// The accounts' lapsing windows that run out before they reset, as each account's latest reading says it now: none
+    /// of a window the service refuses by that reading, of a pace that no longer runs out, of a cycle that has ended, or
+    /// of an account no longer added. It is worked out from the readings alone and kept nowhere ([`runout`]): the
+    /// readings are in memory, and a stop that loses them loses what they say, which the next reading says again.
+    pub fn runouts(&self, now: Time) -> Vec<runout::Standing> {
+        let mut standing = Vec::new();
+        for (name, usage) in self.usage.each() {
+            let Some((heard, Said::Windows(windows))) = usage.seen.as_ref() else {
+                continue;
+            };
+            if !self.accounts.is_held(name) {
+                continue;
+            }
+            for window in windows {
+                let Some(resets) = window.resets.filter(|resets| *resets > now) else {
+                    continue;
+                };
+                let Some(out) = runout::runs_out(window, *heard).filter(|out| out.at > now) else {
+                    continue;
+                };
+                standing.push(runout::Standing {
+                    account: name.to_string(),
+                    window: window.name.clone(),
+                    used: out.used,
+                    runs_out: out.at,
+                    resets,
+                });
+            }
+        }
+        standing
     }
 
     /// Adds the observation of the engine's own project that says the windows read of this account's usage did not show

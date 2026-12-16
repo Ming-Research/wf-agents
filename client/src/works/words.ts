@@ -728,6 +728,11 @@ export const NOTIFY = {
   installation: 'Let the paused works go on',
   merged: (number: number): string => `${itemName(number)} merged`,
   titled: (number: number, action: string): string => `${itemName(number)}: ${action}`,
+  /// An account whose window runs out before it resets: the title names the account and the window, the body when it
+  /// runs out and when it resets.
+  runout: (account: string, window: string): string => `Account ${account} is on pace to use up its ${window} window`,
+  runoutBody: (usedPercent: number, runsOut: string, resets: string): string =>
+    `${usedPercent}% used; at this pace it runs out about ${runsOut}, and resets ${resets}`,
 } as const;
 
 /// What the card of a block the owner may write says on its button, which writes the value picked, and on pointing at
@@ -2493,6 +2498,11 @@ export const SETTINGS_ACCOUNT_WORDS = {
   /// The cells of what is used and when it resets.
   lookFailed: (why: string): string => `The latest look under it failed: ${why}`,
   weekUsed: (percent: number): string => `${percent}% of the week's limit used`,
+  /// The mark on an account whose week the latest reading says runs out before it resets, short so that it fits the cell
+  /// of the share, and what it says on pointing, with when.
+  runsOut: 'runs out',
+  runsOutTitle: (window: string, usedPercent: number, runsOut: string, resets: string): string =>
+    `At the pace of this cycle the ${window} window, ${usedPercent}% used, is used up about ${runsOut}, before it resets at ${resets}.`,
   atLimit: 'At its limit',
   atLimitSaid: 'at its limit',
   looking: 'looking',

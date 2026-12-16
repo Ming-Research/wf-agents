@@ -10,14 +10,14 @@ use std::time::Duration;
 
 use decide::run::Failure;
 use decide::{Decision, End};
-use driver::{Found, LOOK_AFTER_MS, Said, Window};
+use driver::{Found, LOOK_AFTER_MS, ProgramRead, Said, Window};
 use service::{Account, AccountChange, Act, Changed, Heard, Message, Outside, Scripted, Token};
 use store::{AccountAct, Storage};
 use tokio::sync::{Semaphore, broadcast, oneshot};
 use work::Time;
 
 use crate::works::failing::failing_as;
-use crate::works::{Pings, Trial, trial_script};
+use crate::works::{Pings, START, Trial, trial_script};
 
 /// The week's window, so much of it used.
 fn week(utilization: f64) -> Said {
@@ -26,6 +26,7 @@ fn week(utilization: f64) -> Said {
         utilization: Some(utilization),
         resets: Some(Time(1_795_399_200_000)),
         allowed: true,
+        length: None,
         lapses: true,
         refused: false,
     }])
@@ -41,6 +42,8 @@ struct Looks {
     /// What each check that finds the service says besides its usage: why the usage could not be read, and what the
     /// check says of itself in an observation.
     besides: Mutex<Besides>,
+    /// The account each read of the usage by the program's own start was made under, in order.
+    reads: Mutex<Vec<String>>,
 }
 
 /// What a check says besides the usage: why it could not be read, and the title and text of an observation.
@@ -76,6 +79,16 @@ impl Outside for Looks {
 
     fn check_token(&self, _: &str, _: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         Box::pin(async { Found::Well.into() })
+    }
+
+    fn read_usage(&self, account: Account) -> Pin<Box<dyn Future<Output = ProgramRead> + Send + '_>> {
+        self.reads.lock().unwrap().push(account.name.clone());
+        Box::pin(async move {
+            match account.name.as_str() {
+                "bad" => Some(Err("the app-server gave no answer".to_string())),
+                _ => Some(Ok(week(0.3))),
+            }
+        })
     }
 }
 
@@ -116,6 +129,15 @@ fn told_accounts(changes: &mut broadcast::Receiver<Changed>) -> bool {
     let mut told = false;
     while let Ok(changed) = changes.try_recv() {
         told |= changed.accounts;
+    }
+    told
+}
+
+/// Whether whoever listens was told the accounts changed, and whether the items did, since it last read.
+fn told_accounts_and_items(changes: &mut broadcast::Receiver<Changed>) -> (bool, bool) {
+    let mut told = (false, false);
+    while let Ok(changed) = changes.try_recv() {
+        told = (told.0 | changed.accounts, told.1 | changed.items);
     }
     told
 }
@@ -259,6 +281,43 @@ async fn the_usage_a_call_says_is_kept_under_the_account_it_was_handed_out_with(
     assert!(!told_accounts(&mut changes), "no such account");
 }
 
+// A reading of an account's usage says the items changed only where the account's windows that run out before they
+// reset changed with it, which the items hold: not for a reading at a slow pace, whichever it says, but for the first
+// that runs the week out, for a later one of the same cycle that moves the time it runs out, and for the one that takes
+// it away; the accounts are said changed by each. Milliseconds of the paused clock, nothing run: the one test of when
+// the usage tells the items, which every page reads again.
+#[tokio::test(start_paused = true)]
+async fn a_reading_of_usage_tells_the_items_only_where_the_windows_that_run_out_changed() {
+    const DAY: u64 = 24 * 3_600_000;
+    let mut trial = Trial::with_outside(trial_script(), Arc::new(Looks::default()));
+    account(&mut trial, "plan", AccountAct::Added);
+    let mut changes = trial.service.handle().changes();
+    // Three days into a week that resets at its seventh day.
+    tokio::time::advance(Duration::from_millis(3 * DAY)).await;
+    let reading = |used: f64| Message::Usage {
+        account: "plan".to_string(),
+        said: Said::Windows(vec![Window {
+            name: "seven_day".to_string(),
+            utilization: Some(used),
+            resets: Some(Time(START.0 + 7 * DAY)),
+            allowed: true,
+            length: Some(7 * DAY),
+            lapses: true,
+            refused: false,
+        }]),
+    };
+    let mut hear = |trial: &mut Trial, used: f64| {
+        trial.take(reading(used));
+        told_accounts_and_items(&mut changes)
+    };
+    assert_eq!(hear(&mut trial, 0.1), (true, false), "a slow pace runs out of nothing");
+    assert_eq!(hear(&mut trial, 0.15), (true, false), "another reading at a slow pace");
+    assert_eq!(hear(&mut trial, 0.5), (true, true), "a pace that runs the week out");
+    assert_eq!(hear(&mut trial, 0.55), (true, true), "it runs out at another time");
+    assert_eq!(hear(&mut trial, 0.1), (true, true), "a slow pace again takes it away");
+    assert_eq!(hear(&mut trial, 0.12), (true, false), "and none stands to change");
+}
+
 // A check of the outside taken under one account that comes back after the owner took another is kept under the
 // account it was taken under. Milliseconds of the paused clock, nothing run: the one test of the check's word reaching
 // the right account across a switch.
@@ -392,4 +451,53 @@ async fn a_look_the_owner_opens_that_finds_the_account_well_ends_its_limit_and_l
         "the round the limit held began at once"
     );
     assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
+}
+
+// The loop, asked to read the usage of the account a try ended under (`Message::UsageDue`, which the carrier sends as a try
+// ends, held by `real::program` in the carrier's tests), reads it by the program's own start, once for the account while
+// its usage was heard of less than the spacing ago and none is under way; each account is read on its own, one not added is
+// read for none, a read that found the usage keeps it, one that failed says why, and the accounts are said changed.
+// Milliseconds of the paused clock, nothing run: the one test of the loop's reading once it is asked.
+#[tokio::test(start_paused = true)]
+async fn a_try_ended_under_an_account_makes_one_read_of_its_usage_in_the_spacing_and_none_while_one_is_under_way() {
+    let looks = Arc::new(Looks::default());
+    let mut trial = Trial::with_outside(trial_script(), looks.clone());
+    for name in ["plan", "other", "bad"] {
+        account(&mut trial, name, AccountAct::Added);
+    }
+    let mut changes = trial.service.handle().changes();
+    let due = |trial: &mut Trial, name: &str| {
+        trial.take(Message::UsageDue {
+            account: name.to_string(),
+        })
+    };
+    for name in ["plan", "plan", "other", "bad", "gone"] {
+        due(&mut trial, name);
+    }
+    for _ in 0..3 {
+        assert!(trial.step().await.is_some(), "a read ends");
+    }
+    let mut made = looks.reads.lock().unwrap().clone();
+    made.sort();
+    assert_eq!(
+        made,
+        ["bad", "other", "plan"],
+        "one for each account added, none twice at a time, none for one not added"
+    );
+    assert!(told_accounts(&mut changes), "the usage is said changed");
+    assert_eq!(said(&trial, "plan"), Some(week(0.3)));
+    let bad = trial.service.driver().usage().of("bad").expect("bad's usage").clone();
+    assert_eq!(
+        (bad.seen, bad.not_read.as_deref(), bad.looking),
+        (None, Some("the app-server gave no answer"), false)
+    );
+    // Within the spacing no read is made, whichever read ended last; once it has passed, one is.
+    due(&mut trial, "plan");
+    due(&mut trial, "bad");
+    assert!(trial.step().await.is_none(), "nothing is read within the spacing");
+    assert_eq!(looks.reads.lock().unwrap().len(), 3);
+    tokio::time::advance(Duration::from_millis(LOOK_AFTER_MS + 1)).await;
+    due(&mut trial, "plan");
+    assert!(trial.step().await.is_some(), "a read ends");
+    assert_eq!(looks.reads.lock().unwrap().len(), 4, "one more, after the spacing");
 }

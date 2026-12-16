@@ -431,6 +431,7 @@ pub fn usage(said: program::UsageSaid) -> Said {
                     allowed: window.allowed,
                     refused: window.refused,
                     lapses: window.lapses,
+                    length: window.length,
                 })
                 .collect(),
         ),

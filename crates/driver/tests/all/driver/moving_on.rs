@@ -918,6 +918,7 @@ fn weekly(resets: Time) -> Said {
         utilization: Some(0.5),
         resets: Some(resets),
         allowed: true,
+        length: None,
         lapses: true,
         refused: false,
     }])
@@ -930,6 +931,7 @@ fn shorter(resets: Time) -> Said {
         utilization: Some(0.9),
         resets: Some(resets),
         allowed: true,
+        length: None,
         lapses: false,
         refused: false,
     }])

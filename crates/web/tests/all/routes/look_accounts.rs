@@ -19,6 +19,7 @@ fn window(name: &str, used: f64, resets: u64, refused: bool) -> Window {
         resets: Some(Time(resets)),
         allowed: !refused,
         refused,
+        length: None,
         lapses: name == "seven_day",
     }
 }

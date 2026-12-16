@@ -720,8 +720,11 @@ export function keptSame(before: Items, now: Items): Items {
   const outage = JSON.stringify(before.outage ?? null) === JSON.stringify(now.outage ?? null) ? before.outage : now.outage;
   // default: `waits` is an optional wire field, compared only to find out whether it changed.
   const waits = JSON.stringify(before.waits ?? null) === JSON.stringify(now.waits ?? null) ? before.waits : now.waits;
-  if (!changed && outage === before.outage && waits === before.waits) return before;
-  return { ...now, items, outage, waits };
+  // default: `runouts` is an optional wire field, compared only to find out whether it changed.
+  const sameRunouts = JSON.stringify(before.runouts ?? null) === JSON.stringify(now.runouts ?? null);
+  const runouts = sameRunouts ? before.runouts : now.runouts;
+  if (!changed && outage === before.outage && waits === before.waits && runouts === before.runouts) return before;
+  return { ...now, items, outage, waits, runouts };
 }
 
 /// The items the page holds once `read` came after `before`: all of them where `read` says it is the whole list, or
@@ -732,6 +735,7 @@ export function mergedItems(before: Items | null, read: ItemsRead): Items {
     items: read.items,
     ...(read.outage === undefined ? {} : { outage: read.outage }),
     ...(read.waits === undefined ? {} : { waits: read.waits }),
+    ...(read.runouts === undefined ? {} : { runouts: read.runouts }),
   };
   if (before === null) return given;
   if (read.full !== false) return keptSame(before, given);

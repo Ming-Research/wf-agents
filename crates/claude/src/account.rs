@@ -95,6 +95,17 @@ pub fn settings_file_faults(profile: &Path) -> Vec<String> {
 /// The window of the service's usage that an unused quota is lost at: its weekly one, which resets last.
 const LAPSING_WINDOW: &str = "seven_day";
 
+/// How long one cycle of a window the service names is, in milliseconds: five hours for `five_hour`, seven days for
+/// `seven_day`; none for a name this reader does not know the length of.
+fn length_of(name: &str) -> Option<u64> {
+    const HOUR: u64 = 3_600_000;
+    match name {
+        "five_hour" => Some(5 * HOUR),
+        LAPSING_WINDOW => Some(7 * 24 * HOUR),
+        _ => None,
+    }
+}
+
 /// What a line of the program's stream says of the usage of the account it runs under, where it is a rate limit event
 /// that says anything of it: each window of its `unifiedWindows`, by the name the service gives it, with its
 /// `utilization`, its `resetsAt` (in seconds) and whether its `status` is `allowed`, in the order of their names; where
@@ -113,6 +124,7 @@ pub fn said(line: &Value) -> Option<UsageSaid> {
         allowed: of["status"] == "allowed",
         refused: of["status"] == "rejected",
         lapses: name == LAPSING_WINDOW,
+        length: length_of(name),
     };
     let mut named: Vec<Window> = (info["unifiedWindows"].as_object().into_iter().flatten())
         .map(|(name, of)| window(name, of))
@@ -156,6 +168,34 @@ mod tests {
         };
         assert_eq!(lapses(alone("seven_day")), [("seven_day".to_string(), true)]);
         assert_eq!(lapses(alone("five_hour")), [("five_hour".to_string(), false)]);
+    }
+
+    // Microseconds, nothing run: a window's cycle is five hours for `five_hour`, seven days for `seven_day`, and not known
+    // for a name this reader has no length of, whether the event names its windows or only the one its own type names.
+    // Fails where a length is wrong, or one is made up for an unknown name.
+    #[test]
+    fn a_window_of_a_rate_limit_event_has_the_length_of_its_cycle_where_its_name_says_it() {
+        const HOUR: u64 = 3_600_000;
+        let lengths = |line: Value| match said(&line) {
+            Some(UsageSaid::Windows(windows)) => windows.into_iter().map(|w| (w.name, w.length)).collect::<Vec<_>>(),
+            other => panic!("not windows: {other:?}"),
+        };
+        let named = serde_json::json!({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0.1, "resetsAt": 1_000, "status": "allowed"},
+            "other": {"utilization": 0.1, "resetsAt": 1_000, "status": "allowed"},
+            "seven_day": {"utilization": 0.4, "resetsAt": 9_000, "status": "allowed"},
+        }}});
+        assert_eq!(
+            lengths(named),
+            [
+                ("five_hour".to_string(), Some(5 * HOUR)),
+                ("other".to_string(), None),
+                ("seven_day".to_string(), Some(7 * 24 * HOUR))
+            ]
+        );
+        let alone = serde_json::json!({"type": "rate_limit_event", "rate_limit_info": {
+            "rateLimitType": "seven_day", "utilization": 0.2, "resetsAt": 1_000, "status": "allowed"}});
+        assert_eq!(lengths(alone), [("seven_day".to_string(), Some(7 * 24 * HOUR))]);
     }
 
     // Microseconds, nothing run: a window is refused only where the service says `rejected`; one it says `allowed_warning`

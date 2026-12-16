@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use decide::run::Failure;
 use decide::{BlockId, End, HaltId, Hindrance, Outsider, Pauser, RunId, Seq};
 use driver::history::Lines;
-use driver::{Accounts, Along, Found, Going, Instead, Limit, Policy, Said, Under};
+use driver::{Accounts, Along, Found, Going, Instead, Limit, Policy, ProgramRead, Said, Under};
 use engine::{Came, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountKind, Item, ItemNumber, WorkNumber};
@@ -1039,6 +1039,17 @@ pub trait Outside: Send + Sync {
             })
         })
     }
+
+    /// What the program says of the usage of this account by its own start alone, with no short request to the service
+    /// beside it, so that it spends no request of the model and none of the account's usage: the usage it says, or why
+    /// it could not be read; none where the program has no such read for an account that signs in as this one does,
+    /// as by default. It is made once a try of a round ended under an account whose program says nothing of the usage
+    /// in its stream, which changes as rounds run, and no more often than the usage of the account is looked at
+    /// ([`driver::LOOK_AFTER_MS`]). One start of the program more, which only the program can make: its stream and
+    /// hooks say nothing of the usage, and what it keeps in its own files is a format it does not give.
+    fn read_usage(&self, _account: Account) -> Pin<Box<dyn Future<Output = ProgramRead> + Send + '_>> {
+        Box::pin(async { None })
+    }
 }
 
 /// What a check of the outside heard: what it found, in words that hold no token, and what the service said of the
@@ -1940,6 +1951,14 @@ impl Teller {
     pub fn usage(&self, account: String, said: Said) {
         // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
         let _ = self.to.send(Message::Usage { account, said });
+    }
+
+    /// A try of the round ended under the account of this name, whose program says nothing of the usage in its stream: its
+    /// usage may have changed, and is read by the program's own start ([`Outside::read_usage`]) where it was last heard
+    /// of long enough ago.
+    pub fn usage_due(&self, account: String) {
+        // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
+        let _ = self.to.send(Message::UsageDue { account });
     }
 
     /// The service the round reaches answered it: the agents' service, with a message that is no error, or the host,
