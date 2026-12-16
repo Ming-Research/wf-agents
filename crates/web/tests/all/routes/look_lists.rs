@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::Value;
-use store::{ItemNumber, NewObservation, ObservationChange, Observations, Store, WorkNumber};
+use store::{ItemNumber, NewObservation, ObservationChange, Observations, Storage, Store, WorkNumber};
 use work::{Acted, Actor, Time};
 
 use crate::routes::look::{
@@ -1712,9 +1712,47 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
     assert_eq!(proof.len(), 1);
     assert_eq!(proof[0].reference, cleared);
     assert_eq!(proof[0].work, early.0);
+
+    // Another save adds a pull while the driver still holds the earlier records. The driver's attempt to pause the
+    // work then fails against the store, which still holds the open question.
+    let now = Time(at + S);
+    let mut store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut saved = store.load(early).unwrap();
+    let source = driver.work(early).unwrap();
+    engine::handle(
+        source.flow,
+        &mut saved,
+        now.into(),
+        engine::Event::Pulled {
+            number: 42,
+            url: "https://example.test/pull/42".to_string(),
+        },
+    )
+    .unwrap();
+    store.save(early, &saved).unwrap();
+    let refused = store::Fault::Diverged {
+        table: "pulls",
+        entry: store::Entry::At(saved.pulls.last().unwrap().at),
+        how: store::Divergence::Missing,
+    };
+    driver.pause_unsaved(now, early, &refused, "trial").unwrap();
+    let hold = driver.fault_hold(early).expect("the driver stopped the source work");
+    let Some(driver::FaultCause::Unsaved(cause)) = &hold.cause else {
+        panic!("the stop carries the store refusal: {hold:?}");
+    };
+    let cause = cause.to_string();
+    let input = serde_json::json!([{"owner": 0, "wait": still_waiting}]).to_string();
+    let (result, proof) = view(&driver, &looking(|_| {}), &input);
+    assert!(
+        result.contains(&format!("{still_waiting} cannot be checked yet.")),
+        "{result}"
+    );
+    assert_eq!(result.matches("Now: it cannot go on:").count(), 1, "{result}");
+    assert_eq!(result.matches(&cause).count(), 1, "{result}");
+    assert!(proof.is_empty(), "{proof:?}");
     happened(
         &mut driver,
-        at,
+        now.0,
         architect,
         engine::Event::tool_result(halt, result, proof, false),
     );
