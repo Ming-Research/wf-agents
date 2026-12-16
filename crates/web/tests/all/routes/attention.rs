@@ -81,6 +81,44 @@ fn mark(answer: &Value) -> String {
     answer["mark"].as_str().unwrap().to_string()
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_decision_bound_stop_is_read_by_the_item_and_attention() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut script = trial_script();
+    let first = &mut script.flows.get_mut("trial").unwrap().rounds[0];
+    unscripted(first);
+    first.fails = Some("The host could not run the round yet.".to_string());
+    first.failure = Some(decide::run::Failure::Passing);
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = &running.router;
+    assert_eq!(
+        add_item(router, &item("Greet the user", json!([]))).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(2000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let now = &page["summary"]["now"];
+    assert_eq!(now["kind"], "fault", "{now}");
+    assert!(
+        now["words"].as_str().unwrap().contains("deciding again without end"),
+        "{now}"
+    );
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert!(
+        standing(&answer)
+            .iter()
+            .any(|line| line["of"]["work"] == 2 && line["kind"] == "fault"),
+        "item: {now}; attention: {answer}"
+    );
+}
+
 // Switching who can release a run changes both reads of the same wait and makes it new to a CLI reader.
 #[tokio::test(start_paused = true)]
 async fn a_limit_wait_names_the_architect_only_while_the_switch_is_on() {
