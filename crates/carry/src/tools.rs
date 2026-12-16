@@ -33,7 +33,7 @@ use tokio::sync::Mutex;
 
 use crate::git;
 use crate::held::{Held, Stop};
-use crate::host::{Asking, Branch, Failed, Host, Measure, Named};
+use crate::host::{Asking, Branch, Failed, Host, Measure, Named, test_names_on_one_line};
 use crate::live::Swap;
 use crate::settings::Project;
 
@@ -718,6 +718,7 @@ fn asked(input: &str) -> Result<Named, String> {
         return Ok(Named::default());
     }
     let request: Request = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    test_names_on_one_line(&request.tests)?;
     let once = |names: Vec<String>| {
         let mut taken: Vec<String> = Vec::new();
         for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
@@ -2033,6 +2034,39 @@ pub(crate) mod tests {
         ] {
             assert!(asked(wrong).is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn a_test_name_can_hold_a_backslash_but_cannot_span_lines() {
+        let literal = r"a describe > first\nsecond";
+        let input = serde_json::json!({"tests": [literal]}).to_string();
+        assert_eq!(asked(&input).expect("read").tests, [literal]);
+
+        // A line break inside a name would split it. One at an end must be caught before trimming.
+        let inside = [
+            "\n", "\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{85}", "\u{2028}", "\u{2029}",
+        ]
+        .map(|line_break| format!("a describe > first{line_break}second"));
+        for name in [format!("\n{literal}"), format!("{literal}\n")]
+            .into_iter()
+            .chain(inside)
+        {
+            let input = serde_json::json!({"tests": [name]}).to_string();
+            let why = asked(&input).expect_err("the request names one test across two lines");
+            assert!(
+                why.contains("line break") && why.contains(&format!("{name:?}")),
+                "{why}"
+            );
+        }
+
+        let first = "first\ncase";
+        let second = "second\rcase";
+        let input = serde_json::json!({"tests": [first, literal, second]}).to_string();
+        let why = asked(&input).expect_err("the request names two tests across lines");
+        for name in [first, second] {
+            assert!(why.contains(&format!("{name:?}")), "{why}");
+        }
+        assert!(!why.contains(&format!("{literal:?}")), "{why}");
     }
 
     // `publish`, with which an agent once asked for a commit to be left on GitHub for a workflow it started itself, is no

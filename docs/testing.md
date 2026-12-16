@@ -59,8 +59,9 @@ of each part.
    unit not built that no named test says.
 
    When starting a fast check by hand, enter one complete test name per line. The final line break is optional.
-   Find each exact name under `What became of each name` in the test job log. A successful job can still contain a name
-   that did not match a test.
+   A test name with an actual line break cannot be selected by name. A literal backslash followed by `n` is part of
+   a single-line name. Find each exact name under `What became of each name` in the test job log. A successful job can
+   still contain a name that did not match a test.
 
    The suite is in two parts. The tests of the groups in `.config/nightly.toml` run every week on main (the workflow
    `nightly.yml`, which the engine starts and which calls the full workflow with every group), and before a merge only

@@ -71,7 +71,7 @@ use crate::comparing;
 use crate::git;
 use crate::held::Stop;
 use crate::host::output;
-use crate::host::{Asking, Budgets, Failed, Measure, Named, NewTest, Part, Verdict};
+use crate::host::{Asking, Budgets, Failed, Measure, Named, NewTest, Part, Verdict, test_names_on_one_line};
 use crate::programs::Git;
 use decide::Obstacle;
 use service::{Along, Queued};
@@ -1850,6 +1850,9 @@ impl<A: Api> GitHub<A> {
         ci: Option<&'a Ci>,
         named: &Named,
     ) -> Result<Result<&'a CiFast, String>, String> {
+        if let Err(why) = test_names_on_one_line(&named.tests) {
+            return Ok(Err(why));
+        }
         let words = self
             .tool()?
             .github

@@ -190,6 +190,32 @@ async fn a_failed_test_that_passes_when_the_commit_is_run_again_passes_it_and_is
     assert_eq!(runs(&hub), ran);
 }
 
+#[tokio::test]
+async fn a_failed_test_name_with_a_line_break_cannot_be_run_again_by_name() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let xml = r#"<testsuites><testsuite name="src/a.test.ts">
+  <testcase name="a &gt; first&#10;second"><failure message="failed"/></testcase>
+</testsuite></testsuites>"#;
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![check("test", red())],
+        Some(("test-results", vec![file("test", xml)])),
+    );
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", fast::junit_green())));
+
+    let verdict = hub.verdict_of(&head, hub.round()).await.expect("judged");
+    assert_eq!(runs(&hub), ci_runs(&head, 1));
+    let failed = verdict.failed.expect("the original failure still stands");
+    let name = "a > first\nsecond";
+    assert!(
+        failed.contains("line break") && failed.contains(&format!("{name:?}")),
+        "{failed}"
+    );
+}
+
 // A passing change lint does not stand in for the workspace lint, even when both are available by name.
 #[tokio::test]
 async fn a_failed_workspace_check_needs_a_result_of_its_own() {

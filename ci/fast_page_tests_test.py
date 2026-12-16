@@ -330,12 +330,16 @@ setTimeout(() => {
 class Request(unittest.TestCase):
     def tree(self, root: Path):
         write(root, {
-            "src/a.test.ts": "describe('a', () => { it('one', () => {}); it('two', () => {}); });\n",
+            "src/a.test.ts": "describe('a', () => {\n"
+                             "  it('one', () => {}); it('two', () => {});\n"
+                             r"  it('first\\nsecond', () => {}); it('firstnsecond', () => {});" "\n"
+                             "});\n",
             "src/b.test.ts": "describe('b', () => { it(`per ${x}`, () => {}); });\n",
             "src/broken.test.ts": "it('never loads', () => {});\n",
             "src/other.test.ts": "it('not named', () => {});\n",
         })
-        files = {"src/a.test.ts": ["a > one", "a > two"], "src/b.test.ts": ["b > per light"],
+        files = {"src/a.test.ts": ["a > one", "a > two", r"a > first\nsecond", "a > firstnsecond"],
+                 "src/b.test.ts": ["b > per light"],
                  "src/broken.test.ts": "broken"}
         # Node runs a `.mjs` file as a module; the stand-in is CommonJS, so the entry loads it.
         write(root, {"node_modules/vitest/vitest.mjs": "import './stand-in.cjs';\n",
@@ -355,14 +359,14 @@ class Request(unittest.TestCase):
             os.environ.update(FAST_PAGE_TESTS_STAND_IN=str(given), FAST_PAGE_TESTS_PYTHON=sys.executable)
             try:
                 code, out = self.run_main(["--root", str(root), "--results", str(results),
-                                           "a > one", "b > per light", "b > per nothing", "never loads", "no > such"])
+                                           "a > one", r"a > first\nsecond", "b > per light", "b > per nothing",
+                                           "never loads", "no > such"])
             finally:
                 del os.environ["FAST_PAGE_TESTS_STAND_IN"], os.environ["FAST_PAGE_TESTS_PYTHON"]
             args = json.loads(given.read_text())
             # Only the files that hold a name, and only the named tests selected.
             self.assertEqual([a for a in args if not a.startswith("-")],
                              ["src/a.test.ts", "src/b.test.ts", "src/broken.test.ts"])
-            self.assertIn("--testNamePattern=^(?:a one|b per light|b per nothing|never loads)$", args)
             self.assertEqual(code, 1)  # a file did not load
             self.assertIn("  a > one: passed in src/a.test.ts", out)
             self.assertIn("  b > per light: passed in src/b.test.ts", out)
@@ -370,7 +374,11 @@ class Request(unittest.TestCase):
             self.assertIn("  never loads: not loaded (src/broken.test.ts)", out)
             self.assertIn("  no > such: no page test has it", out)
             self.assertIn("No page test has this name: no > such", out)
-            self.assertEqual(fp.outcomes(results / "page.xml")["a > two"], [("src/a.test.ts", "skipped")])
+            outcomes = fp.outcomes(results / "page.xml")
+            self.assertEqual(outcomes["a > two"], [("src/a.test.ts", "skipped")])
+            self.assertEqual(outcomes[r"a > first\nsecond"], [("src/a.test.ts", "passed")])
+            self.assertEqual(outcomes["a > firstnsecond"], [("src/a.test.ts", "skipped")])
+            self.assertIn(r"--testNamePattern=^(?:a one|a first\\nsecond|b per light|b per nothing|never loads)$", args)
             # The name no test has is said to the engine, with no near name: no test of the sources is close to it.
             self.assertEqual(not_found(results), [("no > such", [])])
             # The stand-in and the child it stopped with SIGTERM each recorded its time; on Linux, the time of the
@@ -476,12 +484,14 @@ class Request(unittest.TestCase):
             listed = Path(tmp) / "list.json"
             listed.write_text(json.dumps([
                 {"name": "a > one", "file": str(root / "src/a.test.ts")},
+                {"name": r"a > first\nsecond", "file": str(root / "src/a.test.ts")},
+                {"name": "a > firstnsecond", "file": str(root / "src/a.test.ts")},
                 {"name": "b > per dark", "file": str(root / "src/b.test.ts")},
                 {"name": "made > elsewhere", "file": str(root / "src/a.test.ts")},
             ]))
             code, out = self.run_main(["--root", str(root), "--list", "--against", str(listed)])
             self.assertEqual(code, 1)
-            self.assertIn("  written      1\n  template     1\n", out)
+            self.assertIn("  written      3\n  template     1\n", out)
             self.assertIn("  not found    1\n    src/a.test.ts\tmade > elsewhere", out)
             self.assertIn("Names written in the sources that Vitest does not list: 3", out)
 

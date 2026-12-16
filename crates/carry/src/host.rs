@@ -817,6 +817,25 @@ pub struct Named {
     pub lock: bool,
 }
 
+/// The fast workflow takes one test name per line. These are the line breaks its readers split on.
+pub(crate) fn test_names_on_one_line(names: &[String]) -> Result<(), String> {
+    let line_breaks = [
+        '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    let invalid: Vec<String> = names
+        .iter()
+        .filter(|name| name.contains(line_breaks))
+        .map(|name| format!("- {name:?}"))
+        .collect();
+    if invalid.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "test names must fit on one line. These names contain a line break.\n{}",
+        invalid.join("\n")
+    ))
+}
+
 /// A measurement an agent names: the name the project's declaration gives it, the inputs of its workflow the agent
 /// sets, each by its name with its value, and the resolution of each metric the agent sets in place of the
 /// declaration's, as a part of the reference's value: finer or coarser than the declaration's, or given to a metric the
