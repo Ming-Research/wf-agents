@@ -3338,7 +3338,7 @@
           "tests": []
         },
         "values": null,
-        "what": "The entries of the design tree that bear on the item, one to a line, each named as the tree's rules say to refer to an entry.",
+        "what": "For every principle and decision that bears on the item, copy only `principle <name>` or `decision <name>` from its heading, one per line. If none apply, write an empty string.",
         "writes": [],
         "writtenBy": {
           "cells": [
@@ -3561,7 +3561,7 @@
         "requires": [],
         "takesMain": true,
         "takesTurn": false,
-        "task": "First, understand what the item's `background` asks for, just enough to know where to look in the design tree. Then\nread the tree for this work, as the tree's rules say. Hand in `tree_entries`: every entry of the tree that bears on the\nitem. Read nothing else the `background` names in this run.\n",
+        "task": "Read `background` to know where to look in the design tree. Read the tree as its rules say. Include principles and decisions about the change, its reasons or what must still hold. If unsure whether a principle applies, include it. Read nothing else the `background` names in this run.\n",
         "taskFile": null,
         "title": "Understand the problem and the design tree",
         "tools": [
@@ -3575,7 +3575,7 @@
             "blocks": [
               "background"
             ],
-            "do": "Look at what changed since the version you last worked from (all of it, if you have worked from none), read what the change touches, and hand in `tree_entries` as it now stands.",
+            "do": "Read what changed in `background` (all of it the first time) and what it touches in the tree. Keep every entry in the previous `tree_entries` unless the change makes it irrelevant. Add any missing.",
             "name": "background"
           }
         ],

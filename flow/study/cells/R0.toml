@@ -7,9 +7,7 @@ line = "study"
 effort = "high"
 takes_main = true
 task = '''
-First, understand what the item's `background` asks for, just enough to know where to look in the design tree. Then
-read the tree for this work, as the tree's rules say. Hand in `tree_entries`: every entry of the tree that bears on the
-item. Read nothing else the `background` names in this run.
+Read `background` to know where to look in the design tree. Read the tree as its rules say. Include principles and decisions about the change, its reasons or what must still hold. If unsure whether a principle applies, include it. Read nothing else the `background` names in this run.
 '''
 watches = ["background"]
 reads = ["tree", "tree_entries"]
@@ -18,7 +16,7 @@ must_write = ["tree_entries"]
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]
-background = """Look at what changed since the version you last worked from (all of it, if you have worked from none), read what the change touches, and hand in `tree_entries` as it now stands."""
+background = """Read what changed in `background` (all of it the first time) and what it touches in the tree. Keep every entry in the previous `tree_entries` unless the change makes it irrelevant. Add any missing."""
 
 [kinds]
 # Given as the files that changed since the tree this session read.
