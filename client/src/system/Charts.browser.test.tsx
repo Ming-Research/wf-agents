@@ -55,10 +55,15 @@ it('keeps the System time and work guides independent across reports', async () 
     first: from - 24 * hour,
     from,
     until,
-    works: [merged(1, from + hour), merged(2, until - hour), merged(3, until - hour / 4)],
+    works: [merged(1, from + hour), merged(2, until - 25 * 60000), merged(3, until - hour / 4)],
     load: [],
     load_error: null,
   };
+  // The cursor starts half an hour before the end. In five minutes W2 runs
+  // throughout and W3 runs for half. W2 runs for two minutes in the prior step.
+  const cursor = until - hour / 2;
+  data.works[1].running = [[cursor - 120000, cursor + 300000]];
+  data.works[2].running = [[cursor + 60000, cursor + 210000]];
   // An additional charge in the last hour is independent of when a work merged.
   data.works[0].charges.push([until - 1, 200, 3, 0, 0, 0, 2]);
   const base = (await FIXTURES.loadItems()).items[0];
@@ -106,6 +111,10 @@ it('keeps the System time and work guides independent across reports', async () 
     expect(at('activity-read').textContent).toContain('+42 / −14');
     expect(at('activity-read').textContent).toContain('31 tokens');
     expect(at('activity-cursor').textContent).toContain('56');
+    expect(at('activity-read').textContent).toContain('1.5 running on average');
+    expect(at('activity-cursor').textContent).toContain('1.5');
+    expect(at('work-selection').textContent).toContain('W3');
+    const selection = at('time-selection').textContent;
     expect(at('ci-plot').querySelectorAll('path.curve')).toHaveLength(3);
     expect(chart.querySelectorAll('.chart-guide[data-group="work"]')).toHaveLength(3);
     expect(at('merge-plot').innerHTML).not.toContain('NaN');
@@ -136,6 +145,8 @@ it('keeps the System time and work guides independent across reports', async () 
     const work = guide('merge');
     step('activity');
     expect(guide('activity')).not.toBe(time);
+    expect(at('time-selection').textContent).not.toBe(selection);
+    expect(at('activity-read').textContent).toContain('0.4 running on average');
     expect(guide('merge')).toBe(work);
     const selected = guide('activity');
     step('ci');
@@ -144,7 +155,7 @@ it('keeps the System time and work guides independent across reports', async () 
     expect(guide('merge')).not.toBe(work);
     expect(guide('ci')).toBe(guide('merge'));
     step('merge');
-    for (const id of ['merge-read', 'ci-read', 'work-detail']) expect(at(id).textContent).toContain('W1');
+    for (const id of ['work-selection', 'merge-read', 'ci-read', 'work-detail']) expect(at(id).textContent).toContain('W1');
     expect(guide('activity')).toBe(selected);
     at('more-details').click();
     await expect.poll(() => frame.querySelector<HTMLElement>('.view-line button')?.textContent).toBe('Charts');
@@ -156,6 +167,8 @@ it('keeps the System time and work guides independent across reports', async () 
     expect(at('until').getAttribute('datetime')).toBe(new Date(from).toISOString());
     expect(at('from').getAttribute('datetime')).toBe(new Date(data.first).toISOString());
     expect(at('merge-plot').textContent).toContain('No engine merges');
+    expect(at('work-selection').textContent).toBe('');
+    expect(at('activity-read').textContent).toContain('0.0 running on average');
     at('time-after').click();
     expect(at('until').getAttribute('datetime')).toBe(new Date(until).toISOString());
     expect(at('from').getAttribute('datetime')).toBe(new Date(from).toISOString());

@@ -167,7 +167,6 @@ export function seriesFor(pages: ChartPage[]) {
     if (events[i + 1]?.[0] !== t) running.push([t, total, ...counts]);
   });
   const archived = waitsInOrder(waits);
-  const queued = archived.filter((row) => row[2] === 'turn').map(([a, b, , w]) => [a, b, w]);
   merges.sort((a, b) => Number(a[0]) - Number(b[0]) || Number(a[1]) - Number(b[1]));
   issues.sort((a, b) => b[0] - a[0]);
   charges.sort((a, b) => a[0] - b[0]);
@@ -189,7 +188,6 @@ export function seriesFor(pages: ChartPage[]) {
     ciEvents,
     running,
     archived,
-    waits: queued,
     load,
     loadError,
   };

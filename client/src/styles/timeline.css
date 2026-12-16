@@ -165,25 +165,34 @@ main > section,
 .chart-group > section + section {
   margin-top: var(--space-16);
 }
-#by-time {
-  padding-top: var(--space-8);
-}
-#by-work {
+.chart-group + .chart-group {
   margin-top: var(--space-12);
-  padding-top: var(--space-12);
-  border-top: var(--space-4) solid var(--ground);
+}
+.group-bar {
+  position: sticky;
+  top: var(--nav-height, var(--bar));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  height: var(--row);
+  margin: 0 calc(-1 * var(--space-16)) var(--space-8);
+  padding-inline: var(--space-16);
+  background: var(--ground);
+  white-space: nowrap;
 }
 .group-name {
   font-size: var(--tiny);
   font-weight: var(--weight-strong);
   letter-spacing: var(--label-spacing);
   text-transform: uppercase;
-  color: var(--muted);
-  border-right: var(--hairline) solid var(--line);
-  padding-right: var(--space-8);
 }
-#time-selection {
-  font-size: var(--tiny);
+#work-selection {
+  display: flex;
+  gap: var(--space-8);
+}
+.group-bar .mono {
+  color: var(--muted);
 }
 #agent-works {
   margin-left: auto;
@@ -328,9 +337,6 @@ button[aria-expanded='true'] {
 }
 #rank-read {
   font-size: var(--secondary);
-}
-#usage-by-work {
-  scroll-margin-top: var(--bar);
 }
 #merge {
   --agent-runtime: color-mix(in srgb, color-mix(in oklch, var(--flow-line-1) 56%, var(--flow-line-3)) 71%, var(--text));
@@ -1069,12 +1075,12 @@ details p {
 :host([data-sliding='edge']) * {
   cursor: ew-resize !important;
 }
-section[id],
-#usage-by-work,
-#show-more,
-#agents,
-#issues {
+#show-more {
   scroll-margin-top: var(--nav-height, var(--bar));
+}
+.chart-group > section,
+#usage-by-work {
+  scroll-margin-top: calc(var(--nav-height, var(--bar)) + var(--row));
 }
 @media (max-width: 890px) {
   .headline {

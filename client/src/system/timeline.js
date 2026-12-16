@@ -197,13 +197,13 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     columns,
     bucketOrigin,
     pinned = 0,
-    pinnedPeak = 0,
-    peakStep,
-    peakOrigin,
+    pinnedSample = 0,
+    sampleStep,
+    sampleOrigin,
     begin = -D,
     finish = 0,
     workRows,
-    pressures,
+    averages,
     funding,
     summaries,
     ranked,
@@ -213,7 +213,6 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     hours = [],
     bins = [],
     motion = [],
-    spans = [],
     allWork,
     missingCost;
   let countRows = 8,
@@ -267,7 +266,6 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       w = dx * binWidth(i);
     return w < 4 ? line(x + w / 2, y, x + w / 2, y + height, blue, 1, 0.75) : rect(x, y, w, height, blue, opacity);
   }
-  const fmtValue = (v, j) => (j === 3 ? dollars(v, 0) : j === 2 ? (v ? '≥' + v : '—') : String(v));
   const table = (title, stamp, value) =>
     labels.markSpanTitle + esc(title) + '">' + esc(stamp) + labels.markSpanClassNum + esc(value) + '</span></span>';
   function buttons(id, list, index, callback) {
@@ -773,88 +771,70 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     { capture: true, passive: false },
   );
 
-  function queueTimeline() {
-    const at = new Map();
-    for (const [a, b, w] of db.waits)
-      if (passes(w)) {
-        if (!at.has(a)) at.set(a, []);
-        at.get(a).push([w, 1]);
-        if (!at.has(b)) at.set(b, []);
-        at.get(b).push([w, -1]);
-      }
-    const times = [...at.keys()].sort((a, b) => a - b),
-      active = new Set(),
-      result = [];
-    times.forEach((t, k) => {
-      for (const [w, d] of at.get(t)) d > 0 ? active.add(w) : active.delete(w);
-      if (active.size && k + 1 < times.length) result.push([t, times[k + 1], [...active]]);
-    });
-    return result;
+  function intervals(from, until, size, origin) {
+    return Array.from({ length: Math.ceil((until - origin) / size) }, (_, i) => ({
+      from: Math.max(from, origin + i * size),
+      until: Math.min(until, origin + (i + 1) * size),
+      running: 0,
+    }));
   }
-  function aggregate(from, bucket, n, until = from + bucket * n, peaksOnly = false, origin = from) {
-    const a = Array.from({ length: n }, (_, i) => ({
-      from: Math.max(from, origin + i * bucket),
-      until: Math.min(until, origin + (i + 1) * bucket),
-      v: [0, 0, 0, 0, 0, 0],
+  // A work contributes only the time it ran inside each interval. The denominator
+  // includes idle time, but excludes any part clipped by the window.
+  function averageRunning(buckets, size, origin) {
+    const from = buckets[0].from, until = buckets.at(-1).until;
+    for (let j = 0; j < motion.length; j++) {
+      const [t, active] = motion[j];
+      if (t >= until) break;
+      const next = motion[j + 1]?.[0] ?? 0;
+      if (!active || next <= from) continue;
+      for (let i = Math.max(0, Math.floor((t - origin) / size)); i < buckets.length && buckets[i].from < next; i++) {
+        const b = buckets[i];
+        b.running += active * (Math.min(next, b.until) - Math.max(t, b.from));
+      }
+    }
+    for (const b of buckets) b.running /= b.until - b.from;
+    return buckets;
+  }
+  function aggregate(from, until, size, origin = from) {
+    const totals = intervals(from, until, size, origin).map((range) => ({
+      ...range,
+      merged: 0,
+      lines: 0,
       added: 0,
       removed: 0,
       missing: 0,
+      cost: 0,
+      tokens: 0,
       input: 0,
       output: 0,
-      q: [],
-      qtime: 0,
       unpriced: 0,
-      by: peaksOnly ? null : new Map(),
+      by: new Map(),
     }));
-    if (!peaksOnly) {
-      const pick = (t) => (t >= from && t < until ? a[Math.floor((t - origin) / bucket)] : null);
-      for (const m of allWork) {
-        const item = pick(m[0]);
-        if (!item) continue;
-        item.v[0]++;
-        const diff = changes.get(m[1]);
-        if (!diff) item.missing++;
-        else {
-          item.added += diff.added;
-          item.removed += diff.removed;
-          item.v[4] += diff.added + diff.removed;
-        }
-      }
-      for (const [t, w, c, input, , , unknown, output] of funding) {
-        const b = pick(t);
-        if (!b) continue;
-        b.v[3] += c;
-        b.input += input;
-        b.output += output;
-        b.v[5] += input + output;
-        b.unpriced += unknown;
-        // default: Each work starts at zero in a new interval.
-        if (c > 0 || unknown) b.by.set(w, (b.by.get(w) || 0) + c);
+    const pick = (t) => (t >= from && t < until ? totals[Math.floor((t - origin) / size)] : null);
+    for (const [time, id] of allWork) {
+      const b = pick(time);
+      if (!b) continue;
+      b.merged++;
+      const diff = changes.get(id);
+      if (!diff) b.missing++;
+      else {
+        b.added += diff.added;
+        b.removed += diff.removed;
+        b.lines += diff.added + diff.removed;
       }
     }
-    for (let j = 0; j < motion.length; j++) {
-      const [t, v] = motion[j],
-        next = j + 1 < motion.length ? motion[j + 1][0] : 0;
-      if (next <= from) continue;
-      if (t >= until) break;
-      if (v)
-        for (let i = Math.max(0, Math.floor((t - origin) / bucket)); i < n && a[i].from < next; i++) {
-          if (v > a[i].v[1]) a[i].v[1] = v;
-        }
+    for (const [t, w, c, input, , , unknown, output] of funding) {
+      const b = pick(t);
+      if (!b) continue;
+      b.cost += c;
+      b.input += input;
+      b.output += output;
+      b.tokens += input + output;
+      b.unpriced += unknown;
+      // default: Each work starts at zero in a new interval.
+      if (c > 0 || unknown) b.by.set(w, (b.by.get(w) || 0) + c);
     }
-    for (const [x, y, who] of spans) {
-      if (y <= from || x >= until) continue;
-      for (let i = Math.max(0, Math.floor((x - origin) / bucket)); i < n && a[i].from < y; i++) {
-        const b = a[i];
-        b.qtime += Math.min(y, b.until) - Math.max(x, b.from);
-        if (who.length > b.v[2]) {
-          b.v[2] = who.length;
-          b.q = who;
-          b.qt = Math.max(x, b.from);
-        }
-      }
-    }
-    return a;
+    return totals;
   }
   function reset(rebuild = true) {
     const span = finish - start;
@@ -863,24 +843,24 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       allWork = db.merges.filter((r) => passes(r[1]));
       funding = db.charges.filter((r) => passes(r[1]));
       motion = db.running.map((row) => [row[0], row[project < 0 ? 1 : project + 2]]);
-      spans = queueTimeline();
     }
     begin = start;
     step = columnStep(span);
     bucketOrigin = clockStart(start, step);
     columns = span / step;
     slices = Math.ceil((finish - bucketOrigin) / step);
-    peakStep = step === H ? 5 * MIN : step >= 15 * MIN ? MIN : step === 5 * MIN ? 30000 : 5000;
-    peakOrigin = clockStart(start, peakStep);
-    bins = aggregate(start, step, slices, finish, false, bucketOrigin);
+    sampleStep = step === H ? 5 * MIN : step >= 15 * MIN ? MIN : step === 5 * MIN ? 30000 : 5000;
+    sampleOrigin = clockStart(start, sampleStep);
+    bins = aggregate(start, finish, step, bucketOrigin);
     const hourStart = clockStart(start, H);
-    hours = step === H ? bins : aggregate(start, H, Math.ceil((finish - hourStart) / H), finish, false, hourStart);
+    hours = step === H ? bins : aggregate(start, finish, H, hourStart);
     const block = span <= D ? D : 7 * D,
       back = span <= D ? 7 : 4;
     const n = Math.min(back, Math.floor((finish - db.since) / block));
-    history = n ? aggregate(finish - n * block, block, n) : [];
-    summaries = aggregate(start, span, 1)[0];
-    pressures = aggregate(start, peakStep, Math.ceil((finish - peakOrigin) / peakStep), finish, true, peakOrigin);
+    const pastStart = finish - n * block;
+    history = n ? averageRunning(aggregate(pastStart, finish, block), block, pastStart) : [];
+    summaries = averageRunning(aggregate(start, finish, span), span, start)[0];
+    averages = averageRunning(intervals(start, finish, sampleStep, sampleOrigin), sampleStep, sampleOrigin);
     $('totals').innerHTML =
       labels.markSvgViewBox +
       rect(1, 7, 3, 5) +
@@ -889,8 +869,8 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       '</svg>' +
       sliceName(step) +
       labels.totals;
-    $('peaks').innerHTML =
-      labels.markSvgViewBox + path('M0 10H5V3H10V7H16', blue) + '</svg>' + sliceName(peakStep) + labels.peaks;
+    $('averages').innerHTML =
+      labels.markSvgViewBox + path('M0 10H5V3H10V7H16', blue) + '</svg>' + sliceName(sampleStep) + labels.averages;
     hideGhost();
     highlight = -1;
     page = 0;
@@ -965,21 +945,21 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   function timeX(l, r, t = timeMark) {
     return l + ((r - l) * (t - start)) / (finish - start);
   }
-  // Use the peak interval containing the pointer, including clipped edge intervals.
+  // Use the sample interval containing the pointer, including clipped edge intervals.
   // Rounding to the nearest tick would switch hourly totals before the hour ends.
-  function peakAt(t) {
-    return cap(Math.floor((t - peakOrigin) / peakStep), 0, pressures.length - 1);
+  function sampleAt(t) {
+    return cap(Math.floor((t - sampleOrigin) / sampleStep), 0, averages.length - 1);
   }
   function setTimeMark(t) {
-    pinnedPeak = peakAt(t);
-    timeMark = pressures[pinnedPeak].from;
+    pinnedSample = sampleAt(t);
+    timeMark = averages[pinnedSample].from;
     pinned = binAt(timeMark);
   }
   function selectTime(t) {
     const previous = pinned,
-      previousPeak = pinnedPeak;
+      previousSample = pinnedSample;
     setTimeMark(t);
-    if (previousPeak === pinnedPeak) return;
+    if (previousSample === pinnedSample) return;
     activityRead();
     if (issuePlot) markIssueTime(pinned, true);
     readAgent(pinned);
@@ -1007,12 +987,16 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     hideGhost();
     const delta = e.key === 'ArrowRight' ? 1 : -1;
     if (work) selectWork(cap(selected + delta, 0, workRows.length - 1));
-    else selectTime(pressures[cap(pinnedPeak + delta, 0, pressures.length - 1)].from);
+    else selectTime(averages[cap(pinnedSample + delta, 0, averages.length - 1)].from);
   }
   function guideGroup(svg) {
     return svg.closest('#by-work') ? labels.work : 'time';
   }
   function placeGuides(only) {
+    if (!only || only === labels.work) {
+      const m = workRows[selected];
+      $('work-selection').innerHTML = m ? work(m[1]) + word(stamp(m[0]), 'mono') : '';
+    }
     for (const axis of shadow.querySelectorAll('main .time-axis')) {
       const svg = axis.ownerSVGElement,
         group = guideGroup(svg);
@@ -1027,7 +1011,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         width = +axis.dataset.width;
       if (!guide) {
         const y = +axis.dataset.y - 13;
-        const label = group === 'work' ? labels.dragToSelectAMergedWork : labels.dragToSelectAPeakInterval;
+        const label = group === 'work' ? labels.dragToSelectAMergedWork : labels.dragToSelectATime;
         svg.insertAdjacentHTML(
           'beforeend',
           labels.markGClassChartGuideDataGroup +
@@ -1089,7 +1073,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     const t = pointTime(e, at);
     if (at.group === 'time') {
       if (move) selectTime(t);
-      else previewCursor('time', pressures[peakAt(t)].from);
+      else previewCursor('time', averages[sampleAt(t)].from);
     } else {
       // default: Plots without a direct hit snap to the nearest merge time.
       const i = at.svg.pickWork?.(e, move) ?? nearestWork(t);
@@ -1148,7 +1132,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   function steps(vs, y, peak, h) {
     let result = '',
       d = '';
-    const edge = (i) => L + (R - L) * cap((peakOrigin + i * peakStep - start) / (finish - start), 0, 1);
+    const edge = (i) => L + (R - L) * cap((sampleOrigin + i * sampleStep - start) / (finish - start), 0, 1);
     for (let i = 0; i <= vs.length; i++) {
       const x = edge(i),
         // default: An extra zero closes the last step at the right edge.
@@ -1167,32 +1151,33 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   const count = (n) => n.toLocaleString('en-US');
   const diffText = (d) => '+' + count(d.added) + ' / −' + count(d.removed);
   function changedIn(b, compact) {
-    if (b.missing && b.missing === b.v[0]) return '—';
-    return (b.missing ? '≥' : '') + (compact ? short(b.v[4]) : count(b.v[4]));
+    if (b.missing && b.missing === b.merged) return '—';
+    return (b.missing ? '≥' : '') + (compact ? short(b.lines) : count(b.lines));
   }
   function changeDetail(b) {
     if (b.missing === 0) return diffText(b);
-    if (b.missing === b.v[0]) return labels.lineGap;
+    if (b.missing === b.merged) return labels.lineGap;
     return diffText(b) + ' · ' + b.missing + labels.unknownDiffs;
   }
   const tokenText = (input, output) => short(input) + labels.tokenInput + ' / ' + short(output) + labels.tokenOutput;
+  const runningText = (v) => (v > 0 && v < 0.05 ? '<0.1' : v.toFixed(1));
+  const costText = (b, digits) => (b.unpriced ? '≥' : '') + dollars(b.cost, digits);
   function activityChart() {
     const svg = $('activity').querySelector('svg'),
       a = narrow ? 76 : L - (compact || medium ? 73 : 102),
       b = L - (narrow ? 9 : 18);
     const rows = [
-      [labels.mergedPRs, 0],
-      [labels.hourlyLines, 4],
-      [labels.cost, 3],
-      [labels.hourlyTokens, 5],
-      [labels.peakRunning, 1],
-      [compact ? labels.peakQueue : labels.peakQueued, 2],
+      { name: labels.mergedPRs, key: 'merged', buckets: bins, show: (b) => String(b.merged) },
+      { name: labels.hourlyLines, key: 'lines', buckets: hours, show: changedIn },
+      { name: labels.cost, key: 'cost', buckets: bins, show: (b, compact) => costText(b, compact ? 0 : 2) },
+      { name: labels.hourlyTokens, key: 'tokens', buckets: hours, show: (b) => short(b.tokens) },
+      { name: labels.avgRunning, key: 'running', buckets: averages, show: (b) => runningText(b.running) },
     ];
     const sy = compact ? 42 : 35,
       top = 18,
       h = sy * rows.length + top;
-    historyBox = { a, b, sy, top, h, rows, levels: [] };
-    let s = text(0, 11, compact ? labels.totals2 : spanName(finish - start).toUpperCase() + labels.totals3);
+    historyBox = { sy, top, rows };
+    let s = text(0, 11, compact ? labels.windowLabel : spanName(finish - start).toUpperCase());
     s += text(
       (a + b) / 2,
       11,
@@ -1200,28 +1185,22 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       'middle',
     );
     s += line((L + b) / 2, 0, (L + b) / 2, h - 3);
-    for (const [index, [name, j]] of rows.entries()) {
-      const buckets = j >= 4 ? hours : bins;
+    for (const [index, row] of rows.entries()) {
+      const { name, key, buckets, show } = row;
       const y = top + sy * (index + 1) - 3,
-        vals = buckets.map((b) => b.v[j]),
+        vals = buckets.map((b) => b[key]),
         p = Math.max(...vals),
-        v = history.map((b) => b.v[j]);
-      const show = (b) =>
-        j === 4
-          ? changedIn(b, true)
-          : j === 5
-            ? short(b.v[j])
-            : (j === 3 && b.unpriced ? '≥' : '') + fmtValue(b.v[j], j);
-      const total = show(summaries);
-      const isPeak = j === 1 || j === 2;
-      historyBox.levels.push((v) => y - ((isPeak ? sy - 9 : sy - 15) * v) / Math.max(1, p));
+        v = history.map((b) => b[key]);
+      const total = show(summaries, true);
+      const isAverage = key === 'running';
+      row.level = (v) => y - ((isAverage ? sy - 9 : sy - 15) * v) / Math.max(1, p);
       if (compact) s += text(0, y - 22, name) + text(0, y - 5, total, 'start', 'amount');
       else s += text(0, y - 11, name, 'start', 'label') + text(a - 10, y - 11, total, 'end', 'amount');
       s += line(a, y, b, y) + line(L, y, R, y);
       s += strips(a, b, y, v, Math.max(...v), sy - 12, true);
-      if (!isPeak) {
+      if (!isAverage) {
         s += strips(L, R, y, vals, p, sy - 15, false, null, buckets);
-        if (j === 4) {
+        if (key === 'lines') {
           for (const bucket of buckets) {
             if (!bucket.missing) continue;
             const left = timeX(L, R, bucket.from),
@@ -1237,15 +1216,9 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         if (p && !narrow) {
           const k = vals.indexOf(p),
             pos = timeX(L, R, (buckets[k].from + buckets[k].until) / 2);
-          s += text(cap(pos, L + 13, R - 14), y - sy + 11, show(buckets[k]), 'middle', 'axis', ink);
+          s += text(cap(pos, L + 13, R - 14), y - sy + 11, show(buckets[k], true), 'middle', 'axis', ink);
         }
-      } else if (p > 0)
-        s += steps(
-          pressures.map((b) => b.v[j]),
-          y,
-          p,
-          sy - 9,
-        );
+      } else if (p > 0) s += steps(vals, y, Math.max(1, p), sy - 9);
     }
     s += timeAxis(L, R, h + 12, start, finish);
     s += labels.markGIdActivityCursorClassHoverlineG;
@@ -1256,19 +1229,18 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         ' – ' +
         stamp(past.until) +
         ' · ' +
-        past.v[0] +
-        labels.mergedPeak +
-        past.v[1] +
-        labels.running +
-        (past.v[2] ? '≥' + past.v[2] + labels.queued : labels.noRecordedQueue) +
+        past.merged +
+        labels.merged +
         ' · ' +
-        (past.unpriced ? '≥' : '') +
-        dollars(past.v[3]) +
+        runningText(past.running) +
+        labels.runningAverage +
+        ' · ' +
+        costText(past) +
         ' · ' +
         changedIn(past, true) +
         labels.lines +
         ' · ' +
-        short(past.v[5]) +
+        short(past.tokens) +
         labels.tokensUsed;
       s += '<g><title>' + esc(title) + '</title>' + rect(a + i * w, top, w, h - top, 'transparent') + '</g>';
     });
@@ -1279,28 +1251,17 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   }
   function activityRead() {
     const b = bins[pinned],
-      p = pressures[pinnedPeak],
+      p = averages[pinnedSample],
       { sy, top } = historyBox;
     const x = timeX(L, R);
     const hour = hours[cap(Math.floor((timeMark - clockStart(start, H)) / H), 0, hours.length - 1)];
-    const values = [b.v[0], p.v[1], p.v[2], b.v[3], hour.v[4], hour.v[5]];
-    $('time-selection').textContent = peakStep < MIN ? hms(timeMark) : stamp(timeMark);
+    $('time-selection').textContent = sampleStep < MIN ? md(timeMark) + ' ' + hms(timeMark) : stamp(timeMark);
     $('activity-cursor').innerHTML = historyBox.rows
-      .map(([, j], index) => {
-        const v = values[j];
-        const n =
-          j === 4
-            ? changedIn(hour, false)
-            : j === 5
-              ? short(v)
-              : j === 3
-                ? (b.unpriced ? '≥' : '') + dollars(v)
-                : j === 2 && v
-                  ? '≥' + v
-                  : String(v);
+      .map(({ buckets, key, show, level }, index) => {
+        const point = buckets === averages ? p : buckets === hours ? hour : b;
         return pointTags(
           x,
-          [{ j: 0, n, y: historyBox.levels[index](v) }],
+          [{ j: 0, n: show(point, false), y: level(point[key]) }],
           R,
           top + sy * index + 8,
           top + sy * (index + 1) - 8,
@@ -1309,20 +1270,16 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         );
       })
       .join('');
-    const [n, active, q, cost] = values;
     let desc =
       word(binLabel(pinned), 'num') +
-      word(n + labels.merged) +
-      word((b.unpriced ? '≥' : '') + dollars(cost), 'num') +
+      word(b.merged + labels.merged) +
+      word(costText(b), 'num') +
       (step === H ? '' : word(interval(hour.from, hour.until), 'num')) +
       word(changeDetail(hour), 'num') +
-      word(count(hour.v[5]) + labels.tokensUsed + ' · ' + tokenText(hour.input, hour.output), 'num') +
+      word(count(hour.tokens) + labels.tokensUsed + ' · ' + tokenText(hour.input, hour.output), 'num') +
       word(interval(p.from, p.until), 'num') +
-      word(active + labels.running2) +
-      word(q ? '≥' + q + labels.queued : labels.noRecordedQueue2);
-    if (q) {
-      desc += p.q.slice(0, 4).map(work).join('') + (p.q.length > 4 ? word('+' + (p.q.length - 4)) : '');
-    } else if (b.by?.size) {
+      word(runningText(p.running) + labels.runningAverage);
+    if (b.by.size) {
       const high = [...b.by.entries()].sort((a, b) => b[1] - a[1])[0];
       desc += word(labels.highestCost) + work(high[0]);
     }
