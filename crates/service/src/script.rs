@@ -589,8 +589,8 @@ impl Script {
             }
         };
         // What it came across beyond its work is said beside the blocks it hands in.
-        if let Some(observations) = entry.and_then(|entry| entry.observations.clone()) {
-            came.said.observations = observations;
+        if let Some(observations) = entry.and_then(|entry| entry.observations.as_deref()) {
+            came.said.observations = observations.iter().map(|text| text.as_str().into()).collect();
         }
         // What it committed is read of the branch as it ends, beside the blocks it hands in: what its entry says, or,
         // of a round the script says nothing of, the work's head where it hands in what an act describes the work by.

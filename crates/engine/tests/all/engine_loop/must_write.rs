@@ -90,20 +90,43 @@ fn a_hand_in_sent_back_for_what_it_lacks_is_completed_by_the_next_that_gives_onl
 #[test]
 fn the_observations_of_each_return_of_a_run_are_kept_once() {
     let (mut w, judge) = judging();
-    let saying = |text: &str, came: Came| Came {
+    let saying = |texts: &[&str], came: Came| Came {
         said: Box::new(work::Said {
-            observations: vec![text.to_string()],
+            observations: texts.iter().map(|&text| text.into()).collect(),
             ..Default::default()
         }),
         ..came
     };
-    w.returns(judge, saying("one", hands_in(&[("opinions", None)])));
-    w.returns(judge, saying("two", hands_in(&[("verdict", Some("no"))])));
-    let kept = work::observations::kept(&w.work, judge);
+    let first = "The file reader accepts invalid input.\nA truncated file passes.";
+    let second = "The file reader accepts invalid input.\nAn empty file passes.";
+    let prefix = "Too much is read while checking the file. ".repeat(5);
+    let third = format!("{prefix}The read also takes a write lock.");
+    let fourth = format!("{prefix}The read also misses the last record.");
+    let rounds = [(judge, 1, vec![first, first, second]), (judge, 2, vec![first, &third])];
+    w.returns(judge, saying(&rounds[0].2, hands_in(&[("opinions", None)])));
+    let effects = w.returns(judge, saying(&rounds[1].2, hands_in(&[("verdict", Some("no"))])));
+    let (writer, cell, ..) = round(&effects);
+    assert_eq!(cell, "write");
+    let later = [first, third.as_str(), fourth.as_str()];
+    w.returns(writer, saying(&later, hands_in(&[("text", None)])));
     assert_eq!(
-        kept.iter().map(|o| (o.round, o.n)).collect::<Vec<_>>(),
-        [(1, 1), (2, 1)]
+        w.work
+            .observed
+            .positions()
+            .iter()
+            .map(|o| (o.run, o.round, o.n))
+            .collect::<Vec<_>>(),
+        [(judge, 1, 1), (judge, 1, 3), (judge, 2, 2), (writer, 1, 3)]
     );
+    for (run, round, texts) in rounds.into_iter().chain([(writer, 1, later.to_vec())]) {
+        let work::Back::Returned { said, .. } = &*w.work.back[&(run, round)] else {
+            panic!("round {round} did not keep its return");
+        };
+        assert_eq!(
+            said.observations.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
+            texts
+        );
+    }
 }
 
 #[test]

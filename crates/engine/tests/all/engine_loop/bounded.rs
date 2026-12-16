@@ -128,7 +128,17 @@ fn rounds(w: &mut W) -> Reads {
         measures,
     };
     w.counted(r, "what the try's calls came to", measured);
-    w.counted(r, "a return that hands in", writes(run));
+    let mut came = hands_in(&[("text", None)]);
+    came.said.observations = vec![format!("The report from run {}.", run.0).into()];
+    w.counted(
+        r,
+        "a return that hands in with an observation",
+        Event::Returned {
+            run,
+            came,
+            spent: spent(1),
+        },
+    );
     reads
 }
 

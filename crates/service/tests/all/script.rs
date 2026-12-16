@@ -456,6 +456,7 @@ fn a_round_takes_what_its_entry_says_and_else_what_the_script_says() {
         run = 2
         took = { ms = 50 }
         hands_in = [{ block = "code", matters = false }]
+        observations = ["The greeting has no test."]
 
         [[flows.trial.rounds]]
         cell = "merge"
@@ -465,13 +466,12 @@ fn a_round_takes_what_its_entry_says_and_else_what_the_script_says() {
     let planned = script.round(&flow, cell(&flow, "build"), 2, 1, &BTreeMap::new());
     assert_eq!(planned.ms, 50);
     assert_eq!(planned.spent.took.usd_micros, 40);
-    assert_eq!(
-        planned.ends,
-        Ends::came(Came::hands_in(vec![Handed {
-            matters: false,
-            ..handed("code", "The code as build wrote it in its run 2, round 1.", None)
-        }]))
-    );
+    let mut came = Came::hands_in(vec![Handed {
+        matters: false,
+        ..handed("code", "The code as build wrote it in its run 2, round 1.", None)
+    }]);
+    came.said.observations = vec!["The greeting has no test.".into()];
+    assert_eq!(planned.ends, Ends::came(came));
     // The engine's own act takes no cost, whatever the script says of rounds.
     let merge = script.round(&flow, cell(&flow, "merge"), 1, 1, &BTreeMap::new());
     assert_eq!((merge.ms, merge.spent), (900, Spent::NOTHING));

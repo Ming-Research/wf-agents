@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 decide = { path = "../decide" }
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 # What a call of the tool `version` gave is kept as JSON, as the result of its call.
 serde_json.workspace = true
 sha1_smol.workspace = true

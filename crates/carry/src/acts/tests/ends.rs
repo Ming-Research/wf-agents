@@ -513,7 +513,7 @@ async fn a_held_check_writes_its_choice_alone_and_hands_in_what_the_host_observe
             && content.ends_with(&landing),
         "{content}"
     );
-    assert_eq!(came.said.observations, ["The test `a` may be flaky."]);
+    assert_eq!(came.said.observations, [Arc::<str>::from("The test `a` may be flaky.")]);
     // What it wrote waits for main to move, so that the work waits for main and not for the owner.
     assert_eq!(came.waits_for, Some(BlockId::from("main")));
 }
@@ -559,7 +559,7 @@ async fn a_check_hands_in_what_the_host_found_of_the_budgets_as_its_observations
         "{said:?}"
     );
     assert_eq!(
-        said[1],
+        said[1].as_ref(),
         "Every job of the full workflows passed, yet these budgets match no step they ran, so no step was judged by them. A name or a unit in the file may be wrong:\n- the step `gone` matches none"
     );
 }
@@ -1113,7 +1113,7 @@ fn merges_said(told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>
 
 /// Merges the commit the work's check passed, as the fake host lands `landed` on main for it: the engine's merge act on
 /// the round, with what it said through the channel, and what the round says beside its work.
-async fn merged_as(repo: &Repo, checked: &str, landed: &str) -> (Vec<(String, String)>, Vec<String>) {
+async fn merged_as(repo: &Repo, checked: &str, landed: &str) -> (Vec<(String, String)>, Vec<Arc<str>>) {
     let acts = acts(repo, Fake::new(landed));
     let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
     let reply = RoundReply::new(WORK, RunId(5), to);
@@ -1153,7 +1153,7 @@ async fn a_merge_says_the_commits_it_landed_and_the_check_judged_only_where_thei
         &super::words().merge.different_tree,
         &[("main", "main"), ("checked", &checked), ("commit", &main)],
     );
-    assert_eq!(observations, [said]);
+    assert_eq!(observations, [Arc::<str>::from(said)]);
     // A commit the repository does not hold has no tree to compare: the merge says so, and keeps nothing.
     let unknown = "0".repeat(40);
     let (merged, observations) = merged_as(&repo, &checked, &unknown).await;

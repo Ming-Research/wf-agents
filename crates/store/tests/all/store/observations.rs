@@ -1,6 +1,5 @@
-//! The observations: a run keeps, as it finishes, those of each return of it, the ones sent back and the one it was
-//! taken on, each once, with where it came from; an architect adds others; each has a title and tags, and is changed
-//! with a reason, taken in by an item or deleted.
+//! A run registers the first occurrence of each observation text in the work, from its returns in order.
+//! An architect can add observations. Observations can be titled, tagged, taken in by an item or deleted.
 
 use store::{
     FromRound, ItemNumber, LayerKind, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
@@ -13,7 +12,7 @@ use super::*;
 /// What is said beside a return's work: these observations.
 pub(crate) fn observing(observations: &[&str]) -> Box<Said> {
     Box::new(Said {
-        observations: observations.iter().map(|o| o.to_string()).collect(),
+        observations: observations.iter().map(|&o| o.into()).collect(),
         ..Said::default()
     })
 }
@@ -89,23 +88,24 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from() {
     assert_eq!(kept(&path), both);
 }
 
-// A return sent back is completed by the next, which says only what was wrong, so no later return says again what an
-// earlier one observed: each return of a run keeps its own, whatever sessions the rounds ran in.
 #[test]
 fn each_return_of_a_run_keeps_its_own_observations_the_one_sent_back_and_the_one_taken() {
     let mut d = Driver::saved();
     d.wrote("request", Outsider::Person, None);
     let run = running(&d);
     // The writer hands in the judge's verdict, which it may not write: the return is sent back with its observation.
+    let first = "Said in a return sent back.";
+    let second = "Said in the return taken.";
     d.end(Came {
-        said: observing(&["Said in a return sent back."]),
+        said: observing(&[first]),
         ..wanting()
     });
     assert!(
         !d.work.records.finished.iter().any(|f| f.run == run),
         "the return was taken"
     );
-    let path = d.saving.as_ref().expect("saved").db.path.clone();
+    let s = d.saving.as_ref().expect("saved");
+    let path = s.db.path.clone();
     let kept_now = |path: &Path| -> Vec<(u64, String, RunId, usize)> {
         let mut all: Vec<_> = (kept(path).into_iter())
             .map(|o| {
@@ -121,19 +121,129 @@ fn each_return_of_a_run_keeps_its_own_observations_the_one_sent_back_and_the_one
         kept_now(&path).is_empty(),
         "an observation was kept before its run finished"
     );
-    // The next return says what was wrong with it only, and is taken: its observation is kept beside the first.
-    d.end(handing_in(&[("text", None)], &["Said in the return taken."]));
+    d.work = s.db.open().load(s.work).expect("the unfinished run loads");
+    assert_eq!(running(&d), run);
+    assert_reports(&d.work, run, 1, &[first]);
+    d.end(handing_in(&[("text", None)], &[first, second]));
     assert_eq!(
         kept_now(&path),
-        [
-            (1, "Said in a return sent back.".to_string(), run, 1),
-            (2, "Said in the return taken.".to_string(), run, 2)
-        ]
+        [(1, first.to_string(), run, 1), (2, second.to_string(), run, 2)]
     );
-    // Saved again whole, the work keeps nothing more.
     let s = d.saving.as_mut().expect("saved after each event");
     s.store.save(s.work, &d.work).expect("the work is saved again");
-    assert_eq!(kept_now(&path).len(), 2);
+    let loaded = s.db.open().load(s.work).expect("the finished run loads");
+    assert_eq!(positions(&loaded), [(run, 1, 1), (run, 2, 2)]);
+    assert_reports(&loaded, run, 1, &[first]);
+    assert_reports(&loaded, run, 2, &[first, second]);
+}
+
+fn assert_reports(work: &Work, run: RunId, round: usize, reports: &[&str]) {
+    let work::Back::Returned { said, .. } = &*work.back[&(run, round)] else {
+        panic!("round {round} did not keep its return");
+    };
+    assert_eq!(
+        said.observations.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
+        reports
+    );
+}
+
+fn positions(work: &Work) -> Vec<(RunId, usize, usize)> {
+    work.observed
+        .positions()
+        .iter()
+        .map(|o| (o.run, o.round, o.n))
+        .collect()
+}
+
+#[test]
+fn a_loaded_work_keeps_earlier_duplicate_rows_and_registers_only_new_reports() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let writer = running(&d);
+    let first = "The file format has no test.";
+    let new = "The reader accepts an incomplete file.";
+    d.end(handing_in(&[("text", None)], &[first, first]));
+    let s = d.saving.as_ref().expect("saved");
+    let path = s.db.path.clone();
+    // A store written before exact comparison could number both positions.
+    Connection::open(&path)
+        .expect("the database opens")
+        .execute(
+            "INSERT INTO observations (work, run, round, n, text) VALUES (?1, ?2, 1, 2, ?3)
+             ON CONFLICT (work, run, round, n) DO NOTHING",
+            (s.work.0, writer.0, first),
+        )
+        .expect("the old duplicate row is present");
+    let observations = Observations::open(&path).expect("the observations open");
+    let why = "The earlier reports were handled.";
+    let at = Time(d.clock);
+    assert_eq!(
+        observations.change(
+            why,
+            &[(1, ObservationChange::Deleted), (2, ObservationChange::Deleted)],
+            at
+        ),
+        Ok(Ok(vec![true, true]))
+    );
+    let deletion = [(at.0, r#""Deleted""#.to_string(), why.to_string())];
+    for number in [1, 2] {
+        assert_eq!(kept_changes(&path, number), deletion);
+    }
+    d.work = s.db.open().load(s.work).expect("the old rows load");
+    assert_eq!(positions(&d.work), [(writer, 1, 1), (writer, 1, 2)]);
+    let judge = running(&d);
+    d.end(handing_in(
+        &[("opinions", None), ("verdict", Some("yes"))],
+        &[first, new],
+    ));
+    let s = d.saving.as_ref().expect("saved");
+    let loaded = s.db.open().load(s.work).expect("the new rows load");
+    assert_eq!(positions(&loaded), [(writer, 1, 1), (writer, 1, 2), (judge, 1, 2)]);
+    assert_eq!(
+        texts_in_rows(&path),
+        [(1, first.to_string()), (2, first.to_string()), (3, new.to_string())]
+    );
+    assert_reports(&loaded, writer, 1, &[first, first]);
+    assert_reports(&loaded, judge, 1, &[first, new]);
+    for number in [1, 2] {
+        assert_eq!(kept_changes(&path, number), deletion);
+    }
+}
+
+#[test]
+fn reports_differing_only_in_edge_whitespace_keep_their_exact_text_after_restart() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let writer = running(&d);
+    let padded = "\tThe reader drops a record.\u{00a0}";
+    let without_tab = "The reader drops a record.\u{00a0}";
+    let without_space = "\tThe reader drops a record.";
+    let plain = "The reader drops a record.";
+    d.end(handing_in(&[("text", None)], &[padded]));
+
+    let s = d.saving.as_ref().expect("saved");
+    d.work = s.db.open().load(s.work).expect("the writer's observation loads");
+    let judge = running(&d);
+    let reports = [padded, without_tab, without_space, plain];
+    d.end(handing_in(&[("opinions", None), ("verdict", Some("yes"))], &reports));
+
+    let s = d.saving.as_ref().expect("saved");
+    let loaded = s.db.open().load(s.work).expect("the judge's observations load");
+    assert_reports(&loaded, writer, 1, &[padded]);
+    assert_reports(&loaded, judge, 1, &reports);
+    assert_eq!(
+        positions(&loaded),
+        [(writer, 1, 1), (judge, 1, 2), (judge, 1, 3), (judge, 1, 4)]
+    );
+    assert_eq!(
+        texts_in_rows(&s.db.path),
+        [
+            (1, padded.to_string()),
+            (2, without_tab.to_string()),
+            (3, without_space.to_string()),
+            (4, plain.to_string()),
+        ]
+    );
 }
 
 /// The texts the rows of the observations hold, by number, as a query reads them.
@@ -194,7 +304,9 @@ fn an_observation_whose_text_the_work_does_not_hold_is_a_fault_of_the_save_and_k
     d.end(handing_in(&[("text", None)], &["The only one."]));
     let path = d.saving.as_ref().expect("saved").db.path.clone();
     let mut changed = d.work.clone();
-    changed.observed.push(work::Observed { run, round: 1, n: 2 });
+    let mut positions = changed.observed.positions().clone();
+    positions.push(work::Observed { run, round: 1, n: 2 });
+    changed.observed = work::observations::Observations::for_part(positions);
     let s = d.saving.as_mut().expect("saved after each event");
     match s.store.save(s.work, &changed) {
         Err(store::Fault::Value { table, message }) => {

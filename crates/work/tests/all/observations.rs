@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use decide::RunId;
-use work::observations::{kept, text};
+use work::observations::{keep, text};
 use work::{Back, Observed, Said, Work};
 
 /// What a return that said these observations came back as.
@@ -14,7 +14,7 @@ fn returned(observations: &[&str]) -> Back {
         asks: Vec::new(),
         found: Vec::new(),
         said: Box::new(Said {
-            observations: observations.iter().map(|o| o.to_string()).collect(),
+            observations: observations.iter().map(|&o| o.into()).collect(),
             ..Said::default()
         }),
         engine: Vec::new(),
@@ -37,7 +37,11 @@ fn the_text_of_an_observation_is_the_one_its_return_holds_at_its_place() {
     work.back.insert((run, 1), returned(&["First.", "Second."]).into());
     work.back.insert((run, 2), Back::Asked(Vec::new()).into());
     work.back.insert((run, 3), returned(&["Third."]).into());
-    let found: Vec<(usize, usize, Option<&str>)> = (kept(&work, run).iter())
+    keep(&mut work, run);
+    let found: Vec<(usize, usize, Option<&str>)> = work
+        .observed
+        .positions()
+        .iter()
         .map(|o| (o.round, o.n, text(&work, o)))
         .collect();
     assert_eq!(
@@ -48,4 +52,16 @@ fn the_text_of_an_observation_is_the_one_its_return_holds_at_its_place() {
         let lacking = Observed { run, round, n };
         assert_eq!(text(&work, &lacking), None, "round {round}, place {n}");
     }
+}
+
+#[test]
+fn a_saved_return_keeps_the_original_json_array_of_observations() {
+    let original = r#"{"questions":[],"observations":["重复","First line.\nSecond line.","重复"]}"#;
+    let said: Said = serde_json::from_str(original).expect("an old return reads");
+    assert_eq!(
+        serde_json::to_value(&said).expect("the return writes"),
+        serde_json::from_str::<serde_json::Value>(original).expect("the expected JSON")
+    );
+    let without: Said = serde_json::from_str("{}").expect("the field was optional");
+    assert!(without.observations.is_empty());
 }

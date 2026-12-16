@@ -34,7 +34,7 @@ proc-macro2 = { workspace = true, features = ["span-locations"] }
 roxmltree.workspace = true
 rusqlite = { workspace = true, features = ["functions", "hooks", "limits"] }
 rustix = { workspace = true, features = ["process", "time"] }
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_ignored.workspace = true
 serde_json.workspace = true
 sha1_smol.workspace = true

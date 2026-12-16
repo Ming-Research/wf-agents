@@ -1553,8 +1553,7 @@ fn finish(
         dealt_with: Some(dealt_with),
         waits_for: waits,
     });
-    let observed = work::observations::kept(work, run);
-    work.observed.extend(observed);
+    work::observations::keep(work, run);
     if handed_in && let Some(cell) = &cell {
         handed_in::tell(flow, work, cell);
     }

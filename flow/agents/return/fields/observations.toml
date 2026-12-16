@@ -1,8 +1,8 @@
-# What the cell came across beyond the work, each kept as an observation of the installation.
+# What the cell came across beyond the work.
 told = "listed"
 words = '''
-`observations`: things you came across outside this work that are worth an item of their own, such as a defect or
-  something that should change. Write each as a text that says what it is and where.'''
+`observations`: Describe findings outside this work worth their own items and where they occur. For possible repeats,
+  check only this work’s earlier reports (`query` with `LIMIT` if unseen) and give only new evidence with context.'''
 
 [shape]
 type = "array"

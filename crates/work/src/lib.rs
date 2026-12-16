@@ -110,7 +110,7 @@ pub struct Work {
     /// Each try of an agent's round that began, with what it ran on, in order.
     pub ran: List<Ran>,
     /// The observations its runs kept as each finished, in the order they were kept (module [`observations`]).
-    pub observed: List<Observed>,
+    pub observed: observations::Observations,
     /// What the calls of each try of an agent's round to the model came to, where its carrier said, in order.
     pub measured: List<Measured>,
     /// Each try of an agent's round whose program left processes running as it ended, which were stopped, in order.
@@ -963,7 +963,7 @@ pub struct Said {
     pub questions: Vec<Question>,
     /// What its agent came across beyond the work, each a text.
     #[serde(default)]
-    pub observations: Vec<String>,
+    pub observations: Vec<Arc<str>>,
 }
 
 impl Said {

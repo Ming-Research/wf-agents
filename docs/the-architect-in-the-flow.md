@@ -285,6 +285,11 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 | A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is too large or of the wrong scope |
 | A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then the order of the policy's classes, then within a class the one the most items wait for |
 
+When an engineer's run finishes, the first occurrence of each full report text in that work becomes a numbered
+observation. The round history keeps every report as handed in. An engineer who may be repeating a finding checks
+earlier reports from the same work and gives new evidence with enough context to use it. Different full texts are
+registered separately, even when their previews match.
+
 Each time K1 wakes for new input, it also deals with up to five of the oldest observations no item has taken in,
 even while every slot is taken. It resumes from the last number in its notes and deletes that line when the list
 comes back empty. Section 7 of the architect's rules says how it deals with each observation.

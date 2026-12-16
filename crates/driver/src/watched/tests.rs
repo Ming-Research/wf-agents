@@ -889,12 +889,17 @@ fn a_work_whose_end_was_told_is_kept_apart_and_told_again_only_once_it_ended_aga
     let now = Time(1_800_000_000_000);
     let mut driver = opened(&dir, now);
     let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
-    let mut observing = Work::default();
-    observing.observed.push(work::Observed {
-        run: RunId(1),
-        round: 1,
-        n: 1,
-    });
+    let observing = Work {
+        observed: work::observations::Observations::for_part(
+            [work::Observed {
+                run: RunId(1),
+                round: 1,
+                n: 1,
+            }]
+            .into(),
+        ),
+        ..Work::default()
+    };
     let mut elsewhere = held(&items, 4, vec![ItemNumber(2)], paused(Vec::new()), None);
     elsewhere.item.project = Some("two".to_string());
     let works = vec![

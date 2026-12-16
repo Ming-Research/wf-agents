@@ -15,6 +15,7 @@ use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use work::observations::Observations;
 use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
@@ -1659,7 +1660,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?
     .into();
     // In the order they were kept, which their numbers keep.
-    out.observed = rows(
+    let observed = rows(
         db,
         query!(
             part,
@@ -1684,6 +1685,11 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?
     .into();
+    out.observed = if part == Part::Whole {
+        Observations::restore(observed, &out).map_err(|o| missing_observation_text(work, &o))?
+    } else {
+        Observations::for_part(observed)
+    };
     // Every entry has a time, as readers of the work take it: where one has none, it would be read as when nothing
     // happened or as now. Where each table ends, each entry is the latest of its table, and the moment that covers it
     // may be an earlier one.
@@ -1775,7 +1781,7 @@ pub(crate) fn save(
     let acted = placed_after("acted", &held.acted, &given.acted)?;
     let sessions = after("sessions", &held.sessions, &given.sessions, |s| s.at)?;
     let ran = after("ran", &held.ran, &given.ran, |r| r.at)?;
-    let observed = observed_after(&held.observed, &given.observed)?;
+    let observed = observed_after(held.observed.positions(), given.observed.positions())?;
     let measured = after("measured", &held.measured, &given.measured, |m| m.at)?;
     let left_behind = after("left_behind", &held.left_behind, &given.left_behind, |l| l.at)?;
     let said_sessions = after("said_sessions", &held.said_sessions, &given.said_sessions, |s| s.at)?;
@@ -2086,13 +2092,7 @@ pub(crate) fn save(
     }
     // Each observation after what came back, which it names, with its text, and numbered by the store as it is kept.
     for o in observed {
-        let text = work::observations::text(given, o).ok_or_else(|| Fault::Value {
-            table: "observations",
-            message: format!(
-                "the text {} of the observations of what came back of {}, run {}, round {}, is not in the work",
-                o.n, work, o.run.0, o.round
-            ),
-        })?;
+        let text = work::observations::text(given, o).ok_or_else(|| missing_observation_text(work, o))?;
         execute(
             db,
             "INSERT INTO observations (work, run, round, n, text) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -2641,12 +2641,13 @@ fn after_key<'a, K: Ord + Clone, V: PartialEq>(
 
 /// The observations the given work kept after the one the store numbered last of it (`held`, which holds that one or
 /// none), found from the list's end. Refused where the list does not hold that one.
-fn observed_after<'a>(held: &[Observed], given: &'a [Observed]) -> Result<&'a [Observed], Fault> {
+fn observed_after<'a>(held: &List<Observed>, given: &'a List<Observed>) -> Result<&'a [Observed], Fault> {
     let Some(last) = held.last() else {
-        return Ok(given);
+        return Ok(given.as_slice());
     };
-    match given.iter().rposition(|o| o == last) {
-        Some(i) => Ok(&given[i + 1..]),
+    let (found, after) = given.back_to(|o| o == last);
+    match found {
+        Some(_) => Ok(after),
         None => Err(diverged(
             "observations",
             Entry::Round {
@@ -2655,6 +2656,16 @@ fn observed_after<'a>(held: &[Observed], given: &'a [Observed]) -> Result<&'a [O
             },
             Divergence::Missing,
         )),
+    }
+}
+
+fn missing_observation_text(work: WorkNumber, o: &Observed) -> Fault {
+    Fault::Value {
+        table: "observations",
+        message: format!(
+            "the text {} of the observations of what came back of {}, run {}, round {}, is not in the work",
+            o.n, work, o.run.0, o.round
+        ),
     }
 }
 

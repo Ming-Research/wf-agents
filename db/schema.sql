@@ -1556,9 +1556,9 @@ CREATE TABLE acted (
 
 -- An observation: one a run kept as it finished, one an architect added, or one the engine added; numbered by the store
 -- as it is kept, counting from one, as the installation's. Every one has its `text`. One a run kept is the `n`th text,
--- counting from one, of the `observations` of what came back at the end of a round of the run, of the return the run
--- was taken on or of one sent back that no later return was made in a session holding: it has that return's `work`,
--- `run`, `round` and `n`, and its `text` is the one in that return, copied here so that a query reads it; its cell and
+-- counting from one, of the `observations` of a return the run was taken on or sent back. As a run finishes, it
+-- registers the first occurrence of each full text in the work, in round and report order. Each return is kept
+-- whole. The row names that return's `work`, `run`, `round` and `n`, with its `text` for queries. Its cell and
 -- when it was kept are in the work's records, the project it is of and the one that reported it are its work's item's,
 -- and it has no `title`. One an architect added has no work, run, round or `n`; it has `project` (the project it is of:
 -- whose items may take it in), `reported_by` (the project that reported it), `added_at` and, where it was given one,

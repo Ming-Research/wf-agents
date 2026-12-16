@@ -12,6 +12,7 @@ use driver::batch::{Adding, BatchAct, Changing, Named};
 use driver::entries::HAPPENED;
 use driver::{Asked, NewItem};
 use flow::{Source, compile};
+use rusqlite::Connection;
 use store::Storage;
 use work::{Actor, Handed, Question, Way, Work};
 
@@ -911,12 +912,124 @@ fn a_wait_and_an_observation_from_the_same_return_reach_the_same_architect_run()
     h.let_on(work);
     let mut came = hands_in(&[("text", None)]);
     came.said.questions = vec![question("scope", true)];
-    came.said.observations = vec!["There is no test for the file format.".to_string()];
+    came.said.observations = vec!["There is no test for the file format.".into()];
     let todos = h.returns(work, came);
 
     assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
     was_told_wait(&h, ours, item, "scope");
     assert!(architect_input(&h, ours, "happened").contains("There is no test for the file format."));
+}
+
+#[test]
+fn a_report_repeated_in_the_same_run_reaches_the_architect_once() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (_, work) = h.add(under(top, "a work that repeats a report", "asking"));
+    h.let_on(work);
+    let (run, _, _, _) = h.round(work);
+    let repeated = "There is no test for the file format.";
+    let new = "The reader also accepts a truncated file.";
+
+    let mut sent_back = writes_unasked("text");
+    sent_back.said.observations = vec![repeated.into()];
+    assert_eq!(rounds(&h.returns(work, sent_back)), [(work, "write".to_string(), 2)]);
+
+    let mut taken = hands_in(&[("text", None)]);
+    taken.said.observations = vec![repeated.into(), new.into()];
+    taken.said.questions = vec![question("scope", true)];
+    assert_eq!(rounds(&h.returns(work, taken)), [(ours, "K1".to_string(), 1)]);
+
+    let held = h.d().work(work).expect("the reporting work");
+    for (round, reports) in [(1, vec![repeated]), (2, vec![repeated, new])] {
+        let work::Back::Returned { said, .. } = &*held.work.back[&(run, round)] else {
+            panic!("round {round} did not keep its return");
+        };
+        assert_eq!(
+            said.observations.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
+            reports
+        );
+    }
+    let entries = told(&h, ours);
+    for report in [repeated, new] {
+        assert_eq!(
+            entries.iter().filter(|entry| entry.contains(report)).count(),
+            1,
+            "the architect's record was {entries:?}"
+        );
+    }
+}
+
+#[test]
+fn a_report_repeated_in_a_later_run_reaches_the_architect_once_per_work() {
+    let (mut h, top, ours) = with_project_architect();
+    let report = "The reader accepts a truncated file.";
+    for title in ["the first reporter", "the second reporter"] {
+        let (item, work) = h.add(under(top, title, "judged"));
+        h.on(work, wrote("request", Outsider::Person, None));
+        h.let_on(work);
+        let (writer, _, _, _) = h.round(work);
+        let mut draft = hands_in(&[("text", None)]);
+        draft.said.observations = vec![report.into()];
+        h.returns(work, draft);
+        let (judge, cell, _, _) = h.round(work);
+        assert_eq!(cell, "judge");
+        assert_ne!(judge, writer);
+        let mut verdict = hands_in(&[("opinions", None), ("verdict", Some("yes"))]);
+        verdict.said.observations = vec![report.into()];
+        h.returns(work, verdict);
+        let entries = told(&h, ours);
+        let first = format!(r#"write of {item} "{title}" reported an observation: {report}"#);
+        let reported: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.contains(title) && entry.ends_with(report))
+            .collect();
+        assert_eq!(reported, [&first]);
+    }
+}
+
+#[test]
+fn a_work_with_old_duplicate_rows_tells_its_architect_only_the_new_report_after_restart() {
+    let (mut h, top, ours) = with_project_architect();
+    let title = "a work with old observations";
+    let (item, work) = h.add(under(top, title, "judged"));
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.let_on(work);
+    let (writer, _, _, _) = h.round(work);
+    let repeated = "The reader accepts a truncated file.";
+    let new = "The reader drops the last record.";
+    let mut draft = hands_in(&[("text", None)]);
+    draft.said.observations = vec![repeated.into(), repeated.into()];
+    h.returns(work, draft);
+
+    // An older installation would have registered both positions in the raw return.
+    Connection::open(&h.db.path)
+        .expect("the database opens")
+        .execute(
+            "INSERT INTO observations (work, run, round, n, text) VALUES (?1, ?2, 1, 2, ?3)
+             ON CONFLICT (work, run, round, n) DO NOTHING",
+            (work.0, writer.0, repeated),
+        )
+        .expect("the old duplicate row is present");
+    let reports = |h: &H| {
+        told(h, ours)
+            .into_iter()
+            .filter(|entry| entry.contains(title) && (entry.ends_with(repeated) || entry.ends_with(new)))
+            .collect::<Vec<_>>()
+    };
+    let before = reports(&h);
+    assert!(!before.is_empty());
+    h.restart();
+    assert_eq!(reports(&h), before);
+    let (_, cell, _, _) = h.round(work);
+    assert_eq!(cell, "judge");
+    let mut verdict = hands_in(&[("opinions", None), ("verdict", Some("yes"))]);
+    verdict.said.observations = vec![repeated.into(), new.into()];
+    h.returns(work, verdict);
+
+    let mut expected = before;
+    expected.push(format!(r#"judge of {item} "{title}" reported an observation: {new}"#));
+    assert_eq!(reports(&h), expected);
 }
 
 #[test]

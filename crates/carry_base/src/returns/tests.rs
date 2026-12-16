@@ -288,7 +288,7 @@ fn what_a_return_says_beside_its_work_is_kept() {
                     why: "Settled by the request.".to_string(),
                 },
             ],
-            observations: vec!["The greeting has no test.".to_string()],
+            observations: vec!["The greeting has no test.".into()],
         }
     );
     assert!(said.waits());

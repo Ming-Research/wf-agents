@@ -305,7 +305,7 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         }
         came.said = Box::new(Said {
             questions,
-            observations: outcome.observations,
+            observations: outcome.observations.into_iter().map(Into::into).collect(),
         });
         self::questions(&came.said.questions, flow, words, &mut found);
     }

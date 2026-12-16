@@ -687,7 +687,7 @@ impl<H: Host> Inner<H> {
                         Ok(Done::HandsIn(Box::new(Came {
                             engine: checked.asks.into_iter().collect(),
                             said: Box::new(Said {
-                                observations: checked.observations,
+                                observations: checked.observations.into_iter().map(Into::into).collect(),
                                 ..Said::default()
                             }),
                             waits_for,
@@ -766,10 +766,11 @@ impl<H: Host> Inner<H> {
                     ];
                     match same_tree(&project.repo, checked, &merged).await {
                         Ok(true) => stop.merged(checked, &merged),
-                        Ok(false) => said.observations.push(fill(&words.merge.different_tree, &slots)),
+                        Ok(false) => said.observations.push(fill(&words.merge.different_tree, &slots).into()),
                         Err(why) => {
                             let slots = [slots[0], slots[1], slots[2], ("why", why.as_str())];
-                            said.observations.push(fill(&words.merge.trees_unreadable, &slots));
+                            said.observations
+                                .push(fill(&words.merge.trees_unreadable, &slots).into());
                         }
                     }
                 }

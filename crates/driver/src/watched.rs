@@ -493,7 +493,7 @@ impl OfWork {
             owner_waits: BTreeMap::new(),
             stood: BTreeSet::new(),
             questions,
-            observed: held.work.observed.len(),
+            observed: held.work.observed.positions().len(),
             depends_on: held.item.depends_on.clone(),
             planning_pause: held.kept().planning_pause().is_some(),
             main: main_key(held),
@@ -1623,7 +1623,7 @@ impl Driver {
             Happened::Observed { item, nth } => {
                 let observing = self.held_of(*item);
                 let observed = observing.zip(nth.checked_sub(1)).and_then(|(observing, at)| {
-                    let observed = observing.work.observed.get(at)?;
+                    let observed = observing.work.observed.positions().get(at)?;
                     Some((observing, observed))
                 });
                 let cell = observed.and_then(|(observing, observed)| {

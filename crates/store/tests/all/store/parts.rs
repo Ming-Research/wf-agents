@@ -409,7 +409,7 @@ fn every_list() -> Work {
             asks: Vec::new(),
             found: Vec::new(),
             said: Box::new(work::Said {
-                observations: vec!["An observation of the first round.".to_string()],
+                observations: vec!["An observation of the first round.".into()],
                 ..work::Said::default()
             }),
             engine: Vec::new(),
@@ -422,7 +422,7 @@ fn every_list() -> Work {
         .into(),
     );
     w.waited.insert((run, 1), 1_234);
-    w.observed.push(work::Observed { run, round: 1, n: 1 });
+    work::observations::keep(&mut w, run);
     w
 }
 
@@ -552,7 +552,14 @@ fn put(made: &mut Work, part: Work) {
     made.moments.extend(moments);
     made.sessions.extend(sessions);
     made.ran.extend(ran);
-    made.observed.extend(observed);
+    let positions = made
+        .observed
+        .positions()
+        .iter()
+        .chain(observed.positions())
+        .copied()
+        .collect();
+    made.observed = work::observations::Observations::for_part(positions);
     made.measured.extend(measured);
     made.left_behind.extend(left_behind);
     made.said_sessions.extend(said_sessions);
@@ -631,7 +638,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.kept_time.len(),
         whole.talked.len(),
         whole.remarks.len(),
-        whole.observed.len(),
+        whole.observed.positions().len(),
         whole.acted.len(),
     ];
     assert!(lists.iter().all(|n| *n > 0), "every list holds an entry: {lists:?}");
