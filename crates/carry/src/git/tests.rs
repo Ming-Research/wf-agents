@@ -160,6 +160,17 @@ impl Repo {
         place(&self.data, TAG, work)
     }
 
+    /// The local host as the installation makes it, with the words of this repository's file of the tool `run_tests`,
+    /// which every check of the host needs.
+    pub(crate) fn local(&self) -> crate::host::Local {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/tools/run_tests.toml"
+        ));
+        let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
+        crate::host::Local::new(self.project.clone(), self.check.clone()).saying(Some(&tool))
+    }
+
     /// A new repository, whose check is this command: a copy of the one [`make`] makes, made once.
     pub(crate) fn new(check: &str) -> Repo {
         Repo::made_once(check, "repository", "", |_| ())
@@ -707,7 +718,7 @@ pub(crate) async fn landing(repo: &Repo) -> String {
         place: &place,
         continues: None,
     };
-    let host = crate::host::Local::new(repo.project.clone(), repo.check.clone());
+    let host = repo.local();
     let mut stop = crate::held::Stop::never();
     let said = crate::host::Host::landing(&host, &branch, &main, &head, &mut stop).await;
     let at = work::Time(1_765_000_000_000);

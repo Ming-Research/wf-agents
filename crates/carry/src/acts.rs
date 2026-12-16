@@ -126,7 +126,7 @@ pub struct Checked {
     pub commit: String,
     /// The head of the main branch it was checked against.
     pub main: String,
-    /// What failed, with the end of what it said; none where everything passed, or where what failed holds it.
+    /// What failed, with what it printed, whole; none where everything passed, or where what failed holds it.
     pub failed: Option<String>,
     /// What failed and fails on the head of main as well, which holds the work without failing it: the work's change
     /// is not what fails it, and it waits for main to pass it ([`crate::host::Verdict::held`]).
@@ -2169,7 +2169,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_block_of_main_says_the_head_the_host_reads_whole_in_the_words_the_flow_gives() {
         let repo = Repo::new("true");
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         let head = host.main().await.expect("main is read");
         assert!(
             head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -2503,7 +2503,7 @@ pub(crate) mod tests {
 
     /// Checks the work in the repository with the local host, which must give a verdict.
     async fn checked_locally(repo: &Repo) -> Checked {
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         check_with(repo, &host, &mut Stop::never())
             .await
             .expect("the work is checked")
@@ -3178,7 +3178,7 @@ pub(crate) mod tests {
     async fn the_local_host_continues_a_branch_of_the_repository_and_no_pull_request() {
         let repo = Repo::new("true");
         let old = aside(&repo, "old.txt", "Old.\n");
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         assert_eq!(
             host.continued(&store::Continues::Branch("aside".to_string())).await,
             Ok(old)
@@ -3931,16 +3931,14 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_work_with_no_worktree_is_not_checked() {
         let repo = Repo::new("true");
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         assert!(check_with(&repo, &host, &mut Stop::never()).await.is_err());
     }
 
     #[tokio::test]
     async fn the_local_check_passes_a_committed_work_that_merges_and_passes_the_command() {
         let repo = Repo::new("test -f greeting.txt");
-        let started = start_with(&repo, &Local::new(repo.project.clone(), repo.check.clone()))
-            .await
-            .unwrap();
+        let started = start_with(&repo, &repo.local()).await.unwrap();
         let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let checked = checked_locally(&repo).await;
         assert_eq!(checked.failed, None);
@@ -3960,9 +3958,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_local_check_runs_on_a_checkout_of_the_commit_alone_and_takes_it_away() {
         let repo = Repo::new("test -f new.txt");
-        let started = start_with(&repo, &Local::new(repo.project.clone(), repo.check.clone()))
-            .await
-            .unwrap();
+        let started = start_with(&repo, &repo.local()).await.unwrap();
         let dir = &started.place.dir;
         commit(dir, "farewell.txt", "Bye.\n");
         std::fs::write(dir.join("new.txt"), "Forgotten.\n").unwrap();
@@ -3998,7 +3994,7 @@ pub(crate) mod tests {
             release.display(),
             ended.display()
         );
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         let work = start_with(&repo, &host).await.unwrap();
         let commit = commit(&work.place.dir, "farewell.txt", "Bye.\n");
         (repo, host, work.place, commit, files)
@@ -4014,12 +4010,7 @@ pub(crate) mod tests {
         let mut repo = Repo::new("true");
         let left = repo.data.join("left");
         repo.check = format!("sleep 30 >/dev/null 2>&1 & echo $! > '{}'", left.display());
-        let text = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../flow/agents/tools/run_tests.toml"
-        ));
-        let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
-        let host = Local::new(repo.project.clone(), repo.check.clone()).saying(Some(&tool));
+        let host = repo.local();
         let work = start_with(&repo, &host).await.unwrap();
         let commit = commit(&work.place.dir, "farewell.txt", "Bye.\n");
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
@@ -4179,9 +4170,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_checkout_a_stopped_engine_left_is_taken_away_before_the_next_is_made_and_with_the_work() {
         let repo = Repo::new("test -f farewell.txt");
-        let started = start_with(&repo, &Local::new(repo.project.clone(), repo.check.clone()))
-            .await
-            .unwrap();
+        let started = start_with(&repo, &repo.local()).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let left = git::checking(&started.place);
         run(
@@ -4207,11 +4196,9 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_local_check_fails_a_failing_command_with_the_end_of_what_it_said() {
+    async fn the_local_check_fails_a_failing_command_with_what_it_said() {
         let repo = Repo::new("echo the greeting is wrong >&2; exit 3");
-        let started = start_with(&repo, &Local::new(repo.project.clone(), repo.check.clone()))
-            .await
-            .unwrap();
+        let started = start_with(&repo, &repo.local()).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let failed = checked_locally(&repo).await.failed.expect("the check fails");
         assert!(failed.contains("the greeting is wrong"), "{failed}");
@@ -4220,9 +4207,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_local_check_fails_a_conflict_with_main_and_merges_nothing() {
         let repo = Repo::new("true");
-        let started = start_with(&repo, &Local::new(repo.project.clone(), repo.check.clone()))
-            .await
-            .unwrap();
+        let started = start_with(&repo, &repo.local()).await.unwrap();
         commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
         commit(&repo.project.repo, "greeting.txt", "Good day.\n");
         let failed = checked_locally(&repo).await.failed.expect("the check fails");
@@ -4239,7 +4224,7 @@ pub(crate) mod tests {
         // The check is stopped once its command runs, which the command says by a file.
         let runs = repo.data.join("runs");
         repo.check = format!("touch '{}'; exec sleep 30", runs.display());
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         let started = start_with(&repo, &host).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let held: Held<u8, ()> = Held::new();
@@ -4258,9 +4243,7 @@ pub(crate) mod tests {
         let mut repo = Repo::new("true");
         // Allowed, so that the check goes on to run its commands, none of which runs it.
         repo.project.allowed_config = vec!["core.fsmonitor".to_string()];
-        let started = start_with(&repo, &Local::new(repo.project.clone(), repo.check.clone()))
-            .await
-            .unwrap();
+        let started = start_with(&repo, &repo.local()).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let marked = repo.data.join("monitor-ran");
         let monitor = repo.data.join("monitor");
@@ -4276,13 +4259,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_check_refuses_what_the_works_own_worktree_configuration_names() {
         let mut repo = Repo::new("true");
-        start_with(&repo, &Local::new(repo.project.clone(), repo.check.clone()))
-            .await
-            .unwrap();
+        start_with(&repo, &repo.local()).await.unwrap();
         run(&repo.project.repo, &["config", "extensions.worktreeConfig", "true"]);
         run(&repo.place(WORK).dir, &["config", "--worktree", "core.editor", "vim"]);
         repo.project.allowed_config = vec!["extensions.worktreeconfig".to_string()];
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         let refused = check_with(&repo, &host, &mut Stop::never()).await.expect_err("refused");
         assert!(refused.contains("core.editor (worktree)"), "{refused}");
         assert!(!refused.contains("extensions"), "an allowed key is let be: {refused}");
@@ -4291,7 +4272,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_merge_refuses_a_main_that_moved_since_the_check() {
         let repo = Repo::new("true");
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         let started = start_with(&repo, &host).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let checked = checked_locally(&repo).await.commit;
@@ -4352,7 +4333,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_merge_given_again_after_it_was_made_finds_it_made() {
         let repo = Repo::new("true");
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         let started = start_with(&repo, &host).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let checked = checked_locally(&repo).await.commit;
@@ -4566,7 +4547,7 @@ pub(crate) mod tests {
         assert_eq!(seen_by(&acts, None, None).await, None);
         assert_eq!(seen_by(&acts, Some("Something else."), None).await, None);
         let local = Acts::new(
-            Arc::new(Local::new(repo.project.clone(), repo.check.clone())),
+            Arc::new(repo.local()),
             repo.project.clone(),
             repo.data.clone(),
             "0a1b2c3d".to_string(),
@@ -4897,7 +4878,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_local_host_gives_the_repositorys_main_and_merges_there() {
         let repo = Repo::new("true");
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         assert_eq!(host.main().await, Ok(run(&repo.project.repo, &["rev-parse", "main"])));
         let started = start_with(&repo, &host).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
@@ -4918,7 +4899,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_local_host_merges_by_the_installations_identity_and_refuses_a_commit_by_another() {
         let repo = Repo::new("true");
-        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let host = repo.local();
         let started = start_with(&repo, &host).await.unwrap();
         let dir = &started.place.dir;
         let main = run(&repo.project.repo, &["rev-parse", "main"]);

@@ -5,23 +5,12 @@
 use std::time::Duration;
 
 use decide::HaltId;
-use flow::agents::Tool;
 use tokio::sync::Mutex;
 
 use super::{Repo, WORK, commit, run};
 use crate::git::{self, Place};
 use crate::held::{Held, Stop};
 use crate::host::{Asking, Branch, Host, Local, Named};
-
-/// The local host as the installation makes it, with the words of this repository's file of the tool.
-fn local(repo: &Repo) -> Local {
-    let text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../flow/agents/tools/run_tests.toml"
-    ));
-    let tool: Tool = toml::from_str(text).expect("the file of run_tests reads");
-    Local::new(repo.project.clone(), repo.check.clone()).saying(Some(&tool))
-}
 
 fn branch(place: &Place) -> Branch<'_> {
     Branch {
@@ -86,7 +75,7 @@ async fn a_filter_refuses_the_call_before_the_worktree_is_looked_at() {
     let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
     crate::git::tests::marking(&program, &marked);
     crate::git::tests::filtering(&repo.project.repo, &program, &place.dir.join("greeting.txt"));
-    let host = local(&repo);
+    let host = repo.local();
     let (on, named, lock, mut stop) = (branch(&place), Named::default(), Mutex::new(()), Stop::never());
     let ran = host.run_tests(&on, &named, Asking::Call(HaltId(1)), &lock, &mut stop);
     let refused = ran.await.expect_err("the call is refused");
@@ -101,7 +90,7 @@ async fn a_command_that_fails_is_said_and_its_checkout_is_taken_away() {
         .await
         .unwrap();
     commit(&started.place.dir, "first.txt", "One.\n");
-    let said = said(&local(&repo), &repo, 1, &Named::default()).await;
+    let said = said(&repo.local(), &repo, 1, &Named::default()).await;
     assert!(said.contains("said-by-the-command"), "{said}");
     assert!(
         said.contains("failed") && !said.contains("passed"),
@@ -124,7 +113,7 @@ async fn a_name_that_is_no_commit_refuses_the_call_and_runs_nothing_and_leaves_n
         .unwrap();
     commit(&started.place.dir, "first.txt", "One.\n");
     for (call, name) in [(1, "no-such-commit"), (2, "--help"), (3, "greeting.txt")] {
-        let said = said(&local(&repo), &repo, call, &on(name)).await;
+        let said = said(&repo.local(), &repo, call, &on(name)).await;
         assert!(
             said.starts_with("Nothing was run: git finds no commit"),
             "{name}: {said}"
@@ -157,7 +146,7 @@ async fn a_merge_not_committed_refuses_the_call_unless_a_commit_is_named() {
         .output()
         .expect("git runs");
     assert!(!merged.status.success(), "the merge conflicts");
-    let host = local(&repo);
+    let host = repo.local();
     let said_first = said(&host, &repo, 1, &Named::default()).await;
     assert!(said_first.starts_with("A merge is under way"), "{said_first}");
     assert!(said_first.contains("clash.txt"), "{said_first}");
@@ -179,7 +168,7 @@ async fn names_outside_ascii_are_said_as_written_in_what_a_call_tells_of_the_wor
     let dir = &started.place.dir;
     commit(dir, "问好.txt", "Hello.\n");
     std::fs::write(dir.join("笔记.txt"), "Notes.\n").unwrap();
-    let host = local(&repo);
+    let host = repo.local();
     let untracked = said(&host, &repo, 1, &Named::default()).await;
     assert!(
         untracked.contains("笔记.txt") && !untracked.contains("\\3"),
@@ -201,7 +190,7 @@ async fn a_call_withdrawn_while_its_command_runs_takes_its_checkout_away() {
         .await
         .unwrap();
     commit(&started.place.dir, "first.txt", "One.\n");
-    let host = local(&repo);
+    let host = repo.local();
     let place = repo.place(WORK);
     let held: Held<u8, ()> = Held::new();
     let mut stop = held.hold(1, ()).expect("held");
@@ -243,7 +232,7 @@ async fn a_call_asked_again_does_not_see_what_the_stopped_one_left_in_its_checko
         &["worktree", "add", "--detach", &left.display().to_string(), &first],
     );
     std::fs::write(left.join("stray.txt"), "left by a stopped engine\n").unwrap();
-    let said = said(&local(&repo), &repo, 1, &Named::default()).await;
+    let said = said(&repo.local(), &repo, 1, &Named::default()).await;
     assert!(said.contains("passed") && said.contains("first.txt"), "{said}");
     assert!(!said.contains("stray.txt"), "{said}");
     assert!(!left.exists());
@@ -270,10 +259,12 @@ async fn an_annotated_tag_named_runs_the_commit_it_points_to() {
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = repo.place(WORK);
     let (on_branch, named) = (branch(&place), on("v1"));
-    let said = (local(&repo).run_tests(&on_branch, &named, Asking::Call(HaltId(1)), &Mutex::new(()), &mut stop))
-        .await
-        .expect("it runs")
-        .expect("nothing stopped it");
+    let said = (repo
+        .local()
+        .run_tests(&on_branch, &named, Asking::Call(HaltId(1)), &Mutex::new(()), &mut stop))
+    .await
+    .expect("it runs")
+    .expect("nothing stopped it");
     assert!(said.contains("first.txt") && !said.contains("second.txt"), "{said}");
     let mut ran = Vec::new();
     while let Ok(message) = came.try_recv() {

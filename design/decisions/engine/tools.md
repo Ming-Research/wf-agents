@@ -136,9 +136,11 @@ A result is kept whole only where its tool brings in what the store lacks; a rou
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
 
-### decision a-failed-step-is-kept-whole-and-given-as-a-tests-output-is
-The engine keeps the whole of the step that failed a job with no failed test of its own in the result, and a round is given it cut as a failed test's output is, the whole in the result's file.
-- replaced: Keeping only the last 4000 bytes of that step was on main; the architect changed it for the owner, because a proof check with many long errors could not be read whole, and two extra runs were spent reading them in parts.
+### decision a-checks-output-is-kept-whole-and-given-as-a-tests-output-is
+The engine keeps whole what a check printed for a round, a CI job's failed step or the local check command's output, and gives it cut as a failed test's output is, the whole in the result's file.
+- replaced: Keeping only the last 4000 bytes of the step that failed a job with no failed test of its own was on main; the architect changed it for the owner, because a proof check with many long errors could not be read whole, and two extra runs were spent reading them in parts.
+- replaced: Keeping only the last 4000 bytes of the local check command's output in a verdict, with no file, was on main; the architect changed it for the owner, because a check with many long errors could not be read whole on the local host either.
+- replaced: Giving a round the first 20000 bytes of the local check command's output in `run_tests`, its end cut off, was on main; the architect changed it for the owner, because the errors are at the end of the output, and the same cut as GitHub's gives its beginning and its end.
 
 ### decision a-cut-results-file-is-for-the-round-it-is-given-to
 The file that holds a result whole is written, from what the work and the store hold, as a round given that result is made ready, and is kept for that round alone.

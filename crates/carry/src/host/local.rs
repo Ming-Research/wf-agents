@@ -14,7 +14,7 @@ use tokio::sync::Mutex;
 
 use super::{
     Asking, Branch, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
-    commit_to_run, continuing,
+    commit_to_run, continuing, output,
 };
 use crate::git;
 use crate::held::Stop;
@@ -34,6 +34,9 @@ pub struct Local {
     env: Vec<String>,
     /// What `run_tests` says here, from the tool's file beside the flows.
     words: Option<LocalWords>,
+    /// The words that say what a check or a test printed (`[result] output` of the tool's file), which the command's
+    /// output is said in as a failed test's is.
+    output: Option<String>,
     /// What `run_tests` says of the commit it runs, whichever the host.
     commit: Option<CommitWords>,
 }
@@ -45,6 +48,7 @@ impl Local {
             check: Swap::new(check),
             env: Vec::new(),
             words: None,
+            output: None,
             commit: None,
         }
     }
@@ -58,6 +62,7 @@ impl Local {
     /// The host that says what `run_tests` says in the words of the tool's file.
     pub fn saying(mut self, tool: Option<&Tool>) -> Local {
         self.words = tool.and_then(|tool| tool.local.clone());
+        self.output = tool.and_then(|tool| tool.result.as_ref().map(|result| result.output.clone()));
         self.commit = tool.and_then(|tool| tool.commit.clone());
         self
     }
@@ -80,10 +85,44 @@ impl Local {
             .ok_or_else(|| "the words of run_tests (agents/tools/run_tests.toml) have no [commit]".to_string())
     }
 
-    /// Runs the check command in the directory for what asks, and says whether it passed with what it said; none where
-    /// it was told to stop. What the command left running in its group is said ([`Stop::left_behind`]).
-    async fn run(&self, dir: &Path, asking: Asking, stop: &mut Stop) -> Result<Option<String>, String> {
+    /// Whether the words the host says a check in are all there, which is asked before a command is run: `[local]` and
+    /// `[result] output` of the tool's file.
+    fn needs_words(&self) -> Result<(), String> {
+        self.words()?;
+        self.output_words().map(|_| ())
+    }
+
+    /// What the words of `[result] output` say, or why there are none.
+    fn output_words(&self) -> Result<&str, String> {
+        (self.output.as_deref())
+            .ok_or_else(|| "the words of run_tests (agents/tools/run_tests.toml) have no [result]".to_string())
+    }
+
+    /// What the check command said of itself, as the words `[local] ran` say it: the command, how it ended, and the
+    /// whole of what it printed, said as what a failed test printed is, so that a round is given it cut as that is.
+    fn said(&self, check: &str, outcome: &str, printed: &[u8]) -> Result<String, String> {
         let words = self.words()?;
+        let printed = output::said(self.output_words()?, &String::from_utf8_lossy(printed));
+        Ok(fill(
+            &words.ran,
+            &[("command", check), ("outcome", outcome), ("said", &printed)],
+        ))
+    }
+
+    /// How the command ended, in the words of `[local]`.
+    fn outcome(&self, status: std::process::ExitStatus) -> Result<String, String> {
+        let words = self.words()?;
+        Ok(match status.success() {
+            true => words.passed.clone(),
+            false => fill(&words.failed, &[("status", &status.to_string())]),
+        })
+    }
+
+    /// Runs the check command in the directory for what asks, and says whether it passed with the whole of what it
+    /// said ([`Local::said`]); none where it was told to stop. What the command left running in its group is said
+    /// ([`Stop::left_behind`]).
+    async fn run(&self, dir: &Path, asking: Asking, stop: &mut Stop) -> Result<Option<String>, String> {
+        self.needs_words()?;
         let check = self.check.get();
         let check = check.as_str();
         let ran = process::run(process::shell(check, dir, &self.env), None, None, stop).await?;
@@ -94,16 +133,7 @@ impl Local {
             return Ok(None);
         };
         stop.left_behind(asking, left);
-        let outcome = if status.success() {
-            words.passed.clone()
-        } else {
-            fill(&words.failed, &[("status", &status.to_string())])
-        };
-        let said = String::from_utf8_lossy(&stdout);
-        Ok(Some(fill(
-            &words.ran,
-            &[("command", check), ("outcome", &outcome), ("said", &said)],
-        )))
+        Ok(Some(self.said(check, &self.outcome(status)?, &stdout)?))
     }
 }
 
@@ -152,7 +182,9 @@ impl Host for Local {
     /// part of what is judged. The checkout is taken away when the command ends, or is stopped. The checkout is made
     /// and taken away holding the repository, which registers and drops a worktree there as the acts' own do; the
     /// command runs without it. The command is the one check of the local host and cannot run a part of itself, so
-    /// every part asked for is judged by the whole command, and a failure is of the whole ([`Part::Whole`]).
+    /// every part asked for is judged by the whole command, and a failure is of the whole ([`Part::Whole`]). What a
+    /// failed check printed is said whole, as `run_tests` says it ([`Local::said`]), so that a round is given it cut as
+    /// a failed test's output is.
     async fn judge(
         &self,
         branch: &Branch<'_>,
@@ -163,6 +195,9 @@ impl Host for Local {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
+        // The words are asked for before anything runs, as `run_tests` and the check on GitHub do: a host with none
+        // says so at every check and not only at one that fails.
+        self.needs_words()?;
         let held = self.check.get();
         let check = held.as_str();
         let dir = {
@@ -186,10 +221,9 @@ impl Host for Local {
             stop.left_behind(asking, *left);
         }
         let failed = match ran {
-            Ran::Ended { status, stdout, .. } if !status.success() => Some(format!(
-                "The check `{check}` failed ({status}). The end of what it said:\n{}",
-                process::tail(&stdout)
-            )),
+            Ran::Ended { status, stdout, .. } if !status.success() => {
+                Some(self.said(check, &self.outcome(status)?, &stdout)?)
+            }
             Ran::Ended { .. } => None,
             Ran::Stopped => {
                 taken?;
@@ -420,7 +454,7 @@ mod tests {
     #[test]
     fn the_local_repository_has_no_pull_request_to_link() {
         let repo = Repo::new("true");
-        assert_eq!(Local::new(repo.project.clone(), repo.check.clone()).pull_at(12), None);
+        assert_eq!(repo.local().pull_at(12), None);
     }
 
     // The local repository has no pull requests, so it cannot say by which a commit of main came in: it says so, and not
@@ -428,9 +462,7 @@ mod tests {
     #[tokio::test]
     async fn the_local_repository_cannot_say_which_pull_request_a_commit_of_main_came_in_by() {
         let repo = Repo::new("true");
-        let said = Local::new(repo.project.clone(), repo.check.clone())
-            .main_pulls(&["a".repeat(40)])
-            .await;
+        let said = repo.local().main_pulls(&["a".repeat(40)]).await;
         assert_eq!(said, Ok(None));
     }
 
@@ -439,25 +471,13 @@ mod tests {
     #[tokio::test]
     async fn the_local_repository_says_no_pull_request_is_merged() {
         let repo = Repo::new("true");
-        let said = Local::new(repo.project.clone(), repo.check.clone())
-            .pull_merged(12)
-            .await;
+        let said = repo.local().pull_merged(12).await;
         assert_eq!(
             said,
             Ok(service::PullMerged::NotMerged(
                 "the project's repository is local and has no pull request 12".to_string()
             ))
         );
-    }
-
-    /// The local host as the installation makes it, with the words of this repository's file of the tool.
-    fn local(repo: &Repo) -> Local {
-        let text = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../flow/agents/tools/run_tests.toml"
-        ));
-        let tool: Tool = toml::from_str(text).expect("the file of run_tests reads");
-        Local::new(repo.project.clone(), repo.check.clone()).saying(Some(&tool))
     }
 
     fn branch(place: &Place) -> Branch<'_> {
@@ -504,7 +524,7 @@ mod tests {
             .unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
         let cell = Swap::new(repo.check.clone());
-        let host = local(&repo).checking(cell.clone());
+        let host = repo.local().checking(cell.clone());
         let before = said(&host, &repo, 1, &Named::default()).await;
         assert!(before.contains("the first command ran"), "{before}");
         cell.set("echo the second command ran".to_string());
@@ -525,7 +545,7 @@ mod tests {
             .unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
         std::fs::write(started.place.dir.join("forgotten.txt"), "Left.\n").unwrap();
-        let said = said(&local(&repo), &repo, 1, &Named::default()).await;
+        let said = said(&repo.local(), &repo, 1, &Named::default()).await;
         let (untracked, result) = said.split_once("\n\n").expect(&said);
         assert!(untracked.starts_with("These files are not tracked by git"), "{said}");
         assert!(untracked.ends_with("forgotten.txt"), "{said}");
@@ -545,7 +565,7 @@ mod tests {
             .unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
         std::fs::write(started.place.dir.join("first.txt"), "Changed.\n").unwrap();
-        let said = said(&local(&repo), &repo, 1, &Named::default()).await;
+        let said = said(&repo.local(), &repo, 1, &Named::default()).await;
         assert!(
             said.starts_with("The worktree has changes to tracked files that are not committed"),
             "{said}"
@@ -576,7 +596,7 @@ mod tests {
             .unwrap();
         let first = commit(&started.place.dir, "first.txt", "One.\n");
         let second = commit(&started.place.dir, "second.txt", "Two.\n");
-        let host = local(&repo);
+        let host = repo.local();
         let on = |commit: &String| Named {
             commit: Some(commit.clone()),
             ..Named::default()
@@ -618,7 +638,7 @@ mod tests {
             .await
             .unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
-        let host = local(&repo);
+        let host = repo.local();
         let named = Named::default();
         let repository = Mutex::new(());
         let mut first = Box::pin(said_under(&host, &repo, 1, &named, &repository));
@@ -678,5 +698,73 @@ mod tests {
         for call in ["call-1", "call-2"] {
             assert!(!git::checking_of(&started.place, call).exists(), "{call} is taken away");
         }
+    }
+
+    /// The verdict of the host on the last commit of the work's branch, the work started in `repo` with a commit of its
+    /// own, against main's head.
+    async fn verdict_of(host: &Local, repo: &Repo) -> Result<Option<Verdict>, Failed> {
+        let place = repo.place(WORK);
+        let started = git::start(&repo.project, &place, "main", "main").await.unwrap();
+        commit(&started.place.dir, "first.txt", "One.\n");
+        let head = crate::git::tests::run(&repo.project.repo, &["rev-parse", &place.reference()]);
+        let main = crate::git::tests::run(&repo.project.repo, &["rev-parse", "main"]);
+        host.verdict_at(
+            &branch(&place),
+            &head,
+            &main,
+            Asking::Round(decide::RunId(1), 1),
+            &Mutex::new(()),
+            &mut Stop::never(),
+        )
+        .await
+    }
+
+    // A check that fails is said by all that it printed, as what a failed test printed is said, so that a round is given
+    // it cut as that is and its file holds the whole: the old end of 4,000 bytes cut off a long list of errors, which
+    // had then to be read by running the check again.
+    #[tokio::test]
+    async fn a_check_that_fails_is_said_by_the_whole_of_what_it_printed_as_what_a_failed_test_printed_is() {
+        let repo = Repo::new("seq 1 3000; echo 'error: the last line'; exit 3");
+        let verdict = verdict_of(&repo.local(), &repo)
+            .await
+            .expect("the check runs")
+            .expect("it is not stopped");
+        let failed = verdict.failed.expect("the check failed");
+        assert!(
+            failed.starts_with("The check `seq 1 3000; echo 'error: the last line'; exit 3` failed ("),
+            "{failed}"
+        );
+        let whole: String = (1..=3000).map(|n| format!("{n}\n")).collect();
+        assert!(
+            failed.ends_with(&format!("\n  What it said:\n```\n{whole}error: the last line\n```")),
+            "{} bytes: {failed}",
+            failed.len()
+        );
+        assert!(whole.len() > 3 * process::TAIL, "more than the old end kept of it");
+        assert_eq!(verdict.part, Some(Part::Whole));
+    }
+
+    // A check that passes has no failure to say.
+    #[tokio::test]
+    async fn a_check_that_passes_says_no_failure() {
+        let repo = Repo::new("seq 1 3000");
+        let verdict = verdict_of(&repo.local(), &repo)
+            .await
+            .expect("the check runs")
+            .expect("it is not stopped");
+        assert_eq!((verdict.failed, verdict.part), (None, None));
+    }
+
+    // A host with none of the words of the tool's file says so before it runs the command, at every check and not only
+    // at one that fails: the command here leaves a file where it runs, and the file is not there.
+    #[tokio::test]
+    async fn a_host_with_no_words_says_so_and_runs_no_check() {
+        let mut repo = Repo::new("true");
+        let left = repo.data.join("ran");
+        repo.check = format!("touch '{}'", left.display());
+        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let refused = verdict_of(&host, &repo).await.expect_err("the check is refused");
+        assert!(refused.why.contains("have no [local]"), "{}", refused.why);
+        assert!(!left.exists(), "the command was run");
     }
 }

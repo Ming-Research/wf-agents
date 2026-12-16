@@ -41,8 +41,8 @@
 //! What is said of a run: each test, with what became of it, how long it took and what a failed one said; and each
 //! job of the workflow, with how it ended and, where it ran to a conclusion, the wall time GitHub records for it. A
 //! run that uploaded no JUnit the engine can read is said so: no result is guessed from a log. A job that failed with
-//! no failed test of its own to say why, as a lint, is said with the end of what the step that failed it printed, read
-//! from its log on GitHub with the engine's token (`log`); a log that cannot be read is said so, and nothing else.
+//! no failed test of its own to say why, as a lint, is said with what the step that failed it printed, whole, read from
+//! its log on GitHub with the engine's token (`log`); a log that cannot be read is said so, and nothing else.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,10 +65,11 @@ use super::lot::LotInput;
 use super::machines::{HoldOf, Idle, Placed, Why};
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
-use super::{GitHub, Given, log, output};
+use super::{GitHub, Given, log};
 use crate::comparing;
 use crate::git;
 use crate::held::Stop;
+use crate::host::output;
 use crate::host::{Asking, Budgets, Failed, Measure, Named, NewTest, Part, Verdict};
 use crate::programs::Git;
 use decide::Obstacle;
@@ -5485,7 +5486,7 @@ fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd], also: Option<St
         return line;
     };
     let below = match &end.said {
-        Ok(said) => fill(&words.output, &[("said", &output::fenced(&output::plain(said)))]),
+        Ok(said) => output::said(&words.output, said),
         Err(why) => {
             let why: Vec<&str> = why.split_whitespace().collect();
             fill(&words.log_unreadable, &[("why", &why.join(" "))])
@@ -5588,8 +5589,7 @@ fn case_lines(words: &ResultWords, case: &Case, also: Option<String>, limit: Opt
     if case.outcome == results::Outcome::Failed
         && let Some(said) = &case.said
     {
-        let said = output::fenced(&output::plain(said));
-        lines.push(fill(&words.output, &[("said", &said)]));
+        lines.push(output::said(&words.output, said));
     }
     lines
 }

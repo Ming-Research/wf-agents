@@ -19,6 +19,7 @@
 mod continuing;
 pub mod github;
 mod local;
+pub(crate) mod output;
 
 #[cfg(test)]
 #[path = "host/tests/fake.rs"]

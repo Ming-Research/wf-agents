@@ -39,7 +39,7 @@ fn line(line: &str) -> String {
         None if is_stamp(line) => "",
         _ => line,
     };
-    super::output::without_controls(text)
+    crate::host::output::without_controls(text)
 }
 
 /// Whether a word is a time as GitHub writes one before each line of a log, `2026-11-21T09:47:49.0473549Z`: in UTC,

@@ -3061,8 +3061,9 @@ pub struct ResultWords {
     pub not_run: String,
     /// A name asked for, no test of the run has it, and a unit was not built: `{why}`.
     pub not_built: String,
-    /// What a test that failed said, as the results hold it, whole, or what the step that failed a job with no failed
-    /// test of its own printed, as the job's log holds it, whole: `{said}`.
+    /// What a test that failed said, as the results hold it, whole, what the step that failed a job with no failed
+    /// test of its own printed, as the job's log holds it, whole, or what the local host's check command printed,
+    /// whole: `{said}`.
     pub output: String,
     /// The most bytes of one such text, of a test or of a step, that a round is given of a result
     /// ([`ResultWords::given`]): its beginning and its end, where it is longer, and between them `output_cut`, in
@@ -3151,11 +3152,11 @@ pub struct ResultWords {
 }
 
 impl ResultWords {
-    /// A text made as a result is, as a round is given it: what each test that failed said and what each step that
-    /// failed a job printed, which `output` puts in a fence after its first words, is given in at most `output_bytes`,
-    /// its beginning and its end, with `output_cut` between them where it is longer; the rest of the text, and what
-    /// said no more than that, as it is. The records keep the text whole, and one test or step cannot take the room of
-    /// the others.
+    /// A text made as a result is, as a round is given it: what each test that failed said, what each step that failed
+    /// a job printed and what the local host's check command printed, which `output` puts in a fence after its first
+    /// words, is given in at most `output_bytes`, its beginning and its end, with `output_cut` between them where it is
+    /// longer; the rest of the text, and what said no more than that, as it is. The records keep the text whole, and
+    /// one of them cannot take the room of the others.
     pub fn given(&self, text: &str) -> String {
         self.given_marked(text).0
     }
@@ -3400,7 +3401,8 @@ pub struct GithubWords {
 /// What `run_tests` says where the host is the local repository.
 #[derive(Clone, Debug, Deserialize)]
 pub struct LocalWords {
-    /// What the project's command said: `{command}`, `{outcome}`, `{said}`.
+    /// What the project's command said: `{command}`, `{outcome}`, and `{said}`, whole what it printed, said with `output`
+    /// of `[result]` as a failed test's output is.
     pub ran: String,
     pub passed: String,
     /// `{status}` how it ended.
@@ -3478,8 +3480,9 @@ pub struct ResultGiven {
     /// What follows a result cut: `{given}` the bytes of it given, `{size}` the bytes it is whole, `{file}` the file
     /// that holds it whole.
     pub cut: String,
-    /// What follows a result in which what a test said was cut and which is not cut at its bound: `{size}` the bytes it
-    /// is whole, `{file}` the file that holds it whole. Only a tool that says what each test said (`result`) cuts so,
+    /// What follows a result in which what a test, a step or a check command printed was cut and which is not cut at
+    /// its bound: `{size}` the bytes it is whole, `{file}` the file that holds it whole. Only a tool that says what each
+    /// test said (`result`) cuts so,
     /// and holds it; any other leaves it out ([`read`] refuses the file of a tool that has it wrong).
     #[serde(default)]
     pub cut_each: String,
@@ -4462,12 +4465,15 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
         {
             return Err(format!("{}: fast.budget: {why}", file.display()));
         }
-        // What follows a result in which what a test said was cut is said only of a tool that says what each test said.
+        // What follows a result in which what a test, a step or a command printed was cut is said only of a tool that says
+        // what each test said.
         if let Some(given) = &tool.given
             && given.cut_each.is_empty() == tool.result.is_some()
         {
             let what = match tool.result.is_some() {
-                true => "[given] lacks cut_each, which follows a result in which what a test said was cut",
+                true => {
+                    "[given] lacks cut_each, which follows a result in which what a test, a step or a command printed was cut"
+                }
                 false => "[given] has cut_each, which only a tool with a [result] says",
             };
             return Err(format!("{}: {what}", file.display()));

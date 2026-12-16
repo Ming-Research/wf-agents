@@ -20,7 +20,7 @@ use tokio::sync::Mutex as Held;
 use super::{Repo, WHOSE, WORK, commit, landing, run};
 use crate::git::{self, Place};
 use crate::host::fake::Fake;
-use crate::host::{Asking, Branch, Host, Local, Named, Verdict};
+use crate::host::{Asking, Branch, Host, Named, Verdict};
 use crate::programs::{Git, Purpose};
 
 /// A start the entry made: its purpose and its program, and, where its caller gives them, its directory and its
@@ -149,16 +149,6 @@ async fn begun(repo: &Repo) -> String {
         .expect("the work starts");
     commit(&repo.place(WORK).dir, "farewell.txt", "Bye.\n");
     commit(&repo.project.repo, "weather.txt", "Sunny.\n")
-}
-
-/// The local host as the installation makes it, with the words of this repository's file of the tool.
-fn local(repo: &Repo) -> Local {
-    let text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../flow/agents/tools/run_tests.toml"
-    ));
-    let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
-    Local::new(repo.project.clone(), repo.check.clone()).saying(Some(&tool))
 }
 
 #[tokio::test]
@@ -380,7 +370,7 @@ async fn the_merge_on_the_local_host() {
         .expect("the work starts");
     commit(&place.dir, "farewell.txt", "Bye.\n");
     let checked = landing(&repo).await;
-    let host = local(&repo);
+    let host = repo.local();
     let (merged, starts) = counted(
         &repo,
         crate::acts::merge(
@@ -411,7 +401,7 @@ async fn the_removal_of_a_works_worktree() {
 #[tokio::test]
 async fn a_look_of_the_watch_of_main() {
     let repo = Repo::new("true");
-    let host = local(&repo);
+    let host = repo.local();
     let look = async {
         git::repository_configuration(&repo.project).await?;
         host.main().await
@@ -466,7 +456,7 @@ async fn a_call_of_run_tests_on_the_local_host() {
     let repo = Repo::new("true");
     begun(&repo).await;
     let place = repo.place(WORK);
-    let host = local(&repo);
+    let host = repo.local();
     let mut stop = crate::held::Stop::never();
     let asking = Asking::Call(decide::HaltId(2));
     let (said, starts) = counted(
@@ -493,7 +483,7 @@ async fn the_verdict_of_the_local_host() {
     let main = begun(&repo).await;
     let place = repo.place(WORK);
     let commit = run(&repo.project.repo, &["rev-parse", &place.reference()]);
-    let host = local(&repo);
+    let host = repo.local();
     let mut stop = crate::held::Stop::never();
     let (verdict, starts) = counted(
         &repo,

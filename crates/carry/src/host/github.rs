@@ -58,7 +58,6 @@ pub mod machines;
 mod merging;
 mod metrics;
 mod nightly;
-mod output;
 mod record;
 mod recovery;
 mod results;

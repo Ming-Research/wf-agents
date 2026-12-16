@@ -736,7 +736,7 @@ async fn with_the_local_host_a_lot_of_two_lands_by_one_fast_forward_of_main() {
     let repo = Repo::new("true");
     let works = [(1, "one.txt", "One.\n"), (2, "two.txt", "Two.\n")];
     let (list, places, main) = started(&repo, &works).await;
-    let host = crate::host::Local::new(repo.project.clone(), repo.check.clone());
+    let host = repo.local();
     let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
     let (mut s1, mut s2) = (Stop::never(), Stop::never());
     let (one, two) = tokio::join!(

@@ -751,29 +751,19 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::git::tests::{Repo, TAG};
-    use crate::host::Local;
     use crate::host::fake::{Asked, Fake};
     use crate::programs::Git;
 
     const WORK: WorkNumber = WorkNumber(1);
 
     /// The local host, saying what `run_tests` says as this repository's file beside the flows has it.
-    fn local(repo: &Repo) -> Local {
-        let text = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../flow/agents/tools/run_tests.toml"
-        ));
-        let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
-        Local::new(repo.project.clone(), repo.check.clone()).saying(Some(&tool))
-    }
-
     async fn answered(repo: &Repo, name: &str) -> String {
         answered_with(repo, name, "", &[]).await
     }
 
     /// The tool's answer to this input, the check being given these variables of the engine's environment.
     async fn answered_with(repo: &Repo, name: &str, input: &str, env: &[String]) -> String {
-        let host = local(repo).giving(env.to_vec());
+        let host = repo.local().giving(env.to_vec());
         answered_on(&host, repo, name, input).await
     }
 
@@ -893,7 +883,7 @@ pub(crate) mod tests {
         let text = &shown[&HaltId(1)].full;
         let file = dir.join("1.txt");
         let each = format!(
-            "(What some tests said is cut above. The whole result, {} bytes, is in the file {}.)",
+            "(Some of what is said above is cut. The whole result, {} bytes, is in the file {}.)",
             one.len(),
             file.display()
         );
@@ -1020,6 +1010,60 @@ pub(crate) mod tests {
             .unwrap();
         let file = std::fs::read_to_string(dir.join("1.txt")).unwrap();
         assert!(file.contains("error: Proof.lean:12:3: the error in the middle of the step\n"));
+        assert_eq!(*work.results[&HaltId(1)], *said);
+    }
+
+    // What the project's check command printed on the local host is said as what a failed test said is, so it is given
+    // in the bytes the tool's words allow too, its last line, where the error is, kept and its middle left out, the
+    // colours that were in it gone, and the file the words name holds the whole of it. The result is under its bound
+    // once cut, so the words that follow it say that something above is cut. The records hold it whole.
+    #[tokio::test]
+    async fn what_a_local_check_printed_is_given_cut_as_a_test_s_output_is_and_its_file_holds_it_whole() {
+        let repo = Repo::new("seq 1 4000; printf 'error: \\033[91mthe last line\\033[0m\\n'; exit 1");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let said = answered(&repo, RUN_TESTS).await;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = files_dir(temp.path(), TAG, WORK);
+        let mut tools = bounded();
+        tools
+            .get_mut(RUN_TESTS)
+            .and_then(|tool| tool.given.as_mut())
+            .expect("run_tests is given cut")
+            .bound = 20_000;
+        let words = tools[RUN_TESTS].result.clone().expect("run_tests says a result");
+        assert!(said.contains("\n2000\n") && said.len() > 4 * words.output_bytes && said.len() < 20_000);
+        assert!(
+            said.starts_with("The check `seq 1 4000;") && said.ends_with("\nerror: the last line\n```"),
+            "{said}"
+        );
+        let work = work_with(&said, "{}");
+        let shown = given(&work, &tools, &results_words(), &dir, work.halts.keys().copied());
+        let text = &shown[&HaltId(1)].full;
+        assert!(text.contains("\n  What it said:\n```\n1\n2\n3\n"), "{text}");
+        let each = format!(
+            "(Some of what is said above is cut. The whole result, {} bytes, is in the file {}.)",
+            said.len(),
+            dir.join("1.txt").display()
+        );
+        assert!(
+            text.ends_with(&each) && !text.contains("The result is cut here"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\nerror: the last line\n```") && !text.contains("\n2000\n"),
+            "its end is given and its middle is left out: {text}"
+        );
+        assert!(
+            text.contains("bytes of what it said are left out]") && text.len() < 2 * words.output_bytes + 500,
+            "{} bytes",
+            text.len()
+        );
+        keep_wholes(&work, &tools, &dir, work.halts.keys().copied())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("1.txt")).unwrap(), said);
         assert_eq!(*work.results[&HaltId(1)], *said);
     }
 
@@ -1361,7 +1405,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(
             answered(&repo, RUN_TESTS).await,
-            "The check `echo all is well` passed. What it said:\nall is well\n"
+            "The check `echo all is well` passed.\n  What it said:\n```\nall is well\n```"
         );
         let failing = Repo::new("echo it broke; exit 2");
         git::start(&failing.project, &failing.place(WORK), "main", "main")
@@ -1369,7 +1413,7 @@ pub(crate) mod tests {
             .unwrap();
         let said = answered(&failing, RUN_TESTS).await;
         assert!(said.starts_with("The check `echo it broke; exit 2` failed ("), "{said}");
-        assert!(said.ends_with("it broke\n"), "{said}");
+        assert!(said.ends_with("\n  What it said:\n```\nit broke\n```"), "{said}");
     }
 
     #[tokio::test]
@@ -1380,7 +1424,7 @@ pub(crate) mod tests {
             .unwrap();
         let said = answered(&repo, RUN_TESTS).await;
         assert!(
-            said.contains("\n1\n2\n3\n") && said.ends_with("\n2999\n3000\n"),
+            said.contains("\n1\n2\n3\n") && said.ends_with("\n2999\n3000\n```"),
             "{said}"
         );
     }
@@ -1437,7 +1481,7 @@ pub(crate) mod tests {
             crate::git::tests::appears(&runs).await;
             assert!(held.stop(1, ()).is_none(), "what runs it is told to stop");
         };
-        let host = local(&repo);
+        let host = repo.local();
         let place = repo.place(WORK);
         let branch = Branch {
             work: WORK,
@@ -1752,7 +1796,8 @@ pub(crate) mod tests {
             tests: vec!["a".to_string()],
             ..Named::default()
         };
-        (local(&repo)
+        (repo
+            .local()
             .run_tests(&branch, &named, Asking::Call(HaltId(7)), &Mutex::new(()), &mut stop)
             .await)
             .expect("it runs")
@@ -1803,7 +1848,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let (acts, tools, _watch, _main) = crate::parts(
-            local(&repo),
+            repo.local(),
             &repo.project,
             &repo.data,
             TAG,
@@ -2146,7 +2191,7 @@ pub(crate) mod tests {
         git::start(&repo.project, &repo.place(WORK), "main", "main")
             .await
             .unwrap();
-        let host = local(&repo);
+        let host = repo.local();
         let said = answered_locking(
             &host,
             &repo,

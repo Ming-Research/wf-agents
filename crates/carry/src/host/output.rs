@@ -1,11 +1,21 @@
-//! What a test said, as a reader wants it: each line without its control characters but tabs, so that neither the
-//! escapes that colour it nor what moves a terminal's cursor reaches the reader, whole, as the records keep it; and in a
-//! fence that makes it read as what the test printed and not as words to its reader. How much of it a round is given
-//! is decided where it is given (`flow::agents::ResultWords::given`), not here.
+//! What a check or a test said, as a reader wants it: each line without its control characters but tabs, so that neither
+//! the escapes that colour it nor what moves a terminal's cursor reaches the reader, whole, as the records keep it; and
+//! in a fence that makes it read as what was printed and not as words to its reader. It is said so of what a failed
+//! test printed, of what the step that failed a job printed, and of what the project's check command printed on the
+//! local host. How much of it a round is given is decided where it is given
+//! (`flow::agents::ResultWords::given`), not here.
 
-/// A text an agent's test wrote, as a reader wants it: each line without its control characters but tabs, and its end
-/// of whitespace left off.
-pub(crate) fn plain(text: &str) -> String {
+use flow::agents::fill;
+
+/// What a check or a test printed, said with the words `[result] output` of the tool's file (`output_words`): without
+/// its control characters but tabs, its end of whitespace left off, and in a fence.
+pub(crate) fn said(output_words: &str, text: &str) -> String {
+    fill(output_words, &[("said", &fenced(&plain(text)))])
+}
+
+/// A text a check or a test printed, as a reader wants it: each line without its control characters but tabs, and its
+/// end of whitespace left off.
+fn plain(text: &str) -> String {
     let lines: Vec<String> = text.trim_end().lines().map(without_controls).collect();
     lines.join("\n")
 }
@@ -17,7 +27,7 @@ pub(crate) fn fenced(text: &str) -> String {
 
 /// A text without its control characters, those of C0 and C1 and delete, but for tabs: an escape sequence that
 /// begins with ESC [ or with the C1 introducer is taken out whole, up to the letter that ends it.
-pub(super) fn without_controls(text: &str) -> String {
+pub(crate) fn without_controls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -68,6 +78,18 @@ mod tests {
         assert_eq!(kept.lines().count(), 100_000);
         assert!(kept.starts_with("line 000000\n") && kept.ends_with("line 099999"));
         assert_eq!(kept.len(), 100_000 * "line 000000\n".len() - 1);
+    }
+
+    // What a check printed is said with the words of the tool's file: the escapes that colour it are gone, its end of
+    // whitespace is left off, and a fence longer than any run of backquotes in it holds it, in place of `{said}`.
+    #[test]
+    fn what_was_printed_is_said_in_the_words_in_a_fence_without_its_controls() {
+        let words = "  What it said:\n{said}";
+        assert_eq!(
+            said(words, "\u{1b}[91merror\u{1b}[0m: a ``` fence\n\n"),
+            "  What it said:\n````\nerror: a ``` fence\n````"
+        );
+        assert_eq!(said("[{said}]", ""), "[```\n\n```]");
     }
 
     #[test]
