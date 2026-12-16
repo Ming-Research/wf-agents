@@ -11590,6 +11590,44 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn the_decision_bound_and_unknown_hold_use_the_compiled_flows_words() {
+        let mut flow = flow();
+        let mut waits: toml::Value = include_str!("../../../flow/agents/waits.toml").parse().unwrap();
+        waits["fault"] = r#"
+            decision_bound = "this flow says the decision limit was reached"
+            unknown = "this flow says the cause could not be determined"
+        "#
+        .parse()
+        .unwrap();
+        flow.waits = waits.try_into().unwrap();
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let work = Work::default();
+        let kept = stored.kept(&flow, &on, &work);
+        let bound = FaultHold {
+            since: Time(2000),
+            cause: Some(FaultCause::Refused(engine::Refused::WithoutEnd(Decision::Ended(
+                End::Cancelled,
+            )))),
+        };
+        let unknown = FaultHold {
+            since: Time(2000),
+            cause: None,
+        };
+        assert_eq!(
+            [Now::from_hold(kept, &bound), Now::from_hold(kept, &unknown)],
+            [
+                Now::Fault {
+                    words: "this flow says the decision limit was reached".to_string()
+                },
+                Now::Fault {
+                    words: "this flow says the cause could not be determined".to_string()
+                },
+            ],
+        );
+    }
+
     // A state `Now::of` refuses, as a run busy with no round, is said to be broken with the words it refused by, and the
     // work in brief keeps every other part as worked out; a summary that cannot be read at all is given with only
     // what its head, item, moments and pull request say, set unreadable, so that it is not read as a work that did nothing.

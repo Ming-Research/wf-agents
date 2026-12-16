@@ -389,7 +389,7 @@ impl Storage for Unreadable {
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its
 /// own: the first, W2, ran its plan as the owner paused it, and stands paused at the next cell; the second, W4, was added
 /// and not let on.
-fn kept(path: &Path, pauser: Pauser) {
+fn kept(path: &Path, pauser: Pauser) -> driver::Driver {
     let at = |ms: u64| Time(START - 10_000 + ms);
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let store = Store::open(path).unwrap();
@@ -459,6 +459,7 @@ fn kept(path: &Path, pauser: Pauser) {
         url: "https://github.com/o/r/pull/12".to_string(),
     };
     driver.happened(at(2500), first, pulled).unwrap();
+    driver
 }
 
 /// A store with the two works kept, as it is or as the one that cannot give the first work's rounds gives it.
@@ -520,12 +521,8 @@ async fn check_held_fault(router: &axum::Router, reason: &str, unreadable: bool)
     assert_eq!(work["waits"], json!([]));
 }
 
-// The engine holds a work at fault when a round's recorded flow version lacks its cell. The owner's item and the
-// attention route must both say what could not be read. The store still holds the round, its time and its return.
-#[tokio::test(start_paused = true)]
-async fn a_round_whose_flow_version_lacks_its_cell_is_reported_on_the_item_and_in_attention() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("store.sqlite");
+/// Keeps the trial outline without its plan cell and gives a newer version that still has that cell.
+fn after_losing_the_plan_cell(path: &Path) -> flow::Source {
     let mut source = trial_flow();
     let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
     let mut outline = flow::Outline::of(&flow);
@@ -539,7 +536,7 @@ async fn a_round_whose_flow_version_lacks_its_cell_is_reported_on_the_item_and_i
             (path, (digest, text))
         })
         .collect();
-    Store::open(&path)
+    Store::open(path)
         .unwrap()
         .keep_flow(&KeptFlow {
             version: version.version,
@@ -548,14 +545,81 @@ async fn a_round_whose_flow_version_lacks_its_cell_is_reported_on_the_item_and_i
             outline: outline.to_json(),
         })
         .unwrap();
-    kept(&path, Pauser::Engine);
-
     // The new version has the same cells. Reading the old round still uses its saved outline.
     source.flow.push('\n');
+    source
+}
+
+// The engine holds a work at fault when a round's recorded flow version lacks its cell. The owner's item and the
+// attention route must both say what could not be read. The store still holds the round, its time and its return.
+#[tokio::test(start_paused = true)]
+async fn a_round_whose_flow_version_lacks_its_cell_is_reported_on_the_item_and_in_attention() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let source = after_losing_the_plan_cell(&path);
+    kept(&path, Pauser::Engine);
     let store = Store::open(path).unwrap();
     let carriers = Scripted::new(trial_script()).carriers(&projects());
     let running = running_flow(Box::new(store), dir, carriers, &source);
     check_held_fault(&running.router, "the cell one of its rounds began on", false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ended_work_keeps_its_ending_and_outline_when_startup_cannot_read_its_round() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let source = after_losing_the_plan_cell(&path);
+    let cancelled = START - 7000;
+    {
+        let mut driver = kept(&path, Pauser::Person);
+        driver
+            .change(
+                Time(cancelled),
+                Some("Work withdrawn."),
+                &work::Actor::Owner,
+                vec![(ItemNumber(2), driver::Asked::Cancel)],
+            )
+            .unwrap();
+    }
+    let store = Store::open(path).unwrap();
+    let carriers = Scripted::new(trial_script()).carriers(&projects());
+    let running = running_flow(Box::new(store), dir, carriers, &source);
+    let router = &running.router;
+    let items = get_json(router, "/api/v1/items").await;
+    let summary = &items["items"][1]["work"];
+    assert_eq!(summary["now"], json!({"kind":"cancelled","time":cancelled}));
+    assert_eq!(summary["unreadable"], true);
+
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(page["summary"]["now"], summary["now"]);
+    assert_eq!(page["summary"]["unreadable"], true);
+    assert!(page["flow"].is_null(), "{page}");
+    assert!(
+        page["outline"]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|cell| cell["id"] != "plan")
+    );
+
+    let graph = get_json(router, "/api/v1/plan/graph/2").await;
+    assert_eq!(graph["item"]["standing"], "cancelled");
+    let system = get_json(router, "/api/v1/system").await;
+    assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
+    let attention = get_json(router, "/api/v1/attention").await;
+    let lines = attention["lines"].as_array().unwrap();
+    assert!(
+        lines
+            .iter()
+            .all(|line| line["of"]["work"] != 2 || line["kind"] != "fault"),
+        "{attention}"
+    );
+    assert!(
+        lines.iter().any(|line| line["of"]["work"] == 2
+            && line["kind"] == "observed"
+            && line["title"] == "A refusal for a work that had ended"),
+        "{attention}"
+    );
 }
 
 // With the round time missing, the rest of the summary cannot be read. The item and attention can still say why
