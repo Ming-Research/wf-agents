@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { Block as FlowBlock, Flow } from '../api';
 import { outlineOf } from '../testing';
@@ -131,8 +131,7 @@ describe("the item's body, where the engine says a latest version holds nothing 
     const item = fixtureItems().items[0];
     const flow: Flow = { ...FLOW, card: ['how', 'why'] };
     return {
-      // Another work than the others: the content of a version, once read, is kept by its work, block and number.
-      summary: { ...item.work, number: item.work.number + 20 },
+      summary: item.work,
       title: item.title,
       level: item.level,
       project: item.project,
@@ -176,8 +175,6 @@ describe("the item's body, where the engine says a latest version holds nothing 
 });
 
 describe("the item's body, with what is read of each section that is new", () => {
-  // The blocks are named so that no other test of the file reads a version of them: the page keeps the text of each
-  // version read by work, block and number (`readBody`), and a test that read a name before would give its text here.
   const by = { kind: 'run', run: 1, cell: 'research' } as const;
   const plain = (name: string): FlowBlock => ({
     name,
@@ -190,14 +187,14 @@ describe("the item's body, with what is read of each section that is new", () =>
   const flow: Flow = {
     ...FLOW,
     name: 'any',
-    card: ['approach', 'reason'],
-    blocks: [...FLOW.blocks, plain('approach'), plain('reason')],
+    card: ['how', 'why'],
+    blocks: [...FLOW.blocks, plain('how'), plain('why')],
   };
   const contents: Record<string, string> = {
-    'approach/1': 'By hand, first.',
-    'approach/2': 'By hand, then by tool.',
-    'approach/3': 'By tool.',
-    'reason/1': 'Because it was asked.',
+    'how/1': 'By hand, first.',
+    'how/2': 'By hand, then by tool.',
+    'how/3': 'By tool.',
+    'why/1': 'Because it was asked.',
   };
   const load = (_: number, block: string, number: number): Promise<VersionPage> =>
     Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' });
@@ -214,24 +211,106 @@ describe("the item's body, with what is read of each section that is new", () =>
       flow,
       cells: [],
       blocks: [
-        { name: 'approach', versions: [version(3, 1, by, 15), version(6, 2, by, 22), version(9, 3, by, 8)] },
-        { name: 'reason', versions: [version(4, 1, by, 21)] },
+        { name: 'how', versions: [version(3, 1, by, 15), version(6, 2, by, 22), version(9, 3, by, 8)] },
+        { name: 'why', versions: [version(4, 1, by, 21)] },
       ],
       steps: [],
     };
   };
+  const waits: Wait[] = [
+    {
+      key: 'write-how',
+      why: 'The work requires an approach.',
+      ends: { kind: 'write', block: 'how', value: null },
+    },
+  ];
+
+  it('shares a version across concurrent and later reads from one source', async () => {
+    const page = pageWith([]);
+    const source = vi.fn(load);
+
+    const [body, rulings] = await Promise.all([readBody(page, source), readRulings(page, waits, source)]);
+    expect(body.sections[0].parts).toEqual([{ kind: 'text', text: 'By tool.' }]);
+    expect(rulings[0].text).toBe('By tool.');
+    expect((await readRulings(page, waits, source))[0].text).toBe('By tool.');
+    expect(source).toHaveBeenCalledWith(page.summary.number, 'how', 3);
+    expect(source).toHaveBeenCalledWith(page.summary.number, 'why', 1);
+    expect(source).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a failed read without replacing another source's text", async () => {
+    const page = pageWith([]);
+    const first = vi.fn(load);
+    const second = vi
+      .fn(load)
+      .mockRejectedValueOnce(new Error('Read failed.'))
+      .mockResolvedValueOnce({ block: 'how', number: 3, content: 'By hand.' });
+
+    expect((await readRulings(page, waits, first))[0].text).toBe('By tool.');
+    await expect(readRulings(page, waits, second)).rejects.toThrow('Read failed.');
+    expect((await readRulings(page, waits, second))[0].text).toBe('By hand.');
+    expect((await readRulings(page, waits, second))[0].text).toBe('By hand.');
+    expect((await readRulings(page, waits, first))[0].text).toBe('By tool.');
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps concurrent version reads separate when one source fails', async () => {
+    const page = pageWith([]);
+    const failure = new Error('Read failed.');
+    let finishReads!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishReads = resolve;
+    });
+    const first = vi.fn(load).mockImplementationOnce(async (...args) => {
+      await pending;
+      return load(...args);
+    });
+    const second = vi
+      .fn(load)
+      .mockImplementationOnce(async () => {
+        await pending;
+        throw failure;
+      })
+      .mockResolvedValueOnce({ block: 'how', number: 3, content: 'By hand.' });
+
+    const reads = Promise.allSettled([readRulings(page, waits, first), readRulings(page, waits, second)]);
+    const callsWhilePending = [first.mock.calls.slice(), second.mock.calls.slice()];
+    finishReads();
+    const [succeeded, failed] = await reads;
+
+    const versionKey = [page.summary.number, 'how', 3];
+    expect(callsWhilePending).toEqual([[versionKey], [versionKey]]);
+    expect(succeeded).toMatchObject({ status: 'fulfilled', value: [{ text: 'By tool.' }] });
+    expect(failed).toEqual({ status: 'rejected', reason: failure });
+    expect((await readRulings(page, waits, second))[0].text).toBe('By hand.');
+    expect((await readRulings(page, waits, first))[0].text).toBe('By tool.');
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(2);
+  });
 
   it("gives a section that is new the text of the version the engine says is read, and no other section", async () => {
-    // The version at 6, the second of `approach`, is the one read, and the third came after.
-    const body = await readBody(pageWith([{ kind: 'section', block: 'approach', read: 6 }]), load);
+    // The version at 6, the second of `how`, is the one read, and the third came after.
+    const body = await readBody(pageWith([{ kind: 'section', block: 'how', read: 6 }]), load);
     expect(body.sections).toEqual([
-      { title: 'approach', parts: [{ kind: 'text', text: 'By tool.' }], before: 'By hand, then by tool.' },
-      { title: 'reason', parts: [{ kind: 'text', text: 'Because it was asked.' }] },
+      { title: 'how', parts: [{ kind: 'text', text: 'By tool.' }], before: 'By hand, then by tool.' },
+      { title: 'why', parts: [{ kind: 'text', text: 'Because it was asked.' }] },
     ]);
   });
 
+  it('reads the same earlier version separately from each source', async () => {
+    const page = pageWith([{ kind: 'section', block: 'how', read: 6 }]);
+    const otherLoad = async (work: number, block: string, number: number): Promise<VersionPage> => {
+      if (block === 'how' && number === 2) return { block, number, content: 'By tool from the start.' };
+      return load(work, block, number);
+    };
+
+    expect((await readBody(page, load)).sections[0].before).toBe('By hand, then by tool.');
+    expect((await readBody(page, otherLoad)).sections[0].before).toBe('By tool from the start.');
+  });
+
   it('gives none where the section is new whole, is not new, or where the engine says nothing of what is read', async () => {
-    for (const news of [[{ kind: 'section', block: 'approach', read: null } as const], [], undefined]) {
+    for (const news of [[{ kind: 'section', block: 'how', read: null } as const], [], undefined]) {
       const page = pageWith(news ?? []);
       if (news === undefined) delete page.summary.news;
       const body = await readBody(page, load);
@@ -240,8 +319,8 @@ describe("the item's body, with what is read of each section that is new", () =>
   });
 
   it('refuses a version the engine says is read that the work does not have', async () => {
-    await expect(readBody(pageWith([{ kind: 'section', block: 'approach', read: 7 }]), load)).rejects.toThrow(
-      'approach has no version at place 7',
+    await expect(readBody(pageWith([{ kind: 'section', block: 'how', read: 7 }]), load)).rejects.toThrow(
+      'how has no version at place 7',
     );
   });
 });
@@ -326,7 +405,7 @@ describe("the messages of a work, read from each cell's own words", () => {
         },
       }) as Step;
     const page = (taken: [boolean, boolean, boolean]): WorkPage => ({
-      summary: { ...item.work, number: item.work.number + 2 },
+      summary: item.work,
       title: item.title,
       level: item.level,
       project: item.project,
@@ -368,7 +447,7 @@ describe("the messages of a work, read from each cell's own words", () => {
     const item = fixtureItems().items[0];
     const run = { kind: 'run', run: 3, cell: 'implement' } as const;
     const page: WorkPage = {
-      summary: { ...item.work, number: item.work.number + 3 },
+      summary: item.work,
       title: item.title,
       level: item.level,
       project: item.project,
@@ -405,8 +484,7 @@ describe("the messages of a work, read from each cell's own words", () => {
   it("read each of the owner's versions as to the cell whose words they are, which its words do not name", async () => {
     const item = fixtureItems().items[0];
     const page: WorkPage = {
-      // Another work than the one before: the content of a version, once read, is kept by its work, block and number.
-      summary: { ...item.work, number: item.work.number + 1 },
+      summary: item.work,
       title: item.title,
       level: item.level,
       project: item.project,
@@ -449,11 +527,11 @@ describe("the messages of a work, read from each cell's own words", () => {
 
 describe('the replies and the sections of a work, read as the engine says them', () => {
   const run = { kind: 'run', run: 3, cell: 'implement' } as const;
-  const pageOf = (work: number, blocks: WorkPage['blocks'], card: string[]): WorkPage => {
+  const pageOf = (blocks: WorkPage['blocks'], card: string[]): WorkPage => {
     const item = fixtureItems().items[0];
     const flow: Flow = { ...SPOKEN, card };
     return {
-      summary: { ...item.work, number: item.work.number + work },
+      summary: item.work,
       title: item.title,
       level: item.level,
       project: item.project,
@@ -473,7 +551,6 @@ describe('the replies and the sections of a work, read as the engine says them',
 
   it("draws a cell's words as a reply only where the engine counts it one, named by its block, number and place", async () => {
     const page = pageOf(
-      10,
       [
         {
           name: 'implement_words',
@@ -512,7 +589,6 @@ describe('the replies and the sections of a work, read as the engine says them',
       'why/1': 'Because.',
     };
     const page = pageOf(
-      11,
       [
         { name: 'how', versions: [version(3, 1, by, 16, null, { read: true }), version(6, 2, by, 40)] },
         { name: 'why', versions: [version(4, 1, by, 8)] },
@@ -601,7 +677,7 @@ describe('what the owner may rule of a precondition the work waits for', () => {
     const why = 'research requires a verdict.';
     const waits: Wait[] = [{ key: 'write-verdict', why, ends: { kind: 'write', block: 'verdict', value: null } }];
     const page: WorkPage = {
-      summary: { ...item.work, number: item.work.number + 4, waits },
+      summary: { ...item.work, waits },
       title: item.title,
       level: item.level,
       project: item.project,

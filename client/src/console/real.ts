@@ -68,10 +68,15 @@ const EMPTY: Body = { sections: [], messages: [] };
 /// `readBody` fills.
 export const firstBody = (item: Item): Body => (mocksShown() ? bodyMock(item) : EMPTY);
 
-/// The contents of versions read, by work, block and number: a version never changes.
-const read = new Map<string, Promise<string>>();
+/// Each loader keeps the versions read from its source, by work, block and number: a version never changes there.
+const readByLoader = new WeakMap<LoadVersion, Map<string, Promise<string>>>();
 
 function contentOf(load: LoadVersion, work: number, block: string, number: number): Promise<string> {
+  let read = readByLoader.get(load);
+  if (read === undefined) {
+    read = new Map();
+    readByLoader.set(load, read);
+  }
   const key = `${work}:${block}/${number}`;
   let kept = read.get(key);
   if (kept === undefined) {
