@@ -2447,6 +2447,7 @@ function Progress({ w }: { w: Summary }) {
 function cancelOf(page: WorkPage | null): { why: string | null } | null {
   if (page === null || page.summary.now.kind !== 'cancelled') return null;
   const cancel = page.steps.findLast((s) => s.kind === 'cancelled');
+  if (cancel === undefined && page.historyFailed !== undefined) return null;
   if (cancel === undefined || cancel.kind !== 'cancelled' || cancel.why === null) return { why: null };
   return { why: cancel.why.trim() === '' ? null : cancel.why };
 }

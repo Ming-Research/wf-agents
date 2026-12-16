@@ -243,6 +243,9 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, befo
         Ok(page) => page,
         Err(fault) => return broken(head, fault),
     };
+    if let Some(words) = page.history_failed {
+        return broken(head, Broken(words));
+    }
     // The latest of the item's record, the one the page and `wf-agents show` read a page at a time.
     let course = match course(driver, said, kept, &page, before) {
         Ok(course) => course,

@@ -1286,8 +1286,8 @@ pub struct WorkPage {
     #[serde(default)]
     pub tags: Vec<String>,
     /// How many entries its item's record holds: its adding, each change made to it and each thing a person did to the
-    /// work ([`crate::record`]), which is read a page at a time by its own route.
-    pub record: u64,
+    /// work ([`crate::record`]), read a page at a time by its own route; none where the record could not be read.
+    pub record: Option<u64>,
     /// What its item depends on and what depends on it, each with whether it is the main dependency of the item
     /// depended on.
     pub dependencies: Dependencies,
@@ -1306,6 +1306,9 @@ pub struct WorkPage {
     /// What happened to the work, in the order it happened, a run standing where it started: every step, or the part of
     /// them a read asks for ([`Cut`]); a write from outside the work is no step, but a version of its block.
     pub steps: Vec<Step>,
+    /// Why the page could not read part of the history of an ended work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_failed: Option<String>,
     /// What comes before the steps given, where they are a part and anything does.
     #[serde(default)]
     pub earlier: Option<Earlier>,
@@ -4931,22 +4934,36 @@ impl WorkPage {
     ) -> Result<WorkPage, Broken> {
         let number = kept.head.number;
         let view = viewed_at(driver, number, at_once)?;
+        // The ending and its saved outline are known even if part of the history cannot be read.
+        let ended = driver.fault_hold(number).is_none() && matches!(view.decision, Decision::Ended(_));
         let work = kept.work;
         let records = &work.records;
         let words = (driver.words(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
         let told = Told::of(&kept, words);
         let summary = match summary {
-            Some(summary) => match &summary.now {
-                Now::Broken { words } => return Err(Broken(words.clone())),
-                _ => summary,
-            },
-            None => Summary::of(kept, &view, driver, &EveryWork::with(driver, at_once), levels, now)?,
+            Some(Summary {
+                now: Now::Broken { words },
+                ..
+            }) => Err(Broken(words)),
+            Some(summary) => Ok(summary),
+            None => Summary::of(kept, &view, driver, &EveryWork::with(driver, at_once), levels, now),
+        };
+        let mut history_failed = None;
+        let mut summary = match summary {
+            Ok(summary) => summary,
+            Err(error) if ended => {
+                let now = Now::after_failed_read(driver, kept, error.clone());
+                history_failed = Some(error.0);
+                Summary::broken(kept, now, levels, Vec::new())
+            }
+            Err(error) => return Err(error),
         };
         let outline = OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
             kept.came_from(id).cloned()
         });
         let cells = (view.cells.iter())
+            .filter(|_| !ended)
             .map(|cell| {
                 Ok(CellDetail {
                     cell: cell.cell.to_string(),
@@ -4976,21 +4993,34 @@ impl WorkPage {
         };
         let written = written_among(kept, &view.blocks);
         let versions = also.as_ref().map(|also| (&told, also));
+        let history = history(kept, tally, &written, cut, &misses, &judged, versions).and_then(|mut part| {
+            if matches!(cut, Cut::Whole) {
+                part.blocks = (view.blocks.iter())
+                    .map(|(block, versions)| {
+                        let versions = (versions.iter())
+                            .map(|version| version_of(kept, &told, block, versions, version))
+                            .collect::<Result<Vec<Version>, Broken>>()?;
+                        Ok(Block::of(block, versions))
+                    })
+                    .collect::<Result<_, Broken>>()?;
+            }
+            Ok(part)
+        });
         let StepsPart {
             steps,
-            blocks: part_blocks,
+            mut blocks,
             earlier,
-        } = history(kept, tally, &written, cut, &misses, &judged, versions)?;
-        let mut blocks = match cut {
-            Cut::Whole => (view.blocks.iter())
-                .map(|(block, versions)| {
-                    let versions = (versions.iter())
-                        .map(|version| version_of(kept, &told, block, versions, version))
-                        .collect::<Result<Vec<Version>, Broken>>()?;
-                    Ok(Block::of(block, versions))
-                })
-                .collect::<Result<Vec<Block>, Broken>>()?,
-            Cut::Latest | Cut::Before(_) => part_blocks,
+        } = match history {
+            Ok(part) => part,
+            Err(Broken(words)) if ended => {
+                history_failed.get_or_insert(words);
+                StepsPart {
+                    steps: Vec::new(),
+                    blocks: Vec::new(),
+                    earlier: None,
+                }
+            }
+            Err(error) => return Err(error),
         };
         // Of a block whose file bounds the lines of a version, how many lines its latest version that holds something
         // has: each block holds that version.
@@ -5000,22 +5030,29 @@ impl WorkPage {
             let content = |at: u64| work.contents.get(&(id.clone(), Seq(at))).map(|content| &**content);
             block.lines = lines_of(bounded, &block.versions, content);
         }
-        // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
-        // owner's words.
-        let ended = driver.fault_hold(number).is_none() && matches!(view.decision, Decision::Ended(_));
+        let record = match crate::record::Record::of(kept, tally) {
+            Ok(record) => Some(record.count() as u64),
+            Err(Broken(words)) if ended => {
+                history_failed.get_or_insert(words);
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        summary.unreadable |= history_failed.is_some();
         Ok(WorkPage {
             summary,
             title: kept.item.title.clone(),
             level: kept.item.level.clone(),
             project: kept.item.project.clone(),
             tags: kept.item.tags.clone(),
-            record: crate::record::Record::of(kept, tally)?.count() as u64,
+            record,
             dependencies: Dependencies::of(kept.item, driver),
             outline,
             flow: (!ended).then(|| Flow::of(kept.flow)),
-            cells: if ended { Vec::new() } else { cells },
+            cells,
             blocks,
             steps,
+            history_failed,
             earlier,
             questions: QuestionPage::all(&kept)?,
             speaking: if ended { Vec::new() } else { Speaking::all(&kept) },

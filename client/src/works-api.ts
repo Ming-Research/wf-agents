@@ -1328,8 +1328,8 @@ export interface WorkPage {
   /// The tags of its item, as `Item` has them; absent from an engine that does not give them yet.
   tags?: string[];
   /// How many entries its item's record holds: its adding, each change made to it and each thing a person did to the
-  /// work, which is read a page at a time (`RecordPart`).
-  record: number;
+  /// work, which is read a page at a time (`RecordPart`); null where the record could not be read.
+  record: number | null;
   /// What its item depends on and what depends on it, each with whether it is the main dependency of the item
   /// depended on.
   dependencies: Dependencies;
@@ -1347,6 +1347,8 @@ export interface WorkPage {
   /// In the order it happened, of the latest part of its history, or of the parts the page joined
   /// (`works/history-parts.ts`); a write from outside the work is no step, but a version of its block.
   steps: Step[];
+  /// Why the page could not read part of the history of an ended work.
+  historyFailed?: string;
   /// What comes before the steps given, where anything does. Absent from made-up data that gives the whole history.
   earlier?: Earlier | null;
   /// Where the owner's words would go now, as the engine chooses it: to each line of the flow, then about each question
