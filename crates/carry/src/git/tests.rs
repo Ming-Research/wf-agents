@@ -64,6 +64,21 @@ pub(crate) fn commit(dir: &Path, file: &str, text: &str) -> String {
     run(dir, &["rev-parse", "HEAD"])
 }
 
+/// Writes an untracked file ignored by this repository's own exclude list.
+pub(crate) fn write_ignored(dir: &Path, file: &str, text: &str) {
+    use std::io::Write;
+
+    let info = dir.join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    let mut exclude = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(info.join("exclude"))
+        .unwrap();
+    writeln!(exclude, "\n/{file}").unwrap();
+    std::fs::write(dir.join(file), text).unwrap();
+}
+
 /// Adds one commit to `main` of the repository for each of `commits`, in order, in one start of `git fast-import`, so
 /// that a history of many commits costs one start of git where [`commit`] costs several for each. Each commit is at
 /// its time in seconds since 1970, and writes its path with its text, or removes the path where its text is none. The
@@ -769,6 +784,26 @@ async fn the_merge_lands_the_checked_commit_itself_once() {
     let found = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, Some(&checked)).await;
     assert_eq!(found, Ok(checked.clone()));
     assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), later);
+}
+
+#[tokio::test]
+async fn a_checked_merge_that_would_overwrite_an_ignored_file_leaves_main_and_the_file() {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    let started = start(&repo.project, &place, "main", "main").await.unwrap();
+    commit(&started.place.dir, "farewell.txt", "Bye.\n");
+    let checked = landing(&repo).await;
+    let dir = &repo.project.repo;
+    let before = run(dir, &["rev-parse", "main"]);
+    write_ignored(dir, "farewell.txt", "Mine.\n");
+
+    let result = merge(&repo.project, &place, NAME, WHOSE, Some(&checked)).await;
+
+    assert_eq!(std::fs::read_to_string(dir.join("farewell.txt")).unwrap(), "Mine.\n");
+    assert_eq!(run(dir, &["rev-parse", "main"]), before);
+    assert_eq!(run(dir, &["status", "--porcelain", "--untracked-files=no"]), "");
+    let why = failed(result.expect_err("the checked commit would overwrite the file"));
+    assert!(why.contains("farewell.txt") && why.contains("untracked"), "{why}");
 }
 
 // The commit the check passed lands only where its first parent is main's head: main moved since the check made it, or

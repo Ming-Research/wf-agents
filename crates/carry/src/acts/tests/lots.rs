@@ -8,9 +8,9 @@ use tokio::sync::{Notify, watch};
 
 use super::*;
 use crate::branch::Looking;
-use crate::git::tests::{Repo, commit, run};
+use crate::git::tests::{Repo, commit, run, write_ignored};
 use crate::host::fake::{Asked, Fake};
-use crate::host::{LotEntry, Pushed, Verdict};
+use crate::host::{Local, LotEntry, Pushed, Verdict};
 
 /// When the run of each check began, which the commit it makes is dated by.
 const AT: work::Time = work::Time(1_765_000_000_000);
@@ -762,6 +762,51 @@ async fn with_the_local_host_a_lot_of_two_lands_by_one_fast_forward_of_main() {
     assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), c2);
     assert_eq!((first_parent(&repo, &c2), first_parent(&repo, &c1)), (c1, main));
     assert_eq!(moves(), before + 1, "main moved once");
+}
+
+/// Makes the commit a local check would hand to the merge, with the preceding commit as its first parent.
+async fn local_commit_to_land(repo: &Repo, host: &Local, branch: &Branch<'_>, parent: &str) -> String {
+    let head = run(&repo.project.repo, &["rev-parse", &branch.place.reference()]);
+    let git::Merged::Clean(tree) = git::merge_of(&repo.project, parent, &head).await.unwrap() else {
+        panic!("the work merges onto the preceding commit");
+    };
+    let landing = host.landing(branch, parent, &head, &mut Stop::never()).await.unwrap();
+    git::land(&repo.project, branch.place, (parent, &head, &tree), &landing, AT)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_local_host_leaves_a_whole_lot_unmerged_if_it_would_overwrite_an_ignored_file() {
+    let repo = Repo::new("true");
+    let works = [(1, "one.txt", "One.\n"), (2, "two.txt", "Two.\n")];
+    let (list, places, main) = started(&repo, &works).await;
+    let host = repo.local();
+    let c1 = local_commit_to_land(&repo, &host, &branch_of(&places[0], list[0]), &main).await;
+    let c2 = local_commit_to_land(&repo, &host, &branch_of(&places[1], list[1]), &c1).await;
+    let dir = &repo.project.repo;
+    write_ignored(dir, "two.txt", "Mine.\n");
+
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (mut s1, mut s2) = (Stop::never(), Stop::never());
+    let (one, two) = tokio::join!(
+        merged(&host, &places[0], (&lots, &list, list[0]), &c1, &repository, &mut s1),
+        merged(&host, &places[1], (&lots, &list, list[1]), &c2, &repository, &mut s2),
+    );
+
+    assert_eq!(std::fs::read_to_string(dir.join("two.txt")).unwrap(), "Mine.\n");
+    assert_eq!(run(dir, &["rev-parse", "main"]), main);
+    assert!(!dir.join("one.txt").exists(), "no part of the lot landed");
+    assert_eq!(run(dir, &["status", "--porcelain", "--untracked-files=no"]), "");
+    for result in [one, two] {
+        let Err(NotMerged::Failed(failed)) = result else {
+            panic!("neither work lands: {result:?}");
+        };
+        assert!(
+            failed.why.contains("two.txt") && failed.why.contains("untracked"),
+            "{failed}"
+        );
+    }
 }
 
 /// Checks the two works of a lot together, in the order of the list, with the host: what each check gave.
