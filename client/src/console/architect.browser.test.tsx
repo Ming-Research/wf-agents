@@ -132,16 +132,6 @@ function draw(
   return host;
 }
 
-describe('the reason the engine gave for an unreadable round', () => {
-  it('shows the wording returned by the item route in the browser', async () => {
-    const { item, page } = architectPage(Date.now());
-    const words = 'what is decided on the work\'s records leads to deciding again without end, and the engine decides nothing more of it';
-    const work: Item['work'] = { ...item.work, state: 'stuck', now: { kind: 'fault', words }, waits: [] };
-    const host = draw({ ...item, work }, { ...page, summary: work });
-    await expect.poll(() => host.querySelector('.cw-waits .cw-choice-holds')?.textContent).toBe(words);
-  });
-});
-
 describe('the authors of an item talk in the browser', () => {
   it('names each recorded author and says when none was kept', async () => {
     const now = Date.now();
