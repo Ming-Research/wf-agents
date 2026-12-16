@@ -27,7 +27,8 @@
 //! where the declaration puts it, one after the other and after the fast workflow where tests or checks are named too,
 //! each in slices; on a machine of the project's own each slice waits for its turn, one slice at a time there across
 //! the projects (`machines`). A workflow the project cannot run, or a measurement it does not declare as named, is
-//! refused before anything is pushed. A request that names no test, no check and no measurement runs nothing.
+//! refused before anything is pushed. The host also reads named workflows that the push started, alongside the fast
+//! workflow and measurements. A request with none of these runs nothing.
 //!
 //! - `app`: the engine's GitHub App, as which every call of GitHub is made, pushes and fetches as well.
 //! - `api`: what is asked of GitHub besides pushing and fetching, and `gh`, which asks it with the `gh` command line.
@@ -60,6 +61,7 @@ pub mod machines;
 mod merging;
 mod metrics;
 mod nightly;
+mod pushed;
 mod record;
 mod recovery;
 mod results;
@@ -99,6 +101,14 @@ use crate::held::Stop;
 use crate::live::Swap;
 use crate::programs::Git;
 use crate::settings::{self, Project};
+
+/// How a push may change its destination.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Push {
+    Advance,
+    Replace,
+    Create,
+}
 
 /// How often GitHub is asked how the runs of a workflow go near the time a run is expected to end, and throughout where
 /// the workflow has no usual time (the module `fast`): a run takes from half a minute to some minutes, and is waited
@@ -415,25 +425,23 @@ impl<A: Api> GitHub<A> {
     /// Pushes the commit to the work's branch on GitHub, never forcing it: a branch there that holds a commit this one
     /// does not is refused. A commit the branch is at already is pushed as nothing.
     async fn push(&self, branch: &Branch<'_>, commit: &str) -> Result<(), Failed> {
-        self.push_to(commit, &branch.place.reference(), false).await
+        self.push_to(commit, &branch.place.reference(), Push::Advance).await
     }
 
-    /// Pushes the commit to the branch on GitHub that the reference names, forcing it where `force` says so, or, with
-    /// no commit, deletes that branch. A commit that holds a commit not on main by another than the installation's
-    /// identity is refused before anything is pushed ([`GitHub::refuses_not_by`]).
-    async fn push_to(&self, commit: &str, reference: &str, force: bool) -> Result<(), Failed> {
+    /// Pushes a commit to the branch on GitHub. Creating a trial branch requires the destination to be absent even
+    /// if the proposed commit could fast-forward it. The commit must pass [`GitHub::refuses_not_by`] before pushing.
+    async fn push_to(&self, commit: &str, reference: &str, how: Push) -> Result<(), Failed> {
         if !commit.is_empty() {
             self.refuses_not_by(commit).await?;
         }
-        let target = format!("{}{commit}:{reference}", if force { "+" } else { "" });
-        let args = [
-            "push",
-            "--quiet",
-            "--no-verify",
-            "--recurse-submodules=no",
-            &self.config.url,
-            &target,
-        ];
+        let target = format!("{}{commit}:{reference}", if how == Push::Replace { "+" } else { "" });
+        let mut args = vec!["push", "--quiet", "--no-verify", "--recurse-submodules=no"];
+        let lease;
+        if how == Push::Create {
+            lease = format!("--force-with-lease={reference}:");
+            args.push(&lease);
+        }
+        args.extend([self.config.url.as_str(), &target]);
         let pushed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
         if pushed.ok {
             return Ok(());
@@ -447,10 +455,51 @@ impl<A: Api> GitHub<A> {
         };
         let words = if pushed.err.is_empty() { pushed.out } else { pushed.err };
         let why = format!("{what} on GitHub was refused: {words}");
+        if how == Push::Create
+            && words.lines().any(|line| {
+                let line = line.trim();
+                line.starts_with("! [rejected]") && line.ends_with("(stale info)")
+            })
+        {
+            // Another push created the branch after the read. Hold the call so its retry reads that ref.
+            return Err(Failed::held(why, decide::Obstacle::Fault, None));
+        }
         Err(match push_fault(&words) {
             Some(obstacle) => Failed::held(why, obstacle, None),
             None => Failed::from(why),
         })
+    }
+
+    /// The commit the call pushed before a retry. The remote branch keeps that choice after a restart.
+    async fn trial_head(&self, reference: &str) -> Result<Option<String>, Failed> {
+        let args = ["ls-remote", "--heads", &self.config.url, reference];
+        let listed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
+        if !listed.ok {
+            let why = if listed.err.is_empty() { listed.out } else { listed.err };
+            return Err(format!("could not read the trial branch {reference}: {why}").into());
+        }
+        if listed.out.is_empty() {
+            return Ok(None);
+        }
+        match listed.out.split_once('\t') {
+            Some((commit, found))
+                if found == reference
+                    && matches!(commit.len(), 40 | 64)
+                    && commit.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+            {
+                Ok(Some(commit.to_string()))
+            }
+            _ => Err(format!("GitHub gave an invalid ref listing for {reference}").into()),
+        }
+    }
+
+    /// Creates the ref, or takes the commit already pushed there if Git refused the creation.
+    async fn create_trial(&self, reference: &str, chosen: ToRun) -> Result<ToRun, Failed> {
+        let refused = match self.push_to(&chosen.commit, reference, Push::Create).await {
+            Ok(()) => return Ok(chosen),
+            Err(refused) => refused,
+        };
+        trial_after_refusal(refused, self.trial_head(reference).await)
     }
 
     /// The work's open pull request into main, opened where the branch has none; or why the work cannot be checked
@@ -640,9 +689,7 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    /// Deletes the branches the work's calls of `run_tests` and runs of the check left on GitHub: those of calls and runs
-    /// the engine stopped before it read the result, or whose deletion failed. They are the work's, whether or not it
-    /// merged.
+    /// Deletes the trial and check branches the work left on GitHub, whether or not the work merged.
     async fn sweep_trials(&self, branch: &Branch<'_>) -> Result<(), String> {
         for left in self.trials(branch).await? {
             (self.api.delete(&left).await).map_err(|why| format!("GitHub did not delete the branch {left}: {why}"))?;
@@ -686,7 +733,8 @@ impl<A: Api> GitHub<A> {
             .map(|name| lot::LotInput::new(name, manifest))
             .transpose()?;
         let checking = check_branch(branch, asking);
-        self.push_to(commit, &format!("refs/heads/{checking}"), true).await?;
+        self.push_to(commit, &format!("refs/heads/{checking}"), Push::Replace)
+            .await?;
         let request = fast::Request {
             work: branch.work,
             commit,
@@ -931,8 +979,7 @@ impl<A: Api> Host for GitHub<A> {
         ))
     }
 
-    /// The branches GitHub has but main and those calls of `run_tests` pushed to, which the engine deletes once their
-    /// runs are read ([`trial_branch`]).
+    /// Lists GitHub branches, excluding main and the trial branches of `run_tests` ([`trial_branch`]).
     async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
         let listed = self.listed_branches().await?;
         let main = &self.project.main;
@@ -1072,6 +1119,19 @@ fn push_fault(words: &str) -> Option<decide::Obstacle> {
             || (line.starts_with("remote:") && line.contains("unable to write file"))
     });
     fails.then_some(decide::Obstacle::Fault)
+}
+
+/// What the exact lookup tells after a trial branch could not be created.
+fn trial_after_refusal(refused: Failed, read: Result<Option<String>, Failed>) -> Result<ToRun, Failed> {
+    match read {
+        Ok(Some(commit)) => Ok(ToRun {
+            commit,
+            untracked: String::new(),
+        }),
+        Ok(None) => Err(refused),
+        Err(read) if read.hindrance.is_some() => Err(read.said(|why| format!("{}\n{why}", refused.why))),
+        Err(read) => Err(refused.said(|why| format!("{why}\n{}", read.why))),
+    }
 }
 
 /// The reference that holds main's head as GitHub last gave it, fetched there from the remote of this name, main of
@@ -1242,6 +1302,17 @@ impl<A: Api> GitHub<A> {
                 Err(refused) => return Ok(Some(self.says_which_reading(refused, &given)?)),
             },
         };
+        // The workflows a request names are followed for as long as the fast workflow may take, which the project's
+        // declaration gives: a project that declares no workflows has no such time, and the request is refused before
+        // anything is pushed.
+        let pushed_by = match (named.workflows.is_empty(), ci) {
+            (true, _) => None,
+            (false, Some(ci)) => Some(&ci.fast),
+            (false, None) => return Ok(Some(words.no_fast.clone())),
+        };
+        if pushed_by.is_some() {
+            self.pushed_limit(stop)?;
+        }
         // Tests known by the project's earlier fast runs to take longer than the budget refuse the whole request
         // before anything is pushed or run, measurements included.
         if fast.is_some()
@@ -1252,24 +1323,35 @@ impl<A: Api> GitHub<A> {
         let commit_words = (self.config.tool.as_ref())
             .and_then(|tool| tool.commit.as_ref())
             .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [commit]")?;
-        // The commit named is the one run, whatever the worktree holds; with none, the last commit of the branch, which
-        // is run only where what the worktree holds that is tracked is committed.
-        let ToRun { commit, untracked } = match commit_to_run(&self.project, place, named.commit.as_deref()).await? {
-            Ok(to_run) => to_run,
-            Err(refused) => {
-                return Ok(Some(format!(
-                    "{}\n{}",
-                    refused.said(commit_words),
-                    words.nothing_pushed
-                )));
-            }
+        let trying = trial_branch(branch, asking);
+        let reference = format!("refs/heads/{trying}");
+        let kept = if pushed_by.is_some() {
+            self.trial_head(&reference).await?
+        } else {
+            None
+        };
+        let ToRun { commit, untracked } = match kept {
+            Some(commit) => ToRun {
+                commit,
+                untracked: String::new(),
+            },
+            None => match commit_to_run(&self.project, place, named.commit.as_deref()).await? {
+                Ok(to_run) if pushed_by.is_some() => self.create_trial(&reference, to_run).await?,
+                Ok(to_run) => to_run,
+                Err(refused) => {
+                    return Ok(Some(format!(
+                        "{}\n{}",
+                        refused.said(commit_words),
+                        words.nothing_pushed
+                    )));
+                }
+            },
         };
         let mut said: Vec<String> = Vec::new();
-        if fast.is_some() || !measure.is_empty() {
+        if fast.is_some() || !measure.is_empty() || pushed_by.is_some() {
             // The commit is pushed to a branch of its own for this call, never to the work's branch, which the check
             // before the merge pushes: a commit named only to be run, such as one that shows a new test red on the code
             // before the change, must not land on the work's branch.
-            let trying = trial_branch(branch, asking);
             let request = fast::Request {
                 work: branch.work,
                 commit: &commit,
@@ -1279,55 +1361,74 @@ impl<A: Api> GitHub<A> {
                 given: &given,
                 lot_input: None,
             };
-            // The commit of main the work's commit stands on, read once for the fast workflow and each measurement: the
-            // newest commit main and the work's commit have in common, so that what is measured against it is the
-            // change alone and not what other works merged into main since. Where it cannot be read, a measurement is
-            // refused before anything runs, with what git said, and the fast workflow runs and is kept with none.
-            // The lookup reads runs on main by the call and commit. Neither it nor the local base needs the trial
-            // branch. Wait for the push to succeed before using either answer or placing a run.
-            let reference = format!("refs/heads/{trying}");
-            let (pushed, base, earlier) = tokio::join!(
-                self.push_to(&commit, &reference, false),
-                self.base_read(&commit),
-                async {
+            let pushed = tokio::sync::Notify::new();
+            let stop = &*stop;
+            let followed = async {
+                if pushed_by.is_none() {
+                    self.push_to(&commit, &reference, Push::Advance)
+                        .await
+                        .map_err(crate::acts::failing::told)?;
+                }
+                pushed.notify_one();
+                let Some(fast) = pushed_by else {
+                    return Ok::<_, Failed>(Some(Vec::new()));
+                };
+                let pushing = pushed::Pushing {
+                    commit: &commit,
+                    branch: &trying,
+                    workflows: &named.workflows,
+                    fast,
+                };
+                self.push_started(&pushing, stop)
+                    .await
+                    .map(|one| one.map(|one| vec![one]))
+            };
+            let checked = async {
+                let mut said = Vec::new();
+                if fast.is_none() && measure.is_empty() {
+                    return Ok(Some(said));
+                }
+                // Ordinary checks can read the base and earlier fast runs while the push is in flight. A request
+                // with a named push workflow has already checked which commit reached its trial branch.
+                let ((), base, earlier) = tokio::join!(pushed.notified(), self.base_read(&commit), async {
                     match fast {
                         Some(fast) => self.fast_runs(fast, request, named, stop).await,
                         None => Ok(None),
                     }
-                },
-            );
-            pushed.map_err(crate::acts::failing::told)?;
-            let base = match measure.is_empty() {
-                // default: a request that names no measurement runs on where the commit of main its commit stands on
-                // cannot be read, and its fast run is kept with no base, as every fast run of a commit that stands on no
-                // known commit of main is: the run is not judged by the commit it stood on.
-                true => base.ok(),
-                false => Some(base?),
-            };
-            // The fast workflow first, then each measurement in the order named.
-            if let Some(fast) = fast {
-                let Some(runs) = earlier? else {
-                    return Ok(None);
+                });
+                let base = match measure.is_empty() {
+                    // default: fast runs that stand on no known commit of main are kept with no base and are not
+                    // judged by that base. Measurements require it.
+                    true => base.ok(),
+                    false => Some(base?),
                 };
-                match self.run_role(fast, request, named, base.clone(), runs, stop).await? {
-                    Some(one) => said.push(one),
-                    None => return Ok(None),
+                if let Some(fast) = fast {
+                    let Some(runs) = earlier? else { return Ok(None) };
+                    let Some(one) = self.run_role(fast, request, named, base.clone(), runs, stop).await? else {
+                        return Ok(None);
+                    };
+                    said.push(one);
                 }
-            }
-            if let Some(base) = base.as_ref().filter(|_| !measure.is_empty()) {
-                for measuring in &measure {
-                    match self.run_measurement(measuring, base, request, stop).await? {
-                        Some(one) => said.push(one),
-                        None => return Ok(None),
+                if let Some(base) = base.as_ref() {
+                    for measuring in &measure {
+                        let Some(one) = self.run_measurement(measuring, base, request, stop).await? else {
+                            return Ok(None);
+                        };
+                        said.push(one);
                     }
                 }
+                Ok::<_, Failed>(Some(said))
+            };
+            let (Some(followed), Some(checked)) = tokio::try_join!(biased; followed, checked)? else {
+                return Ok(None);
+            };
+            said.extend(checked);
+            said.extend(followed);
+            // Keep a branch with named push runs until the work ends so that a retry can read its original commit.
+            if pushed_by.is_none() {
+                // default: a trial branch that could not be deleted is swept as the work ends.
+                let _ = self.api.delete(&trying).await;
             }
-            // The branch is kept until the run has ended and its result is read: a run the engine stopped waiting for
-            // returned above, and is found again by the same call, which checks the commit out when it starts. One that
-            // could not be deleted is deleted as the work ends ([`Host::end`]).
-            // default: the trial branch that could not be deleted is deleted as the work ends, as the comment there
-            // says.
-            let _ = self.api.delete(&trying).await;
         }
         let untracked = (!untracked.is_empty()).then(|| fill(&commit_words.untracked, &[("files", &untracked)]));
         let said = (!said.is_empty()).then(|| said.join("\n\n"));

@@ -1173,6 +1173,29 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?
     .into();
+    for (at, call, repository, run, state) in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, call, repository, run, state FROM workflow_cancellations WHERE work = ?1 ORDER BY at",
+            End::at("workflow_cancellations"),
+        ),
+        &values,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                HaltId(row.get(1)?),
+                row.get(2)?,
+                row.get(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        },
+    )? {
+        let state: work::WorkflowCancelState = parse("workflow_cancellations", &state)?;
+        let key = work::WorkflowCancelKey { call, repository, run };
+        out.workflow_cancellations
+            .insert((key, state.answered()), work::WorkflowCancellation { at, state });
+    }
     out.forked = rows(
         db,
         query!(
@@ -1774,6 +1797,12 @@ pub(crate) fn save(
     let calls = after_key("halts", &held.halts, &given.halts, |c| Entry::Halt(*c))?;
     let results = after_key("results", &held.results, &given.results, |c| Entry::Halt(*c))?;
     let results = (results.into_iter()).filter(|(call, _)| !of_tool_not_kept(given, **call, not_kept));
+    let workflow_cancellations = after_key(
+        "workflow_cancellations",
+        &held.workflow_cancellations,
+        &given.workflow_cancellations,
+        |(key, _)| Entry::Halt(key.call),
+    )?;
     let made_again = after("made_again", &held.made_again, &given.made_again, |m| m.at)?;
     let spent = after_key("spent", &held.spent, &given.spent, round_entry)?;
     let waited = after_key("waited", &held.waited, &given.waited, round_entry)?;
@@ -2314,6 +2343,22 @@ pub(crate) fn save(
             db,
             "INSERT INTO merge_settled (work, at, sent, landed) VALUES (?1, ?2, ?3, ?4)",
             params![w, m.at.0, m.sent.0, m.landed],
+        )?;
+    }
+    for ((key, answered), record) in workflow_cancellations {
+        execute(
+            db,
+            "INSERT INTO workflow_cancellations (work, at, call, repository, run, answered, state) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                w,
+                record.at.0,
+                key.call.0,
+                key.repository,
+                key.run,
+                answered,
+                json("workflow_cancellations", &record.state)?
+            ],
         )?;
     }
     for e in call_progress {

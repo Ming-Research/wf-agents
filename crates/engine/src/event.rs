@@ -220,6 +220,11 @@ pub enum Event {
     /// commit `checked`, which the check judged: kept with the work before the request is sent, and once for each
     /// request.
     MergeSent { pull: u64, checked: String },
+    /// The intent or the answer of a request to cancel a workflow started by a tool call's push.
+    WorkflowCancel {
+        key: work::WorkflowCancelKey,
+        state: work::WorkflowCancelState,
+    },
     /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
     /// no answer kept, and that asked to merge the commit `checked`. Kept with the work as that request's answer; said
     /// where there is no such request, it is kept for none.

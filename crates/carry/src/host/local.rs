@@ -317,6 +317,16 @@ impl Host for Local {
         kept_main(&self.project.main)
     }
 
+    fn refuse_tests(&self, named: &Named) -> Result<Option<String>, String> {
+        if !named.measure.is_empty() {
+            return Ok(Some(self.words()?.no_measure.clone()));
+        }
+        if !named.workflows.is_empty() {
+            return Ok(Some(self.words()?.no_workflow.clone()));
+        }
+        Ok(None)
+    }
+
     /// The command runs on a checkout of the commit alone, as the verdict's does, which a call of its own makes at a
     /// place of its own and takes away as the command ends, so that the calls of one work that run together do not take
     /// each other's away. A file left uncommitted is not in what the command sees, and is named; a change to a tracked
@@ -329,12 +339,11 @@ impl Host for Local {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
+        if let Some(refused) = self.refuse_tests(named)? {
+            return Ok(Some(refused));
+        }
         let words = self.words()?;
         let commit_words = self.commit_words()?;
-        // The command runs the project's tests alone, so a measurement named is none that could be run.
-        if !named.measure.is_empty() {
-            return Ok(Some(words.no_measure.clone()));
-        }
         // What the worktree holds uncommitted is looked at first, which runs the filters the configuration names on a
         // file whose time changed: the configuration is refused before it.
         git::configuration(&self.project, branch.place).await?;

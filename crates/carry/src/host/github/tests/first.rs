@@ -265,8 +265,7 @@ fn lint_first_in(given: &mut Given) {
 // The lint, run first, fails while the full run goes on, which is cancelled, and passes when run again on the commit: it
 // may be flaky, and the full workflow is asked for anew under a call no run of the round had, and judges the commit,
 // which passes. The verdict says the lint may be flaky, naming the run of the checks run first, and so does its
-// observation. Fails where a first check that passes again fails or passes the commit with no full workflow judging it,
-// or where the full workflow is found again by the call of the cancelled run.
+// observation. The full run takes over the progress shown for the finished lint rerun.
 #[tokio::test]
 async fn a_first_check_that_passes_when_run_again_has_the_cancelled_full_run_asked_for_anew_and_is_observed() {
     let hub = Hub::new().with(lint_first).with(|config| {
@@ -281,6 +280,11 @@ async fn a_first_check_that_passes_when_run_again_has_the_cancelled_full_run_ask
         vec![passed("lint")],
     );
     hub.github().runs_go_on();
+    let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let mut stop = Stop::never().saying(reply.saying(1));
+    let (place, main, repository) = (hub.place(), hub.main_on_github(), Mutex::new(()));
+    let on_branch = branch(&place);
     let finishing = async {
         until("the full run is cancelled", || !cancelled(&hub).is_empty()).await;
         loop {
@@ -289,7 +293,8 @@ async fn a_first_check_that_passes_when_run_again_has_the_cancelled_full_run_ask
         }
     };
     let verdict = tokio::select! {
-        verdict = hub.verdict_of(&head, hub.round()) => verdict.expect("judged"),
+        verdict = hub.host.verdict_at(&on_branch, &head, &main, hub.round(), &repository, &mut stop) =>
+            verdict.expect("checked").expect("judged"),
         () = finishing => unreachable!("the finishing never ends"),
     };
     let checks: Vec<_> = runs(&hub)
@@ -320,15 +325,24 @@ async fn a_first_check_that_passes_when_run_again_has_the_cancelled_full_run_ask
     );
     assert_eq!(verdict.notes.last(), Some(&flaky));
     assert_eq!(verdict.observations, [flaky]);
-    let by = format!(
-        "the full workflows of the commit ({})",
-        link(numbers_of(&hub, "ci.yml")[1])
-    );
+    let full_again = link(numbers_of(&hub, "ci.yml")[1]);
+    let by = format!("the full workflows of the commit ({full_again})");
     assert_eq!(
         verdict.by.as_deref(),
         Some(by.as_str()),
         "the full workflow asked for anew judged it"
     );
+    let mut links = Vec::new();
+    while let Ok(message) = came.try_recv() {
+        if let service::Message::Along {
+            along: Some(service::Along::Runs { at, .. }),
+            ..
+        } = message
+        {
+            links.push(at);
+        }
+    }
+    assert!(links.ends_with(&[link(again), full_again]), "{links:?}");
 }
 
 // The engine stopped while the round ran: the full workflow `ci.yml` and the lint were asked for, and `slow.yml` was

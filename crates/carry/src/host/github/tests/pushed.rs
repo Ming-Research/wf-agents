@@ -129,3 +129,35 @@ fn a_push_is_read_by_its_lines_and_a_named_reason_is_a_refusal_whatever_else_is_
         assert_eq!(push_fault(&words), None, "{words:?}");
     }
 }
+
+#[test]
+fn a_trial_ref_read_failure_keeps_the_wait_and_both_reasons() {
+    let retry = Some(decide::Retry::In(73));
+    let push = Failed::from("the server refused to create the trial branch");
+    let read = Failed::held("the App token request received HTTP 429", Obstacle::Limit, retry);
+    assert_eq!(
+        trial_after_refusal(push, Err(read)),
+        Err(Failed::held(
+            "the server refused to create the trial branch\nthe App token request received HTTP 429",
+            Obstacle::Limit,
+            retry,
+        ))
+    );
+
+    let push = Failed::held("the push was interrupted", Obstacle::Network, None);
+    let read = Failed::refused("the trial ref could not be listed");
+    assert_eq!(
+        trial_after_refusal(push, Err(read)),
+        Err(Failed::held(
+            "the push was interrupted\nthe trial ref could not be listed",
+            Obstacle::Network,
+            None
+        ))
+    );
+}
+
+#[test]
+fn an_absent_trial_ref_keeps_the_original_push_error() {
+    let push = Failed::refused("the update hook declined the push");
+    assert_eq!(trial_after_refusal(push.clone(), Ok(None)), Err(push));
+}

@@ -630,6 +630,8 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/run_tests.toml: request.properties.measure.items.properties.resolution.additionalProperties (0 lines name it)",
     "agents/tools/run_tests.toml: request.properties.tests (0 lines name it)",
     "agents/tools/run_tests.toml: request.properties.tests.items (0 lines name it)",
+    "agents/tools/run_tests.toml: request.properties.workflows (0 lines name it)",
+    "agents/tools/run_tests.toml: request.properties.workflows.items (0 lines name it)",
     "agents/tools/version.toml: request (0 lines name it)",
     "agents/tools/version.toml: request.properties (0 lines name it)",
     "agents/tools/version.toml: request.properties.block (0 lines name it)",

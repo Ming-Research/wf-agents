@@ -646,9 +646,9 @@ pub trait Host: Send + Sync + 'static {
         }
     }
 
-    /// What the agents' tool `run_tests` finds of the work, with the tests, checks and measurements the agent named, on
-    /// the commit it named or else the work's last commit, in words for the agent whose call asks, whole; none where it
-    /// was told to stop. A request that names none of them is run as nothing, and said so. An `Err` is why it could not run them, for the agent
+    /// What the agents' tool `run_tests` finds of the tests, checks, measurements and workflows named, on the commit
+    /// named or else the work's last commit. It gives the result whole, or none where told to stop. A request that
+    /// names none of them is run as nothing, and said so. An `Err` is why it could not run them, for the agent
     /// too, except where it is [held](Failed::held): GitHub's limit, a fault of GitHub's, no machine taking the run and
     /// a fault of the network keep it from running them for now, and the call is asked again after a wait. What failed
     /// is said as [`Host::verdict`] says it. `repository` is the lock of [`Host::verdict`]: a host whose tool works in
@@ -661,6 +661,11 @@ pub trait Host: Send + Sync + 'static {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Option<String>, Failed>> + Send;
+
+    /// Whether the host refuses the request before it can run anything, including a lock command.
+    fn refuse_tests(&self, _named: &Named) -> Result<Option<String>, String> {
+        Ok(None)
+    }
 
     /// Lets go of what the host holds for the work, which has ended with nothing of it under way: its pull request
     /// where it did not merge, closed with a word that its work ended, as the words beside the flows say it
@@ -802,6 +807,9 @@ pub struct Named {
     pub checks: Vec<String>,
     /// The measurements the project declares to run on the commit, in the order named.
     pub measure: Vec<Measure>,
+    /// The file names of the workflows of the commit that the push of the call's branch starts and whose runs the agent
+    /// asks to be told of, in the order named.
+    pub workflows: Vec<String>,
     /// The commit to run on, as git names one in the agent's worktree; none for the last commit of the work's branch.
     pub commit: Option<String>,
     /// Whether the project's lock files are to be brought up to date first, which the tool does before it asks the host
@@ -822,10 +830,10 @@ pub struct Measure {
 }
 
 impl Named {
-    /// Whether neither a test, a check nor a measurement is asked for, which a commit alone
+    /// Whether neither a test, a check, a measurement nor a workflow is asked for, which a commit alone
     /// does not make a request to run anything.
     pub fn is_empty(&self) -> bool {
-        self.tests.is_empty() && self.checks.is_empty() && self.measure.is_empty()
+        self.tests.is_empty() && self.checks.is_empty() && self.measure.is_empty() && self.workflows.is_empty()
     }
 
     /// Whether the lock files are asked for and nothing else is: there is nothing to ask the host to run.
@@ -947,6 +955,10 @@ impl<H: Host> Host for Arc<H> {
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
         (**self).run_tests(branch, named, asking, repository, stop).await
+    }
+
+    fn refuse_tests(&self, named: &Named) -> Result<Option<String>, String> {
+        (**self).refuse_tests(named)
     }
 
     async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {

@@ -337,6 +337,10 @@ the same push, so that GitHub shows the pull request merged. A pull request stil
 closed, saying the commit. A project merges by `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is
 refused.
 
+A `run_tests` call that names a push-started workflow keeps its `wf-try/…` branch until the work ends. A retry
+reads the commit already at that branch, even if the local reference now points to a different commit. If the push
+cannot create the branch, the engine checks it again and uses its commit if it exists.
+
 A project may name checks of its fast workflow that the check runs first, beside the full workflows
 (`first_checks` of `[ci.full]`, each one of `ci.fast.checks`, such as `["static", "proof"]`): the fast workflow runs them
 by name on the same commit as the full workflows start. Once one of them fails, the engine cancels the full runs that go

@@ -1,9 +1,6 @@
-//! What a check or a test said, as a reader wants it: each line without its control characters but tabs, so that neither
-//! the escapes that colour it nor what moves a terminal's cursor reaches the reader, whole, as the records keep it; and
-//! in a fence that makes it read as what was printed and not as words to its reader. It is said so of what a failed
-//! test printed, of what the step that failed a job printed, and of what the project's check command printed on the
-//! local host. How much of it a round is given is decided where it is given
-//! (`flow::agents::ResultWords::given`), not here.
+//! Printed output from a failed test, a failed CI step, a local check or a named push-run job. The named run's log
+//! includes successful steps and sections whose step is unknown. Strip control characters except tabs and put the
+//! full text in a fence for the result file. `flow::agents::ResultWords::given` clips the text a round receives.
 
 use flow::agents::fill;
 

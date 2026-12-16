@@ -2980,6 +2980,8 @@ pub struct Tool {
     pub result: Option<Box<ResultWords>>,
     /// What it says of a measurement it ran.
     pub measurement: Option<MeasurementWords>,
+    /// What it says of the runs that the push of a call's branch started, of the workflows a request names.
+    pub pushed: Option<PushedWords>,
     /// What it says of the commit it runs, whatever the host.
     pub commit: Option<CommitWords>,
     /// What it says where the host is GitHub.
@@ -3464,6 +3466,50 @@ pub struct GithubWords {
     pub refused_untimed: String,
 }
 
+/// What `run_tests` says of a run that the push of a call's branch started, of a workflow a request names in
+/// `workflows`. A job is said as `job` of `[result]` says it and what a step printed as `output` of it says what a test
+/// said, so that a round is given it cut as that is. `{...}` are filled in a run.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PushedWords {
+    /// What opens the run of a workflow: `{workflow}` its file name, `{commit}`, `{url}` of the run, `{came}` one of
+    /// the three that follow, or `over_limit` of `[result]` where the engine cancelled the run for taking too long.
+    pub head: String,
+    /// The run was found cancelled, and who cancelled it is not said: a call asked again finds the run its earlier try
+    /// cancelled. Its jobs are as they stood.
+    pub came_cancelled: String,
+    /// `{outcome}` is the conclusion GitHub gave for the workflow run.
+    pub came_concluded: String,
+    /// GitHub listed a completed run without a conclusion.
+    pub came_unknown: String,
+    /// The first attempt still had not completed when last read.
+    pub still_running: String,
+    /// Why a cancellation did not have a known effect, with `{limit}` and the first attempt's `{status}`.
+    pub cancel_unknown: String,
+    pub cancel_conflict: String,
+    /// GitHub refused cancellation, with its reason in `{why}`.
+    pub cancel_refused: String,
+    pub cancel_attempt_unknown: String,
+    pub cancel_new_attempt: String,
+    /// The title of the steps of a job, which GitHub lists, and a line for each: `{name}`, `{how}` as the words of a
+    /// job say how it ended, `{time}` as `time` of `[result]` says it.
+    pub steps_title: String,
+    pub step: String,
+    /// What opens what a step of the workflow printed: `{command}` the line that began it in the job's log.
+    pub printed: String,
+    /// What opens log lines whose step could not be identified.
+    pub unassigned: String,
+    /// Said after the jobs of a run the engine cancelled for taking too long while a job of it still waited for a
+    /// runner: `{labels}` those the waiting jobs asked for, joined by a comma, or `labels_none` where GitHub gave none.
+    pub queued: String,
+    pub labels_none: String,
+    /// No run of the workflow was listed for the push in the time the CI may take to start: `{workflow}`, `{branch}`
+    /// the branch pushed to, `{commit}`, `{waited}` that time, `{pattern}` the branches a workflow must start on.
+    pub no_run: String,
+    /// GitHub lists only some of the runs the push started, and none is the run of the workflow: `{workflow}`,
+    /// `{commit}`.
+    pub list_cut: String,
+}
+
 /// What `run_tests` says where the host is the local repository.
 #[derive(Clone, Debug, Deserialize)]
 pub struct LocalWords {
@@ -3479,6 +3525,8 @@ pub struct LocalWords {
     pub not_apart: String,
     /// Measurements are named, and the command runs the tests alone: nothing was run.
     pub no_measure: String,
+    /// Workflows are named, and the command runs the tests alone, with no push to start a workflow: nothing was run.
+    pub no_workflow: String,
 }
 
 /// What `run_tests` and the check before a merge say where the run they ask of the host cannot be had: whatever the kind

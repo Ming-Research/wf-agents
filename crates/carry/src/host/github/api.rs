@@ -85,6 +85,22 @@ pub struct Check {
     /// waited the time the run may take for it and gave the jobs as they stood with this one still pending or queued;
     /// none for every other job.
     pub unsettled: Option<std::time::Duration>,
+    /// The steps of the job, in the order GitHub lists them, each as it ended; none where GitHub lists none.
+    pub steps: Vec<Step>,
+}
+
+/// One step of a job, as far as the host reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// Its name, as the workflow gives it, or as GitHub makes it of the command or the action it runs.
+    pub name: String,
+    /// What became of it, by the words GitHub gives a job: a step has the same statuses and conclusions.
+    pub outcome: Outcome,
+    /// How long it took, in whole seconds, from its start to its end as GitHub records them; only for a step that ran
+    /// to a conclusion of passed or failed, and none where GitHub gives no usable start or end.
+    pub took: Option<u64>,
+    /// The step's reported start and finish, in UTC seconds since 1970, when both are known.
+    pub reported_time: Option<std::ops::RangeInclusive<i64>>,
 }
 
 /// What came of a check.
@@ -122,6 +138,40 @@ impl Outcome {
     }
 }
 
+/// A run by number, with its particular attempt where one is named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RunAt {
+    pub id: u64,
+    pub attempt: Option<u64>,
+}
+
+impl From<u64> for RunAt {
+    fn from(id: u64) -> Self {
+        Self { id, attempt: None }
+    }
+}
+
+/// The answer GitHub gave to a cancellation request.
+pub enum CancelReply {
+    Accepted,
+    Conflict,
+    Refused(String),
+    Limited { why: String, retry: decide::Retry },
+    TimedOut(Failed),
+}
+
+impl CancelReply {
+    /// Gives the answer a declared check needs when it asks GitHub to cancel a run.
+    pub(super) fn require(self) -> Result<(), Failed> {
+        match self {
+            Self::Accepted | Self::Conflict => Ok(()),
+            Self::Refused(why) => Err(Failed::refused(why)),
+            Self::Limited { why, retry } => Err(Failed::held(why, decide::Obstacle::Limit, Some(retry))),
+            Self::TimedOut(failed) => Err(failed),
+        }
+    }
+}
+
 /// A run of a workflow, as far as the host reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
@@ -135,8 +185,8 @@ pub struct Run {
     pub started: bool,
     /// Whether it has completed.
     pub completed: bool,
-    /// Whether it completed cancelled, having judged nothing.
-    pub cancelled: bool,
+    /// The conclusion GitHub gives for a completed run, if it gave one.
+    pub conclusion: Option<String>,
     /// Where a person sees it.
     pub url: String,
     /// How long it took, in whole seconds, from its start to its last change as GitHub records them (`run_started_at`
@@ -148,6 +198,12 @@ pub struct Run {
     /// Which attempt of the run GitHub says this is (`run_attempt`): 1 for the first, and each rerun of the same run is
     /// the next; none where GitHub gives none.
     pub attempt: Option<u64>,
+}
+
+impl Run {
+    pub fn cancelled(&self) -> bool {
+        self.completed && self.conclusion.as_deref() == Some("cancelled")
+    }
 }
 
 /// What GitHub answered to a look at the runs of a workflow.
@@ -206,6 +262,19 @@ pub struct Past {
     /// When it ended (its last change, as GitHub records it), in milliseconds since 1970, where it has completed; none
     /// where it has not.
     pub ended: Option<u64>,
+}
+
+/// A run that the push of a commit started, with the file of its workflow and the branch it ran on, as far as the host
+/// reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pushed {
+    /// The workflow's file, as GitHub gives it in `path` of the run, with any `@ref` it ends in taken off:
+    /// `.github/workflows/<name>`.
+    pub path: String,
+    /// The branch the push was to.
+    pub branch: String,
+    /// The run.
+    pub run: Run,
 }
 
 /// What GitHub answered to a look at the latest runs of a workflow on a branch.
@@ -313,6 +382,9 @@ impl Artifact {
 /// words that say which, of the kind the status of GitHub's answer tells: a fault of GitHub's or its limit on requests
 /// passes, any other refusal does not; none where GitHub gave no answer.
 pub trait Api: Send + Sync + 'static {
+    /// The configured repository as owner/name.
+    fn repository(&self) -> &str;
+
     /// The pull requests whose head is this branch of the repository, open or not.
     fn pulls(&self, branch: &str) -> impl Future<Output = Result<Vec<Pull>, Failed>> + Send;
 
@@ -371,7 +443,7 @@ pub trait Api: Send + Sync + 'static {
 
     /// The run of this number. Given the entity tag of an earlier answer, it is [`One::Unchanged`] where it is as that
     /// answer gave it; given none, it is never that. A run GitHub does not have is a refusal.
-    fn one_run(&self, id: u64, tag: Option<&str>) -> impl Future<Output = Result<One, Failed>> + Send;
+    fn one_run(&self, id: RunAt, tag: Option<&str>) -> impl Future<Output = Result<One, Failed>> + Send;
 
     /// The latest runs of the workflow on the branch, whatever started them, but for those of pull requests. Given the
     /// entity tag of an earlier answer, it is [`Latest::Unchanged`] where they are as that answer gave them; given none,
@@ -382,6 +454,13 @@ pub trait Api: Send + Sync + 'static {
         branch: &str,
         tag: Option<&str>,
     ) -> impl Future<Output = Result<Latest, Failed>> + Send;
+
+    /// The runs a push of this commit to the branch started, up to a hundred, and whether the list is complete.
+    fn commit_runs(
+        &self,
+        commit: &str,
+        branch: &str,
+    ) -> impl Future<Output = Result<(Vec<Pushed>, bool), Failed>> + Send;
 
     /// The state GitHub gives the workflow named by its file name: `active`, `disabled_manually`, `disabled_inactivity`,
     /// `disabled_fork` or `deleted`, as its answer words it.
@@ -396,7 +475,7 @@ pub trait Api: Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), Failed>> + Send;
 
     /// Cancels the run, where it is not complete; one complete already is left as it is.
-    fn cancel(&self, run: u64) -> impl Future<Output = Result<(), Failed>> + Send;
+    fn cancel(&self, run: u64) -> impl Future<Output = Result<CancelReply, Failed>> + Send;
 
     /// Runs the job of this id again in its own run, once the run is complete: the run goes on as its next attempt,
     /// with the jobs that need that job run again after it, and keeps the results of the jobs that passed. GitHub
@@ -405,7 +484,7 @@ pub trait Api: Send + Sync + 'static {
 
     /// The jobs of the run, each as a check. Given the entity tag of an earlier answer, it is [`Jobs::Unchanged`] where
     /// they are as that answer gave them; given none, it is never that.
-    fn jobs(&self, run: u64, tag: Option<&str>) -> impl Future<Output = Result<Jobs, Failed>> + Send;
+    fn jobs(&self, run: RunAt, tag: Option<&str>) -> impl Future<Output = Result<Jobs, Failed>> + Send;
 
     /// The runners the repository's workflows may run on, as the repository and, where an organisation owns it, the
     /// organisation list them; a layer that cannot be read says why, and does not fail the other.

@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use decide::HaltId;
 use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::requests::FastUsual;
@@ -58,6 +59,7 @@ pub(crate) struct Stop {
     says: Mutex<Says>,
     /// The way to say what the host found of the work; none where nobody listens.
     hosting: Option<Hosting>,
+    workflow_call: Option<(HaltId, Arc<work::Work>)>,
     /// How long one test of the project's CI may run before it is stopped, in milliseconds, as the history of the
     /// project's merged checks says it; none where that history is too short.
     test_time: Option<f64>,
@@ -155,12 +157,24 @@ impl Clock {
 /// Where what is carried out stands, as it says it, and what was said last of it.
 #[derive(Default)]
 struct Says {
+    /// Where the main part stands, with the pause number of its measurement wait where it has one.
+    main: Option<(Along, Option<u64>)>,
     /// Where each part of what is carried out stands, by its place among the parts, where it says.
     parts: Vec<Option<Along>>,
     /// What was said last; none where nothing was said yet, or it was said not to stand anywhere.
     said: Option<Along>,
     /// The pause number of the reported measurement wait, where there is one.
     measurement_pause: Option<u64>,
+}
+
+impl Says {
+    /// What the call shows now: the main part first, then the first numbered part that still has a place.
+    fn current(&self) -> Option<(&Along, Option<u64>)> {
+        match self.main.as_ref() {
+            Some((along, pause)) => Some((along, *pause)),
+            None => self.parts.iter().flatten().next().map(|along| (along, None)),
+        }
+    }
 }
 
 impl Stop {
@@ -179,6 +193,7 @@ impl Stop {
             told,
             saying: None,
             says: Mutex::new(Says::default()),
+            workflow_call: None,
             hosting: None,
             test_time: None,
             suites: Suites::default(),
@@ -472,6 +487,60 @@ impl Stop {
         }
     }
 
+    /// The call and the records it was given, from which a retried wait recovers a cancellation.
+    pub(crate) fn workflow_call(mut self, call: HaltId, kept: Arc<work::Work>) -> Self {
+        self.workflow_call = Some((call, kept));
+        self
+    }
+
+    pub(crate) fn workflow_cancellations(
+        &self,
+        repository: &str,
+        run: u64,
+    ) -> Option<(work::WorkflowCancelKey, &work::Work)> {
+        let (call, kept) = self.workflow_call.as_ref()?;
+        Some((
+            work::WorkflowCancelKey {
+                call: *call,
+                repository: repository.to_string(),
+                run,
+            },
+            kept,
+        ))
+    }
+
+    /// The latest saved GitHub limit from a cancellation made by this call.
+    pub(crate) fn workflow_cancel_limit(&self, repository: &str) -> Option<(work::Time, &str)> {
+        let (first, kept) = self.workflow_cancellations(repository, 0)?;
+        let last = work::WorkflowCancelKey {
+            run: u64::MAX,
+            ..first.clone()
+        };
+        kept.workflow_cancellations
+            .range((first, false)..=(last, true))
+            .filter_map(|(_, record)| match &record.state {
+                work::WorkflowCancelState::Refused {
+                    why,
+                    retry_at: Some(at),
+                } => Some((*at, why.as_str())),
+                _ => None,
+            })
+            .max_by_key(|(at, _)| at.0)
+    }
+
+    pub(crate) async fn keep_workflow_cancel(
+        &self,
+        key: Option<&work::WorkflowCancelKey>,
+        state: work::WorkflowCancelState,
+    ) -> bool {
+        match (&self.hosting, key) {
+            (Some(hosting), Some(key)) => hosting.keep_workflow_cancel(key.clone(), state).await,
+            // A stand-alone host has no work records. When a call was given, it must have a way to keep the record.
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     /// Says that the engine is about to send a merge request for the work's pull request of this number, asking to merge
     /// the commit `checked`, and waits until the engine has kept the request: gives whether it was kept, which a request
     /// is sent only after. Where nothing is told, as in a test of the host alone, it is kept.
@@ -544,51 +613,62 @@ impl Stop {
         self.says.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Says where what is carried out stands now, or that it no longer stands anywhere it says; said once for each
-    /// change.
+    /// Says where the main part stands, or clears its place so a numbered part can be shown. Said once per change.
     pub(crate) fn say(&self, along: Option<Along>) {
-        let mut says = self.says();
-        self.say_once(&mut says, along, None);
+        self.say_main(along.map(|along| (along, None)));
     }
 
     /// This wait belongs to the current visit to the measurement queue.
     pub(crate) fn say_measurement_wait(&self, along: Along, pause: u64) {
-        let mut says = self.says();
-        self.say_once(&mut says, Some(along), self.measurement.as_ref().map(|_| pause));
+        self.say_main(Some((along, self.measurement.as_ref().map(|_| pause))));
     }
 
-    /// Says where the part of what is carried out, among the parts that go on together, stands now: what is said is
-    /// where the first part that says it stands stands, so that what goes on together says one place, and it goes on to
-    /// the next part as that one ends ([`Stop::part_ended`]).
+    fn say_main(&self, main: Option<(Along, Option<u64>)>) {
+        let mut says = self.says();
+        says.main = main;
+        self.say_current(&mut says);
+    }
+
+    /// Says where a numbered part stands. The main part, when it has a place, is shown first. Otherwise the first
+    /// numbered part with a place is shown, until it ends ([`Stop::part_ended`]).
     pub(crate) fn say_part(&self, part: usize, along: Along) {
         let mut says = self.says();
         if says.parts.len() <= part {
             says.parts.resize(part + 1, None);
         }
         says.parts[part] = Some(along);
-        let first = says.parts.iter().flatten().next().cloned();
-        self.say_once(&mut says, first, None);
+        self.say_current(&mut says);
     }
 
-    /// The part of what is carried out has ended, and stands nowhere: where another part says where it stands, that is
-    /// what is said now; where none does, nothing is said, so that the place the last stood at stays.
-    pub(crate) fn part_ended(&self, part: usize) {
+    /// The given part has ended, or the main part where none is given. Show another part's place if it has one.
+    /// Otherwise keep the last place on display until the call or round gives another or ends.
+    pub(crate) fn part_ended(&self, part: Option<usize>) {
         let mut says = self.says();
-        if let Some(slot) = says.parts.get_mut(part) {
-            *slot = None;
+        match part {
+            Some(part) => {
+                if let Some(slot) = says.parts.get_mut(part) {
+                    *slot = None;
+                }
+            }
+            None => says.main = None,
         }
-        if let Some(first) = says.parts.iter().flatten().next().cloned() {
-            self.say_once(&mut says, Some(first), None);
+        if says.current().is_some() {
+            self.say_current(&mut says);
         }
     }
 
-    fn say_once(&self, says: &mut Says, along: Option<Along>, measurement_pause: Option<u64>) {
+    fn say_current(&self, says: &mut Says) {
+        let (along, pause) = match says.current() {
+            Some((along, pause)) => (Some(along), pause),
+            None => (None, None),
+        };
         if let Some(saying) = &self.saying
-            && (says.said != along || says.measurement_pause != measurement_pause)
+            && (says.said.as_ref() != along || says.measurement_pause != pause)
         {
+            let along = along.cloned();
             says.said.clone_from(&along);
-            says.measurement_pause = measurement_pause;
-            match (along, measurement_pause) {
+            says.measurement_pause = pause;
+            match (along, pause) {
                 (Some(along), Some(pause)) => saying.measurement_wait(along, pause),
                 (along, _) => saying.say(along),
             }
@@ -854,9 +934,9 @@ mod tests {
         stop.say_part(0, at(1));
         stop.say_part(1, at(2));
         // The first ends: the place of the second is said. It ends too: nothing is said, the last place stays.
-        stop.part_ended(0);
-        stop.part_ended(1);
-        stop.part_ended(1);
+        stop.part_ended(Some(0));
+        stop.part_ended(Some(1));
+        stop.part_ended(Some(1));
         // A part that says again after the others ended says its place, and one that ended is said no more.
         stop.say_part(0, at(3));
         let mut said = Vec::new();
@@ -866,6 +946,29 @@ mod tests {
             }
         }
         assert_eq!(said, [Some(at(2)), Some(at(1)), Some(at(2)), Some(at(3))]);
+    }
+
+    #[test]
+    fn ending_the_main_part_shows_the_part_still_under_way() {
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        let reply = service::CallReply::new(store::WorkNumber(1), decide::HaltId(2), to);
+        let stop = Stop::never().saying(reply.saying());
+        let at = |run| Along::Runs {
+            at: format!("https://github.example/actions/runs/{run}"),
+            queued_for: None,
+        };
+        stop.say_part(1, at(3));
+        stop.say(Some(at(1)));
+        stop.say_part(0, at(2));
+        stop.part_ended(Some(0));
+        stop.part_ended(None);
+        let places: Vec<_> = std::iter::from_fn(|| came.try_recv().ok())
+            .filter_map(|msg| match msg {
+                service::Message::Along { along, .. } => Some(along),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(places, [Some(at(3)), Some(at(1)), Some(at(3))]);
     }
 
     #[test]

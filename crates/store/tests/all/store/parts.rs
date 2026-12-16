@@ -52,6 +52,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.short_of_time.iter().map(|e| e.at));
     places.extend(part.pulls.iter().map(|e| e.at));
     places.extend(part.merges.iter().map(|e| e.at));
+    places.extend(part.workflow_cancellations.in_order().map(|(_, e)| e.at));
     places.extend(part.lot_checks.iter().map(|e| e.at));
     places.extend(part.flows.iter().map(|e| e.at));
     places.extend(part.kept_time.iter().map(|e| e.at));
@@ -193,6 +194,31 @@ fn every_list() -> Work {
         sent,
         landed: true,
     });
+    let key = work::WorkflowCancelKey {
+        call,
+        repository: "github.example/one/project".to_string(),
+        run: 51,
+    };
+    let place = at(&w);
+    w.workflow_cancellations.insert(
+        (key.clone(), false),
+        work::WorkflowCancellation {
+            at: place,
+            state: work::WorkflowCancelState::Intent {
+                time: Time(START),
+                limit_ms: 10_000,
+                queued: None,
+            },
+        },
+    );
+    let place = at(&w);
+    w.workflow_cancellations.insert(
+        (key, true),
+        work::WorkflowCancellation {
+            at: place,
+            state: work::WorkflowCancelState::Conflict,
+        },
+    );
     let place = at(&w);
     w.records.push_gathered(decide::Gathered {
         cell: "judge".into(),
@@ -456,6 +482,7 @@ fn put(made: &mut Work, part: Work) {
         short_of_time,
         pulls,
         merges,
+        workflow_cancellations,
         lot_checks,
         waited,
         why_cancelled,
@@ -571,6 +598,9 @@ fn put(made: &mut Work, part: Work) {
     made.short_of_time.extend(short_of_time);
     made.pulls.extend(pulls);
     made.merges.extend(merges);
+    for (key, entry) in workflow_cancellations.in_order() {
+        made.workflow_cancellations.insert(key.clone(), entry.clone());
+    }
     made.lot_checks.extend(lot_checks);
     for (key, value) in waited.in_order() {
         if !made.waited.contains_key(key) {
@@ -633,6 +663,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.short_of_time.iter().map(|s| s.tests.len()).sum::<usize>(),
         whole.pulls.len(),
         whole.merges.len(),
+        whole.workflow_cancellations.len(),
         whole.lot_checks.len(),
         whole.waited.len(),
         whole.kept_time.len(),

@@ -2,10 +2,10 @@
 words = '''
 `run_tests`: runs the tests and checks you name in the project's CI, on a commit the engine pushes. Ask as
   `{"tests": [...], "checks": [...], "commit": "..."}`. Name each test exactly as its JUnit result names it; this
-  project's naming is `project.test_names`. Name checks among {named_checks}; only what you name is run, and a request
-  that names neither runs nothing.
+  project's naming is `project.test_names`. Name checks among {named_checks}; only what you name is run.
   `commit` is the commit to run on, as git names one in your worktree; with none, it is
-  the last commit of the work's branch. It gives each test you named, passed or failed.{measure}
+  the last commit of the work's branch.{measure}
+  Add `"workflows": ["name.yml"]` for the jobs, steps and printed text of your commit's workflow that starts on a push to `wf-try/**`; GitHub gives no job summary, so print what you need to the log.
   Add `"lock": true` to have the engine run the project's lock commands on your last commit and commit what they change, before anything else you name runs.'''
 
 # What it says in place of `words` where the host is the local repository.
@@ -31,7 +31,7 @@ requests = 40
 
 [request]
 type = "object"
-properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } }, resolution = { type = "object", additionalProperties = { type = "number" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, lock = { type = "boolean" } }
+properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, workflows = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } }, resolution = { type = "object", additionalProperties = { type = "number" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, lock = { type = "boolean" } }
 additionalProperties = false
 
 # How much of a result is given, after what each test, step or check command printed is cut as `[result]` says. The
@@ -213,6 +213,35 @@ units_join = ", "
 measured = "Slice {slice}, {rows} rows:\n{table}"
 unreadable = "What slice {slice} measured is not known, and the engine reads no log to guess it: {why}."
 
+# What it says of a workflow the push of the call's branch started, which a request names in `workflows`. A job is said as
+# `job` of [result] says it, and what a step printed as `output` of it says what a test said, so that a round is given it
+# cut as that is. `{...}` are filled in a run. `head`: `{workflow}` the file name, `{commit}`, `{url}` of its run, `{came}`
+# as `came_concluded`, `came_unknown` or `came_cancelled` say it, or `over_limit` of [result] where the engine cancelled the run.
+# `came_cancelled` does not say who cancelled it: a call asked again finds the run its earlier try cancelled.
+# `steps_title` and `step` say the steps GitHub lists beneath a job, `printed` what the log says a step printed,
+# `unassigned` what has no clear step, and `queued` that a job still waited for a runner, `{labels}` those it asked for.
+# `no_run`: no run was listed in `{waited}`; `{pattern}` the branches a workflow must start on. `list_cut`: the runs
+# listed are not all of them and none is the workflow's.
+[pushed]
+head = "The workflow {workflow} ran on the commit {commit} ({url}): {came}."
+came_cancelled = "the run was cancelled, and its jobs are as they stood"
+came_concluded = "GitHub reports {outcome}"
+came_unknown = "GitHub gave no conclusion"
+still_running = "GitHub still lists the first attempt as unfinished"
+cancel_unknown = "the first attempt exceeded {limit}, and the outcome of the cancellation request is unknown. {status}"
+cancel_conflict = "the first attempt exceeded {limit}, and GitHub returned a conflict for the cancellation request. {status}"
+cancel_refused = "the first attempt exceeded {limit}. GitHub refused cancellation ({why}). {status}"
+cancel_attempt_unknown = "the first attempt exceeded {limit}. The engine could not confirm which attempt was current and sent no cancellation. {status}"
+cancel_new_attempt = "the first attempt exceeded {limit}. GitHub reports a newer attempt, so the engine sent no cancellation. {status}"
+steps_title = "  Its steps:"
+step = "    - {name}: {how}{time}"
+printed = "  The step that began with the line {command} printed:"
+unassigned = "  These log lines could not be assigned to a step:"
+queued = "A job was still waiting for a runner when the engine cancelled the run; it asked for {labels}, and none of them may be online."
+labels_none = "no labels GitHub gave"
+no_run = "GitHub listed no run of the workflow {workflow} for the push of the commit {commit} to the branch {branch} after {waited}. The file must be in the commit, and its `on.push.branches` must match {pattern}."
+list_cut = "GitHub lists only some of the runs the push of the commit {commit} started, and none of them is a run of the workflow {workflow}, so whether it was started cannot be told."
+
 # What it says of the commit it runs, whatever the host. `merge_under_way`, `uncommitted` and `untracked` are said only
 # where no commit is named: a commit that is named is the one run, whatever the worktree holds.
 [commit]
@@ -297,6 +326,7 @@ failed = "failed ({status})"
 could_not = "The check `{command}` could not be run: {why}"
 not_apart = "The tests and checks you named are not run separately: the whole command runs."
 no_measure = "Nothing was run: the check runs the project's tests alone, so no measurement can be named."
+no_workflow = "Nothing was run: the check runs the project's tests alone, with no push to start a workflow, so no workflow can be named."
 
 # What fills `{measure}` in the words: `declared`, where the project declares measurements (`[ci.measure.<name>]` of
 # wf-agents.toml), `{measurements}` each as `each` says it, joined by `; `; and `none` where it declares none or its host
@@ -304,7 +334,7 @@ no_measure = "Nothing was run: the check runs the project's tests alone, so no m
 # are the declaration's, `{metrics}` each metric as `unit` of [measurement] says it, and `{open}` as `open` says the
 # inputs an agent may set, `{inputs}` each between backticks, or nothing where it may set none.
 [places.measure]
-declared = "\n  Add `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` to run measurements this project declares on `commit`: {measurements}. `inputs` sets inputs the measurement lets you set, each a text of letters, digits, spaces and `_-.,/:=+`; one you leave out takes the default its workflow's file in `.github/workflows/` gives. A measurement on the project's own machine runs only while no other measurement runs there, so it may wait its turn. It runs in slices until each piece is told apart or within its resolution; `\"resolution\": {\"metric\": 0.01}` sets that part in place of the declared one."
+declared = "\n  Add `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` to run measurements this project declares on `commit`: {measurements}. `inputs` sets inputs the measurement lets you set, each a text of letters, digits, spaces and `_-.,/:=+`; one you leave out takes the default its workflow's file in `.github/workflows/` gives. It runs in slices until each piece is told apart or within its resolution; `\"resolution\": {\"metric\": 0.01}` sets that part in place of the declared one."
 each = "`{name}`, {about} ({workflow} on {runner}{open}; metrics {metrics})"
 open = "; you may set {inputs}"
 none = ""

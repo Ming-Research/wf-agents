@@ -4,6 +4,11 @@
 //! completed with exit code 101.`; after the steps come the clean-up of the actions and of the runner. Only that form,
 //! which is GitHub's own, is read here: what the project's tools print is given as they printed it.
 
+use std::collections::BTreeMap;
+
+use super::api::{Outcome, Step};
+use super::gh::timestamp_second;
+
 /// How GitHub begins the line that begins a step.
 const STEP: &str = "##[group]Run ";
 
@@ -26,6 +31,219 @@ pub(super) fn failed_step(log: &str) -> String {
     // the text is still shown.
     let begin = (lines[..end].iter()).rposition(|l| l.starts_with(STEP)).unwrap_or(0);
     lines[begin..end].join("\n")
+}
+
+/// How GitHub ends the group of lines that begins a step, the command it runs and its environment; what the step prints
+/// comes after it.
+const END: &str = "##[endgroup]";
+
+/// How GitHub begins the lines the runner writes once the workflow's own steps are over, the post steps of the actions
+/// and the clean-up.
+const AFTER: [&str; 3] = [
+    "##[group]Post Run ",
+    "Post job cleanup.",
+    "Cleaning up orphan processes",
+];
+
+/// What the workflow's steps printed. Headers and sections whose position in the job is uncertain are kept without a
+/// step name. Output before the first step is kept from its first error, where there is one. Timestamps and controls
+/// are removed as in [`failed_step`].
+pub(super) fn run_steps(log: &str, listed_steps: &[Step]) -> Vec<(Option<String>, String)> {
+    let raw: Vec<_> = log.lines().collect();
+    let lines: Vec<_> = raw.iter().map(|text| line(text)).collect();
+    let mut headers = output_headers(&raw, &lines, listed_steps).into_iter().peekable();
+    let mut steps = Vec::new();
+    let mut reading: Option<(Option<&str>, usize)> = None;
+    let mut close = |reading: &mut Option<(Option<&str>, usize)>, end| {
+        if let Some((title, from)) = reading.take() {
+            let printed = lines[from..end].join("\n");
+            if !printed.trim().is_empty() {
+                steps.push((title.map(str::to_string), printed.trim_matches('\n').to_string()));
+            }
+        }
+    };
+    let mut index = 0;
+    while let Some(text) = lines.get(index) {
+        if text.starts_with(STEP) {
+            if let Some((_, end)) = headers.next_if(|(at, _)| *at == index) {
+                close(&mut reading, index);
+                close(&mut Some((None, index)), end + 1);
+                reading = Some((text.strip_prefix("##[group]"), end + 1));
+                index = end + 1;
+                continue;
+            }
+            if !matches!(reading, Some((None, _))) {
+                close(&mut reading, index);
+                reading = Some((None, index));
+            }
+        } else if matches!(reading, Some((Some(_), _))) && AFTER.iter().any(|after| text.starts_with(after)) {
+            close(&mut reading, index);
+            reading = Some((None, index));
+        } else if reading.is_none() && text.starts_with(ERROR) {
+            reading = Some((None, index));
+        }
+        index += 1;
+    }
+    close(&mut reading, lines.len());
+    steps
+}
+
+/// One apparent step header and the position GitHub lists for it when the name is unique in both sources.
+struct Header {
+    at: usize,
+    end: usize,
+    form: HeaderForm,
+    position: Option<usize>,
+}
+
+enum HeaderForm {
+    Detailed,
+    EmptyAction,
+}
+
+/// The log boundaries whose output can be named. A detailed header can stand on its own. An empty action group needs
+/// a unique name in the job and log, the next position in the job, and independent timing evidence.
+fn output_headers(raw: &[&str], lines: &[String], listed_steps: &[Step]) -> Vec<(usize, usize)> {
+    let mut positions = BTreeMap::new();
+    for (position, step) in listed_steps.iter().enumerate() {
+        if let Some(command) = step.name.strip_prefix("Run ") {
+            positions
+                .entry(command)
+                .and_modify(|(unique, _)| *unique = None)
+                .or_insert((step.outcome.started().then_some(position), 0usize));
+        }
+    }
+    for command in lines.iter().filter_map(|line| line.strip_prefix(STEP)) {
+        if let Some((_, count)) = positions.get_mut(command) {
+            *count += 1;
+        }
+    }
+
+    let apparent: Vec<_> = (lines.iter().enumerate())
+        .filter_map(|(at, line)| {
+            let command = line.strip_prefix(STEP)?;
+            let from = at + 1;
+            let end = from
+                + lines[from..]
+                    .iter()
+                    .position(|line| line == END || line.starts_with("##[group]"))?;
+            if lines[end] != END {
+                return None;
+            }
+            let form = step_header(command, &lines[from..end])?;
+            let position = match positions.get(command) {
+                Some((position, 1)) => *position,
+                _ => None,
+            };
+            Some(Header {
+                at,
+                end,
+                form,
+                position,
+            })
+        })
+        .collect();
+
+    // The earliest listed step of any later matching header bounds where an empty group can belong.
+    let mut earliest = listed_steps.len();
+    let mut later = Vec::with_capacity(apparent.len());
+    for header in apparent.iter().rev() {
+        later.push(earliest);
+        if let Some(position) = header.position {
+            earliest = earliest.min(position);
+        }
+    }
+    let mut next = usize::from(listed_steps.first().is_some_and(|step| step.name == "Set up job"));
+    let mut known_boundary = true;
+    let mut headers = Vec::new();
+    for (header, later) in apparent.into_iter().zip(later.into_iter().rev()) {
+        if matches!(header.form, HeaderForm::Detailed)
+            || header.position.is_some_and(|position| {
+                known_boundary
+                    && position < later
+                    && listed_steps
+                        .get(next..position)
+                        .is_some_and(|between| between.iter().all(did_not_run))
+                    && matches_step_time(raw, lines, &header, listed_steps, position)
+            })
+        {
+            known_boundary = header.position.is_some_and(|position| position >= next);
+            if let Some(position) = header.position {
+                next = next.max(position + 1);
+            }
+            headers.push((header.at, header.end));
+        }
+    }
+    headers
+}
+
+/// The header must be in the step's start second and every message must be within its reported time.
+/// Where the clock cannot distinguish the surrounding steps from this section, its output stays unassigned.
+fn matches_step_time(raw: &[&str], lines: &[String], header: &Header, steps: &[Step], position: usize) -> bool {
+    let Some(time) = &steps[position].reported_time else {
+        return false;
+    };
+    let log_time = |at: usize| {
+        let stamp = raw[at].trim_start_matches('\u{feff}').split(' ').next()?;
+        timestamp_second(stamp)
+    };
+    let start = *time.start();
+    if log_time(header.at) != Some(start) {
+        return false;
+    }
+    let mut finish = start;
+    for (at, text) in lines.iter().enumerate().skip(header.at + 1) {
+        if at > header.end && (text.starts_with(STEP) || AFTER.iter().any(|after| text.starts_with(after))) {
+            break;
+        }
+        // The runner timestamps the start of a message. Its continuation lines share that timestamp.
+        if let Some(second) = log_time(at) {
+            if !time.contains(&second) {
+                return false;
+            }
+            finish = finish.max(second);
+        }
+    }
+    steps[..position].iter().all(|step| {
+        did_not_run(step)
+            || step
+                .reported_time
+                .as_ref()
+                .is_some_and(|earlier| *earlier.end() < start)
+    }) && steps[position + 1..]
+        .iter()
+        .all(|step| did_not_run(step) || step.reported_time.as_ref().is_some_and(|later| finish < *later.start()))
+}
+
+fn did_not_run(step: &Step) -> bool {
+    matches!(step.outcome, Outcome::Queued | Outcome::Skipped)
+}
+
+/// Whether a group looks like the runner's header. A script gives its first line and shell. An action gives its
+/// reference and any inputs or environment it has as indented fields.
+fn step_header(command: &str, lines: &[String]) -> Option<HeaderForm> {
+    let first = lines.iter().map(|line| line.trim_start()).find(|line| !line.is_empty());
+    match first {
+        None if action_reference(command) => Some(HeaderForm::EmptyAction),
+        Some(first) if first == command => lines
+            .iter()
+            .any(|line| line.starts_with("shell: "))
+            .then_some(HeaderForm::Detailed),
+        Some("with:" | "env:") if action_reference(command) => lines
+            .iter()
+            .all(|line| {
+                matches!(line.as_str(), "with:" | "env:")
+                    || line.strip_prefix("  ").is_some_and(|field| field.contains(':'))
+            })
+            .then_some(HeaderForm::Detailed),
+        _ => None,
+    }
+}
+
+fn action_reference(command: &str) -> bool {
+    command.starts_with("./")
+        || command.starts_with("docker://")
+        || command.split_once('@').is_some_and(|(repo, _)| repo.contains('/'))
 }
 
 /// A line of a log as a reader wants it: without the mark of UTF-8 that may begin the log, without the time GitHub
@@ -62,6 +280,164 @@ fn is_stamp(word: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn reported_time(start: i64, finish: i64) -> std::ops::RangeInclusive<i64> {
+        let base = timestamp_second("2026-11-21T09:00:00Z").unwrap();
+        base + start..=base + finish
+    }
+
+    #[test]
+    fn an_empty_action_group_cannot_belong_to_a_step_that_precedes_the_script() {
+        let action = "Run example/report@v1";
+        let listed_steps = [(action, 3, 4), ("Run echo benchmark", 5, 6)].map(|(name, start, finish)| Step {
+            name: name.to_string(),
+            outcome: Outcome::Passed,
+            took: Some(1),
+            reported_time: Some(reported_time(start, finish)),
+        });
+        let log = "\
+            ##[group]Run ./first.sh\n\
+            ./first.sh\n\
+            shell: bash\n\
+            ##[endgroup]\n\
+            ##[group]Run echo benchmark\n\
+            echo benchmark\n\
+            shell: bash\n\
+            ##[endgroup]\n\
+            2026-11-21T09:00:03.100Z ##[group]Run example/report@v1\n\
+            2026-11-21T09:00:03.200Z ##[endgroup]\n\
+            2026-11-21T09:00:03.300Z benchmark result\n";
+        let sections = run_steps(log, &listed_steps);
+        assert_eq!(
+            sections.last(),
+            Some(&(None, format!("##[group]{action}\n##[endgroup]\nbenchmark result"))),
+            "{sections:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_action_group_printed_before_the_next_step_has_no_step_name() {
+        let action = "Run example/report@v1";
+        let listed_steps = [("Run ./bench.sh", 0, 2), (action, 3, 4)].map(|(name, start, finish)| Step {
+            name: name.to_string(),
+            outcome: Outcome::Passed,
+            took: Some(1),
+            reported_time: Some(reported_time(start, finish)),
+        });
+        let log = "\
+            2026-11-21T09:00:00.100Z ##[group]Run ./bench.sh\n\
+            2026-11-21T09:00:00.200Z ./bench.sh\n\
+            2026-11-21T09:00:00.300Z shell: bash\n\
+            2026-11-21T09:00:00.400Z ##[endgroup]\n\
+            2026-11-21T09:00:01.100Z ##[group]Run example/report@v1\n\
+            2026-11-21T09:00:01.200Z ##[endgroup]\n\
+            2026-11-21T09:00:01.300Z benchmark result\n\
+            2026-11-21T09:00:03.100Z ##[group]Run ./write-report.sh\n\
+            2026-11-21T09:00:03.200Z ./write-report.sh\n\
+            2026-11-21T09:00:03.300Z shell: bash\n\
+            2026-11-21T09:00:03.400Z ##[endgroup]\n\
+            2026-11-21T09:00:03.500Z script output\n";
+        let sections = run_steps(log, &listed_steps);
+        assert!(
+            sections.contains(&(None, format!("##[group]{action}\n##[endgroup]\nbenchmark result"))),
+            "{sections:?}"
+        );
+        assert!(
+            sections.contains(&(Some("Run ./write-report.sh".to_string()), "script output".to_string())),
+            "{sections:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_action_group_after_a_script_needs_a_confirmed_place_in_the_job() {
+        let action = "Run example/report@v1";
+        let mut listed_steps =
+            [("Set up job", 0, 0), ("Run echo benchmark", 1, 2), (action, 3, 4)].map(|(name, start, finish)| Step {
+                name: name.to_string(),
+                outcome: Outcome::Passed,
+                took: Some(1),
+                reported_time: Some(reported_time(start, finish)),
+            });
+        let log = "\
+            2026-11-21T09:00:01.100Z ##[group]Run echo benchmark\n\
+            2026-11-21T09:00:01.200Z echo benchmark\n\
+            2026-11-21T09:00:01.300Z shell: bash\n\
+            2026-11-21T09:00:01.400Z ##[endgroup]\n\
+            2026-11-21T09:00:03.100Z ##[group]Run example/report@v1\n\
+            2026-11-21T09:00:03.200Z ##[endgroup]\n\
+            2026-11-21T09:00:03.300Z report result\n";
+        assert_eq!(
+            run_steps(log, &listed_steps).pop(),
+            Some((Some(action.to_string()), "report result".to_string()))
+        );
+
+        listed_steps[0].name = "Run echo first".to_string();
+        let out_of_order = format!("{log}##[group]Run echo first\necho first\nshell: bash\n##[endgroup]\n");
+        let unassigned = (None, format!("##[group]{action}\n##[endgroup]\nreport result"));
+        assert!(run_steps(&out_of_order, &listed_steps).contains(&unassigned));
+
+        listed_steps[0].name = "Set up job".to_string();
+        listed_steps[1].reported_time = Some(reported_time(1, 3));
+        assert_eq!(run_steps(log, &listed_steps).pop().as_ref(), Some(&unassigned));
+
+        listed_steps[1].reported_time = Some(reported_time(1, 2));
+        let late_output = log.replace("09:00:03.300Z", "09:00:05.300Z");
+        assert_eq!(run_steps(&late_output, &listed_steps).pop().as_ref(), Some(&unassigned));
+
+        let timing = listed_steps[2].reported_time.take();
+        assert_eq!(run_steps(log, &listed_steps).pop().as_ref(), Some(&unassigned));
+        listed_steps[2].reported_time = timing;
+
+        listed_steps[1].name = "A custom script name".to_string();
+        assert_eq!(run_steps(log, &listed_steps).pop(), Some(unassigned));
+    }
+
+    #[test]
+    fn an_empty_action_group_checks_each_messages_time_and_keeps_its_continuations() {
+        let action = "Run example/report@v1";
+        let listed_steps = [Step {
+            name: action.to_string(),
+            outcome: Outcome::Passed,
+            took: Some(1),
+            reported_time: Some(reported_time(3, 4)),
+        }];
+        let header = "\
+            2026-11-21T09:00:03.100Z ##[group]Run example/report@v1\n\
+            2026-11-21T09:00:03.200Z ##[endgroup]\n";
+        let rolled_back =
+            format!("{header}2026-11-21T09:00:05.100Z intermediate result\n2026-11-21T09:00:04.100Z final result\n");
+        assert_eq!(
+            run_steps(&rolled_back, &listed_steps),
+            [(
+                None,
+                format!("##[group]{action}\n##[endgroup]\nintermediate result\nfinal result")
+            )]
+        );
+
+        let multiline = format!("{header}2026-11-21T09:00:04.100Z row one\nrow two\n");
+        assert_eq!(
+            run_steps(&multiline, &listed_steps).pop(),
+            Some((Some(action.to_string()), "row one\nrow two".to_string()))
+        );
+
+        let mut with_next = listed_steps.to_vec();
+        with_next.push(Step {
+            name: "Run echo next".to_string(),
+            outcome: Outcome::Passed,
+            took: Some(1),
+            reported_time: Some(reported_time(4, 5)),
+        });
+        let overlap = rolled_back
+            .replace("09:00:05.100Z", "09:00:04.200Z")
+            .replace("09:00:04.100Z", "09:00:03.300Z");
+        assert_eq!(
+            run_steps(&overlap, &with_next),
+            [(
+                None,
+                format!("##[group]{action}\n##[endgroup]\nintermediate result\nfinal result")
+            )]
+        );
+    }
+
     // With no error in it, a log's last step runs to its end; with no step begun, what failed is the log from its
     // start, the runner's own error ending it. A long step is given whole, an error in its middle included, and the
     // error that ended it last. Microseconds; the test of the host holds a whole log of a job, and this one the edges
@@ -96,6 +472,82 @@ mod tests {
             given.ends_with("line 0999\n##[error]Process completed with exit code 1."),
             "{given}"
         );
+    }
+
+    // The steps' output is given in order beside the apparent headers, which are kept without a step name. Job setup
+    // and cleanup are left out. A step keeps its error line, with timestamps and colour escapes taken out.
+    // Microseconds; the test of the host holds a job's log read through the API, and this one the edges of it.
+    #[test]
+    fn a_job_log_keeps_step_output_and_unassigned_cleanup_lines_after_a_step() {
+        let lines = [
+            "Current runner version: '2.329.0'",
+            "##[group]Runner Image",
+            "Image: ubuntu-24.04",
+            "##[endgroup]",
+            "##[group]Run actions/checkout@3d3c42e5",
+            "with:",
+            "  persist-credentials: false",
+            "##[endgroup]",
+            "##[group]Run ./bench.sh",
+            "./bench.sh",
+            "shell: /usr/bin/bash -e {0}",
+            "##[endgroup]",
+            "",
+            "install A: 41 ms",
+            "\x1b[1minstall B: 57 ms\x1b[0m",
+            "##[group]Run echo done",
+            "echo done",
+            "shell: /usr/bin/bash -e {0}",
+            "##[endgroup]",
+            "done",
+            "##[error]Process completed with exit code 1.",
+            "Cleaning up orphan processes in the fixture",
+            "result: 41 ms",
+            "##[group]Post Run actions/checkout@3d3c42e5",
+            "git config --unset-all",
+            "##[endgroup]",
+            "Post job cleanup.",
+            "[command]/usr/bin/git version",
+            "Cleaning up orphan processes",
+        ];
+        let log: String = (lines.iter().enumerate())
+            .map(|(n, line)| format!("2026-11-21T09:00:{n:02}.0000000Z {line}\n"))
+            .collect();
+        assert_eq!(
+            run_steps(&log, &[]),
+            [
+                (
+                    None,
+                    "##[group]Run actions/checkout@3d3c42e5\nwith:\n  persist-credentials: false\n##[endgroup]"
+                        .to_string(),
+                ),
+                (
+                    None,
+                    "##[group]Run ./bench.sh\n./bench.sh\nshell: /usr/bin/bash -e {0}\n##[endgroup]".to_string(),
+                ),
+                (
+                    Some("Run ./bench.sh".to_string()),
+                    "install A: 41 ms\ninstall B: 57 ms".to_string()
+                ),
+                (
+                    None,
+                    "##[group]Run echo done\necho done\nshell: /usr/bin/bash -e {0}\n##[endgroup]".to_string(),
+                ),
+                (
+                    Some("Run echo done".to_string()),
+                    "done\n##[error]Process completed with exit code 1.".to_string()
+                ),
+                (
+                    None,
+                    "Cleaning up orphan processes in the fixture\nresult: 41 ms\n\
+                     ##[group]Post Run actions/checkout@3d3c42e5\ngit config --unset-all\n\
+                     ##[endgroup]\nPost job cleanup.\n[command]/usr/bin/git version\nCleaning up orphan processes"
+                        .to_string(),
+                ),
+            ]
+        );
+        assert!(run_steps("", &[]).is_empty());
+        assert!(run_steps("2026-11-21T09:00:00.0000000Z Cleaning up orphan processes\n", &[]).is_empty());
     }
 
     // Only GitHub's time is taken from the start of a line: a word the job printed that only looks like one is kept.

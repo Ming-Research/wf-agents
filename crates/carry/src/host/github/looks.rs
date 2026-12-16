@@ -11,16 +11,28 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::api::{Api, Check, Jobs, Listed, One, Run};
+use super::api::{Api, Check, Jobs, Listed, One, Run, RunAt};
 use crate::host::Failed;
 
 /// The last answer to a look at the runs of each workflow on each branch.
 #[derive(Default)]
 pub(super) struct Looks {
     of: Mutex<HashMap<(String, String), Shared>>,
-    one: Mutex<HashMap<u64, SharedOne>>,
-    jobs: Mutex<HashMap<u64, SharedJobs>>,
+    one: Mutex<HashMap<RunAt, SharedOne>>,
+    jobs: Mutex<HashMap<RunAt, SharedJobs>>,
     recovered: Mutex<HashMap<(String, String), Vec<Run>>>,
+}
+
+/// A wait's status and jobs are released even if the wait is cut short.
+pub(super) struct ForgetRun<'a> {
+    looks: &'a Looks,
+    run: RunAt,
+}
+
+impl Drop for ForgetRun<'_> {
+    fn drop(&mut self) {
+        self.looks.forget(self.run);
+    }
 }
 
 /// What the last look at the runs of a workflow on a branch found, locked while a wait looks at them, so that one look
@@ -99,7 +111,7 @@ impl Looks {
         } else {
             *runs = rest;
         }
-        mine.iter().any(|run| !run.cancelled).then_some(mine)
+        mine.iter().any(|run| !run.cancelled()).then_some(mine)
     }
 
     /// The latest runs by hand of the workflow on the branch: as the last look found them, where it was sent less than
@@ -149,7 +161,8 @@ impl Looks {
 
     /// The run of this number: as the last look found it, where it was sent less than `within` ago, so that a zero
     /// `within` asks for a look sent now; or else as a look sent now finds it.
-    pub(super) async fn run(&self, api: &impl Api, id: u64, within: Duration) -> Result<Run, Failed> {
+    pub(super) async fn run(&self, api: &impl Api, id: impl Into<RunAt>, within: Duration) -> Result<Run, Failed> {
+        let id = id.into();
         let seen = {
             // default: a poisoned lock is taken over because the map of looks it guards is still sound.
             let mut one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
@@ -174,14 +187,20 @@ impl Looks {
         // An answer that the run is unchanged is given to a look that sent the tag of an answer that gave it.
         seen.run.clone().ok_or_else(|| {
             Failed::from(format!(
-                "GitHub answered the look at run {id} as unchanged, with no run to give"
+                "GitHub answered the look at run {id:?} as unchanged, with no run to give"
             ))
         })
     }
 
     /// The jobs of the run: as the last look found them, where it was sent less than `within` ago, so that a zero
     /// `within` asks for a look sent now; or else as a look sent now finds them.
-    pub(super) async fn jobs(&self, api: &impl Api, run: u64, within: Duration) -> Result<Vec<Check>, Failed> {
+    pub(super) async fn jobs(
+        &self,
+        api: &impl Api,
+        run: impl Into<RunAt>,
+        within: Duration,
+    ) -> Result<Vec<Check>, Failed> {
+        let run = run.into();
         let seen = {
             // default: a poisoned lock is taken over because the map of looks it guards is still sound.
             let mut of = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
@@ -205,8 +224,14 @@ impl Looks {
         Ok(seen.jobs.clone())
     }
 
+    /// Releases the run's status and jobs when the wait ends or is dropped.
+    pub(super) fn forget_on_drop(&self, run: RunAt) -> ForgetRun<'_> {
+        ForgetRun { looks: self, run }
+    }
+
     /// Lets the looks at the run and at its jobs go, once nothing waits for them any more.
-    pub(super) fn forget(&self, run: u64) {
+    pub(super) fn forget(&self, run: impl Into<RunAt>) {
+        let run = run.into();
         // default: a poisoned lock is taken over to let a look go from a sound map.
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner).remove(&run);
         // default: a poisoned lock is taken over to let a look go from a sound map.

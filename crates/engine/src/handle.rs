@@ -402,6 +402,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Pulled { .. }
         | Event::Merged { .. }
         | Event::LotChecked { .. }
+        | Event::WorkflowCancel { .. }
         | Event::MergeSent { .. }
         | Event::MergeSettled { .. }
         | Event::MergesNotLanded { .. }
@@ -1107,6 +1108,32 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             let at = work.tick();
             work.lot_checks.push(LotChecked { at, check });
+        }
+        Event::WorkflowCancel { key, state } => {
+            let answered = state.answered();
+            let Some(halted) = work.records.halted_of(key.call) else {
+                return Err(Refused::NoSuchHalt(key.call));
+            };
+            let store_key = (key.clone(), answered);
+            if work.workflow_cancellations.get(&store_key).is_some() {
+                return Ok(());
+            }
+            if answered {
+                if work.workflow_cancellations.get(&(key, false)).is_none() {
+                    return Ok(());
+                }
+            } else if !matches!(
+                work.halts.get(&key.call),
+                Some(work::Halt::Asked(work::Ask::Tool { .. }))
+            ) || done(work, key.call).is_some()
+                || work.records.run_abandoned(halted.run)
+                || end(work).is_some()
+            {
+                return Ok(());
+            }
+            let at = work.tick();
+            work.workflow_cancellations
+                .insert(store_key, work::WorkflowCancellation { at, state });
         }
         Event::MergeSent { pull, checked } => {
             let at = work.tick();

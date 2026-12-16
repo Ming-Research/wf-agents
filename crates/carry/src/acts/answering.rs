@@ -140,6 +140,10 @@ impl<H: Host> Host for Answering<H> {
         self.host.kept_main()
     }
 
+    fn refuse_tests(&self, named: &Named) -> Result<Option<String>, String> {
+        self.host.refuse_tests(named)
+    }
+
     async fn run_tests(
         &self,
         branch: &Branch<'_>,

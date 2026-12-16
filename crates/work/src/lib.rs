@@ -126,6 +126,8 @@ pub struct Work {
     /// The head of the work each round of a line that changes only the project's tests began on, in order (module
     /// [`began_on`]).
     pub began_on: List<BeganOn>,
+    /// Requests to cancel a pushed workflow, and the answers known for certain, keyed by request and whether answered.
+    pub workflow_cancellations: Keyed<(WorkflowCancelKey, bool), WorkflowCancellation>,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
     pub timed: List<Timed>,
     /// Each call of `run_tests` whose tests the budget of the fast workflow kept from their end, in order (module
@@ -332,6 +334,7 @@ impl Work {
             forked,
             fork_began,
             began_on,
+            workflow_cancellations,
             timed,
             short_of_time,
             pulls,
@@ -370,6 +373,7 @@ impl Work {
             forked: forked.clone(),
             fork_began: fork_began.clone(),
             began_on: began_on.clone(),
+            workflow_cancellations: workflow_cancellations.clone(),
             timed: timed.clone(),
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
@@ -497,7 +501,8 @@ impl Work {
             if self.holds_every_entry() {
                 let latest = decide::uncounted(|| {
                     let own = own_lists!(self, latest_of_every_entry,);
-                    self.records.latest_place().max(own)
+                    let cancellations = self.workflow_cancellations.in_order().map(|(_, entry)| entry.at).max();
+                    self.records.latest_place().max(own).max(cancellations)
                 });
                 // default: as above, a work with no entry has the first place next.
                 let whole = Seq(latest.map_or(0, |at| at.0) + 1);
@@ -558,10 +563,22 @@ impl Work {
             .chain(read.of(&r.call_progress).iter().map(|e| e.at))
     }
 
-    /// The place of each entry of the work's own lists, those beside its records, kind by kind, each list read as far as
-    /// `read` says.
+    /// The place of each entry the work keeps beside its records, kind by kind, read as far as `read` says.
     fn own_places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
         own_lists!(self, chained_places, read)
+            .chain(match read {
+                Extent::Whole => None,
+                Extent::Last => self.workflow_cancellations.last_came().map(|(_, e)| e.at),
+            })
+            .chain(
+                self.workflow_cancellations
+                    .in_order()
+                    .take(match read {
+                        Extent::Whole => usize::MAX,
+                        Extent::Last => 0,
+                    })
+                    .map(|(_, e)| e.at),
+            )
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
@@ -688,6 +705,45 @@ impl Work {
             || (r.halted.iter())
                 .filter(|c| tool(&c.halt))
                 .any(|c| !r.done.iter().any(|d| d.halt == c.halt))
+    }
+}
+
+/// A cancellation targets one run from a work's trial push. Its original attempt is always attempt 1.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WorkflowCancelKey {
+    pub call: HaltId,
+    pub repository: String,
+    pub run: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkflowCancellation {
+    pub at: Seq,
+    pub state: WorkflowCancelState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkflowCancelState {
+    Intent {
+        time: Time,
+        limit_ms: u64,
+        queued: Option<Vec<String>>,
+    },
+    Accepted {
+        time: Time,
+    },
+    Conflict,
+    Refused {
+        why: String,
+        /// The limit's end, where GitHub refused the request because of a rate limit.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retry_at: Option<Time>,
+    },
+}
+
+impl WorkflowCancelState {
+    pub fn answered(&self) -> bool {
+        !matches!(self, Self::Intent { .. })
     }
 }
 

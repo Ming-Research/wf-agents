@@ -64,6 +64,14 @@ A fork tool result with no answer gives what it knows: start, stage, recognized 
 No cell of a flow runs the tests a cell asks for: they stay a call within that cell's run.
 - rejected: an agent proposed a cell of the engine that runs the tests each cell asks for, with the request and the result as data; the owner rejected it, because it was there only to show a cell's CI run on the page, and a row for each tool on the chart shows that just as well.
 
+### decision a-workflow-a-push-starts-is-read-when-the-request-names-it
+When `run_tests` names a workflow file in its commit, the engine follows only the run its branch push started, by number, and reports GitHub's conclusion, jobs, steps and printed text.
+- rejected: an agent proposed reading every run the push started with no workflow named; the architect rejected it for the owner, because the engine cannot know how many runs will appear or when all are there, so calls would wait extra or miss one.
+
+### decision a-pushed-run-is-cancelled-only-after-its-intent-is-kept
+For the first attempt, the engine keeps the wait limit across retries, saves the intent before sending one cancellation request, saves a confirmed reply and tells the work when the reply is unknown.
+- rejected: an agent proposed sending the cancellation again after a retry timed out; the architect rejected it for the owner, because GitHub can accept a request while still listing the same attempt as running.
+
 ### decision every-project-meets-one-contract-for-its-tests
 A project's tests meet one contract: JUnit results, one name each, fast and full workflows with declared inputs, nightly tests listed; CSV for measurements and step seconds, a nightly run's by commit.
 - rejected: an agent proposed that each project describe its own CI (its workflows, and how they are dispatched, read and name their tests) and the engine run it as described; the owner rejected it, because the projects are all his, and any of them can be changed to one general, reasonable design.
@@ -145,7 +153,7 @@ A result is kept whole only where its tool brings in what the store lacks; a rou
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
 
 ### decision a-checks-output-is-kept-whole-and-given-as-a-tests-output-is
-The engine keeps whole what a check printed for a round, a CI job's failed step or the local check command's output, and gives it cut as a failed test's output is, the whole in the result's file.
+The engine keeps local check output, failed CI step output and named push-run log sections whole in the result file, and gives them cut like failed test output.
 - replaced: Keeping only the last 4000 bytes of the step that failed a job with no failed test of its own was on main; the architect changed it for the owner, because a proof check with many long errors could not be read whole, and two extra runs were spent reading them in parts.
 - replaced: Keeping only the last 4000 bytes of the local check command's output in a verdict, with no file, was on main; the architect changed it for the owner, because a check with many long errors could not be read whole on the local host either.
 - replaced: Giving a round the first 20000 bytes of the local check command's output in `run_tests`, its end cut off, was on main; the architect changed it for the owner, because the errors are at the end of the output, and the same cut as GitHub's gives its beginning and its end.

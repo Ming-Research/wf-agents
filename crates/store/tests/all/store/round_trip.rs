@@ -1376,3 +1376,47 @@ fn a_file_before_the_verdicts_on_lots_were_kept_is_migrated_and_then_keeps_a_ver
     assert_eq!(kept, d.work);
     assert_eq!((kept.lot_checks.len(), kept.waited.len()), (1, 1));
 }
+
+#[test]
+fn a_pushed_workflows_cancellation_intent_and_answer_load_back_once_each() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    d.end(Came::asks(vec![tool("a")]));
+    let call = d.work.records.halted.last().expect("a tool call").halt;
+    let key = work::WorkflowCancelKey {
+        call,
+        repository: "https://github.com/o/r.git".to_string(),
+        run: 71,
+    };
+    let intent = |key: &work::WorkflowCancelKey| Event::WorkflowCancel {
+        key: key.clone(),
+        state: work::WorkflowCancelState::Intent {
+            time: Time(11_000),
+            limit_ms: 10_000,
+            queued: Some(vec!["self-hosted".to_string()]),
+        },
+    };
+    let answer = || Event::WorkflowCancel {
+        key: key.clone(),
+        state: work::WorkflowCancelState::Accepted { time: Time(11_020) },
+    };
+    d.on(answer());
+    assert_eq!(d.work.workflow_cancellations.len(), 0);
+    d.on(intent(&key));
+    d.on(intent(&key));
+    assert_eq!(d.work.workflow_cancellations.len(), 1);
+    d.on(answer());
+    d.on(answer());
+    assert_eq!(d.work.workflow_cancellations.len(), 2);
+
+    let second = work::WorkflowCancelKey { run: 72, ..key };
+    d.on(intent(&second));
+    d.on(Event::WorkflowCancel {
+        key: second,
+        state: work::WorkflowCancelState::Refused {
+            why: "HTTP 429: Rate limit".to_string(),
+            retry_at: Some(Time(41_020)),
+        },
+    });
+    assert_eq!(d.work.workflow_cancellations.len(), 4);
+}

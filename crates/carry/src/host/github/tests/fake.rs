@@ -14,8 +14,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::api::{
-    Api, Artifact, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull, RateLimit, Run,
-    Runners, State, WINDOW, Window,
+    Api, Artifact, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull, Pushed, RateLimit,
+    Run, Runners, State, WINDOW, Window,
 };
 use crate::host::Failed;
 
@@ -121,6 +121,13 @@ struct Kept {
     /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
     /// finishes or cancels it.
     holds_cancel: bool,
+    cancel_conflict: Option<&'static str>,
+    cancellation_refusal: Option<&'static str>,
+    cancellation_limit: Option<decide::Retry>,
+    cancel_reply_lost: bool,
+    hides_current_attempt: bool,
+    held_current_run: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
+    refuses_attempt_once: Option<&'static str>,
     /// Whether the answer to a question of the runners waits until a test lets it go.
     holds_runners: bool,
     /// The runs asked to be cancelled, in order, each with when it was asked.
@@ -134,6 +141,8 @@ struct Kept {
     jobs_looked: Vec<Looked>,
     /// How long to keep the next jobs response after taking its snapshot.
     jobs_delay: Option<Duration>,
+    /// Pauses the next jobs request just before taking its snapshot.
+    held_jobs: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
     /// The looks at a run by its number, in order.
     run_looked: Vec<Looked>,
     /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
@@ -159,6 +168,24 @@ struct Kept {
     commits_pulled: BTreeMap<String, Vec<u64>>,
     /// Why saying which pull requests commits are part of is refused, where it is.
     refuses_commit_pulls: Option<String>,
+    /// The runs the push of a commit started, as a test gives them.
+    pushed: Vec<StartedByPush>,
+    /// Whether the list of the runs a push started holds only some of them, as GitHub's does where a commit has more
+    /// than a page of them.
+    pushed_list_cut: bool,
+    /// How many looks at the runs a push started are answered with none before they list them, as GitHub lists a run
+    /// moments after it is made.
+    unlisted_looks: usize,
+}
+
+/// A run the push of a commit started: the commit, the file of its workflow as GitHub gives it in `path`, the branch
+/// the push was to, the run and its jobs.
+struct StartedByPush {
+    commit: String,
+    path: String,
+    branch: String,
+    run: Run,
+    jobs: Vec<Check>,
 }
 
 /// A run another request than the host's started, as a schedule does: of which workflow, on which branch, as GitHub
@@ -315,6 +342,11 @@ pub(crate) enum Asked {
     },
     Reopen(u64),
     Cancel(u64),
+    /// The runs the push of this commit to this branch started.
+    CommitRuns {
+        commit: String,
+        branch: String,
+    },
     /// The job of this id, asked to run again in its run.
     Rerun(u64),
     Runners,
@@ -404,6 +436,77 @@ impl Fake {
         self.kept().in_turn.insert(key, turns);
     }
 
+    /// Makes a run the push of the commit started, of the workflow whose file is `path` (`.github/workflows/<name>`, or
+    /// that with `@<ref>` after it as GitHub may give it), on the branch, with these jobs. Its number is returned.
+    pub(crate) fn starts_on_push(&self, commit: &str, path: &str, branch: &str, run: Run, jobs: Vec<Check>) -> u64 {
+        let id = run.id;
+        self.kept().pushed.push(StartedByPush {
+            commit: commit.to_string(),
+            path: path.to_string(),
+            branch: branch.to_string(),
+            run,
+            jobs,
+        });
+        id
+    }
+
+    pub(crate) fn end_first_attempt(&self, id: u64, conclusion: &str) {
+        let mut kept = self.kept();
+        let started = kept
+            .pushed
+            .iter_mut()
+            .find(|started| started.run.id == id && started.run.attempt == Some(1))
+            .expect("the first attempt");
+        started.run.completed = true;
+        started.run.conclusion = Some(conclusion.to_string());
+        for job in &mut started.jobs {
+            job.outcome = super::api::Outcome::Broken(conclusion.to_string());
+        }
+    }
+
+    pub(crate) fn hide_current_attempt(&self) {
+        self.kept().hides_current_attempt = true;
+    }
+
+    pub(crate) fn hold_next_current_run(
+        &self,
+    ) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (began, waiting) = tokio::sync::oneshot::channel();
+        let (release, finish) = tokio::sync::oneshot::channel();
+        self.kept().held_current_run = Some((began, finish));
+        (waiting, release)
+    }
+
+    pub(crate) fn refuse_next_attempt_read(&self, why: &'static str) {
+        self.kept().refuses_attempt_once = Some(why);
+    }
+
+    pub(crate) fn refuse_cancellation(&self, why: &'static str) {
+        self.kept().cancellation_refusal = Some(why);
+    }
+
+    pub(crate) fn limit_cancellation(&self, retry: decide::Retry) {
+        self.kept().cancellation_limit = Some(retry);
+    }
+
+    pub(crate) fn cancel_conflicts_after_finishing(&self, conclusion: &'static str) {
+        self.kept().cancel_conflict = Some(conclusion);
+    }
+
+    pub(crate) fn lose_cancel_reply(&self) {
+        self.kept().cancel_reply_lost = true;
+    }
+
+    /// Says that the list of the runs a push started holds only some of them.
+    pub(crate) fn lists_only_some_pushed_runs(&self) {
+        self.kept().pushed_list_cut = true;
+    }
+
+    /// Says the first `looks` looks at the runs a push started list none, whatever was started.
+    pub(crate) fn lists_pushed_runs_after(&self, looks: usize) {
+        self.kept().unlisted_looks = looks;
+    }
+
     /// Gives the job of this id this log, as GitHub keeps it.
     pub(crate) fn logged(&self, job: u64, log: &str) {
         self.kept().logs.insert(job, log.to_string());
@@ -458,7 +561,7 @@ impl Fake {
                 title: format!("by hand {id}"),
                 started: true,
                 completed: true,
-                cancelled: false,
+                conclusion: None,
                 url: format!("https://github.example/actions/runs/{id}"),
                 took: None,
                 created: created(id),
@@ -548,6 +651,13 @@ impl Fake {
         let (began, waiting) = tokio::sync::oneshot::channel();
         let (release, finish) = tokio::sync::oneshot::channel();
         self.kept().held_run_list = Some((began, finish));
+        (waiting, release)
+    }
+
+    pub(crate) fn hold_next_jobs(&self) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (began, waiting) = tokio::sync::oneshot::channel();
+        let (release, finish) = tokio::sync::oneshot::channel();
+        self.kept().held_jobs = Some((began, finish));
         (waiting, release)
     }
 
@@ -674,7 +784,7 @@ impl Fake {
                     title: format!("before {id}"),
                     started: true,
                     completed: true,
-                    cancelled: false,
+                    conclusion: None,
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: Some(*took),
                     created: created(id),
@@ -710,7 +820,7 @@ impl Fake {
     pub(crate) fn cancel_runs(&self) {
         for asked in (self.kept().runs.iter_mut()).filter(|d| !d.run.completed) {
             asked.run.completed = true;
-            asked.run.cancelled = true;
+            asked.run.conclusion = Some("cancelled".to_string());
         }
     }
 
@@ -766,7 +876,7 @@ impl Fake {
     }
 
     /// Writes a hook of the bare repository, a shell script, by which its server acts on a push as GitHub's may.
-    fn hooked(&self, name: &str, script: &str) {
+    pub(super) fn hooked(&self, name: &str, script: &str) {
         use std::os::unix::fs::PermissionsExt;
         let hook = self.bare.join("hooks").join(name);
         std::fs::create_dir_all(hook.parent().expect("the hooks' directory")).expect("the hooks' directory is made");
@@ -1093,6 +1203,10 @@ fn main_moved_on(bare: &std::path::Path) -> Result<String, String> {
 }
 
 impl Api for Fake {
+    fn repository(&self) -> &str {
+        "o/r"
+    }
+
     async fn pull(&self, number: u64) -> Result<Option<Pull>, Failed> {
         self.kept().calls.push("pull");
         self.kept().asked.push(Asked::Pull(number));
@@ -1292,15 +1406,37 @@ impl Api for Fake {
         })
     }
 
-    async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
+    async fn one_run(&self, at: super::api::RunAt, tag: Option<&str>) -> Result<One, Failed> {
         self.kept().calls.push("one_run");
+        if at.attempt.is_none() {
+            let held = self.kept().held_current_run.take();
+            if let Some((began, finish)) = held {
+                began.send(()).expect("the test waits for the current run read");
+                finish.await.expect("the test releases the current run read");
+            }
+        }
         let mut kept = self.kept();
+        let id = at.id;
         kept.asked.push(Asked::One(id));
+        if at.attempt.is_some()
+            && let Some(why) = kept.refuses_attempt_once.take()
+        {
+            return Err(answered(why));
+        }
         kept.look_at_runs();
-        let run = (kept.runs.iter())
+        let mut run = (kept.runs.iter())
             .find(|d| d.run.id == id)
             .map(|d| d.run.clone())
+            .or_else(|| {
+                (kept.pushed.iter())
+                    .filter(|s| s.run.id == id && at.attempt.is_none_or(|n| s.run.attempt == Some(n)))
+                    .max_by_key(|s| s.run.attempt)
+                    .map(|s| s.run.clone())
+            })
             .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        if at.attempt.is_none() && kept.hides_current_attempt {
+            run.attempt = None;
+        }
         // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
         let mut hasher = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&format!("{run:?}"), &mut hasher);
@@ -1319,6 +1455,49 @@ impl Api for Fake {
     async fn branch_head(&self, branch: &str) -> Result<String, Failed> {
         self.kept().calls.push("branch_head");
         (self.kept().heads.get(branch).cloned()).ok_or_else(|| answered("HTTP 404: Not Found"))
+    }
+
+    async fn commit_runs(&self, commit: &str, branch: &str) -> Result<(Vec<Pushed>, bool), Failed> {
+        let mut kept = self.kept();
+        kept.calls.push("commit_runs");
+        kept.asked.push(Asked::CommitRuns {
+            commit: commit.to_string(),
+            branch: branch.to_string(),
+        });
+        if kept.unlisted_looks > 0 {
+            kept.unlisted_looks -= 1;
+            return Ok((Vec::new(), true));
+        }
+        // A push starts a run only where the branch is at the commit on GitHub. Return runs on other branches as
+        // well, so a test can show whether the caller rejects a row outside the requested branch.
+        let bare = self.bare.clone();
+        let mut listed: Vec<_> = (kept.pushed.iter())
+            .filter(|started| started.commit == commit)
+            .filter(|started| {
+                run_in(
+                    &bare,
+                    &["rev-parse", "--verify", "-q", &format!("refs/heads/{}", started.branch)],
+                )
+                .is_ok_and(|head| head == commit)
+            })
+            .map(|started| Pushed {
+                path: (started
+                    .path
+                    .split_once('@')
+                    .map_or(started.path.as_str(), |(file, _)| file))
+                .to_string(),
+                branch: started.branch.clone(),
+                run: started.run.clone(),
+            })
+            .collect();
+        listed.sort_by_key(|pushed| (pushed.run.id, std::cmp::Reverse(pushed.run.attempt)));
+        listed.dedup_by_key(|pushed| pushed.run.id);
+        if kept.hides_current_attempt {
+            for pushed in &mut listed {
+                pushed.run.attempt = None;
+            }
+        }
+        Ok((listed, !kept.pushed_list_cut))
     }
 
     async fn state(&self, workflow: &str) -> Result<String, Failed> {
@@ -1449,7 +1628,7 @@ impl Api for Fake {
                     title: format!("fast {call} on {runner}"),
                     started: ran,
                     completed: ran && !going,
-                    cancelled: false,
+                    conclusion: None,
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: None,
                     created: created(id),
@@ -1463,19 +1642,50 @@ impl Api for Fake {
         Ok(())
     }
 
-    async fn cancel(&self, run: u64) -> Result<(), Failed> {
+    async fn cancel(&self, run: u64) -> Result<super::api::CancelReply, Failed> {
         self.kept().calls.push("cancel");
         let mut kept = self.kept();
         kept.asked.push(Asked::Cancel(run));
         kept.cancelled_at.push((run, tokio::time::Instant::now()));
+        if let Some(why) = kept.cancellation_refusal {
+            return Ok(super::api::CancelReply::Refused(why.to_string()));
+        }
+        if let Some(retry) = kept.cancellation_limit {
+            return Ok(super::api::CancelReply::Limited {
+                why: "HTTP 429: Rate limit".to_string(),
+                retry,
+            });
+        }
+        if let Some(conclusion) = kept.cancel_conflict {
+            let started = kept
+                .pushed
+                .iter_mut()
+                .find(|started| started.run.id == run && started.run.attempt == Some(1))
+                .expect("the first attempt");
+            started.run.completed = true;
+            started.run.conclusion = Some(conclusion.to_string());
+            return Ok(super::api::CancelReply::Conflict);
+        }
+        if kept.cancel_reply_lost {
+            return Err(answered("HTTP 503: Service Unavailable"));
+        }
         if kept.holds_cancel {
-            return Ok(());
+            return Ok(super::api::CancelReply::Accepted);
         }
         for asked in (kept.runs.iter_mut()).filter(|d| d.run.id == run && !d.run.completed) {
             asked.run.completed = true;
-            asked.run.cancelled = true;
+            asked.run.conclusion = Some("cancelled".to_string());
         }
-        Ok(())
+        for started in (kept.pushed.iter_mut()).filter(|s| s.run.id == run && !s.run.completed) {
+            started.run.completed = true;
+            started.run.conclusion = Some("cancelled".to_string());
+            for job in &mut started.jobs {
+                if matches!(job.outcome, super::api::Outcome::Pending | super::api::Outcome::Queued) {
+                    job.outcome = super::api::Outcome::Broken("cancelled".to_string());
+                }
+            }
+        }
+        Ok(super::api::CancelReply::Accepted)
     }
 
     async fn rerun_job(&self, job: u64) -> Result<(), Failed> {
@@ -1509,13 +1719,23 @@ impl Api for Fake {
         }
     }
 
-    async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
+    async fn jobs(&self, at: super::api::RunAt, tag: Option<&str>) -> Result<Jobs, Failed> {
+        let held = self.kept().held_jobs.take();
+        if let Some((began, finish)) = held {
+            began.send(()).expect("the test waits for the jobs request");
+            finish.await.expect("the test releases the jobs request");
+        }
         let (reply, delay) = {
             let mut kept = self.kept();
             kept.calls.push("jobs");
+            let run = at.id;
             let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
+                None if kept.pushed.iter().any(|s| s.run.id == run) => (kept.pushed.iter())
+                    .filter(|s| s.run.id == run && at.attempt.is_none_or(|n| s.run.attempt == Some(n)))
+                    .max_by_key(|s| s.run.attempt)
+                    .map_or_else(Vec::new, |s| s.jobs.clone()),
                 None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
-                Some(asked) if asked.another || asked.run.cancelled => {
+                Some(asked) if asked.another || asked.run.cancelled() => {
                     let how = if asked.another { ANOTHER_CALLS } else { "cancelled" };
                     vec![Check {
                         id: 0,
@@ -1529,6 +1749,7 @@ impl Api for Fake {
                         created: None,
                         failed_step: None,
                         unsettled: None,
+                        steps: Vec::new(),
                     }]
                 }
                 Some(asked) => {
@@ -1593,7 +1814,7 @@ impl Api for Fake {
         if let Some(why) = &kept.refuses_artifact {
             return Err(answered(why));
         }
-        let asked = (kept.runs.iter()).find(|d| d.run.id == run && !d.another && !d.run.cancelled);
+        let asked = (kept.runs.iter()).find(|d| d.run.id == run && !d.another && !d.run.cancelled());
         let artifact = match asked {
             Some(d) => kept.given(d).and_then(|(_, a)| a.clone()),
             None => (kept.scheduled.iter())

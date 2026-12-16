@@ -108,7 +108,7 @@ pub struct Service {
     driver: Driver,
     /// The flows the driver was given, by name, to be handed to the carriers.
     flows: BTreeMap<String, Arc<Compiled>>,
-    carriers: Carriers,
+    carriers: Arc<Carriers>,
     clock: Arc<dyn Clock>,
     /// How long the loop takes what comes to it is told by this, not by the clock of times.
     stopwatch: Arc<dyn Stopwatch>,
@@ -194,9 +194,10 @@ impl Busy {
 }
 
 /// How many entries of the kind an event keeps the work holds, by which a carrier that waits to see the event kept is
-/// told that the work kept it: the merge requests, or the heads rounds began on.
+/// told that the work kept it: merge requests, workflow cancellations, or the heads rounds began on.
 fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
     match event {
+        Event::WorkflowCancel { .. } => |work| work.workflow_cancellations.len(),
         Event::BeganOn { .. } => |work| work.began_on.len(),
         // default: the other event a carrier waits to see kept is the merge request the engine sends.
         _ => |work| work.records.merge_sent.len(),
@@ -721,8 +722,8 @@ impl ToTheLoop for Handle {
 pub struct Handle {
     to: mpsc::UnboundedSender<Message>,
     changed: broadcast::Sender<Changed>,
-    /// Asked, off the loop, what they kept of a round.
-    carriers: Carriers,
+    /// Shared with the loop so each handle can read what the carriers kept without copying their settings and words.
+    carriers: Arc<Carriers>,
     /// One account added at a time: a token is kept under a name only once no account of that name is found added.
     adding: Arc<tokio::sync::Mutex<()>>,
 }
@@ -790,7 +791,7 @@ impl Service {
         let mut service = Service {
             driver,
             flows: by_name,
-            carriers,
+            carriers: Arc::new(carriers),
             clock,
             stopwatch: Arc::new(RuntimeStopwatch::new()),
             busy: Busy::default(),

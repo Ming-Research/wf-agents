@@ -176,7 +176,7 @@ fn took(seconds: Option<u64>) -> Run {
         title: "fast before".to_string(),
         started: true,
         completed: seconds.is_some(),
-        cancelled: false,
+        conclusion: None,
         url: "https://github.example/actions/runs/1".to_string(),
         took: seconds,
         created: 0,

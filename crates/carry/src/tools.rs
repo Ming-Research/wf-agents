@@ -211,6 +211,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
             return;
         };
         let mut stop = (stop.saying(saying).hosting(hosting))
+            .workflow_call(call.call, call.kept.clone())
             .measurements(call.measurement.clone(), decide::walk::paused(&call.kept.records))
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
@@ -590,6 +591,11 @@ async fn answer(
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
         Ok(named) => {
+            match host.refuse_tests(&named) {
+                Ok(Some(refused)) => return Answer::Result(refused),
+                Err(why) => return Answer::Result(fill(&told.said.could_not, &[("why", &why)])),
+                Ok(None) => {}
+            }
             // The lock files come first, so that what else is named runs on the commit that holds them.
             let mut standing = None;
             if named.lock {
@@ -648,9 +654,9 @@ async fn run_tests(
     host.run_tests(branch, named, asking, repository, stop).await
 }
 
-/// A request of `run_tests`: the tests, the checks and the measurements it names, each list left out where it names none,
-/// the commit to run them on, left out for the last commit of the work's branch, and `lock`, left out for the lock files
-/// as they are.
+/// A request of `run_tests`: the tests, the checks, the measurements and the workflow files it names, each list left
+/// out where it names none, the commit to run them on, left out for the last commit of the work's branch, and `lock`,
+/// left out for the lock files as they are.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -660,6 +666,8 @@ struct Request {
     checks: Vec<String>,
     #[serde(default)]
     measure: Vec<MeasureAsked>,
+    #[serde(default)]
+    workflows: Vec<String>,
     #[serde(default)]
     commit: Option<String>,
     #[serde(default)]
@@ -731,12 +739,38 @@ fn asked(input: &str) -> Result<Named, String> {
             resolution,
         });
     }
+    // A workflow is named by the file of the commit that holds it, under `.github/workflows/`, and nothing else: the
+    // name is matched with the `path` of GitHub's runs, never made into a path or a command.
+    let workflows = once(request.workflows);
+    for name in &workflows {
+        if !is_a_workflow_file(name) {
+            return Err(format!(
+                "the workflow {name:?} is no file name: a name holds letters, digits, `_`, `-` and `.`, and ends in \
+                 `.yml` or `.yaml`"
+            ));
+        }
+    }
     Ok(Named {
         tests: once(request.tests),
         checks: once(request.checks),
         measure,
+        workflows,
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
         lock: request.lock,
+    })
+}
+
+/// Whether a name is the file name of a workflow: letters, digits, `_`, `-` and `.`, not beginning with a `.`,
+/// ending in `.yml` or `.yaml`, so that it holds no `/` and no `..`.
+fn is_a_workflow_file(name: &str) -> bool {
+    let stem = name.strip_suffix(".yml").or_else(|| name.strip_suffix(".yaml"));
+    stem.is_some_and(|stem| {
+        !stem.is_empty()
+            && !stem.starts_with('.')
+            && !stem.contains("..")
+            && stem
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
     })
 }
 
@@ -1084,7 +1118,7 @@ pub(crate) mod tests {
     }
 
     /// The words of the results as the flow has them.
-    fn results_words() -> flow::agents::Results {
+    pub(crate) fn results_words() -> flow::agents::Results {
         let text = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../flow/agents/message/results.toml"
@@ -1992,6 +2026,29 @@ pub(crate) mod tests {
         }
     }
 
+    // The workflows a request names are file names of the commit, each taken once and in the order named, and a request
+    // that names only workflows asks for something to be run; a name with a path in it, with `..`, with a character a
+    // shell would treat specially, or with no `.yml` or `.yaml` ending is refused, saying which, and nothing is named
+    // then. Well under a millisecond alone; no other test holds what a workflow's name may hold.
+    #[test]
+    fn a_request_names_workflow_files_and_nothing_that_is_more_than_a_file_name() {
+        let named = asked(r#"{"workflows": [" tmp-a.yml ", "tmp-b.yaml", "tmp-a.yml"]}"#).expect("read");
+        assert_eq!(named.workflows, ["tmp-a.yml", "tmp-b.yaml"]);
+        assert!(!named.is_empty());
+        for wrong in [
+            r#"{"workflows": ["../x.yml"]}"#,
+            r#"{"workflows": [".github/workflows/x.yml"]}"#,
+            r#"{"workflows": ["x..y.yml"]}"#,
+            r#"{"workflows": [".hidden.yml"]}"#,
+            r#"{"workflows": ["x.yml; ls"]}"#,
+            r#"{"workflows": ["x.txt"]}"#,
+            r#"{"workflows": [".yml"]}"#,
+            r#"{"workflows": "x.yml"}"#,
+        ] {
+            assert!(asked(wrong).is_err(), "{wrong}");
+        }
+    }
+
     // The measurements a request names are names, in the order named, with the inputs each sets and the resolution of
     // each metric it sets, and both are data: a name that holds a character a shell would treat specially, or white
     // space inside it, is refused saying which, and so is an input's value with such a character, though a value may
@@ -2144,6 +2201,38 @@ pub(crate) mod tests {
         ));
         let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
         assert!(!tool.words_local.expect("words for the local host").contains("measure"));
+    }
+
+    // Where the check is the project's command, nothing is pushed to start a workflow: a workflow named is refused and
+    // the command is not run, and the local words, which say what the tool does there, name no workflow. Milliseconds
+    // alone; the one test of the local host's refusal of a workflow.
+    #[tokio::test]
+    async fn a_workflow_named_where_the_check_runs_the_tests_alone_is_refused_and_the_command_is_not_run() {
+        let repo = Repo::new("echo all is well");
+        git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        let said = answered_locking(
+            &repo.local(),
+            &repo,
+            RUN_TESTS,
+            r#"{"tests": ["a"], "workflows": ["tmp-install.yml"], "lock": true}"#,
+            &two_lock_files(),
+            true,
+        )
+        .await;
+        assert_eq!(
+            said,
+            "Nothing was run: the check runs the project's tests alone, with no push to start a workflow, so no \
+             workflow can be named."
+        );
+        assert!(!repo.place(WORK).dir.join("a.lock").exists());
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/tools/run_tests.toml"
+        ));
+        let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
+        assert!(!tool.words_local.expect("words for the local host").contains("workflow"));
     }
 
     #[tokio::test]

@@ -68,6 +68,7 @@ mod nightly_starts;
 mod nightly_steps;
 mod picks;
 mod pushed;
+mod pushed_runs;
 mod queued;
 mod record;
 mod red;
@@ -480,6 +481,7 @@ fn check(name: &str, outcome: Outcome) -> Check {
         created: None,
         failed_step: None,
         unsettled: None,
+        steps: Vec::new(),
     }
 }
 

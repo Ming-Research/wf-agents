@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use super::Credential;
 use super::api::{
-    Api, Artifact, COMMITS, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, OPEN_PULLS, One, Outcome,
-    Past, Pull, RateLimit, Run, Runner, Runners, State, WINDOW, Window,
+    Api, Artifact, COMMITS, CancelReply, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, OPEN_PULLS,
+    One, Outcome, Past, Pull, Pushed, RateLimit, Run, RunAt, Runner, Runners, State, Step, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -285,6 +285,10 @@ impl Gh {
 }
 
 impl Api for Gh {
+    fn repository(&self) -> &str {
+        &self.repository
+    }
+
     async fn pull(&self, number: u64) -> Result<Option<Pull>, Failed> {
         let path = format!("repos/{}/pulls/{number}", self.repository);
         let answer = self.ask("GET", &path, None).await?;
@@ -437,8 +441,8 @@ impl Api for Gh {
         })
     }
 
-    async fn one_run(&self, id: u64, tag: Option<&str>) -> Result<One, Failed> {
-        let path = format!("repos/{}/actions/runs/{id}", self.repository);
+    async fn one_run(&self, id: RunAt, tag: Option<&str>) -> Result<One, Failed> {
+        let path = run_path(&self.repository, id);
         let condition = tag.map(|tag| format!("If-None-Match: {tag}"));
         let flags: Vec<&str> = condition.iter().flat_map(|header| ["-H", header.as_str()]).collect();
         let answer = self.ask_with("GET", &path, None, &flags).await?;
@@ -490,6 +494,21 @@ impl Api for Gh {
         }
     }
 
+    async fn commit_runs(&self, commit: &str, branch: &str) -> Result<(Vec<Pushed>, bool), Failed> {
+        let path = format!(
+            "repos/{}/actions/runs?head_sha={commit}&branch={}&event=push&exclude_pull_requests=true&per_page=100",
+            self.repository,
+            query_value(branch),
+        );
+        let answer = self.json("GET", &path, None, &[200]).await?;
+        let runs = (answer["workflow_runs"].as_array())
+            .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
+        let total = (answer["total_count"].as_u64())
+            .ok_or_else(|| format!("GitHub's answer to GET {path} has no `total_count`"))?;
+        let pushed = read_all(&path, "workflow_runs", runs, pushed)?;
+        Ok((pushed, total <= runs.len() as u64))
+    }
+
     async fn state(&self, workflow: &str) -> Result<String, Failed> {
         let path = format!("repos/{}/actions/workflows/{workflow}", self.repository);
         let answer = self.json("GET", &path, None, &[200]).await?;
@@ -508,10 +527,20 @@ impl Api for Gh {
         self.want("POST", &path, Some(asked), &[200, 204]).await.map(|_| ())
     }
 
-    async fn cancel(&self, run: u64) -> Result<(), Failed> {
+    async fn cancel(&self, run: u64) -> Result<CancelReply, Failed> {
         let path = format!("repos/{}/actions/runs/{run}/cancel", self.repository);
-        // A run that has completed already is answered 409, "Cannot cancel a workflow run that is completed".
-        self.want("POST", &path, None, &[202, 409]).await.map(|_| ())
+        let answer = self.ask("POST", &path, None).await?;
+        match answer.status {
+            202 => Ok(CancelReply::Accepted),
+            409 => Ok(CancelReply::Conflict),
+            408 => Ok(CancelReply::TimedOut(refused(&answer))),
+            400..=499 if answer.limited => Ok(CancelReply::Limited {
+                why: refusal(&answer),
+                retry: limit_retry(&answer),
+            }),
+            400..=499 => Ok(CancelReply::Refused(refusal(&answer))),
+            _ => Err(refused(&answer)),
+        }
     }
 
     async fn rerun_job(&self, job: u64) -> Result<(), Failed> {
@@ -520,8 +549,8 @@ impl Api for Gh {
         self.want("POST", &path, None, &[201]).await.map(|_| ())
     }
 
-    async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
-        let path = format!("repos/{}/actions/runs/{run}/jobs?per_page=100", self.repository);
+    async fn jobs(&self, run: RunAt, tag: Option<&str>) -> Result<Jobs, Failed> {
+        let path = format!("{}/jobs?per_page=100", run_path(&self.repository, run));
         // As the look at the runs of a workflow does, it names the entity tag of the answer it would give again.
         let condition = tag.map(|tag| format!("If-None-Match: {tag}"));
         let flags: Vec<&str> = condition.iter().flat_map(|header| ["-H", header.as_str()]).collect();
@@ -977,16 +1006,15 @@ pub(super) fn refused(answer: &Answer) -> Failed {
     if answer.status >= 500 {
         Failed::held(why, Obstacle::Fault, answer.retry)
     } else if answer.limited {
-        Failed::held(
-            why,
-            Obstacle::Limit,
-            // default: a limit that names no time to wait is held for the minute `LIMIT_WAIT` names, which the doc
-            // says.
-            Some(answer.retry.unwrap_or(Retry::In(LIMIT_WAIT))),
-        )
+        Failed::held(why, Obstacle::Limit, Some(limit_retry(answer)))
     } else {
         Failed::refused(why)
     }
+}
+
+fn limit_retry(answer: &Answer) -> Retry {
+    // default: GitHub asks for at least a minute where it gives no wait.
+    answer.retry.unwrap_or(Retry::In(LIMIT_WAIT))
 }
 
 /// A failure of a `gh` command other than `gh api`: it says what GitHub refused as `HTTP <status>: <words>` on its
@@ -1088,6 +1116,14 @@ fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Opt
     }
 }
 
+fn run_path(repository: &str, run: RunAt) -> String {
+    let path = format!("repos/{repository}/actions/runs/{}", run.id);
+    match run.attempt {
+        Some(attempt) => format!("{path}/attempts/{attempt}"),
+        None => path,
+    }
+}
+
 // external-format(conclusion): GitHub's REST API
 /// A run of a workflow, as GitHub's REST API lists it; none for one with no number, title, status, address or time it
 /// was made.
@@ -1100,8 +1136,8 @@ fn run(run: &Value) -> Option<Run> {
         return None;
     }
     let completed = status == "completed";
-    let cancelled = completed && run["conclusion"].as_str() == Some("cancelled");
-    let took = match completed && !cancelled {
+    let conclusion = run["conclusion"].as_str().filter(|_| completed);
+    let took = match completed && conclusion != Some("cancelled") {
         true => (run["run_started_at"].as_str())
             .zip(run["updated_at"].as_str())
             .and_then(|(from, to)| seconds_between(from, to)),
@@ -1112,11 +1148,25 @@ fn run(run: &Value) -> Option<Run> {
         title: run["display_title"].as_str()?.to_string(),
         started: matches!(status, "in_progress" | "completed"),
         completed,
-        cancelled,
+        conclusion: conclusion.map(str::to_string),
         url: run["html_url"].as_str()?.to_string(),
         took,
         created: millis(run["created_at"].as_str()?)?,
         attempt: run["run_attempt"].as_u64(),
+    })
+}
+
+/// A run that a push started, as GitHub's REST API lists it, with the file of its workflow, which `path` gives as
+/// `.github/workflows/<name>`, or as that with `@<ref>` after it, and the branch it ran on; none for one that is no run
+/// ([`run`]) or has no `path` or `head_branch`.
+fn pushed(entry: &Value) -> Option<Pushed> {
+    let path = entry["path"].as_str()?;
+    // default: a `path` with no `@<ref>` after it is the file itself.
+    let path = path.split_once('@').map_or(path, |(file, _)| file);
+    Some(Pushed {
+        path: path.to_string(),
+        branch: entry["head_branch"].as_str()?.to_string(),
+        run: run(entry)?,
     })
 }
 
@@ -1157,29 +1207,9 @@ fn runner(runner: &Value) -> Runner {
 /// by that conclusion, whatever its status says: GitHub has listed a job as `in_progress` for good with a `failure` and
 /// the time it completed at.
 fn job(job: &Value) -> Option<Check> {
-    let status = match (job["conclusion"].as_str(), job["completed_at"].as_str()) {
-        (Some(_), Some(_)) => Some("completed"),
-        _ => job["status"].as_str(),
-    };
-    let outcome = match (status, job["conclusion"].as_str()) {
-        (Some("completed"), Some("skipped")) => Outcome::Skipped,
-        (Some("completed"), Some("success" | "neutral")) => Outcome::Passed,
-        (Some("completed"), Some(how @ ("failure" | "timed_out"))) => Outcome::Failed(how.to_string()),
-        (Some("completed"), Some(how)) => Outcome::Broken(how.to_string()),
-        (Some("completed"), None) => Outcome::Broken("no conclusion".to_string()),
-        (Some("in_progress"), _) => Outcome::Pending,
-        // A job no runner has taken, whichever word GitHub has for waiting.
-        (Some("queued" | "waiting" | "pending" | "requested"), _) => Outcome::Queued,
-        (status, _) => Outcome::Unknown(status.map(str::to_string)),
-    };
+    let outcome = outcome(job);
     // Only a job that ran to a conclusion has a time to give; one cancelled or not complete did not finish.
-    let took = match outcome {
-        Outcome::Passed | Outcome::Failed(_) => job["started_at"]
-            .as_str()
-            .zip(job["completed_at"].as_str())
-            .and_then(|(from, to)| seconds_between(from, to)),
-        _ => None,
-    };
+    let took = took(job, &outcome);
     // A job that a runner took has waited from when GitHub created it to when it started; one that did not run, or has
     // not been taken, has not.
     let queued = match outcome {
@@ -1212,7 +1242,102 @@ fn job(job: &Value) -> Option<Check> {
             .and_then(|step| step["name"].as_str())
             .map(str::to_string),
         unsettled: None,
+        steps: job_steps(job),
     })
+}
+
+// external-format(conclusion): GitHub's REST API
+/// What became of a job or of a step, by the words GitHub gives both: a job or step GitHub gives a conclusion and a
+/// time it completed at has ended by that conclusion, whatever its status says; one that did not run is skipped; one no
+/// runner has taken is queued.
+fn outcome(entry: &Value) -> Outcome {
+    let status = match (entry["conclusion"].as_str(), entry["completed_at"].as_str()) {
+        (Some(_), Some(_)) => Some("completed"),
+        _ => entry["status"].as_str(),
+    };
+    match (status, entry["conclusion"].as_str()) {
+        (Some("completed"), Some("skipped")) => Outcome::Skipped,
+        (Some("completed"), Some("success" | "neutral")) => Outcome::Passed,
+        (Some("completed"), Some(how @ ("failure" | "timed_out"))) => Outcome::Failed(how.to_string()),
+        (Some("completed"), Some(how)) => Outcome::Broken(how.to_string()),
+        (Some("completed"), None) => Outcome::Broken("no conclusion".to_string()),
+        (Some("in_progress"), _) => Outcome::Pending,
+        // A job no runner has taken, whichever word GitHub has for waiting.
+        (Some("queued" | "waiting" | "pending" | "requested"), _) => Outcome::Queued,
+        (status, _) => Outcome::Unknown(status.map(str::to_string)),
+    }
+}
+
+/// How long a job or a step took, in whole seconds, from its start to its end as GitHub records them: only for one that
+/// ran to a conclusion of passed or failed, and none where GitHub gives no usable start or end.
+fn took(entry: &Value, outcome: &Outcome) -> Option<u64> {
+    match outcome {
+        Outcome::Passed | Outcome::Failed(_) => entry["started_at"]
+            .as_str()
+            .zip(entry["completed_at"].as_str())
+            .and_then(|(from, to)| seconds_between(from, to)),
+        _ => None,
+    }
+}
+
+/// The steps of a job as GitHub's REST API lists them, in the order it lists them, those with a name.
+fn job_steps(job: &Value) -> Vec<Step> {
+    (job["steps"].as_array().into_iter().flatten())
+        .filter_map(step)
+        .collect()
+}
+
+/// A step of a job as GitHub's REST API lists it; none for one with no name.
+fn step(step: &Value) -> Option<Step> {
+    let outcome = outcome(step);
+    let reported_time = step["started_at"]
+        .as_str()
+        .and_then(timestamp_second)
+        .zip(step["completed_at"].as_str().and_then(timestamp_second))
+        .filter(|(start, finish)| start <= finish)
+        .map(|(start, finish)| start..=finish);
+    Some(Step {
+        name: step["name"].as_str()?.to_string(),
+        took: took(step, &outcome),
+        outcome,
+        reported_time,
+    })
+}
+
+/// UTC second of a GitHub timestamp, which can include fractional seconds and a numeric offset.
+pub(super) fn timestamp_second(stamp: &str) -> Option<i64> {
+    let (whole, tail) = stamp.split_at_checked(19)?;
+    let (fraction, zone) = tail.split_at(tail.find(['Z', '+', '-'])?);
+    if !fraction.is_empty()
+        && !fraction
+            .strip_prefix('.')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit()))
+    {
+        return None;
+    }
+    let seconds = epoch(&format!("{whole}Z"))?;
+    match zone.as_bytes() {
+        b"Z" => Some(seconds),
+        [
+            sign @ (b'+' | b'-'),
+            h1 @ b'0'..=b'9',
+            h2 @ b'0'..=b'9',
+            b':',
+            m1 @ b'0'..=b'9',
+            m2 @ b'0'..=b'9',
+        ] => {
+            let pair = |one: &u8, two: &u8| i64::from((one - b'0') * 10 + (two - b'0'));
+            let hour = pair(h1, h2);
+            let minute = pair(m1, m2);
+            let offset = (hour * 60 + minute) * 60;
+            (hour <= 23 && minute <= 59).then_some(if *sign == b'+' {
+                seconds - offset
+            } else {
+                seconds + offset
+            })
+        }
+        _ => None,
+    }
 }
 
 /// The whole seconds from one timestamp to a later one, each in the form GitHub gives, `YYYY-MM-DDTHH:MM:SSZ` in UTC;

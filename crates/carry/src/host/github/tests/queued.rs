@@ -699,15 +699,15 @@ async fn the_waits_on_a_runs_jobs_share_one_look_and_an_unchanged_answer_costs_n
     let (looks, api, hour) = (Looks::default(), hub.github(), Duration::from_secs(3600));
     let counted = || hub.github().jobs_looked().iter().filter(|look| look.counted).count();
     let (a, b, c) = tokio::join!(
-        looks.jobs(api, 1000, hour),
-        looks.jobs(api, 1000, hour),
-        looks.jobs(api, 1000, hour)
+        looks.jobs(api, 1000_u64, hour),
+        looks.jobs(api, 1000_u64, hour),
+        looks.jobs(api, 1000_u64, hour)
     );
     for read in [a, b, c] {
         assert_eq!(read.expect("the jobs"), jobs);
     }
     assert_eq!(hub.github().jobs_looked().len(), 1, "three waits, one look");
-    let again = looks.jobs(api, 1000, Duration::ZERO).await.expect("the jobs");
+    let again = looks.jobs(api, 1000_u64, Duration::ZERO).await.expect("the jobs");
     assert_eq!(again, jobs, "unchanged gives the jobs of the answer before");
     assert_eq!(
         (hub.github().jobs_looked().len(), counted()),
@@ -716,14 +716,17 @@ async fn the_waits_on_a_runs_jobs_share_one_look_and_an_unchanged_answer_costs_n
     );
     let changed = vec![passed("lint"), passed("test")];
     hub.github().fast("c0ffee", changed.clone(), None);
-    assert_eq!(looks.jobs(api, 1000, Duration::ZERO).await.expect("the jobs"), changed);
+    assert_eq!(
+        looks.jobs(api, 1000_u64, Duration::ZERO).await.expect("the jobs"),
+        changed
+    );
     assert_eq!(
         (hub.github().jobs_looked().len(), counted()),
         (3, 2),
         "a change is counted"
     );
-    looks.forget(1000);
-    looks.jobs(api, 1000, hour).await.expect("the jobs");
+    looks.forget(1000_u64);
+    looks.jobs(api, 1000_u64, hour).await.expect("the jobs");
     assert_eq!(
         (hub.github().jobs_looked().len(), counted()),
         (4, 3),

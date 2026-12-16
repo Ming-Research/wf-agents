@@ -753,6 +753,68 @@ async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_a
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn only_a_new_workflow_cancellation_intent_the_store_kept_gets_a_positive_reply() {
+    let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    let call = loop {
+        let kept = service.driver().work(work).expect("the work").work;
+        let awaiting = kept
+            .halts
+            .in_order()
+            .find(|(call, _)| !kept.results.contains_key(*call));
+        match awaiting {
+            Some((call, work::Halt::Asked(work::Ask::Tool { .. }))) => break *call,
+            Some((call, work::Halt::AtLimit(_))) => {
+                let halt = *call;
+                let (answer, taken) = act_on(&mut service, work, Act::GoOn { halt });
+                assert!(answer.is_ok() && taken.is_ok());
+            }
+            _ => {}
+        }
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        service.take(message).expect("the loop takes it");
+    };
+    let asks = |service: &mut Service, run| {
+        let (kept, mut answer) = oneshot::channel();
+        let event = Event::WorkflowCancel {
+            key: work::WorkflowCancelKey {
+                call,
+                repository: "github.example/one/project".to_string(),
+                run,
+            },
+            state: work::WorkflowCancelState::Intent {
+                time: START,
+                limit_ms: 10_000,
+                queued: None,
+            },
+        };
+        service
+            .take(Message::HappenedAndKept { work, event, kept })
+            .expect("the loop takes it");
+        answer.try_recv().expect("the loop answers at once")
+    };
+    let store = Store::open(dir.path().join("store.sqlite")).expect("the store reopens");
+    let sent = asks(&mut service, 71);
+    assert_eq!(store.load(work).unwrap().workflow_cancellations.len(), 1);
+    assert!(
+        sent,
+        "the carrier must get permission to send the cancellation it just saved"
+    );
+    assert!(
+        !asks(&mut service, 71),
+        "the duplicate does not give permission to send again"
+    );
+    rigs.diverge.store(true, Ordering::SeqCst);
+    assert!(!asks(&mut service, 72), "the store refused the new intent");
+    assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
+    assert_eq!(store.load(work).unwrap().workflow_cancellations.len(), 1);
+}
+
 // The head a round of a line of tests began on is waited for as a merge request is: the carrier is answered that it was
 // kept once the work keeps it, and that it was not where the work refuses it, a round that is none under way, which
 // pauses the work, saying why. Fails where the answer is `true` for a head the work refused, or the head is kept for no

@@ -1749,6 +1749,22 @@ impl Hosting {
         kept.await.unwrap_or(false)
     }
 
+    /// Waits until the engine keeps a new intent or answer for a pushed workflow's cancellation.
+    pub async fn keep_workflow_cancel(&self, key: work::WorkflowCancelKey, state: work::WorkflowCancelState) -> bool {
+        let (reply, kept) = oneshot::channel();
+        let event = Event::WorkflowCancel { key, state };
+        let message = Message::HappenedAndKept {
+            work: self.work,
+            event,
+            kept: reply,
+        };
+        if self.to.send(message).is_err() {
+            return false;
+        }
+        // default: where the loop ends before it answers, the sender is dropped and the request was not kept.
+        kept.await.unwrap_or(false)
+    }
+
     /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
     /// no answer and asked to merge `checked`; said where no request waits for its answer, it is kept for none.
     pub fn merge_settled(&self, pull: u64, checked: String, landed: bool) {

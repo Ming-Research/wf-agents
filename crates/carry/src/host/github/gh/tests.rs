@@ -405,7 +405,7 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
             title: "ci 0f3a".to_string(),
             started: true,
             completed: false,
-            cancelled: false,
+            conclusion: None,
             url: "https://github.com/o/r/actions/runs/43658592831".to_string(),
             took: None,
             created: 1_795_661_998_000,
@@ -413,12 +413,13 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
         }
     );
     let queued = run("queued", None);
-    assert!(!queued.started && !queued.completed && !queued.cancelled);
+    assert!(!queued.started && !queued.completed && !queued.cancelled());
     let cancelled = run("completed", Some("cancelled"));
-    assert!(cancelled.completed && cancelled.cancelled);
-    for judged in ["success", "failure", "timed_out"] {
+    assert!(cancelled.completed && cancelled.cancelled());
+    for judged in ["success", "failure", "timed_out", "startup_failure"] {
         let ended = run("completed", Some(judged));
-        assert!(ended.completed && !ended.cancelled, "{judged}");
+        assert!(ended.completed && !ended.cancelled(), "{judged}");
+        assert_eq!(ended.conclusion.as_deref(), Some(judged));
     }
 }
 
@@ -930,7 +931,7 @@ async fn a_look_at_the_runs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         title: "fast 0f3a".to_string(),
         started: true,
         completed: false,
-        cancelled: false,
+        conclusion: None,
         url: "https://github.com/o/r/actions/runs/11".to_string(),
         took: None,
         created: 1_795_661_998_000,
@@ -1329,6 +1330,100 @@ async fn a_304_to_a_look_at_the_latest_runs_that_sent_no_tag_is_refused() {
     assert!(refused.why.contains("though it was sent no entity tag"), "{refused}");
 }
 
+// A look at the runs a push started asks for the runs of the commit that the event `push` made, none of a pull request,
+// and reads each run with the file of its workflow, `path`, taken as it is or as `<file>@<ref>`, and the branch it ran
+// on; a run with no `path` or no branch is not read. A script stands in for `gh`; it runs in milliseconds, and no other
+// test holds what is sent to GitHub for it.
+#[tokio::test]
+async fn a_look_at_the_runs_a_push_started_asks_for_the_commit_and_reads_the_file_and_branch_of_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let on = |id: u64, path: &str, branch: &str| {
+        json!({
+            "id": id, "display_title": "tmp", "status": "completed", "conclusion": "success", "path": path,
+            "head_branch": branch, "html_url": format!("https://github.com/o/r/actions/runs/{id}"),
+            "created_at": "2026-11-26T02:59:58Z", "run_started_at": "2026-11-26T03:00:00Z",
+            "updated_at": "2026-11-26T03:41:20Z", "run_attempt": 1,
+        })
+    };
+    let runs = json!({ "total_count": 2, "workflow_runs": [
+        on(21, ".github/workflows/tmp-a.yml", "wf-try/w/call/1"),
+        on(22, ".github/workflows/tmp-b.yml@refs/heads/wf-try/w/call/1", "wf-try/w/call/1"),
+    ] });
+    let gh = gh_with_body(dir.path(), &runs);
+    let (listed, all) = gh.commit_runs("0f3a9c", "wf-try/w/call/1").await.expect("the runs");
+    assert!(all);
+    let read: Vec<(u64, &str, &str)> = (listed.iter())
+        .map(|p| (p.run.id, p.path.as_str(), p.branch.as_str()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (21, ".github/workflows/tmp-a.yml", "wf-try/w/call/1"),
+            (22, ".github/workflows/tmp-b.yml", "wf-try/w/call/1"),
+        ]
+    );
+    let asked = looks_asked(dir.path());
+    let path = "repos/o/r/actions/runs?head_sha=0f3a9c&branch=wf-try%2Fw%2Fcall%2F1&event=push&\
+                exclude_pull_requests=true&per_page=100";
+    assert!(asked.iter().all(|look| look.iter().any(|a| a == path)), "{asked:?}");
+    for left_out in ["path", "head_branch"] {
+        let mut run = on(23, ".github/workflows/tmp-c.yml", "wf-try/w/call/1");
+        run.as_object_mut().expect("an object").remove(left_out);
+        assert!(pushed(&run).is_none(), "a run with no `{left_out}` is not read");
+    }
+}
+
+// A list of the runs a push started that GitHub counts more of than it lists, as it lists a hundred at most, is said
+// not to hold every run: a caller cannot take the absence of a run in it for the run's absence. A script stands in for
+// `gh`; milliseconds, and no other test gives `commit_runs` a count that exceeds its list.
+#[tokio::test]
+async fn a_list_of_the_runs_a_push_started_that_counts_more_than_it_lists_is_not_every_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = json!({
+        "id": 31, "display_title": "tmp", "status": "completed", "conclusion": "success",
+        "path": ".github/workflows/tmp-a.yml", "head_branch": "wf-try/w/call/1",
+        "html_url": "https://github.com/o/r/actions/runs/31", "created_at": "2026-11-26T02:59:58Z",
+        "run_started_at": "2026-11-26T03:00:00Z", "updated_at": "2026-11-26T03:41:20Z", "run_attempt": 1,
+    });
+    let gh = gh_with_body(dir.path(), &json!({ "total_count": 101, "workflow_runs": [run] }));
+    let (listed, all) = gh.commit_runs("0f3a9c", "wf-try/w/call/1").await.expect("the runs");
+    assert_eq!(listed.len(), 1);
+    assert!(!all, "101 runs counted, one listed");
+}
+
+// The steps of a job are read in the order GitHub lists them, each with how it ended and, where it ran to a conclusion,
+// its seconds; one that did not run is skipped, and one under way is pending. Microseconds; no other test reads the
+// steps of a job.
+#[test]
+fn the_steps_of_a_job_are_read_in_order_with_how_each_ended_and_its_seconds() {
+    let job = json!({
+        "id": 5, "name": "measure", "status": "completed", "conclusion": "failure",
+        "completed_at": "2026-11-26T03:00:09Z", "started_at": "2026-11-26T03:00:00Z",
+        "html_url": "https://github.com/o/r/runs/5",
+        "steps": [
+            { "name": "Set up job", "status": "completed", "conclusion": "success",
+              "started_at": "2026-11-26T03:00:00Z", "completed_at": "2026-11-26T03:00:02Z" },
+            { "name": "Run ./bench.sh", "status": "completed", "conclusion": "failure",
+              "started_at": "2026-11-26T03:00:02Z", "completed_at": "2026-11-26T03:00:09Z" },
+            { "name": "Upload", "status": "completed", "conclusion": "skipped" },
+            { "name": "Post Run actions/checkout", "status": "in_progress", "conclusion": null },
+        ],
+    });
+    let steps = job_steps(&job);
+    assert_eq!(
+        steps
+            .iter()
+            .map(|s| (s.name.as_str(), s.outcome.clone(), s.took))
+            .collect::<Vec<_>>(),
+        [
+            ("Set up job", Outcome::Passed, Some(2)),
+            ("Run ./bench.sh", Outcome::Failed("failure".to_string()), Some(7)),
+            ("Upload", Outcome::Skipped, None),
+            ("Post Run actions/checkout", Outcome::Pending, None),
+        ]
+    );
+}
+
 /// A `gh` in this directory that answers a look at the jobs of a run as GitHub does: with a job queued and a job under
 /// way and the entity tag `W/"3"`, or, to a look that sends that tag, with 304 and no body, exiting with 1 as `gh` does.
 /// Each look's arguments are written to the file `asked`, one to a line, after a line `--`.
@@ -1371,7 +1466,7 @@ esac
 async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_with_jobs(dir.path());
-    let listed = gh.jobs(9, None).await.expect("the jobs");
+    let listed = gh.jobs(9_u64.into(), None).await.expect("the jobs");
     let job = |id: u64, name: &str, outcome: Outcome, labels: &[&str]| Check {
         id,
         name: name.to_string(),
@@ -1384,6 +1479,7 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         created: None,
         failed_step: None,
         unsettled: None,
+        steps: Vec::new(),
     };
     assert_eq!(
         listed,
@@ -1395,9 +1491,9 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
             tag: Some("W/\"3\"".to_string()),
         }
     );
-    let unchanged = gh.jobs(9, Some("W/\"3\"")).await.expect("an answer");
+    let unchanged = gh.jobs(9_u64.into(), Some("W/\"3\"")).await.expect("an answer");
     assert_eq!(unchanged, Jobs::Unchanged);
-    let older = gh.jobs(9, Some("W/\"2\"")).await.expect("the jobs");
+    let older = gh.jobs(9_u64.into(), Some("W/\"2\"")).await.expect("the jobs");
     assert_eq!(older, listed, "the tag of another answer is given the jobs");
     let asked = looks_asked(dir.path());
     assert_eq!(asked.len(), 3);
@@ -1507,7 +1603,7 @@ async fn a_run_of_more_jobs_than_a_page_holds_has_every_page_of_them_read() {
         answer("200 OK", &json!({ "total_count": 150, "jobs": jobs }).to_string())
     };
     let gh = gh_with_pages(dir.path(), &[page(1, 100), page(101, 150)]);
-    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+    let Jobs::Listed { jobs, .. } = gh.jobs(9_u64.into(), None).await.expect("the jobs") else {
         panic!("the jobs are listed");
     };
     assert_eq!(
@@ -1532,14 +1628,14 @@ async fn a_list_of_jobs_that_says_no_total_or_pages_it_cannot_be_read_by_is_refu
     };
     let dir = tempfile::tempdir().unwrap();
     let refused = gh_with_pages(dir.path(), &[jobs(2, None)])
-        .jobs(9, None)
+        .jobs(9_u64.into(), None)
         .await
         .expect_err("no total");
     assert!(refused.why.contains("total_count"), "{}", refused.why);
     let dir = tempfile::tempdir().unwrap();
     let empty = answer("200 OK", r#"{"total_count":150,"jobs":[]}"#);
     let refused = gh_with_pages(dir.path(), &[jobs(100, Some(150)), empty])
-        .jobs(9, None)
+        .jobs(9_u64.into(), None)
         .await
         .expect_err("an empty page");
     assert!(refused.why.contains("page=2"), "{}", refused.why);
@@ -1555,14 +1651,14 @@ async fn a_job_that_gives_no_status_is_unknown_and_one_with_no_name_refuses_the_
     let body =
         json!({ "total_count": 1, "jobs": [{ "id": 7, "name": "lint", "html_url": "https://github.com/o/r/runs/7" }] });
     let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
-    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+    let Jobs::Listed { jobs, .. } = gh.jobs(9_u64.into(), None).await.expect("the jobs") else {
         panic!("the jobs are listed");
     };
     assert_eq!(jobs[0].outcome, Outcome::Unknown(None));
     let dir = tempfile::tempdir().unwrap();
     let body = json!({ "total_count": 2, "jobs": [passed_job(1), { "id": 2, "status": "queued" }] });
     let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
-    let refused = gh.jobs(9, None).await.expect_err("a job with no name");
+    let refused = gh.jobs(9_u64.into(), None).await.expect_err("a job with no name");
     assert!(refused.why.contains("1 of its 2"), "{}", refused.why);
     assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
     assert_eq!(refused.hindrance, None, "{refused:?}");
@@ -1583,7 +1679,7 @@ async fn the_jobs_of_a_response_that_lists_a_failed_job_as_in_progress_are_read_
           "html_url": "https://github.com/o/r/actions/runs/47190058533/job/144552772523" },
     ] });
     let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
-    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+    let Jobs::Listed { jobs, .. } = gh.jobs(9_u64.into(), None).await.expect("the jobs") else {
         panic!("the jobs are listed");
     };
     let outcomes: Vec<Outcome> = jobs.into_iter().map(|job| job.outcome).collect();
@@ -1850,6 +1946,7 @@ async fn a_machine_report_in_another_artifact_cannot_name_a_jobs_timed_steps() {
             created: None,
             failed_step: None,
             unsettled: None,
+            steps: Vec::new(),
         })
         .collect::<Vec<_>>();
     let reasons = super::super::fast::assign_step_machines(&mut read.artifacts, &jobs, "github");
@@ -2058,7 +2155,7 @@ async fn read_as_json(whole: &str) -> Vec<(&'static str, Failed)> {
     );
     failed.extend(gh.pull(7).await.err().map(|f| ("pull", f)));
     failed.extend(gh.runs("fast.yml", "main", None).await.err().map(|f| ("runs", f)));
-    failed.extend(gh.jobs(11, None).await.err().map(|f| ("jobs", f)));
+    failed.extend(gh.jobs(11_u64.into(), None).await.err().map(|f| ("jobs", f)));
     failed
 }
 
@@ -2167,7 +2264,7 @@ async fn a_run_of_jobs_that_fill_whole_pages_is_read_whole_without_a_page_after_
             answer("200 OK", r#"{"total_count":200,"jobs":[]}"#),
         ],
     );
-    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+    let Jobs::Listed { jobs, .. } = gh.jobs(9_u64.into(), None).await.expect("the jobs") else {
         panic!("the jobs are listed");
     };
     assert_eq!(jobs.len(), 200);
@@ -2185,7 +2282,7 @@ async fn a_page_longer_than_the_page_size_asked_for_refuses_the_list() {
         answer("200 OK", &json!({ "total_count": total, "jobs": list }).to_string())
     };
     let refused = gh_with_pages(dir.path(), &[jobs(1, 100, 300), jobs(101, 201, 300)])
-        .jobs(9, None)
+        .jobs(9_u64.into(), None)
         .await
         .expect_err("a page of 101 where a page holds 100");
     assert!(refused.why.contains("page=2"), "{}", refused.why);
@@ -2205,7 +2302,10 @@ async fn a_job_with_no_name_on_a_later_page_refuses_the_list() {
             answer("200 OK", &json!({ "total_count": 101, "jobs": second }).to_string()),
         ],
     );
-    let refused = gh.jobs(9, None).await.expect_err("a job with no name on page 2");
+    let refused = gh
+        .jobs(9_u64.into(), None)
+        .await
+        .expect_err("a job with no name on page 2");
     assert!(
         refused.why.contains("1 of its 101") || refused.why.contains("name"),
         "{}",
@@ -2482,14 +2582,17 @@ async fn a_list_of_the_latest_runs_with_no_total_is_refused() {
 async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_with_body(dir.path(), &run_11());
-    let One::Run { run, tag } = gh.one_run(11, None).await.expect("the run") else {
+    let One::Run { run, tag } = gh.one_run(11_u64.into(), None).await.expect("the run") else {
         panic!("the run is read");
     };
     assert_eq!(
         (run.id, run.created, tag.as_deref()),
         (11, 1_795_661_998_000, Some("W/\"7\""))
     );
-    assert_eq!(gh.one_run(11, tag.as_deref()).await.expect("an answer"), One::Unchanged);
+    assert_eq!(
+        gh.one_run(11_u64.into(), tag.as_deref()).await.expect("an answer"),
+        One::Unchanged
+    );
     let asked = looks_asked(dir.path());
     assert!(
         asked
@@ -2499,12 +2602,15 @@ async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     );
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_answering(dir.path(), &answer("404 Not Found", r#"{"message":"Not Found"}"#));
-    assert!(gh.one_run(12, None).await.is_err());
+    assert!(gh.one_run(12_u64.into(), None).await.is_err());
     let dir = tempfile::tempdir().unwrap();
     let mut no_time = run_11();
     no_time.as_object_mut().unwrap().remove("created_at");
     let gh = gh_with_body(dir.path(), &no_time);
-    let refused = gh.one_run(11, None).await.expect_err("a run with no time it was made");
+    let refused = gh
+        .one_run(11_u64.into(), None)
+        .await
+        .expect_err("a run with no time it was made");
     assert!(refused.why.contains("time to read the run by"), "{}", refused.why);
     assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
     assert_eq!(refused.hindrance, None, "{refused:?}");
@@ -2910,4 +3016,102 @@ async fn a_403_to_a_check_run_is_the_refusal_for_want_of_the_permission_and_a_42
             "{status}: {failed:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_workflows_attempt_is_named_in_the_run_and_job_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_body(dir.path(), &run_11());
+    let at = RunAt {
+        id: 11,
+        attempt: Some(1),
+    };
+    assert!(matches!(gh.one_run(at, None).await.unwrap(), One::Run { .. }));
+    assert!(
+        looks_asked(dir.path())
+            .iter()
+            .flatten()
+            .any(|arg| arg == "repos/o/r/actions/runs/11/attempts/1")
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_body(dir.path(), &json!({ "total_count": 0, "jobs": [] }));
+    assert!(matches!(gh.jobs(at, None).await.unwrap(), Jobs::Listed { .. }));
+    assert!(
+        looks_asked(dir.path())
+            .iter()
+            .flatten()
+            .any(|arg| arg == "repos/o/r/actions/runs/11/attempts/1/jobs?per_page=100")
+    );
+}
+
+#[tokio::test]
+async fn a_workflow_cancellation_distinguishes_acceptance_conflict_and_a_definite_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_answering(dir.path(), &answer("202 Accepted", ""));
+    assert!(matches!(gh.cancel(11).await.unwrap(), CancelReply::Accepted));
+    let gh = gh_answering(
+        dir.path(),
+        &answer("409 Conflict", r#"{"message":"Cannot cancel a completed run"}"#),
+    );
+    assert!(matches!(gh.cancel(11).await.unwrap(), CancelReply::Conflict));
+    let gh = gh_answering(
+        dir.path(),
+        &answer(
+            "403 Forbidden",
+            r#"{"message":"Resource not accessible by integration"}"#,
+        ),
+    );
+    assert!(matches!(
+        gh.cancel(11).await,
+        Ok(CancelReply::Refused(why)) if why == "HTTP 403: Resource not accessible by integration"
+    ));
+    let gh = gh_answering(
+        dir.path(),
+        &answer(
+            "403 Forbidden",
+            r#"{"message":"You have exceeded a secondary rate limit"}"#,
+        ),
+    );
+    assert!(
+        gh.cancel(11)
+            .await
+            .and_then(CancelReply::require)
+            .is_err_and(|failed| failed.hindrance.is_some_and(|held| held.obstacle == Obstacle::Limit))
+    );
+    let gh = gh_answering(dir.path(), &answer("429 Too Many Requests\r\nRetry-After: 30", "{}"));
+    assert!(matches!(
+        gh.cancel(11).await,
+        Ok(CancelReply::Limited {
+            retry: Retry::In(30),
+            ..
+        })
+    ));
+    let gh = gh_answering(dir.path(), &answer("408 Request Timeout", ""));
+    assert!(
+        gh.cancel(11)
+            .await
+            .and_then(CancelReply::require)
+            .is_err_and(|failed| failed.hindrance.is_none() && failed.why.starts_with("HTTP 408"))
+    );
+}
+
+#[test]
+fn a_workflow_step_keeps_the_utc_seconds_of_its_reported_time() {
+    let mut given = json!({
+        "name": "Run example/report@v1",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-11-21T01:00:00.100-08:00",
+        "completed_at": "2026-11-21T10:00:01.200+01:00",
+    });
+    let start = epoch("2026-11-21T09:00:00Z").unwrap();
+    assert_eq!(step(&given).unwrap().reported_time, Some(start..=start + 1));
+
+    given["completed_at"] = json!("2026-11-21T09:00:01+24:00");
+    assert!(step(&given).unwrap().reported_time.is_none());
+    given["completed_at"] = json!("2026-11-21T08:59:59Z");
+    assert!(step(&given).unwrap().reported_time.is_none());
+    given["completed_at"] = Value::Null;
+    assert!(step(&given).unwrap().reported_time.is_none());
 }

@@ -412,6 +412,21 @@ CREATE TABLE call_progress (
     PRIMARY KEY (work, at)
 );
 
+-- The intent saved before cancelling the first attempt of a run started by a tool call's push, and GitHub's answer.
+-- Hidden from agents.
+CREATE TABLE workflow_cancellations (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    repository TEXT NOT NULL,
+    run INTEGER NOT NULL,
+    answered INTEGER NOT NULL CHECK (answered IN (0, 1)),
+    state TEXT NOT NULL,
+    PRIMARY KEY (work, at),
+    UNIQUE (work, call, repository, run, answered),
+    FOREIGN KEY (work, call) REFERENCES halted (work, halt)
+);
+
 -- The work's item came to be followed (1) or ceased to be (0), as of this place in the work's order; the latest row
 -- says which it is, and none that it is not followed. `cause` is why it came to be followed: `added` (it was added
 -- with the follow option, which the command line sets), `asked` (someone asked for it, with `why` where they gave a

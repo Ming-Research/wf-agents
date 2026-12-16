@@ -1237,7 +1237,7 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
 /// and names one says; none where no such run stands.
 fn machine_found(asked: &[Run], declared: &[String]) -> Option<String> {
     (asked.iter())
-        .filter(|run| !run.cancelled)
+        .filter(|run| !run.cancelled())
         .find_map(|run| {
             declared
                 .iter()
@@ -1773,7 +1773,7 @@ struct Ended<'a> {
 
 impl<A: Api> GitHub<A> {
     /// The words of the tool, or why there are none.
-    fn tool(&self) -> Result<&Tool, String> {
+    pub(super) fn tool(&self) -> Result<&Tool, String> {
         self.config
             .tool
             .as_ref()
@@ -2375,8 +2375,8 @@ impl<A: Api> GitHub<A> {
         else {
             return Ok(None);
         };
-        let fresh = asked.iter().all(|run| run.cancelled);
-        let running = asked.iter().any(|run| !run.cancelled && !run.completed);
+        let fresh = asked.iter().all(|run| run.cancelled());
+        let running = asked.iter().any(|run| !run.cancelled() && !run.completed);
         if fresh && !stop.can_measure().await {
             return Ok(None);
         }
@@ -2396,7 +2396,7 @@ impl<A: Api> GitHub<A> {
         let asking = request.asking.name();
         let earlier_holds = stop.slice_holds(&asking, measuring.name, measuring.again);
         let ended = earlier_holds.clone().filter(|hold| hold.slice == Some(number));
-        let selected = asked.iter().filter(|run| !run.cancelled).min_by_key(|run| run.id);
+        let selected = asked.iter().filter(|run| !run.cancelled()).min_by_key(|run| run.id);
         let saved = selected.filter(|run| run.completed).and_then(|run| {
             let recorded_result = |hold: &&MachineHold| {
                 hold.machine == machine && matches!(hold.how, HoldEnd::Finished | HoldEnd::JobFailed)
@@ -3138,7 +3138,7 @@ impl<A: Api> GitHub<A> {
         let of_run = |runs: &[Run]| {
             (runs.iter())
                 .find(|r| r.id == rerun.run)
-                .map(|r| (r.attempt, r.completed && r.cancelled))
+                .map(|r| (r.attempt, r.completed && r.cancelled()))
         };
         let Some((runs, _, _)) = look().await? else {
             return Ok(None);
@@ -3221,7 +3221,7 @@ impl<A: Api> GitHub<A> {
                         None => return Ok(None),
                     },
                 };
-                if listed.iter().all(|run| run.cancelled) {
+                if listed.iter().all(|run| run.cancelled()) {
                     return Ok(Some(None));
                 }
                 Some(listed)
@@ -3359,7 +3359,12 @@ impl<A: Api> GitHub<A> {
         let Some(runs) = self.fast_runs(fast, first, named, stop).await? else {
             return Ok(None);
         };
-        if let Some(before) = runs.listed.iter().filter(|run| !run.cancelled).min_by_key(|run| run.id) {
+        if let Some(before) = runs
+            .listed
+            .iter()
+            .filter(|run| !run.cancelled())
+            .min_by_key(|run| run.id)
+        {
             let Some(jobs) = self.jobs_of(before.id, Duration::ZERO, stop).await? else {
                 return Ok(None);
             };
@@ -4442,9 +4447,7 @@ impl<A: Api> GitHub<A> {
         if let Some(run) = run {
             self.looks.forget(run);
         }
-        if let Some(part) = plan.part {
-            stop.part_ended(part);
-        }
+        stop.part_ended(plan.part);
         ran
     }
 
@@ -4485,7 +4488,7 @@ impl<A: Api> GitHub<A> {
                 }
             };
             // A run cancelled judged nothing, and is passed over: the request asks for another.
-            let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled).map(|r| r.id).collect();
+            let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled()).map(|r| r.id).collect();
             if asked.len() == cancelled.len() {
                 // The lookup can finish before the push. A stop during the rest of the push still rules out a new run.
                 if stop.was_told() {
@@ -4676,7 +4679,7 @@ impl<A: Api> GitHub<A> {
                 // A check the project runs first failed beside the run: it is cancelled once, and waited for as one
                 // cancelled for its time is.
                 Some(run) if cancelled_at.is_none() && first_failed => {
-                    self.api.cancel(run.id).await?;
+                    self.api.cancel(run.id).await?.require()?;
                     cancelled_at = Some(now);
                     for_first = true;
                 }
@@ -4752,14 +4755,14 @@ impl<A: Api> GitHub<A> {
                         Online::Unknown(why) => Some(never(&said.runner_unknown, &why)),
                     };
                     if let Some(never) = never {
-                        self.api.cancel(run.id).await?;
+                        self.api.cancel(run.id).await?.require()?;
                         return Err(Failed::held(never, Obstacle::NoRunner, None));
                     }
                 }
                 // The run is cancelled once, and waited for: what its jobs say before the cancel takes effect is not
                 // what they come to, so they are read once the run has ended ([`GitHub::ended_jobs`]).
                 Some(run) if cancelled_at.is_none() && waiting.ran_for >= plan.limit => {
-                    self.api.cancel(run.id).await?;
+                    self.api.cancel(run.id).await?.require()?;
                     cancelled_at = Some(now);
                 }
                 _ => {}
@@ -4782,7 +4785,7 @@ impl<A: Api> GitHub<A> {
                 () = stop.told() => return Ok(None),
             }
         };
-        let cut_short = cancelled_at.is_some() && (unended || run.cancelled);
+        let cut_short = cancelled_at.is_some() && (unended || run.cancelled());
         let cut_for_time = cut_short && !for_first;
         // Once GitHub ends the run, its files and final jobs can be read together. Act on a red job as soon as
         // the jobs settle. Keep a download that finishes first, but never judge it before the jobs.
@@ -4938,9 +4941,9 @@ impl<A: Api> GitHub<A> {
     /// ended: a job GitHub gives a conclusion and the time it completed at has ended, whatever its status. A
     /// job still not ended a time `limit` after the first read is said as it stands, marked with the time waited
     /// ([`Check::unsettled`]). None where it was told to stop.
-    async fn ended_jobs(
+    pub(super) async fn ended_jobs(
         &self,
-        run: u64,
+        run: impl Into<super::api::RunAt> + Copy,
         limit: Duration,
         poll: Duration,
         stop: &Stop,
@@ -4970,7 +4973,7 @@ impl<A: Api> GitHub<A> {
                 return Ok(Some(jobs));
             }
             tokio::select! {
-                () = tokio::time::sleep(poll) => {}
+                () = tokio::time::sleep(poll.min(limit.saturating_sub(waited))) => {}
                 () = stop.told() => return Ok(None),
             }
         }
@@ -4978,7 +4981,12 @@ impl<A: Api> GitHub<A> {
 
     /// The jobs of the run, as the look every wait on it shares found them, sent less than `within` ago, or else as one
     /// sent now finds them; none where it was told to stop.
-    async fn jobs_of(&self, run: u64, within: Duration, stop: &Stop) -> Result<Option<Vec<Check>>, Failed> {
+    pub(super) async fn jobs_of(
+        &self,
+        run: impl Into<super::api::RunAt> + Copy,
+        within: Duration,
+        stop: &Stop,
+    ) -> Result<Option<Vec<Check>>, Failed> {
         tokio::select! {
             jobs = self.looks.jobs(&self.api, run, within) => Ok(Some(jobs?)),
             () = stop.told() => Ok(None),
@@ -5413,7 +5421,7 @@ impl RunEnd {
 
 /// How a measurement's run ended, by what became of it.
 fn how_ended(ran: &Ran<Table>) -> RunEnd {
-    match (ran.cut, ran.run.cancelled) {
+    match (ran.cut, ran.run.cancelled()) {
         (Cut::Unended, _) => RunEnd::Unended,
         (Cut::OverLimit, _) => RunEnd::OverLimit,
         (Cut::BesideFirst, _) | (Cut::Never, true) => RunEnd::Cancelled,
@@ -5753,24 +5761,7 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
         // default: a job with no link is shown with no link, and a job that ran to a conclusion with no time says that
         // GitHub gave none.
         .map_or(String::new(), |url| fill(&words.link, &[("url", url)]));
-    let how = match &job.outcome {
-        Outcome::Passed => words.job_passed.clone(),
-        Outcome::Failed(how) => fill(&words.job_failed, &[("how", how)]),
-        Outcome::Broken(how) => fill(&words.job_broken, &[("how", how)]),
-        Outcome::Unknown(Some(status)) => fill(&words.job_status_unrecognised, &[("status", status)]),
-        Outcome::Unknown(None) => words.job_status_missing.clone(),
-        Outcome::Pending | Outcome::Queued => match job.unsettled {
-            Some(waited) => fill(
-                &words.job_unsettled,
-                &[
-                    ("state", state_word(words, &job.outcome)),
-                    ("waited", &super::span(waited)),
-                ],
-            ),
-            None => words.job_pending.clone(),
-        },
-        Outcome::Skipped => words.job_skipped.clone(),
-    };
+    let how = how_a_job_ended(words, &job.outcome, job.unsettled);
     let time = match (job.took, &job.outcome) {
         (Some(took), _) => fill(&words.time, &[("time", &took.to_string())]),
         (None, Outcome::Passed | Outcome::Failed(_)) => words.job_untimed.clone(),
@@ -5780,6 +5771,26 @@ pub(super) fn job_line(words: &ResultWords, job: &Check) -> String {
         &words.job,
         &[("name", &job.name), ("how", &how), ("time", &time), ("link", &link)],
     )
+}
+
+/// What became of a job or a step, in the words of a result: how it ended, or that it did not, and, for one GitHub
+/// still listed as not ended after the time the engine waited for it, how long after its run was listed completed.
+pub(super) fn how_a_job_ended(words: &ResultWords, outcome: &Outcome, unsettled: Option<Duration>) -> String {
+    match outcome {
+        Outcome::Passed => words.job_passed.clone(),
+        Outcome::Failed(how) => fill(&words.job_failed, &[("how", how)]),
+        Outcome::Broken(how) => fill(&words.job_broken, &[("how", how)]),
+        Outcome::Unknown(Some(status)) => fill(&words.job_status_unrecognised, &[("status", status)]),
+        Outcome::Unknown(None) => words.job_status_missing.clone(),
+        Outcome::Pending | Outcome::Queued => match unsettled {
+            Some(waited) => fill(
+                &words.job_unsettled,
+                &[("state", state_word(words, outcome)), ("waited", &super::span(waited))],
+            ),
+            None => words.job_pending.clone(),
+        },
+        Outcome::Skipped => words.job_skipped.clone(),
+    }
 }
 
 /// The word for the state GitHub lists a job that is not ended in.
@@ -6320,6 +6331,7 @@ mod machines {
             created: None,
             failed_step: None,
             unsettled: None,
+            steps: Vec::new(),
         }
     }
 
@@ -6364,7 +6376,7 @@ mod machines {
             title: "run".to_string(),
             started: true,
             completed: true,
-            cancelled: false,
+            conclusion: None,
             url: "https://github.example/actions/runs/1".to_string(),
             took: Some(90),
             created: 0,
@@ -6621,6 +6633,7 @@ mod budgets {
             created: None,
             failed_step: None,
             unsettled: None,
+            steps: Vec::new(),
         }
     }
 
@@ -6634,7 +6647,7 @@ mod budgets {
                 title: "run".to_string(),
                 started: true,
                 completed: true,
-                cancelled: false,
+                conclusion: None,
                 url: "https://github.example/actions/runs/1".to_string(),
                 took: Some(90),
                 created: 0,

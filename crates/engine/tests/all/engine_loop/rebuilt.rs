@@ -28,6 +28,7 @@ fn rebuilt(work: &Work) -> Work {
         forked: work.forked.clone(),
         fork_began: work.fork_began.clone(),
         began_on: work.began_on.clone(),
+        workflow_cancellations: work.workflow_cancellations.clone(),
         pulls: work.pulls.clone(),
         merges: work.merges.clone(),
         lot_checks: work.lot_checks.clone(),
@@ -49,6 +50,18 @@ fn a_work_rebuilt_from_its_parts_goes_on_exactly_as_the_original() {
     let (mut w, write, _) = W::requested();
     let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
     let calls = calls_of(&w.returns(judge, Came::asks(vec![tool("a"), tool("b")])));
+    w.on(Event::WorkflowCancel {
+        key: work::WorkflowCancelKey {
+            call: calls[1].0,
+            repository: "github.example/one/project".to_string(),
+            run: 71,
+        },
+        state: work::WorkflowCancelState::Intent {
+            time: work::Time(w.clock),
+            limit_ms: 10_000,
+            queued: None,
+        },
+    });
     w.done(calls[0].0);
     let mut copy = W {
         flow: judged(),

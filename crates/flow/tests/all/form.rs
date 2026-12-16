@@ -372,15 +372,11 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
     }
 }
 
-// A request to run tests is a list of requests, each naming tests, checks and measurements, the commit to run on, and
-// whether to have the lock files brought up to date, as the tool's words say; a member beside them, `publish` among
-// them, which an agent once asked to leave a commit on GitHub for a workflow of its own, is not a request. The commit is
-// a string, so that an agent runs the tests on a commit of its worktree and not only on the last of its branch, and
-// `lock` is a boolean, so that only `true` or `false` asks or does not ask for the lock files to be made. A measurement
-// is named, with the inputs of its workflow it sets, each a text, and the resolution it sets for each metric, each a
-// number, and nothing beside them.
+// Each request can name tests, checks and workflow files as lists of strings, and give a commit and a boolean to
+// update the lock files. A measurement takes a name, text inputs and numeric resolutions. The form refuses any other
+// field, including the former `publish` field.
 #[test]
-fn a_request_to_run_tests_names_tests_checks_measurements_a_commit_and_whether_to_lock_and_nothing_else() {
+fn a_request_to_run_tests_names_tests_checks_workflows_measurements_a_commit_and_whether_to_lock_and_nothing_else() {
     let beside = beside();
     let form = form::form(&engineer(), &beside, "engineer").expect("the form is made");
     let run_tests = &parsed(&form)["properties"]["tools"]["properties"]["run_tests"];
@@ -400,7 +396,7 @@ fn a_request_to_run_tests_names_tests_checks_measurements_a_commit_and_whether_t
     assert_eq!(
         request["properties"],
         json!({
-            "tests": names, "checks": names, "measure": measure, "commit": { "type": "string" },
+            "tests": names, "checks": names, "workflows": names, "measure": measure, "commit": { "type": "string" },
             "lock": { "type": "boolean" }
         }),
         "{request}"
