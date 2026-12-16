@@ -238,7 +238,7 @@
           ]
         },
         "values": null,
-        "what": "What changed, by module and behaviour.",
+        "what": "Describe the work's resulting changes by module and behaviour, omitting branch commit IDs and implementation history.",
         "writes": [],
         "writtenBy": {
           "cells": [
