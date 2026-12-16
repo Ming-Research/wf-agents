@@ -1742,7 +1742,8 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
     };
     let cause = cause.to_string();
     let input = serde_json::json!([{"owner": 0, "wait": still_waiting}]).to_string();
-    let (result, proof) = view(&driver, &looking(|_| {}), &input);
+    let bound = looking(|bounds| bounds.reason = 256);
+    let (result, proof) = service::Views::look_call(&bound, &driver, now, asking, halt, &input, None);
     assert!(
         result.contains(&format!("{still_waiting} cannot be checked yet.")),
         "{result}"
