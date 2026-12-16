@@ -3352,15 +3352,18 @@ impl Item {
     /// no other item from being given.
     pub(crate) fn of(kept: Kept<'_>, driver: &Driver, every: &EveryWork<'_>, levels: &Levels, now: Time) -> Item {
         let number = kept.head.number;
-        let incomplete = |Broken(words), waits| {
-            let now = Now::fault_hold(driver, kept).unwrap_or(Now::Broken { words });
+        let incomplete = |broken, waits| {
+            let now = Now::after_failed_read(driver, kept, broken);
             Summary::broken(kept, now, levels, waits)
         };
         let work = match viewed_at(driver, number, every.at_once) {
-            Ok(view) => Summary::of(kept, &view, driver, every, levels, now).unwrap_or_else(|broken| {
-                let held = driver.held_at(number, every.at_once);
-                incomplete(broken, waits_of(driver, kept, &view, held, every.at_once))
-            }),
+            Ok(view) => match Summary::of(kept, &view, driver, every, levels, now) {
+                Ok(summary) => summary,
+                Err(broken) => {
+                    let held = driver.held_at(number, every.at_once);
+                    incomplete(broken, waits_of(driver, kept, &view, held, every.at_once))
+                }
+            },
             Err(broken) => incomplete(broken, Vec::new()),
         };
         Item {
@@ -4336,10 +4339,18 @@ impl Now {
             .map(|hold| Now::from_hold(kept, hold))
     }
 
+    /// What is known of the work's state when some of its details could not be read.
+    pub(crate) fn after_failed_read(driver: &Driver, kept: Kept<'_>, Broken(words): Broken) -> Now {
+        match Self::fault_hold(driver, kept) {
+            Some(fault) => fault,
+            None => Now::Broken { words },
+        }
+    }
+
     fn from_hold(kept: Kept<'_>, hold: &FaultHold) -> Now {
         let words = match &hold.cause {
             Some(FaultCause::Refused(engine::Refused::WithoutEnd(_))) => {
-                "what is decided on the work's records leads to deciding again without end".to_string()
+                "the engine reached its limit on repeated decisions for this work".to_string()
             }
             Some(FaultCause::Refused(refused)) => driver::refused_clause(&kept.flow.waits, refused),
             Some(FaultCause::Unsaved(fault)) => service::store_fault_words(fault),

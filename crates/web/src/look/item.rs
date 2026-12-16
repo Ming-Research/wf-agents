@@ -228,8 +228,8 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
 /// now, which says why.
 fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, before: Option<u64>) -> Vec<Part> {
     let head = head(said, kept);
-    let broken = |head: Part, Broken(words): Broken| {
-        let now = Now::fault_hold(driver, kept).unwrap_or(Now::Broken { words });
+    let broken = |head: Part, broken| {
+        let now = Now::after_failed_read(driver, kept, broken);
         let now = said.doing_now(kept, &now, None, false);
         let now = format!("{}\n", said.text("now", &[("now", &now)]));
         vec![head, Part::whole("now", now, Vec::new())]
