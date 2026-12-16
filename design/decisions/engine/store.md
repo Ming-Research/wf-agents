@@ -15,6 +15,10 @@ A save reads only where each table of the work ends in the store, and writes wha
 The build lists `db/migrations` by name and the store records each migration done by name, does the missing ones in name order and refuses an unknown name.
 - replaced: A hand-written list of migrations and a version number, a migration taken by its number, was on main; the owner changed it, because two works that each add one took the same number and the one merged second had to renumber, merge main and run CI again.
 
+### decision store-checks-leave-no-new-files-beside-the-database
+Store checks read a snapshot under SQLite's locks and use a private copy when SQLite would create working files beside the database.
+- rejected: an agent proposed ordinary SQLite read-only connections; the architect rejected it for the owner, because they left WAL and shared-memory files beside a closed database (data: `research/migration-record-after-interruption.md`).
+
 ### decision each-thing-taken-for-a-work-names-its-launch
 Each thing the engine takes for a work is kept with a time and the launch that took it, so that a try, return, cost or merge is read to its launch; what was kept before launches names none.
 - rejected: an agent proposed a column on the table of tries; the owner rejected it, because the costs and returns of a round that one launch began and the next ended would be read wrongly, and each further table would need a column of its own.

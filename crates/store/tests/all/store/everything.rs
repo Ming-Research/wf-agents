@@ -682,9 +682,7 @@ fn the_accounts_a_process_has_kept_in_its_log_are_read_while_it_has_the_store_op
     drop(store);
 }
 
-// A database with no log beside it is opened as a URI, so that a path holding the characters a URI sets apart its parts
-// by must have each written as the URI says. Fails where the path is cut at `?` or `#`, or where `%41` is read as `A`:
-// the read then opens another file or none.
+// Fails where the path is cut at `?` or `#`, or where `%41` is read as `A` and the check opens another file or none.
 #[test]
 fn the_accounts_of_a_file_whose_path_holds_the_characters_of_a_uri_are_read() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -710,6 +708,32 @@ fn the_accounts_of_a_file_whose_path_holds_the_characters_of_a_uri_are_read() {
         "a store closed leaves no log, so the read is of a file open in no process"
     );
     assert_eq!(read_accounts(&path), Ok(vec![record]));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_accounts_of_a_closed_file_with_a_non_utf8_name_are_read() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join(std::ffi::OsStr::from_bytes(b"store-\xff.db"));
+    let record = AccountRecord {
+        name: "work".to_string(),
+        what: AccountAct::Added,
+        kind: Some(AccountKind::Token),
+        program: Some("claude".to_string()),
+        at: Time(START),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+    };
+    let mut store = Store::open(&path).expect("the store opens by its filename bytes");
+    store.keep_account(&record).expect("the account is kept");
+    drop(store);
+
+    let before = files_beside(&path);
+    assert_eq!(before.len(), 1, "the closed file has no WAL or shared memory");
+    assert_eq!(read_accounts(&path), Ok(vec![record]));
+    assert_eq!(files_beside(&path), before);
 }
 
 /// The files of the directory that holds the database, with the size and the time each was changed.

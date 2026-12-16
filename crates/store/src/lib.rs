@@ -62,6 +62,7 @@ mod backups;
 pub mod before_migration;
 mod declarations;
 mod flows;
+mod guarded;
 mod items;
 mod launches;
 mod main_readings;
@@ -106,7 +107,7 @@ pub use launches::{EndHow, LaunchEnd, LaunchRecord};
 pub use main_readings::{MainReadings, OfProject};
 pub use mains::{Detour, Mains, detours, settled};
 pub use measurement_recovery::{Recovery, RecoveryTarget};
-pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration_names};
+pub use migrate::{Migration, bring, known, names as migration_names};
 pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
@@ -423,39 +424,6 @@ pub struct Store {
     not_kept: BTreeSet<String>,
 }
 
-/// The database file opened for reading alone. The last process to close a database in write-ahead mode removes its log,
-/// so that a file with no log beside it is open in no process and holds everything the database does: it is opened as
-/// one that cannot change, which reads it with none of the files SQLite makes beside a database it reads in this mode.
-/// With a log beside it a process has the database open, or ended without closing it, and the log holds what the file
-/// does not yet: it is opened as any reader of a database in use is.
-fn read_only(path: &Path) -> Result<Connection, Fault> {
-    let mut log = path.as_os_str().to_owned();
-    log.push("-wal");
-    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    if Path::new(&log).exists() {
-        return Ok(Connection::open_with_flags(path, flags)?);
-    }
-    let whole = std::path::absolute(path).map_err(|e| Fault::Database(format!("{}: {e}", path.display())))?;
-    let named = whole
-        .to_str()
-        .ok_or_else(|| Fault::Database(format!("{}: the path is not text", path.display())))?;
-    // The characters a URI sets apart its parts by are written as the URI says.
-    let mut escaped = String::with_capacity(named.len());
-    for c in named.chars() {
-        match c {
-            '%' => escaped.push_str("%25"),
-            '?' => escaped.push_str("%3f"),
-            '#' => escaped.push_str("%23"),
-            c => escaped.push(c),
-        }
-    }
-    let uri = format!("file:{escaped}?immutable=1");
-    Ok(Connection::open_with_flags(
-        uri,
-        flags | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-    )?)
-}
-
 /// The name of the copy of a database that [`Store::read_without_changing`] migrates in the directory it is given.
 const MIGRATED_COPY: &str = "store-to-migrate.sqlite";
 
@@ -482,9 +450,6 @@ pub enum Fault {
     MigrationsNotDone(Vec<String>),
     /// The database has tables and no record of the migrations done to them.
     NoMigrationRecord,
-    /// The database holds a version of the numbering the migrations had before they had names, which the program does
-    /// not have.
-    SchemaVersion(u32),
     /// The store has no work of this number.
     NoSuchWork(WorkNumber),
     /// An item was to depend on one the store does not have: an item is added depending only on items added before it.
@@ -556,10 +521,6 @@ impl std::fmt::Display for Fault {
             Fault::NoMigrationRecord => write!(
                 f,
                 "the database has tables and no record of the migrations done to them, and has not been opened to be migrated"
-            ),
-            Fault::SchemaVersion(version) => write!(
-                f,
-                "the database was made with version {version} of the numbering of the migrations, which this program does not have"
             ),
             Fault::NoSuchWork(work) => write!(f, "it has no work {work}"),
             Fault::NoSuchDependency(item) => write!(f, "an item was to depend on {item}, which it does not have"),
@@ -1142,10 +1103,25 @@ impl Store {
     /// tables and no record of any. One that is to be migrated is copied whole first ([`before_migration`]), and is
     /// refused where the copy cannot be taken.
     pub fn open(path: impl AsRef<Path>) -> Result<Store, Fault> {
-        let store = Store::start(Connection::open(path)?)?;
-        // A write-ahead log, so that what reads the database is not held up by what writes it. It is set once the
-        // database is known to be the store's, so that a file refused is left as it was.
+        let path = path.as_ref();
+        let db = Connection::open(path)?;
+        // Closing a refused file must leave any pending writes in its log instead of checkpointing them into the file.
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        let known = known();
+        // Check the record without creating a log for a file that will be refused. Read through SQLite's resolved path
+        // where available, so a URI and a plain path are checked the same way.
+        let done = match db.path() {
+            Some("") => None,
+            Some(path) => guarded::migrations(Path::new(path), &db, &known)?,
+            // SQLite's path accessor omits paths with non-UTF-8 bytes.
+            None => guarded::migrations(path, &db, &known)?,
+        };
+        let store = Store::start(db, &known, done)?;
+        // Once the store opens, use a write-ahead log and let SQLite checkpoint it normally on close.
         (store.db).pragma_update_and_check(None, "journal_mode", "wal", |row| row.get::<_, String>(0))?;
+        store
+            .db
+            .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         Ok(store)
     }
 
@@ -1173,19 +1149,26 @@ impl Store {
         scratch: &Path,
         read: impl FnOnce(&Store) -> Result<T, Fault>,
     ) -> Result<T, Fault> {
-        let db = read_only(path)?;
-        if migrate::to_do(&db, &known())?.is_none() {
-            migrate::check_current(&db)?;
-            return read(&Store {
+        let snapshot = guarded::snapshot(path)?;
+        if migrate::to_do(&snapshot.record, &known())?.is_none() {
+            migrate::check_current(&snapshot.db)?;
+            let guarded::Snapshot { db, image, .. } = snapshot;
+            let result = read(&Store {
                 db,
                 scopes: 0,
                 not_kept: BTreeSet::new(),
             });
+            drop(image);
+            return result;
         }
-        let copy = scratch.join(MIGRATED_COPY);
-        let read = Store::migrated_copy(&db, &copy).and_then(|migrated| read(&migrated));
-        let removed = std::fs::remove_file(&copy);
-        let read = read?;
+        let area = tempfile::tempdir_in(scratch).map_err(|e| Fault::Database(format!("{}: {e}", scratch.display())))?;
+        let copy = area.path().join(MIGRATED_COPY);
+        #[cfg(test)]
+        tests::observe_store_backup();
+        let result = Store::migrated_copy(&snapshot.db, &copy).and_then(|migrated| read(&migrated));
+        drop(snapshot);
+        let removed = area.close();
+        let read = result?;
         removed.map_err(|e| Fault::Database(format!("{}: {e}", copy.display())))?;
         Ok(read)
     }
@@ -1193,9 +1176,14 @@ impl Store {
     /// A copy of the database as one snapshot at this path, which must not exist, brought to the schema by the
     /// migrations it lacks, in one transaction as the opening does it.
     fn migrated_copy(db: &Connection, copy: &Path) -> Result<Store, Fault> {
-        db.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
-        // Set up as every connection of the store is, as the opening's is before it migrates.
         let mut migrated = connect(copy)?;
+        {
+            let backup = rusqlite::backup::Backup::new(db, &mut migrated)?;
+            let step = backup.step(-1)?;
+            if !matches!(step, rusqlite::backup::StepResult::Done) {
+                return Err(Fault::Database(format!("copying the store did not finish ({step:?})")));
+            }
+        }
         let tx = migrated.transaction_with_behavior(TransactionBehavior::Immediate)?;
         bring(&tx, &known(), None)?;
         tx.commit()?;
@@ -1208,19 +1196,18 @@ impl Store {
 
     /// A store kept in memory alone, for tests.
     pub fn in_memory() -> Result<Store, Fault> {
-        Store::start(Connection::open_in_memory()?)
+        Store::start(Connection::open_in_memory()?, &known(), None)
     }
 
-    fn start(mut db: Connection) -> Result<Store, Fault> {
+    fn start(mut db: Connection, known: &[Migration], done: Option<usize>) -> Result<Store, Fault> {
         set_up(&db)?;
-        let known = known();
         // A database that is to be changed by the opening is copied whole before it is. SQLite takes no such copy
         // inside a transaction, so it is taken ahead of the one that migrates, which reads what was done again.
-        if let Some(done) = migrate::to_do(&db, &known)? {
+        if let Some(done) = done {
             before_migration::copy(&db, done)?;
         }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        bring(&tx, &known, None)?;
+        bring(&tx, known, None)?;
         tx.commit()?;
         Ok(Store {
             db,

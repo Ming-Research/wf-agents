@@ -1,5 +1,5 @@
 use decide::{CellId, RunId, Seq};
-use driver::history::{ForkOrigin, Tally, line_now};
+use driver::history::{ForkOrigin, LaterRounds, Tally, line_now};
 use work::{Ran, RanOn, SaidSession, Session, Spent, Why, Work, sessions};
 
 const LINE: &str = "engineer";
@@ -64,7 +64,7 @@ fn append_run(work: &mut Work, cell: &CellId, at: u64, attempt: usize, id: &str)
 
 // The former fork reader walked attempts in record order and deduplicated rounds. The work's session readers
 // still give the original rules for round starts and reported IDs. Check each request against those rules.
-fn check_origin(origin: &ForkOrigin, work: &Work, source: RunId) {
+fn check_origin((origin, omitted): &(ForkOrigin, LaterRounds), work: &Work, source: RunId) {
     let began = sessions::start(work, source, 1);
     let session = sessions::number_at(work, LINE, began);
     let same_session = |run, round| sessions::number_at(work, LINE, sessions::start(work, run, round)) == session;
@@ -82,7 +82,7 @@ fn check_origin(origin: &ForkOrigin, work: &Work, source: RunId) {
         origin.first_later, first,
         "the first later attempt at the requested point"
     );
-    assert_eq!(origin.later.iter().collect::<Vec<_>>(), later);
+    assert_eq!(omitted.iter().collect::<Vec<_>>(), later);
     assert_eq!(origin.session, session);
     assert_eq!(origin.cache_next, first.and_then(|at| work.time_of(at)));
     assert_eq!(
@@ -153,12 +153,12 @@ fn fork_snapshots_survive_round_appends_across_index_mode_switches() {
 
     let after_switch = source_origin(&tally, &work);
     check_origin(&after_switch, &work, source);
-    assert!(after_switch.lost);
-    assert_eq!(after_switch.session_id.as_deref(), Some("recreated"));
-    let new_session = tally.fork_origin(&work, new, 1).expect("the new session");
+    assert!(after_switch.0.lost);
+    assert_eq!(after_switch.0.session_id.as_deref(), Some("recreated"));
+    let (new_session, _) = tally.fork_origin(&work, new, 1).expect("the new session");
     assert!(!new_session.lost);
     assert_eq!(new_session.session_id.as_deref(), Some("new"));
     check_origin(&before_append.0, &before_append.1, source);
     check_origin(&before_switch.0, &before_switch.1, source);
-    assert!(!before_switch.0.lost);
+    assert!(!(before_switch.0).0.lost);
 }

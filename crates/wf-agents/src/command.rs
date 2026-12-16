@@ -673,7 +673,8 @@ pub(super) enum Command {
     /// system prompt, form of return, tools, model and effort, so that its first request is read from the cache; begun
     /// at the round's end where the session went on past it or the work goes on; every use of a tool refused, so that
     /// nothing of the work changes; its answer in the return's form. Prints each field of the answer, what the fork
-    /// cost, and the share of the session its first request read from the cache.
+    /// cost, and the share of the session its first request read from the cache. Gives one page of omitted rounds and
+    /// the command for the next page when more remain.
     Fork {
         work: u64,
         run: u64,
@@ -688,6 +689,13 @@ pub(super) enum Command {
         /// where it has nothing to point out.
         #[arg(long)]
         into: String,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Reads the next page of omitted rounds of a fork already made.
+    ForkLater {
+        /// The continuation mark printed with the previous page.
+        mark: String,
         #[command(flatten)]
         at: At,
     },

@@ -70,6 +70,16 @@ change (`backups/before-migration-*`, the latest seven kept), and the engine kee
 the installed one cannot run on a store that a later program migrated, which refuses a store with migrations it does not
 have: to go back, put the store's copy from before the migration back with the kept program.
 
+A backup that records migrations by version number in `schema_version` needs one conversion before this engine
+can open it. Open a copy once with an earlier engine that supports that version number and converts it to migration
+names. Then use the converted copy with the current engine.
+
+The settings check reads a committed snapshot and leaves the database and its directory as they were. Where SQLite
+needs new working files to read the store, the check puts a copy in a temporary directory. The check can need space
+for the database and its write-ahead log, plus a second copy if it needs to apply migrations. A writable engine opening
+can recover a rollback journal before checking the migration record. If the store is then refused, it stays at its last
+committed state. An opening that refuses the store leaves no new files beside it.
+
 ## The settings on the Settings view, and a restart from it
 
 The engine's settings route, which the Settings view reads and writes, lists every key of `install.toml` that the

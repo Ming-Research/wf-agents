@@ -8,6 +8,345 @@ use crate::routes::{START, get_json, greeted, pass, post, post_as, refused, runn
 
 const WHY: &str = "The cell's run had 2 returns sent back, its limit.";
 
+#[tokio::test(start_paused = true)]
+async fn fork_posts_and_continuations_page_the_same_range_and_only_posts_can_fork() {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use decide::{RunId, Seq};
+    use service::{Fork, ForkDiagnostic, ForkEnd, ForkFailed, ForkProgress, Forked, Round, RoundReply, Rounds};
+    use store::Storage;
+    use work::{Ran, RanOn, Time, Took, Work};
+
+    struct Forks(AtomicUsize);
+
+    impl Rounds for Forks {
+        fn give(&self, _: Round, _: RoundReply) {
+            panic!("the recorded work has ended");
+        }
+
+        fn stop(&self, _: Round, _: RoundReply) {
+            panic!("the recorded work has ended");
+        }
+
+        fn fork(&self, fork: Fork) -> Pin<Box<dyn Future<Output = Result<Forked, ForkFailed>> + Send + '_>> {
+            let calls = self.0.fetch_add(1, Ordering::Relaxed);
+            assert!(calls < 2, "only the two accepted POSTs can ask for a fork");
+            Box::pin(async move {
+                fork.began.begins(fork.run, fork.round, 1).await?;
+                Ok(Forked {
+                    into: fork.into,
+                    answer: None,
+                    text: "The answer.".to_string(),
+                    diagnostic: ForkDiagnostic::started(ForkProgress {
+                        end: ForkEnd::PlainText,
+                        question_calls: None,
+                        problem: None,
+                    }),
+                    took: Took {
+                        usd_micros: 7,
+                        ..Took::NOTHING
+                    },
+                    read: None,
+                    first_context: None,
+                    compacted_first: false,
+                    held: None,
+                    expired: None,
+                    round: (fork.run, fork.round),
+                    kept: "fork.output".to_string(),
+                    account: String::new(),
+                    instead: None,
+                    usage: None,
+                    left: 0,
+                })
+            })
+        }
+    }
+
+    let source = crate::routes::trial_flow();
+    let flow = flow::compile(&source, &crate::routes::trial_has(&source)).expect("the flow compiles");
+    let outline = flow::Outline::of(&flow);
+    let cell = outline.cells.iter().find(|cell| cell.agent).expect("an agent cell");
+    let mut work = Work::default();
+    let version = "before-the-fork";
+    work.added_on(version.to_string());
+    work.moments.push(work::Moment {
+        from: Seq(1),
+        at: Time(1),
+        launch: None,
+    });
+    let run = RunId(1);
+    work.records.push_started(decide::Started {
+        run,
+        at: Seq(2),
+        cell: cell.id.clone(),
+        because: Vec::new(),
+        basis: Default::default(),
+    });
+    let untried = RunId(2);
+    let round_at = |round: u64| 8 * round;
+    let first_try = |round| round_at(round) + 1;
+    let retry = first_try(43) + 1;
+    for round in 1..=44 {
+        let at = round_at(round as u64);
+        if round == 2 {
+            work.records.push_started(decide::Started {
+                run: untried,
+                at: Seq(at - 4),
+                cell: cell.id.clone(),
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+            work.records.push_rounds(decide::Round {
+                run: untried,
+                at: Seq(at - 3),
+            });
+            work.given.insert((untried, 1), work::Given::Task);
+            work.records.push_returned(decide::Returned {
+                run: untried,
+                at: Seq(at - 2),
+                ended: decide::Ending::Failed,
+                calls_line: None,
+            });
+            work.records.push_abandoned(decide::Abandoned {
+                run: untried,
+                at: Seq(at - 1),
+                guarded: false,
+            });
+        }
+        if round == 44 {
+            work.sessions.push(work::Session {
+                at: Seq(at - 1),
+                line: cell.line.clone().expect("the agent's line"),
+                why: work::Why::Owner,
+            });
+        }
+        work.records.push_rounds(decide::Round { run, at: Seq(at) });
+        work.given.insert((run, round), work::Given::Task);
+        let ran = Ran {
+            at: Seq(at + 1),
+            run,
+            round,
+            attempt: 1,
+            on: RanOn {
+                program: "claude".to_string(),
+                level: "1".to_string(),
+                model: "model".to_string(),
+                effort: None,
+                directory: None,
+                account: None,
+            },
+        };
+        work.ran.push(ran.clone());
+        if round == 43 {
+            work.ran.push(Ran {
+                at: Seq(retry),
+                attempt: 2,
+                ..ran
+            });
+        }
+        work.records.push_returned(decide::Returned {
+            run,
+            at: Seq(at + 3),
+            ended: decide::Ending::CameBack,
+            calls_line: None,
+        });
+        work.spent.insert((run, round), work::Spent::NOTHING);
+    }
+    work.records.push_cancels(Seq(round_at(45)));
+    let dir = tempfile::tempdir().expect("the test has a directory");
+    let mut store = Store::open(dir.path().join("store.sqlite")).expect("the store opens");
+    let flow_name = flow.name.clone();
+    store
+        .keep_flow(&store::KeptFlow {
+            version: version.to_string(),
+            name: flow_name.clone(),
+            files: Default::default(),
+            outline: outline.to_json(),
+        })
+        .expect("the flow is kept");
+    let (_, number) = store
+        .add(
+            &store::First {
+                title: "Review the question".to_string(),
+                level: None,
+                project: None,
+                depends_on: Vec::new(),
+                tags: Vec::new(),
+                continues: None,
+            },
+            &flow_name,
+            Time(0),
+            &work,
+            Default::default(),
+        )
+        .expect("the work is kept");
+    let forks = Arc::new(Forks(AtomicUsize::new(0)));
+    let mut carriers = service::Scripted::new(trial_script()).carriers(&crate::routes::projects());
+    carriers.agents = forks.clone();
+    let (running, _, handle) = crate::routes::running_compiled(
+        Box::new(store),
+        dir,
+        carriers,
+        flow,
+        crate::routes::levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let path = format!("/api/v1/works/{}/runs/1/forks", number.0);
+    let (status, refused) = post(router, &path, &json!({"round": 1, "question": "Why?", "into": "found"})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        refused["error"]
+            .as_str()
+            .expect("the refusal")
+            .contains("Upgrade the command line")
+    );
+    assert_eq!(forks.0.load(Ordering::Relaxed), 0);
+
+    let (status, exact) = post(
+        router,
+        &path,
+        &json!({"round": 23, "question": "Why?", "into": "found"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{exact}");
+    assert_eq!(exact["next"], Value::Null);
+
+    // A legacy client requires the flat round and later fields along with every other field of its fork reply.
+    #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct LegacyForkPage {
+        into: String,
+        answer: Option<String>,
+        text: String,
+        usd_micros: u64,
+        read: Option<u64>,
+        #[serde(default)]
+        first_context: Option<u64>,
+        #[serde(default)]
+        compacted_first: bool,
+        held: Option<u64>,
+        expired: Option<u64>,
+        round: (u64, usize),
+        later: Vec<(u64, usize)>,
+        kept: String,
+        account: String,
+        instead: Option<web::works::ForkInstead>,
+        #[serde(default)]
+        left: usize,
+    }
+    let old: LegacyForkPage = serde_json::from_value(exact).expect("the legacy client reads the full reply");
+    assert_eq!(
+        old,
+        LegacyForkPage {
+            into: "found".to_string(),
+            answer: None,
+            text: "The answer.".to_string(),
+            usd_micros: 7,
+            read: None,
+            first_context: None,
+            compacted_first: false,
+            held: None,
+            expired: None,
+            round: (1, 23),
+            later: (24..=43).map(|round| (1, round)).collect(),
+            kept: "fork.output".to_string(),
+            account: String::new(),
+            instead: None,
+            left: 0,
+        }
+    );
+
+    let (status, first) = post(
+        router,
+        &path,
+        &json!({"round": 1, "question": "Why?", "into": "found", "pagedLaterRounds": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["remaining"], 22);
+    assert_eq!(first["later"], json!((2..=21).map(|n| [1, n]).collect::<Vec<_>>()));
+    let next_path = |page: &Value| {
+        format!(
+            "/api/v1/fork-later/{}",
+            page["next"].as_str().expect("the continuation")
+        )
+    };
+    let path = next_path(&first);
+    let refused_path = |run, through, offset| format!("/api/v1/fork-later/{}-{run}-1-{through}-{offset}", number.0);
+    let refused_marks = [
+        ("an offset between pages", refused_path(1, first_try(43), 21)),
+        (
+            "offset at the end of a complete page",
+            refused_path(1, first_try(21), 20),
+        ),
+        ("a retry as the upper bound", refused_path(1, retry, 20)),
+        ("a first try in another session", refused_path(1, first_try(44), 20)),
+    ];
+    for (reason, refused) in refused_marks {
+        let (status, _, body) = crate::routes::ask(router, axum::http::Method::GET, &refused).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{reason}: {}",
+            String::from_utf8_lossy(&body)
+        );
+        let error: Value = serde_json::from_slice(&body).expect("a continuation error");
+        assert_eq!(error["error"], "The fork continuation does not name an available page.");
+    }
+    let second = get_json(router, &path).await;
+    assert_eq!(get_json(router, &path).await, second);
+    assert_eq!(second["remaining"], 2);
+    assert_eq!(second["later"], json!((22..=41).map(|n| [1, n]).collect::<Vec<_>>()));
+    let last = get_json(router, &next_path(&second)).await;
+    assert_eq!(last["later"], json!([[1, 42], [1, 43]]));
+    assert_eq!(last["remaining"], 0);
+    assert_eq!(last["next"], Value::Null);
+    let (status, _, _) = crate::routes::ask(router, axum::http::Method::GET, "/api/v1/fork-later/bad").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(forks.0.load(Ordering::Relaxed), 2);
+    let recorded = handle
+        .read(move |driver| {
+            let kept = driver.work(number).expect("the work is kept");
+            (
+                kept.work.fork_began.len(),
+                kept.work.forked.len(),
+                kept.work.forked.iter().map(|f| f.took.usd_micros).sum::<u64>(),
+            )
+        })
+        .await
+        .expect("the engine answers");
+    assert_eq!(recorded, (2, 2, 14));
+
+    // A round with a recorded start and no first try cannot produce a fork continuation.
+    let (status, refused) = post(
+        router,
+        &format!("/api/v1/works/{}/runs/{}/forks", number.0, untried.0),
+        &json!({"round": 1, "question": "Why?", "into": "found", "pagedLaterRounds": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("no round 1 of run 2 that ran")
+    );
+    let untried_mark = refused_path(untried.0, first_try(43), 20);
+    let (status, _, body) = crate::routes::ask(router, axum::http::Method::GET, &untried_mark).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a continuation of a round that never ran: {}",
+        String::from_utf8_lossy(&body)
+    );
+    let error: Value = serde_json::from_slice(&body).expect("a continuation error");
+    assert_eq!(error["error"], "The fork continuation does not name an available page.");
+}
+
 fn spent(rounds: u64) -> Value {
     json!({
         "usdMicros": 21000 * rounds,

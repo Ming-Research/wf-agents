@@ -1,8 +1,6 @@
-//! The edges of opening by the names of the migrations: the bridge from the old numbering gives each version exactly the
-//! names it had done, a file that is refused is left as it was down to its bytes, and a file that needs no change is not
-//! copied.
+//! A refused file is left byte for byte as it was. A new or current file needs no copy.
 
-use store::{Fault, before_migration, bring};
+use store::{Fault, before_migration};
 
 use super::*;
 
@@ -24,76 +22,6 @@ fn listing(dir: &Path) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     walk(dir, dir, &mut found);
     found
-}
-
-fn names_recorded(db: &Connection) -> Vec<String> {
-    let mut query = db
-        .prepare("SELECT name FROM migrations ORDER BY name")
-        .expect("the record is read");
-    let rows = query.query_map([], |row| row.get(0)).expect("the record is read");
-    rows.collect::<Result<_, _>>().expect("the record is read")
-}
-
-fn tables(db: &Connection) -> Vec<String> {
-    let mut query = db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-        .expect("the tables are listed");
-    let rows = query.query_map([], |row| row.get(0)).expect("the tables are listed");
-    rows.collect::<Result<_, _>>().expect("the tables are listed")
-}
-
-// Before the migrations had names, a database of the version `v` had done the first `v - 1` of the migrations in the
-// list the program then held, the list being in the order of the names (the order of that list and of the names was
-// compared when the names were introduced); opening one ran `MIGRATIONS[v - 1..]`. So a version gives the first `v - 1`
-// names, for each version there was, and none but those: a name too many leaves a migration undone and one too few
-// does a migration again. Each version is tried with no migration run (stopping before the first name), so that the
-// record the bridge made is what is read.
-#[test]
-fn each_version_of_the_old_numbering_is_given_the_first_names_before_it_and_no_other() {
-    let names = store::migration_names();
-    let known = store::known();
-    let last_version = names.iter().filter(|name| **name <= store::LEGACY_LAST).count() + 1;
-    assert_eq!(last_version, 50);
-    for version in 1..=last_version {
-        let db = Connection::open_in_memory().expect("a database in memory");
-        db.execute_batch(&format!(
-            "CREATE TABLE schema_version (version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES ({version});"
-        ))
-        .expect("the version is written");
-        bring(&db, &known, Some(names[0])).expect("the version is bridged");
-        assert_eq!(names_recorded(&db), names[..version - 1], "version {version}");
-        assert_eq!(tables(&db), ["migrations"], "version {version}");
-    }
-}
-
-// A version the old numbering never reached is not a database of this program: the bridge refuses it and takes nothing
-// away, the table of the version included.
-#[test]
-fn a_version_the_old_numbering_did_not_reach_is_refused_by_the_bridge_and_nothing_is_taken_away() {
-    for version in [0, 51, 52, 4_000_000_000_u32] {
-        let db = Connection::open_in_memory().expect("a database in memory");
-        db.execute_batch(&format!(
-            "CREATE TABLE schema_version (version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES ({version});"
-        ))
-        .expect("the version is written");
-        assert_eq!(
-            bring(&db, &store::known(), None),
-            Err(Fault::SchemaVersion(version)),
-            "version {version}"
-        );
-        assert_eq!(tables(&db), ["schema_version"], "version {version}");
-    }
-}
-
-// A database whose version table holds no row says nothing of what was done: it is not read as version 0 or as a new
-// one.
-#[test]
-fn a_version_table_with_no_row_is_a_database_with_no_record() {
-    let db = Connection::open_in_memory().expect("a database in memory");
-    db.execute_batch("CREATE TABLE schema_version (version INTEGER PRIMARY KEY);")
-        .expect("the table is made");
-    assert_eq!(bring(&db, &store::known(), None), Err(Fault::NoMigrationRecord));
-    assert_eq!(tables(&db), ["schema_version"]);
 }
 
 // A file that is refused is as it was to its last byte, and nothing is made beside it, not a copy, a journal or a log:
@@ -124,16 +52,6 @@ fn a_file_that_is_refused_is_the_same_bytes_and_has_nothing_made_beside_it() {
             Box::new(|file| {
                 file.execute_batch("DROP TABLE migrations;")
                     .expect("the record is taken away");
-            }),
-        ),
-        (
-            "a version the program does not have",
-            Box::new(|file| {
-                file.execute_batch(
-                    "DROP TABLE migrations; CREATE TABLE schema_version (version INTEGER PRIMARY KEY); \
-                     INSERT INTO schema_version VALUES (999);",
-                )
-                .expect("the version is put in the place of the record");
             }),
         ),
     ];

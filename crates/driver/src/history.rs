@@ -28,7 +28,7 @@ use crate::timed::Suites;
 use crate::versions::RoundLine;
 
 mod forks;
-pub use forks::{ForkOrigin, LaterRounds};
+pub use forks::{FORK_LATER_LIMIT, ForkOrigin, LaterRounds, LaterRoundsPage};
 
 /// How many values a history needs at least before it gives a line: 19, of which a value of the same kind is the largest
 /// one time in twenty, so that a line from fewer would stand on too little. It is the same for every installation, and
@@ -1671,7 +1671,7 @@ impl Tally {
                     contexts.began_on = Some((position, first_try));
                 }
                 if indexes_forks {
-                    self.fork_try(&key, (t.run, t.round), began, first + j, first_try);
+                    self.fork_try(&key, (t.run, t.round), began, t.at, first + j, first_try);
                     if first_known {
                         self.fork_pending_pings(work, &key, model_of);
                     }
@@ -4714,7 +4714,7 @@ mod tests {
             for run in [RunId(1), RunId(length)] {
                 let before = decide::entries_read();
                 let copied = decide::entries_copied();
-                let origin = tally.fork_origin(work, run, 1).expect("the fork origin");
+                let (origin, later) = tally.fork_origin(work, run, 1).expect("the fork origin");
                 let read = decide::entries_read() - before;
                 // A search among the attempts, one or two searches for cache times, and fixed source reads.
                 let clock_searches = if run == RunId(1) { 2 } else { 1 };
@@ -4723,7 +4723,7 @@ mod tests {
                 assert!(read <= bound, "read {read} of {length} rounds");
                 assert_eq!(decide::entries_copied() - copied, 0);
                 let before = decide::entries_read();
-                let later: Vec<_> = origin.later.iter().collect();
+                let later: Vec<_> = later.iter().collect();
                 let expected: Vec<_> = (run.0 + 1..=length).map(|n| (RunId(n), 1)).collect();
                 assert_eq!(later, expected);
                 assert_eq!(decide::entries_read() - before, later.len() as u64);
@@ -4744,7 +4744,7 @@ mod tests {
         let mut tally = Tally::of_outline(&outline, &grown.work, &as_named);
         let read = |tally: &Tally, work: &Work, run, expected| {
             let before = decide::entries_read();
-            let origin = tally.fork_origin(work, run, 1).expect("the fork origin");
+            let (origin, _) = tally.fork_origin(work, run, 1).expect("the fork origin");
             let reads = decide::entries_read() - before;
             assert_eq!((origin.cache_end, origin.cache_next), expected);
             reads
@@ -4796,9 +4796,9 @@ mod tests {
         let installed = tally.id();
         tally.catch_up_outline(&outline, work, &as_named);
         let origin = |tally: &Tally| tally.fork_origin(work, RunId(1), 1).expect("the fork origin");
-        let fork = origin(&tally);
+        let (fork, later) = origin(&tally);
         assert_eq!(fork.first_later, Some(work.ran[1].at));
-        assert_eq!(fork.later.iter().collect::<Vec<_>>(), [(RunId(2), 1)]);
+        assert_eq!(later.iter().collect::<Vec<_>>(), [(RunId(2), 1)]);
         assert_ne!(tally.id(), installed);
 
         let outlined = tally.id();
@@ -4811,7 +4811,7 @@ mod tests {
             &as_named,
         );
         assert_ne!(tally.id(), outlined);
-        assert_eq!(origin(&tally).first_later, None);
+        assert_eq!(origin(&tally).0.first_later, None);
     }
 
     #[test]
@@ -4873,13 +4873,13 @@ mod tests {
             &as_named,
         );
         assert_eq!(tally.line_of_round(RunId(1), 1), Some("old"));
-        let origin = tally.fork_origin(work, RunId(1), 1).expect("the source round");
+        let (origin, later) = tally.fork_origin(work, RunId(1), 1).expect("the source round");
         assert_eq!(origin.line, "old");
         assert_eq!(origin.first_later, Some(work.ran[2].at));
-        assert_eq!(origin.later.iter().collect::<Vec<_>>(), [(RunId(3), 1)]);
+        assert_eq!(later.iter().collect::<Vec<_>>(), [(RunId(3), 1)]);
         assert_eq!(origin.held, Some(2_000));
         assert!(origin.lost);
-        let new = tally.fork_origin(work, RunId(2), 1).expect("the intervening round");
+        let (new, _) = tally.fork_origin(work, RunId(2), 1).expect("the intervening round");
         assert_eq!(new.line, line);
         assert_eq!((origin.session, new.session), (0, 0));
         assert!(!new.lost, "the lost session belongs to the old line");
@@ -4998,7 +4998,7 @@ mod tests {
         catch_up(&mut tally, &grown.work);
         let asked = |tally: &Tally, work: &Work| tally.fork_origin(work, RunId(1), 1).expect("the origin");
         assert_eq!(
-            asked(&tally, &grown.work).first_later,
+            asked(&tally, &grown.work).0.first_later,
             None,
             "a retry of the source round is not later"
         );
@@ -5011,7 +5011,7 @@ mod tests {
         grown.session(line, Why::Owner);
         catch_up(&mut tally, &grown.work);
         assert_eq!(
-            asked(&tally, &grown.work).first_later,
+            asked(&tally, &grown.work).0.first_later,
             None,
             "the later round has no recorded attempt yet"
         );
@@ -5030,15 +5030,15 @@ mod tests {
         catch_up(&mut tally, &grown.work);
         let rebuilt = Tally::of_outline(&outline, &grown.work, &as_named);
         for current in [&tally, &rebuilt] {
-            let origin = asked(current, &grown.work);
+            let (origin, later) = asked(current, &grown.work);
             assert_eq!(origin.first_later, Some(first_later));
-            assert_eq!(origin.later.iter().collect::<Vec<_>>(), [(run, 1)]);
+            assert_eq!(later.iter().collect::<Vec<_>>(), [(run, 1)]);
             assert_eq!(origin.cache_next, grown.work.time_of(first_later));
-            let last = current
+            let (last, later) = current
                 .fork_origin(&grown.work, run, 1)
                 .expect("the old session's last round");
             assert_eq!(last.first_later, None);
-            assert_eq!(last.later.iter().next(), None);
+            assert!(later.is_empty());
         }
     }
 
@@ -5095,6 +5095,60 @@ mod tests {
         assert_eq!(tally.context_before("old", 1, now), Some(2_500));
         assert_eq!(tally.context_before("engineer", 1, now), Some(3_000));
         assert_eq!(tally.context_before("engineer", 0, now), None);
+    }
+
+    #[test]
+    fn a_fork_page_keeps_its_rounds_when_a_later_flow_moves_the_cell_to_another_line() {
+        let before = outline_with_agent();
+        let cell = &before.cells[0];
+        let original_line = cell.line.as_deref().expect("the original line");
+        let mut grown = Grown::default();
+        let ran = |grown: &mut Grown, n| {
+            grown.start(n, cell.id.as_str());
+            grown.round(n, "sonnet", None);
+            grown.back(n, Some(Spent::NOTHING), Some(back_of(true)));
+        };
+        for n in 1..=43 {
+            if n == 22 {
+                grown.session("later", Why::Owner);
+            }
+            ran(&mut grown, n);
+        }
+        let target = (RunId(1), 1);
+        let initial = Tally::of_outline(&before, &grown.work, &as_named);
+        let (_, skipped) = initial
+            .fork_origin(&grown.work, target.0, target.1)
+            .expect("the session");
+        let first = skipped.first_page();
+        assert_eq!(first.remaining, 22);
+        assert_eq!(first.rounds.len(), 20);
+
+        let moved = grown.place;
+        let mut after = before.clone();
+        after.cells[0].line = Some("later".to_string());
+        ran(&mut grown, 44);
+        let line_of = |cell: &CellId| after.cell(cell)?.line.clone();
+        let line_was = |cell: &CellId, at: decide::Seq| {
+            if at.0 <= moved {
+                RoundLine::of(Some(original_line.to_string()))
+            } else {
+                RoundLine::of(line_of(cell))
+            }
+        };
+        let mut resumed = Tally::default();
+        resumed.catch_up_on(
+            (Some("moved"), 1),
+            &grown.work,
+            (&from_of_block, &line_was),
+            true,
+            &|cell: &CellId| Some(cell.clone()),
+            &as_named,
+        );
+        let second = resumed
+            .fork_later_page(&grown.work, target, skipped.through().expect("the cut"), 20)
+            .expect("the original page is still available");
+        assert_eq!(second.rounds, (22..=41).map(|n| (RunId(n), 1)).collect::<Vec<_>>());
+        assert_eq!(second.remaining, 2);
     }
 
     // A round of an engine's act is on no line, and a work kept before versions has none to read: neither is a fault.
