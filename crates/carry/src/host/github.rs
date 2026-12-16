@@ -4,7 +4,8 @@
 //! body to what the work says of itself; the verdict on that commit, which is pushed to a branch of the engine's own for
 //! the check and never to the work's, is the project's full workflows run by hand on it, each once, or twice where a job
 //! of its run did not pass with no failed test of its own to explain it (the run again is judged in place of the
-//! first), and judged by the JUnit they upload and by their jobs' conclusions, never by the pull request's checks or a
+//! first; where only the job that sums up the others did not pass, that job alone is run again, in its own run, and the
+//! run at its next attempt is judged), and judged by the JUnit they upload and by their jobs' conclusions, never by the pull request's checks or a
 //! log, where only tests failed the fast workflow running them again, on the commit and on main's head, and where a
 //! workflow failed again with nothing of its own to explain it that workflow running on main's head; a step of the
 //! search for the first commit of a lot that fails runs on its commit what failed the lot's last, by the fast workflow

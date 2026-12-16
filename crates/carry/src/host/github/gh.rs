@@ -514,6 +514,12 @@ impl Api for Gh {
         self.want("POST", &path, None, &[202, 409]).await.map(|_| ())
     }
 
+    async fn rerun_job(&self, job: u64) -> Result<(), Failed> {
+        let path = format!("repos/{}/actions/jobs/{job}/rerun", self.repository);
+        // GitHub answers 201 where it takes the job again; any other answer is its refusal.
+        self.want("POST", &path, None, &[201]).await.map(|_| ())
+    }
+
     async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
         let path = format!("repos/{}/actions/runs/{run}/jobs?per_page=100", self.repository);
         // As the look at the runs of a workflow does, it names the entity tag of the answer it would give again.

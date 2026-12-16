@@ -367,7 +367,8 @@ The words are in `flow/agents/acts/check.toml`, `[record]`.
 The text is compact JSON, in this order: `version` (1); `manifest`, exactly as the runs were given it; `sha256`, its
 digest; and `runs`, one `{"workflow", "run", "attempt"}` for each full workflow, in the order the declaration lists
 them, each the run the check read last of that workflow, which is the run again where the check ran it again (for a job
-nothing explains, or for the time its tests took), and `attempt` the one GitHub gave when the engine read the run. A run
+nothing explains, or for the time its tests took; where only the job that sums up the others did not pass, the same run,
+read at its next attempt), and `attempt` the one GitHub gave when the engine read the run. A run
 for which GitHub gave no attempt fails the round, with no check run. For the lot of research/lot-check-runs.md, with
 the runs `full.yml` 7 attempt 1 and `proof.yml` 8 attempt 2, it is this one line:
 

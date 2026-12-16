@@ -1,8 +1,9 @@
 # What a rerun of failed jobs in the same GitHub run leaves to read, read on 2026-12-07
 
 Whom it serves: the work that makes the check before a merge run again a red job that reported no failed test of its
-own (#846), and the batch merge that finds which work of a batch is red (#845). It is kept while the check runs a red
-workflow again, and is removed or rewritten if the engine starts to rerun jobs in the same run of GitHub.
+own (#846), the batch merge that finds which work of a batch is red (#845), and the work that runs again only the job that
+sums up the others, in its own run (#1304). It is kept while the check runs a red workflow again, and is rewritten if the
+engine starts to rerun any other job in the same run of GitHub.
 
 ## The question
 
@@ -127,3 +128,22 @@ HAVING sum(tj.passed = 0) > 0 AND min(tj.created_at) > 1796428800000 ORDER BY mi
   `expires_at`, 90 days after about when that attempt began (18:59:32, 19:02:53 and 19:05:54 on 2027-02-28), so there
   the expiry tells the attempt; one run is no rule. It would not mend a merged artifact whose content is an earlier
   attempt's.
+
+## What the engine does with it (#1304)
+
+Where the job that sums up the others (a job of the workflow that needs every other job) is the only job that did not
+pass, and every other job passed or was skipped, the engine asks GitHub to run that job again in its run
+(`POST /repos/{owner}/{repo}/actions/jobs/{job_id}/rerun`, which needs the App's Actions write permission, the one it
+dispatches with; docs.github.com, "REST API endpoints for workflow runs", read on 2026-12-15) and reads the run at its
+next attempt. Any other red that nothing explains still runs the whole workflow again.
+
+The hazard above does not meet this rerun: only the job that sums up the others runs again, so each artifact of the
+other jobs has the one attempt that made it and no name is held twice by them. The artifact the summing job makes (the
+declared results) is made from those artifacts, which the rerun does not change, so the same files are in it whichever
+attempt made it, and an artifact of that name the first attempt made before it ended would hold the same files. That
+the same files are in it is inferred from this document's readings of the merge action and of the first attempt's jobs
+being carried over, not read from a run.
+
+Not read: what GitHub answers to a rerun of a job that ended cancelled or timed out, and when it lists the next attempt.
+The engine does not assume either: it waits for the run to show the next attempt, looks at the run once more where
+GitHub refuses, and fails the round with GitHub's words where the run shows none.

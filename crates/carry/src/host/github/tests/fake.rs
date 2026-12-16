@@ -73,6 +73,19 @@ struct Kept {
     /// What the runs by hand of a workflow on a commit give, one after another in the order they were asked for, the last
     /// given to each run after them, in place of what `of_workflow` and the commit's runs give.
     in_turn: BTreeMap<(String, String), Vec<ByHand>>,
+    /// What a run by hand of a workflow on a commit gives after its job has been run again in its run, one pair for
+    /// each time, the last given to every rerun after them.
+    after_rerun: BTreeMap<(String, String), Vec<ByHand>>,
+    /// Why running a job again is refused, where it is, and whether the run goes on to its next attempt all the same, as
+    /// GitHub's refusal of a job whose run is already going on again may be.
+    refuses_rerun: Option<(String, bool)>,
+    /// How many looks at a run, of the runs and of one by its number, GitHub takes to show the next attempt once a job
+    /// was asked to run again: none shows it at once.
+    rerun_shows_after: usize,
+    /// Why every look at the runs of a workflow is refused from the moment a job is asked to run again, where it is.
+    refuses_runs_after_rerun: Option<String>,
+    /// Whether a run goes on, not complete, in the attempt a job asked to run again begins, as a run that takes minutes.
+    reruns_go_on: bool,
     /// Why a run by hand is refused, where every one is.
     refuses_dispatch: Option<String>,
     /// What is done each time a run by hand is asked for, as a refresh of the project's declaration is while a request
@@ -174,6 +187,24 @@ type ByHand = (Vec<Check>, Option<(String, Vec<File>)>);
 pub(crate) type Turn<'a> = (Vec<Check>, Option<(&'a str, Vec<File>)>);
 
 impl Kept {
+    /// A look at the runs: each run whose next attempt GitHub was to show after so many looks shows it once they have been
+    /// made.
+    fn look_at_runs(&mut self) {
+        let going = self.reruns_go_on;
+        for asked in &mut self.runs {
+            if let Some(left) = asked.shows_in {
+                if left <= 1 {
+                    asked.shows_in = None;
+                    asked.reruns += 1;
+                    asked.run.attempt = asked.run.attempt.map(|attempt| attempt + 1);
+                    asked.run.completed = !going;
+                } else {
+                    asked.shows_in = Some(left - 1);
+                }
+            }
+        }
+    }
+
     /// How many runs by hand were asked for.
     fn dispatches(&self) -> usize {
         (self.asked.iter())
@@ -184,6 +215,11 @@ impl Kept {
     /// What the run by hand gives: what its workflow on its commit is given, or else what its commit is.
     fn given(&self, run: &Dispatched) -> Option<&ByHand> {
         let key = (run.workflow.clone(), run.commit.clone());
+        if run.reruns > 0
+            && let Some(turns) = self.after_rerun.get(&key)
+        {
+            return turns.get(run.reruns - 1).or(turns.last());
+        }
         let turn = self
             .in_turn
             .get(&key)
@@ -206,6 +242,11 @@ struct Dispatched {
     /// Whether a runner has taken a job of it: its jobs are what its commit is given where one has, and each queued
     /// where none has, as GitHub lists the jobs of a run no runner took.
     taken: bool,
+    /// How many times a job of it was run again in its run, so many attempts after the first.
+    reruns: usize,
+    /// How many more looks at the run it takes GitHub to show the attempt a job asked to run again begins, where one
+    /// was asked and the run still shows the attempt before.
+    shows_in: Option<usize>,
 }
 
 /// When the run of this number was made, on the clock of the fake: the runs are numbered from 1000 and made a second
@@ -274,6 +315,8 @@ pub(crate) enum Asked {
     },
     Reopen(u64),
     Cancel(u64),
+    /// The job of this id, asked to run again in its run.
+    Rerun(u64),
     Runners,
     Log(u64),
     Pull(u64),
@@ -422,6 +465,8 @@ impl Fake {
                 attempt: Some(1),
             },
             taken: true,
+            reruns: 0,
+            shows_in: None,
         });
     }
 
@@ -429,6 +474,50 @@ impl Fake {
     /// attempt, or none, as GitHub says one that a person ran again in its own run, or gives none.
     pub(crate) fn attempt_of(&self, workflow: &str, nth: usize, attempt: Option<u64>) {
         self.kept().attempts.insert((workflow.to_string(), nth), attempt);
+    }
+
+    /// Gives the runs by hand of the workflow on the commit, once a job of one is run again in its run, these jobs and
+    /// this artifact for the first time, the second pair for the second, and so on, the last pair to every rerun after
+    /// them; and the run is then the next attempt.
+    pub(crate) fn after_rerun(&self, workflow: &str, commit: &str, turns: Vec<Turn<'_>>) {
+        let turns = (turns.into_iter())
+            .map(|(jobs, artifact)| (jobs, artifact.map(|(name, files)| (name.to_string(), files))))
+            .collect();
+        let key = (workflow.to_string(), commit.to_string());
+        self.kept().after_rerun.insert(key, turns);
+    }
+
+    /// Refuses to run a job again, with these words, until it is told otherwise; where `applied`, the run goes on to
+    /// its next attempt all the same, as GitHub's refusal of a job whose run is going on again already may be.
+    pub(crate) fn refuse_rerun(&self, why: &str, applied: bool) {
+        self.kept().refuses_rerun = Some((why.to_string(), applied));
+    }
+
+    /// Makes a run show the attempt a job asked to run again begins only at this many looks at it after the ask, the
+    /// runs and the run by its number each counting, and show the attempt before, complete, until then.
+    pub(crate) fn rerun_shows_after(&self, looks: usize) {
+        self.kept().rerun_shows_after = looks;
+    }
+
+    /// Refuses every look at the runs of a workflow, with these words, from the moment a job is asked to run again, as a
+    /// fault of GitHub's that ends the round between the ask and the look at the run does; [`Fake::allow_runs`] ends it.
+    pub(crate) fn refuse_runs_after_a_rerun(&self, why: &str) {
+        self.kept().refuses_runs_after_rerun = Some(why.to_string());
+    }
+
+    /// Has the attempt a job asked to run again begins go on, not complete, until it is finished or cancelled.
+    pub(crate) fn reruns_go_on(&self) {
+        self.kept().reruns_go_on = true;
+    }
+
+    /// The jobs asked to run again, in order.
+    pub(crate) fn reruns_asked(&self) -> Vec<u64> {
+        (self.kept().asked.iter())
+            .filter_map(|asked| match asked {
+                Asked::Rerun(job) => Some(*job),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Every check run recorded on a commit through the host, with its commit, in the order made.
@@ -592,6 +681,8 @@ impl Fake {
                     attempt: Some(1),
                 },
                 taken: true,
+                reruns: 0,
+                shows_in: None,
             });
         }
     }
@@ -1136,6 +1227,7 @@ impl Api for Fake {
         if let Some(why) = &kept.refuses_runs {
             return Err(answered(why));
         }
+        kept.look_at_runs();
         let hidden = kept.hides_runs;
         let listed: Vec<Run> = (kept.runs.iter().rev())
             .filter(|d| !hidden && d.workflow == workflow && d.branch == branch)
@@ -1204,6 +1296,7 @@ impl Api for Fake {
         self.kept().calls.push("one_run");
         let mut kept = self.kept();
         kept.asked.push(Asked::One(id));
+        kept.look_at_runs();
         let run = (kept.runs.iter())
             .find(|d| d.run.id == id)
             .map(|d| d.run.clone())
@@ -1363,6 +1456,8 @@ impl Api for Fake {
                     attempt,
                 },
                 taken: ran || requeued,
+                reruns: 0,
+                shows_in: None,
             });
         }
         Ok(())
@@ -1381,6 +1476,37 @@ impl Api for Fake {
             asked.run.cancelled = true;
         }
         Ok(())
+    }
+
+    async fn rerun_job(&self, job: u64) -> Result<(), Failed> {
+        self.kept().calls.push("rerun_job");
+        let mut kept = self.kept();
+        kept.asked.push(Asked::Rerun(job));
+        let refused = kept.refuses_rerun.clone();
+        if let Some((why, false)) = &refused {
+            return Err(answered(why));
+        }
+        let shows_in = kept.rerun_shows_after;
+        let of = (kept.runs.iter())
+            .position(|d| d.run.completed && kept.given(d).is_some_and(|(jobs, _)| jobs.iter().any(|j| j.id == job)))
+            .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        if kept.runs[of].shows_in.is_some() {
+            // The run was asked to run again and still shows the attempt before: GitHub refuses a second ask, and the
+            // next look shows the next attempt.
+            kept.runs[of].shows_in = Some(1);
+            return Err(answered("HTTP 403: the run is going on again"));
+        }
+        kept.runs[of].shows_in = Some(shows_in.max(1));
+        if shows_in == 0 {
+            kept.look_at_runs();
+        }
+        if let Some(why) = kept.refuses_runs_after_rerun.take() {
+            kept.refuses_runs = Some(why);
+        }
+        match refused {
+            Some((why, true)) => Err(answered(&why)),
+            _ => Ok(()),
+        }
     }
 
     async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {

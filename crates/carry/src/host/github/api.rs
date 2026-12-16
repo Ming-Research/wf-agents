@@ -383,6 +383,11 @@ pub trait Api: Send + Sync + 'static {
     /// Cancels the run, where it is not complete; one complete already is left as it is.
     fn cancel(&self, run: u64) -> impl Future<Output = Result<(), Failed>> + Send;
 
+    /// Runs the job of this id again in its own run, once the run is complete: the run goes on as its next attempt,
+    /// with the jobs that need that job run again after it, and keeps the results of the jobs that passed. GitHub
+    /// refuses a job of a run that is not complete.
+    fn rerun_job(&self, job: u64) -> impl Future<Output = Result<(), Failed>> + Send;
+
     /// The jobs of the run, each as a check. Given the entity tag of an earlier answer, it is [`Jobs::Unchanged`] where
     /// they are as that answer gave them; given none, it is never that.
     fn jobs(&self, run: u64, tag: Option<&str>) -> impl Future<Output = Result<Jobs, Failed>> + Send;

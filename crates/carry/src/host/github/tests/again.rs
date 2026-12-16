@@ -49,7 +49,7 @@ impl Hub {
     }
 
     /// The verdict the round of the check finds on the commit.
-    async fn judged(&self, commit: &str, round: Asking) -> Result<Option<Verdict>, String> {
+    pub(super) async fn judged(&self, commit: &str, round: Asking) -> Result<Option<Verdict>, String> {
         let place = self.place();
         let (branch, main, mut stop) = (branch(&place), self.main_on_github(), Stop::never());
         let repository = Mutex::new(());
@@ -286,7 +286,7 @@ async fn a_check_given_again_whose_full_runs_were_cancelled_asks_for_another_of_
 }
 
 /// The round after this one of the same run of the check: the check tried again.
-fn next_round(round: Asking) -> Asking {
+pub(super) fn next_round(round: Asking) -> Asking {
     match round {
         Asking::Round(run, number) => Asking::Round(run, number + 1),
         call => panic!("{call:?} is no round of the check"),

@@ -4027,9 +4027,11 @@ pub struct Check {
     /// and `{again}` as in `flaky`.
     pub flaky_check: String,
     /// A job of a full workflow that did not pass with no failed test of its own to explain it, and passed when the check
-    /// ran the workflow again on the commit, in place of `flaky`: `{job}` its name, `{workflow}` the workflow's, `{commit}`,
-    /// `{failed}` the link of the run it did not pass in and `{again}` of the run again, and `{step}`, what `step_named`
-    /// says of the step of the job GitHub lists as the first that failed where it lists one, none where it lists none.
+    /// ran it again on the commit (with the workflow, or alone in its run where it sums up the others), in place of
+    /// `flaky`: `{job}` its name, `{workflow}` the workflow's, `{commit}`, `{failed}` the link of the run, or of its
+    /// attempt, it did not pass in and `{again}` of the run, or attempt, it was run again in, and `{step}`, what
+    /// `step_named` says of the step of the job GitHub lists as the first that failed where it lists one, none where it
+    /// lists none.
     pub flaky_job: String,
     /// The step of a job that failed, as `{step}` of `flaky_job` has it: `{step}` its name.
     pub step_named: String,
@@ -4048,10 +4050,10 @@ pub struct Check {
     /// `{budget}` in seconds and `{file}`.
     pub budget_unmatched: String,
     pub budget_unmatched_row: String,
-    /// A full workflow that was run again on the commit, once, and has a job that did not pass again with no failed test of
-    /// its own to explain it: `{workflow}`, `{commit}`, `{jobs}` the jobs of the first run that did not pass so, each as
-    /// `check_named` says it, joined by `tests_between`, `{failed}` the link of the first run and `{again}` of the run
-    /// again.
+    /// A full workflow that was run again on the commit, once, as a workflow or as the one job that sums up the others in
+    /// its own run, and has a job that did not pass again with no failed test of its own to explain it: `{workflow}`,
+    /// `{commit}`, `{jobs}` the jobs of the first run that did not pass so, each as `check_named` says it, joined by
+    /// `tests_between`, `{failed}` the link of the first run, or attempt, and `{again}` of the run, or attempt, again.
     pub again_whole: String,
     /// Full workflows that did not pass on the commit only by jobs nothing of their own explains, did not pass again when
     /// run again, and did not pass on the head of main either: `{workflows}` each as `check_named` says a check, joined by

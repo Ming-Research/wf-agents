@@ -2,12 +2,14 @@
 //! ended without judging the code, or that failed with no failed test of its own, is no check the fast workflow runs by
 //! name, and does not sum up other red jobs. The workflow is then run again on the same commit, once, as soon as its own
 //! run has ended, and the run again is judged in place of the first: a job that passes there is said maybe flaky, and one
-//! that does not pass fails the commit, unless it fails on main's head as well, where it is run once for each head. Each
-//! test here runs in well under a second alone, a repository on disk and GitHub in memory, and is the only one that holds
-//! its outcome to the runs of a workflow asked for again.
+//! that does not pass fails the commit, unless it fails on main's head as well, where it is run once for each head. Where
+//! the job red is the one that sums up the others and every other job passed or was skipped, only that job is run again,
+//! in its own run, and the run is read at its next attempt. Each test here runs in well under a second alone, a
+//! repository on disk and GitHub in memory, and is the only one that holds its outcome to the runs of a workflow asked
+//! for again.
 
 use super::fake::Turn;
-use super::red::{CI, ci_runs, file, runs};
+use super::red::{CI, ci_runs, file, head_and_main, runs};
 use super::slow::{Case, SLOW, fast_in_turn, junit_of};
 use super::*;
 
@@ -77,7 +79,7 @@ async fn a_job_red_with_no_failed_test_that_passes_when_its_workflow_is_run_agai
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
     let flaky = format!(
         "The job `page` of `ci.yml` did not pass on the commit {head} (https://github.example/actions/runs/1000) at the \
-         step `Build the page`, with no failed test of its own, and passed when the check ran `ci.yml` again on that \
+         step `Build the page`, with no failed test of its own, and passed when the check ran it again on that \
          commit (https://github.example/actions/runs/1001): it may be flaky."
     );
     assert!(verdict.notes.contains(&flaky), "{:?}", verdict.notes);
@@ -106,7 +108,7 @@ async fn a_job_red_that_passes_when_run_again_is_said_without_a_step_where_githu
         verdict.observations,
         [format!(
             "The job `docs` of `ci.yml` did not pass on the commit {head} (https://github.example/actions/runs/1000), \
-             with no failed test of its own, and passed when the check ran `ci.yml` again on that commit \
+             with no failed test of its own, and passed when the check ran it again on that commit \
              (https://github.example/actions/runs/1001): it may be flaky."
         )]
     );
@@ -259,6 +261,11 @@ async fn passes_when_run_again(first: Turn<'static>, flaky: &str) {
         verdict.observations
     );
     assert_eq!(runs(&hub), ci_runs(&head, 2), "{flaky}");
+    assert_eq!(
+        hub.github().reruns_asked(),
+        Vec::<u64>::new(),
+        "{flaky}: no job is run again in its run"
+    );
 }
 
 // A check the fast workflow runs by name that ended without judging the code is no red the run again would find again,
@@ -556,4 +563,291 @@ async fn what_the_records_know_of_a_workflow_on_mains_head_is_not_run_there_agai
     assert!(verdict.held.is_some() && verdict.failed.is_none(), "{verdict:?}");
     let ran = std::collections::BTreeMap::from([(key("ci.yml", &head), 2)]);
     assert_eq!(counted(&hub), ran, "nothing on main's head");
+}
+
+/// The first run of `ci.yml` in which the job that sums the others up, `sum`, is the only job that did not pass, the
+/// others passed or, for `docs`, were skipped where `skipped` says so, and that uploaded nothing, as a run whose summing
+/// job never merged its results does.
+fn sum_alone_red(sum: Check, skipped: bool) -> Turn<'static> {
+    let mut jobs = vec![sum];
+    if skipped {
+        jobs.push(check("docs", Outcome::Skipped));
+    }
+    (ci_jobs(jobs), None)
+}
+
+/// The words the check says a job maybe flaky in, the job `check` of `ci.yml` having been run again in its own run
+/// (1000), with `step` its failed step, as the check says it.
+fn flaky_in_its_run(head: &str, step: &str) -> String {
+    format!(
+        "The job `check` of `ci.yml` did not pass on the commit {head} \
+         (https://github.example/actions/runs/1000/attempts/1){step}, with no failed test of its own, and passed when \
+         the check ran it again on that commit (https://github.example/actions/runs/1000/attempts/2): it may be flaky."
+    )
+}
+
+/// The job `sum` that sums the others up is the only one that did not pass (`docs` skipped where `skipped` says so): it
+/// is run again in its own run and the workflow is not, and the commit passes, the job said maybe flaky, as `step` says
+/// its failed step, with the links of its two attempts.
+async fn sum_alone_is_run_again_in_its_run(sum: Check, skipped: bool, step: &str) {
+    let hub = Hub::new();
+    hub.with_workflow(CI);
+    let head = hub.committed().await;
+    let id = sum.id;
+    hub.github()
+        .of_workflow_in_turn("ci.yml", &head, vec![sum_alone_red(sum, skipped)]);
+    hub.github().after_rerun("ci.yml", &head, vec![ci_run(Vec::new())]);
+    let (verdict, readings) = hub.judged_with(&head, &[]).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    // Both attempts are kept as readings of their own, of the same run, the first as asked for and the next as run again.
+    let full: Vec<(u32, Option<u64>)> = (readings.iter())
+        .filter(|reading| reading.source == work::Source::Full)
+        .map(|reading| (reading.again, reading.run))
+        .collect();
+    assert_eq!(
+        full,
+        [(0, Some(1000)), (1, Some(1000))],
+        "the two attempts are two readings"
+    );
+    let flaky = flaky_in_its_run(&head, step);
+    assert!(verdict.notes.contains(&flaky), "{:?}", verdict.notes);
+    assert_eq!(verdict.observations, [flaky]);
+    assert_eq!(runs(&hub), ci_runs(&head, 1), "the workflow is asked for once");
+    assert_eq!(hub.github().reruns_asked(), [id], "the one job was run again");
+    let by = verdict.by.expect("the run judged is said");
+    assert!(
+        by.contains("actions/runs/1000") && !by.contains("actions/runs/1001"),
+        "{by}"
+    );
+}
+
+// The job that sums the others up is the only one that did not pass, as it is where it was cancelled, each other job
+// passed or was skipped: it is run again in its own run and the workflow is not, and the commit passes where it passes
+// there, the job said maybe flaky with the links of its two attempts. Before, the whole workflow was run again for it,
+// which took a full run for a job of seconds. Reference: the job `check` of the project's own `ci.yml`, as `CI` here
+// writes it.
+#[tokio::test]
+async fn the_job_that_sums_the_others_up_red_alone_is_run_again_in_its_own_run_and_the_workflow_is_not() {
+    let cancelled = Check {
+        failed_step: Some("Merge the results".to_string()),
+        ..check("check", Outcome::Broken("cancelled".into()))
+    };
+    sum_alone_is_run_again_in_its_run(cancelled, true, " at the step `Merge the results`").await;
+}
+
+// The same where the job timed out, and so failed, with no job skipped.
+#[tokio::test]
+async fn the_job_that_sums_the_others_up_timed_out_alone_is_run_again_in_its_own_run_and_the_workflow_is_not() {
+    sum_alone_is_run_again_in_its_run(check("check", Outcome::Failed("timed_out".into())), false, "").await;
+}
+
+// GitHub shows the next attempt some looks after the job is asked to run again, the attempt before, complete, till then:
+// that run is not taken as ended, so the commit is judged by the attempt the job was run again in and not by the
+// attempt before, in which the job that sums the others up is red. Fails where the run is taken as ended at the first
+// look: the attempt before is then judged as the run again, and the commit fails.
+#[tokio::test]
+async fn a_run_that_still_shows_the_attempt_before_is_not_taken_as_the_job_run_again() {
+    let hub = Hub::new();
+    hub.with_workflow(CI);
+    let head = hub.committed().await;
+    let sum = check("check", Outcome::Broken("cancelled".into()));
+    hub.github()
+        .of_workflow_in_turn("ci.yml", &head, vec![sum_alone_red(sum, false)]);
+    hub.github().after_rerun("ci.yml", &head, vec![ci_run(Vec::new())]);
+    hub.github().rerun_shows_after(3);
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(verdict.observations, [flaky_in_its_run(&head, "")]);
+    assert_eq!(hub.github().reruns_asked().len(), 1);
+}
+
+/// The failure of the commit where the job that sums the others up is red in both attempts of its run, as the check says
+/// it after what the full workflows found.
+fn red_in_both_attempts(head: &str) -> String {
+    format!(
+        "`check` of `ci.yml` did not pass on the commit {head} with no failed test of its own \
+         (https://github.example/actions/runs/1000/attempts/1), and did not pass when run again, once \
+         (https://github.example/actions/runs/1000/attempts/2)."
+    )
+}
+
+// The run is read at its second attempt with the job that sums the others up red alone, as it is by a round tried again
+// after the job was asked to run again: the job is not run again once more, and the commit fails as it does where the
+// check itself read both attempts, the workflow being read on main's head as well. Fails where a run of a later attempt
+// is read as a first one: the workflow is then run again, and a third run is asked for.
+#[tokio::test]
+async fn a_run_read_at_a_later_attempt_with_the_summing_job_red_alone_fails_and_is_not_run_again() {
+    let hub = Hub::new();
+    hub.with_workflow(CI);
+    let head = hub.committed().await;
+    let sum = check("check", Outcome::Broken("cancelled".into()));
+    // The results of the run are readable, so that what the run on main's head says of the workflow is read as it is.
+    let jobs = (ci_jobs(vec![sum]), Some(("test-results", ci_results())));
+    hub.github().of_workflow_in_turn("ci.yml", &head, vec![jobs]);
+    hub.github().attempt_of("ci.yml", 0, Some(2));
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict
+        .failed
+        .expect("failed: the job is red in the attempt it was run again in");
+    assert!(failed.contains(&red_in_both_attempts(&head)), "{failed}");
+    let main = hub.main_on_github();
+    assert_eq!(
+        runs(&hub),
+        head_and_main(&head, &main),
+        "no run again, then main's head"
+    );
+    assert_eq!(hub.github().reruns_asked(), Vec::<u64>::new());
+}
+
+// GitHub refuses to run the job again because the run is going on again already, as it may where the engine's own ask
+// was taken before its answer was lost: the run is looked at once more, shows its next attempt, and is waited for as if
+// the ask had been taken. Fails where the refusal ends the round.
+#[tokio::test]
+async fn a_refused_rerun_of_a_run_that_shows_its_next_attempt_is_followed() {
+    let hub = Hub::new();
+    hub.with_workflow(CI);
+    let head = hub.committed().await;
+    let sum = check("check", Outcome::Broken("cancelled".into()));
+    hub.github()
+        .of_workflow_in_turn("ci.yml", &head, vec![sum_alone_red(sum, false)]);
+    hub.github().after_rerun("ci.yml", &head, vec![ci_run(Vec::new())]);
+    hub.github().refuse_rerun("HTTP 403: the run is going on again", true);
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(verdict.observations, [flaky_in_its_run(&head, "")]);
+    assert_eq!(hub.github().reruns_asked().len(), 1);
+}
+
+// GitHub refuses to run the job again and the run shows no next attempt: the round fails with GitHub's words, and the
+// commit is not passed on what the run showed. Fails where the refusal is taken for a run again and the commit is judged.
+#[tokio::test]
+async fn a_rerun_github_refuses_fails_the_round_with_its_words() {
+    let hub = Hub::new();
+    hub.with_workflow(CI);
+    let head = hub.committed().await;
+    let sum = check("check", Outcome::Broken("cancelled".into()));
+    hub.github()
+        .of_workflow_in_turn("ci.yml", &head, vec![sum_alone_red(sum, false)]);
+    hub.github()
+        .refuse_rerun("HTTP 403: Resource not accessible by integration", false);
+    let failed = hub
+        .judged(&head, hub.round())
+        .await
+        .expect_err("the refusal fails the round");
+    assert!(failed.contains("Resource not accessible by integration"), "{failed}");
+    assert!(failed.contains("ci.yml"), "{failed}");
+    assert_eq!(runs(&hub), ci_runs(&head, 1), "the workflow is not asked for again");
+}
+
+/// The round ends in a fault of GitHub's on a look at the runs after the job was asked to run again, and is tried again:
+/// where the job `passes` in the attempt it was run again in, the commit passes; where it does not, the commit fails as
+/// where the check read both attempts. The job is asked for once.
+async fn a_round_cut_short_after_the_job_was_run_again(passes: bool) {
+    let hub = Hub::new();
+    hub.with_workflow(CI);
+    let head = hub.committed().await;
+    let sum = check("check", Outcome::Broken("cancelled".into()));
+    hub.github()
+        .of_workflow_in_turn("ci.yml", &head, vec![sum_alone_red(sum.clone(), false)]);
+    let again = match passes {
+        true => ci_run(Vec::new()),
+        false => sum_alone_red(sum.clone(), false),
+    };
+    hub.github().after_rerun("ci.yml", &head, vec![again]);
+    hub.github().refuse_runs_after_a_rerun("HTTP 503: GitHub is down");
+    let round = hub.round();
+    let failed = hub.judged(&head, round).await.expect_err("the fault ends the round");
+    assert!(failed.contains("GitHub is down"), "{failed}");
+    hub.github().allow_runs();
+    let verdict = hub
+        .judged(&head, super::again::next_round(round))
+        .await
+        .unwrap()
+        .expect("judged");
+    assert_eq!(hub.github().reruns_asked(), [sum.id], "the job is asked for once");
+    match passes {
+        true => assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}"),
+        false => {
+            let failed = verdict.failed.expect("failed: the job is red in its second attempt");
+            assert!(failed.ends_with(&red_in_both_attempts(&head)), "{failed}");
+        }
+    }
+}
+
+// The round is tried again once the fault is over: the run shows the attempt the job was run again in, so it is judged by
+// that and the job is not asked for once more, and the commit passes where the job passed in that attempt. Fails where
+// the tried round asks to run the job again, or fails where the job passed.
+#[tokio::test]
+async fn a_round_tried_again_after_the_job_was_run_again_judges_the_attempt_it_passed_in() {
+    a_round_cut_short_after_the_job_was_run_again(true).await;
+}
+
+// The same where the job did not pass in that attempt: the commit fails as where the check read both attempts, and the
+// job is not asked for a third time.
+#[tokio::test]
+async fn a_round_tried_again_after_the_job_was_run_again_fails_by_the_attempt_it_failed_in() {
+    a_round_cut_short_after_the_job_was_run_again(false).await;
+}
+
+// The round is cut short after the job was asked to run again, and when it is tried again the run still shows the attempt
+// before, as GitHub may for a while: the job is asked a second time, GitHub refuses it as the run is going on again, and
+// the next look shows the next attempt, which is judged. The commit is judged as where the round was not cut short, and
+// the job was asked for twice. Fails where the tried round takes the refusal for a fault of the round, or does not look
+// at the run once more after it.
+#[tokio::test]
+async fn a_round_tried_again_that_still_reads_the_attempt_before_asks_again_and_follows_the_refusal() {
+    let hub = Hub::new();
+    hub.with_workflow(CI);
+    let head = hub.committed().await;
+    let sum = check("check", Outcome::Broken("cancelled".into()));
+    hub.github()
+        .of_workflow_in_turn("ci.yml", &head, vec![sum_alone_red(sum.clone(), false)]);
+    hub.github().after_rerun("ci.yml", &head, vec![ci_run(Vec::new())]);
+    hub.github().rerun_shows_after(usize::MAX);
+    hub.github().refuse_runs_after_a_rerun("HTTP 503: GitHub is down");
+    let round = hub.round();
+    let failed = hub.judged(&head, round).await.expect_err("the fault ends the round");
+    assert!(failed.contains("GitHub is down"), "{failed}");
+    hub.github().allow_runs();
+    let verdict = hub
+        .judged(&head, super::again::next_round(round))
+        .await
+        .unwrap()
+        .expect("judged");
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(verdict.observations, [flaky_in_its_run(&head, "")]);
+    assert_eq!(
+        hub.github().reruns_asked(),
+        [sum.id, sum.id],
+        "asked in each round, the second refused"
+    );
+    assert_eq!(runs(&hub), ci_runs(&head, 1), "the workflow is not asked for again");
+}
+
+// The attempt the job was run again in goes on past the time a run may take: it is cancelled once, as a run asked for
+// anew is, and the commit fails by it, with nothing asked for again, neither the job a second time nor the workflow, nor
+// the workflow on main's head. The time a run may take is 30 milliseconds here, so that the wait for it is short: the
+// clock is left to run, as the host reads the workflow's file with git once its first run has ended. Fails where the
+// wait for the attempt has no limit, or where a cut attempt is run again.
+#[tokio::test]
+async fn a_job_run_again_that_goes_over_the_time_a_run_may_take_is_cancelled_and_fails_the_commit() {
+    let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").full.too_long = "30ms".to_string());
+    hub.with_workflow(CI);
+    let head = hub.committed().await;
+    let sum = check("check", Outcome::Broken("cancelled".into()));
+    let id = sum.id;
+    hub.github()
+        .of_workflow_in_turn("ci.yml", &head, vec![sum_alone_red(sum, false)]);
+    hub.github().after_rerun("ci.yml", &head, vec![ci_run(Vec::new())]);
+    hub.github().reruns_go_on();
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert!(verdict.failed.is_some(), "{verdict:?}");
+    assert_eq!(hub.github().reruns_asked(), [id], "the job is asked for once");
+    assert_eq!(
+        super::cancelled(&hub),
+        [1000],
+        "the attempt that went on is cancelled once"
+    );
+    assert_eq!(runs(&hub), ci_runs(&head, 1), "nothing else is asked for");
 }

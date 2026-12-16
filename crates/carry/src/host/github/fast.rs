@@ -29,7 +29,8 @@
 //!   gives the slices together is used. On a machine of the project's own, each slice waits for its turn (`machines`).
 //! - full: the workflows that hold every job required to merge; the check before a merge runs them all together on the
 //!   commit to merge, each once, or twice where a job of its run did not pass with no failed test of its own to explain
-//!   it ([`to_run_again`]), and nothing else runs them.
+//!   it ([`to_run_again`]; where only the job that sums up the others did not pass, that job alone is run again in its
+//!   own run, [`how_again`]), and nothing else runs them.
 //!
 //! A request of `run_tests` has a budget: the time the tests it names may take together, the project's `ci.fast.budget`
 //! or else the one `run_tests.toml` gives every project. Where the medians of their times in the project's earlier fast
@@ -260,6 +261,16 @@ struct Plan<'a> {
     /// For a full workflow's run beside the checks the project runs first, what it reads of them: once one has failed,
     /// the run is cancelled, and waited for until GitHub ends it; none for any other run.
     beside_first: Option<&'a FirstRedSeen>,
+    /// A job of the run, asked to run again in its own run in place of the run being asked for anew: the wait asks for
+    /// that, where the run does not show the attempt after it already, and waits for the run to end as that attempt.
+    rerun: Option<Rerun>,
+}
+
+/// A job of a run that is asked to run again in its run: the run's number and the job's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rerun {
+    run: u64,
+    job: u64,
 }
 
 impl Plan<'_> {
@@ -668,14 +679,28 @@ struct Full {
 struct Settled {
     first: Ran,
     again: Option<(Ran, Reran)>,
+    /// Where the run was read as it was at its second attempt or later with the job that sums up the others red alone,
+    /// which says that job was run again in its run before this reading was made: what that came to, the run being
+    /// `first`.
+    done: Option<Reran>,
     summing: Option<Vec<String>>,
     whole: bool,
 }
 
+/// A run as one reading of it is told from another: its number and the attempt GitHub says it was, since a job run
+/// again in its run is read in each of its attempts.
+type RunAttempt = (u64, Option<u64>);
+
+/// The attempt of a run that [`RunAttempt`] names.
+fn run_attempt(run: &Run) -> RunAttempt {
+    (run.id, run.attempt)
+}
+
 impl Settled {
-    /// The numbers of the runs it read.
-    fn runs(&self) -> impl Iterator<Item = u64> + '_ {
-        std::iter::once(self.first.run.id).chain(self.again.as_ref().map(|(second, _)| second.run.id))
+    /// The runs it read, each in its attempt.
+    fn runs(&self) -> impl Iterator<Item = RunAttempt> + '_ {
+        std::iter::once(run_attempt(&self.first.run))
+            .chain(self.again.as_ref().map(|(second, _)| run_attempt(&second.run)))
     }
 }
 
@@ -691,19 +716,27 @@ impl Full {
         };
         for (workflow, one) in workflows.iter().zip(settled) {
             let Some(Settled {
-                first, again, summing, ..
+                first,
+                again,
+                done,
+                summing,
+                ..
             }) = one
             else {
                 continue;
             };
             full.workflows.push(workflow.clone());
             full.summing.push(summing);
-            match again {
-                Some((second, reran)) => {
+            match (again, done) {
+                (Some((second, reran)), _) => {
                     full.ran.push(second);
                     full.reran.push(reran);
                 }
-                None => full.ran.push(first),
+                (None, Some(reran)) => {
+                    full.ran.push(first);
+                    full.reran.push(reran);
+                }
+                (None, None) => full.ran.push(first),
             }
         }
         full
@@ -1093,6 +1126,44 @@ fn to_run_again<'a>(one: &'a Ran, named: &[String], summing: &[String]) -> Vec<&
         return Vec::new();
     }
     unexplained_red(one, named, summing)
+}
+
+/// How a full workflow whose run ended with a job nothing explains is run again.
+enum HowAgain<'a> {
+    /// The workflow is run again as a run of its own, once, where these jobs did not pass.
+    Run(Vec<&'a Check>),
+    /// The job that sums up the other jobs, red alone with every other job passed or skipped, is run again in its own
+    /// run: it only gathers what they uploaded, so what it gathers is the same however often it runs.
+    Job(&'a Check),
+    /// The run is read at an attempt after the first with that job red alone, which says it was run again in its run
+    /// already, so that it is not run again once more.
+    Done(&'a Check),
+}
+
+/// How [`to_run_again`] says the workflow is run again: none where it is not. A job red alone that sums up the others
+/// ([`unexplained_red`]) is run again in its own run where the run is its first attempt, and is the run it was run
+/// again in where it is a later one; a run GitHub gave no attempt for, or any other red nothing explains, runs the
+/// workflow again.
+fn how_again<'a>(one: &'a Ran, named: &[String], summing: &[String]) -> Option<HowAgain<'a>> {
+    let red = to_run_again(one, named, summing);
+    let lone = match red.as_slice() {
+        [job] if summing.contains(&job.name) && (one.jobs.iter()).filter(|j| red_job(j)).count() == 1 => Some(*job),
+        _ => None,
+    };
+    match (lone, one.run.attempt) {
+        (Some(job), Some(1)) => Some(HowAgain::Job(job)),
+        (Some(job), Some(_)) => Some(HowAgain::Done(job)),
+        _ if red.is_empty() => None,
+        _ => Some(HowAgain::Run(red)),
+    }
+}
+
+/// The page of a run at the attempt, where GitHub gave one; the run's own where it gave none.
+fn attempt_url(run: &str, attempt: Option<u64>) -> String {
+    match attempt {
+        Some(attempt) => format!("{run}/attempts/{attempt}"),
+        None => run.to_string(),
+    }
 }
 
 /// The names of the tests the runs failed and of the checks they failed, each once, in the order the runs give them,
@@ -2294,6 +2365,7 @@ impl<A: Api> GitHub<A> {
             part: None,
             notes: None,
             beside_first: None,
+            rerun: None,
         };
         // What each way out of this leaves of the turn asked for: the engine keeps it, as it ended ([`HoldRecord`]).
         let mut record = None;
@@ -2682,6 +2754,7 @@ impl<A: Api> GitHub<A> {
             part,
             notes,
             beside_first: None,
+            rerun: None,
         };
         let source = request.runs.source(false);
         match self.execute(&plan, commit, stop, &Junit).await? {
@@ -2740,7 +2813,7 @@ impl<A: Api> GitHub<A> {
         {
             return Ok(Some(from));
         }
-        let read: BTreeSet<u64> = from.iter().flatten().flat_map(Settled::runs).collect();
+        let read: BTreeSet<RunAttempt> = from.iter().flatten().flat_map(Settled::runs).collect();
         let limit = flow::agents::span(&full.too_long).map_err(|why| format!("ci.full.too_long: {why}"))?;
         // The workflows go on the same machine, placed once; the place is kept until every run is read.
         let calls: Vec<String> = (full.workflows.iter()).map(|w| self.call(request, w)).collect();
@@ -2780,7 +2853,7 @@ impl<A: Api> GitHub<A> {
             match one {
                 Ok(Some(settled)) => {
                     if let Some(Settled { first, again, .. }) = &settled {
-                        if !read.contains(&first.run.id) {
+                        if !read.contains(&run_attempt(&first.run)) {
                             stop.timed(reading(
                                 first,
                                 request.runs.source(true),
@@ -2790,7 +2863,10 @@ impl<A: Api> GitHub<A> {
                                 None,
                             ));
                         }
-                        if let Some((second, _)) = again.as_ref().filter(|(second, _)| !read.contains(&second.run.id)) {
+                        if let Some((second, _)) = again
+                            .as_ref()
+                            .filter(|(second, _)| !read.contains(&run_attempt(&second.run)))
+                        {
                             let again = Request {
                                 again: request.again + 1,
                                 ..request
@@ -2833,7 +2909,7 @@ impl<A: Api> GitHub<A> {
             Some(settled) if settled.whole => return Ok(Some(Some(settled))),
             Some(Settled { first, summing, .. }) if first.cut != Cut::BesideFirst => (first, summing),
             _ => {
-                let Some(first) = self.run_full(&on, request, earlier, stop).await? else {
+                let Some(first) = self.run_full(&on, request, earlier, None, stop).await? else {
                     return Ok(None);
                 };
                 let Some(first) = first else {
@@ -2851,6 +2927,7 @@ impl<A: Api> GitHub<A> {
             return Ok(Some(Some(Settled {
                 first,
                 again: None,
+                done: None,
                 summing,
                 whole,
             })));
@@ -2859,20 +2936,56 @@ impl<A: Api> GitHub<A> {
             Some(summing) => summing,
             None => self.summing_of(on.workflow, main).await,
         };
-        let red = to_run_again(&first, named, &summing);
-        if red.is_empty() {
-            return Ok(Some(Some(Settled {
-                first,
-                again: None,
-                summing: Some(summing),
-                whole: true,
-            })));
-        }
-        let again = Request {
-            again: request.again + 1,
-            ..request
+        let (red, rerun) = match how_again(&first, named, &summing) {
+            None => {
+                return Ok(Some(Some(Settled {
+                    first,
+                    again: None,
+                    done: None,
+                    summing: Some(summing),
+                    whole: true,
+                })));
+            }
+            // The job was run again in its run before this reading: the run shows it, wherever the round that asked began.
+            Some(HowAgain::Done(job)) => {
+                let reran = Reran {
+                    workflow: on.workflow.to_string(),
+                    failed: attempt_url(&first.run.url, Some(1)),
+                    again: attempt_url(&first.run.url, first.run.attempt),
+                    jobs: vec![RanAgain {
+                        name: job.name.clone(),
+                        step: job.failed_step.clone(),
+                        passed: false,
+                    }],
+                    still: true,
+                };
+                return Ok(Some(Some(Settled {
+                    first,
+                    again: None,
+                    done: Some(reran),
+                    summing: Some(summing),
+                    whole: true,
+                })));
+            }
+            Some(HowAgain::Run(red)) => (red, None),
+            Some(HowAgain::Job(job)) => {
+                let rerun = Rerun {
+                    run: first.run.id,
+                    job: job.id,
+                };
+                (vec![job], Some(rerun))
+            }
         };
-        let Some(second) = self.run_full(&on, again, None, stop).await? else {
+        // A job run again is run in the run the request asked for, by its call; a workflow run again is asked for under
+        // a call of its own.
+        let asking = match rerun {
+            Some(_) => request,
+            None => Request {
+                again: request.again + 1,
+                ..request
+            },
+        };
+        let Some(second) = self.run_full(&on, asking, None, rerun, stop).await? else {
             return Ok(None);
         };
         // A check the project runs first failed beside the run again before it was asked for: the first run is what the
@@ -2881,14 +2994,22 @@ impl<A: Api> GitHub<A> {
             return Ok(Some(Some(Settled {
                 first,
                 again: None,
+                done: None,
                 summing: Some(summing),
                 whole: false,
             })));
         };
+        let (failed, again) = match rerun {
+            Some(_) => (
+                attempt_url(&first.run.url, first.run.attempt),
+                attempt_url(&second.run.url, second.run.attempt),
+            ),
+            None => (first.run.url.clone(), second.run.url.clone()),
+        };
         let reran = Reran {
             workflow: on.workflow.to_string(),
-            failed: first.run.url.clone(),
-            again: second.run.url.clone(),
+            failed,
+            again,
             jobs: (red.iter())
                 .map(|job| RanAgain {
                     name: job.name.clone(),
@@ -2902,19 +3023,82 @@ impl<A: Api> GitHub<A> {
         Ok(Some(Some(Settled {
             first,
             again: Some((second, reran)),
+            done: None,
             summing: Some(summing),
             whole,
         })))
     }
 
+    /// Asks GitHub to run a job of a run again in the run, unless the run shows a later attempt than the one the job was
+    /// read in already that was not cancelled, and gives the attempt the run must show before it is taken as ended. A
+    /// refusal is followed by a look at the run: GitHub may refuse a job of a run it took again already. None where it
+    /// was told to stop.
+    async fn rerun_asked(
+        &self,
+        plan: &Plan<'_>,
+        rerun: Rerun,
+        commit: &str,
+        stop: &Stop,
+    ) -> Result<Option<u64>, Failed> {
+        let said = self.run_words()?;
+        let look = || self.runs_of(plan, Duration::ZERO, Seeking::Found(rerun.run), stop);
+        let of_run = |runs: &[Run]| {
+            (runs.iter())
+                .find(|r| r.id == rerun.run)
+                .map(|r| (r.attempt, r.completed && r.cancelled))
+        };
+        let Some((runs, _, _)) = look().await? else {
+            return Ok(None);
+        };
+        let Some((Some(attempt), cancelled)) = of_run(runs.as_slice()) else {
+            return Err(Failed::from(format!(
+                "GitHub gave no attempt for the run {} of {}, so a job of it cannot be run again and followed",
+                rerun.run, plan.workflow
+            )));
+        };
+        if attempt >= 2 && !cancelled {
+            return Ok(Some(attempt));
+        }
+        if !plan.measures && !self.config.machines.wait_for_recovery(plan.runner, stop).await? {
+            return Ok(None);
+        }
+        match self.api.rerun_job(rerun.job).await {
+            Ok(()) => Ok(Some(attempt + 1)),
+            Err(failed) => {
+                let Some((runs, _, _)) = look().await? else {
+                    return Ok(None);
+                };
+                match of_run(runs.as_slice()) {
+                    Some((Some(now), false)) if now > attempt => Ok(Some(now)),
+                    _ => Err(failed.said(|why| {
+                        fill(
+                            &said.dispatch_refused,
+                            &[
+                                ("workflow", plan.workflow),
+                                ("main", &self.project.main),
+                                ("commit", commit),
+                                ("why", &why),
+                            ],
+                        )
+                    })),
+                }
+            }
+        }
+    }
+
     /// Asks for one full workflow's run on the request's commit, by the call the request names it by, and waits for it
     /// to end ([`GitHub::execute`]). None where it was told to stop; within it, none where a check the project runs first
     /// has failed beside it and no run of the call that was not cancelled stands: none is asked for.
+    ///
+    /// Where `rerun` names a job of a run of the call, the run is not asked for: that job is asked to run again in its
+    /// run, and the wait is for the run's next attempt to end; none is asked for where a check the project runs first
+    /// has failed beside it already.
     async fn run_full(
         &self,
         on: &Wait<'_>,
         request: Request<'_>,
         earlier: Option<Vec<Run>>,
+        rerun: Option<Rerun>,
         stop: &Stop,
     ) -> Result<Option<Option<Ran>>, Failed> {
         let Wait {
@@ -2927,6 +3111,9 @@ impl<A: Api> GitHub<A> {
             ..
         } = *on;
         let call = self.call(request, workflow);
+        if rerun.is_some() && beside_first.is_some_and(|red| !red.borrow().is_empty()) {
+            return Ok(Some(None));
+        }
         // A run asked for in the moment before a first check is seen to fail is cancelled at its first look.
         let earlier = match beside_first.is_some_and(|red| !red.borrow().is_empty()) {
             false => earlier,
@@ -2947,16 +3134,22 @@ impl<A: Api> GitHub<A> {
                 Some(listed)
             }
         };
-        let mut inputs = vec![
-            (full.commit_input.clone(), request.commit.to_string()),
-            (full.call_input.clone(), call.clone()),
-            (full.runner_input.clone(), placed.machine().to_string()),
-        ];
-        inputs.extend(test_stop(&full.test_stop_input, stop));
-        inputs.extend(work_number(&full.work_input, request));
-        if let Some(lot) = request.lot_input {
-            lot.add(workflow, &mut inputs)?;
-        }
+        // A job run again in its run is given no inputs: the run has the ones it was asked for with.
+        let inputs = if rerun.is_some() {
+            Vec::new()
+        } else {
+            let mut inputs = vec![
+                (full.commit_input.clone(), request.commit.to_string()),
+                (full.call_input.clone(), call.clone()),
+                (full.runner_input.clone(), placed.machine().to_string()),
+            ];
+            inputs.extend(test_stop(&full.test_stop_input, stop));
+            inputs.extend(work_number(&full.work_input, request));
+            if let Some(lot) = request.lot_input {
+                lot.add(workflow, &mut inputs)?;
+            }
+            inputs
+        };
         let plan = Plan {
             workflow,
             results: &full.results,
@@ -2972,6 +3165,7 @@ impl<A: Api> GitHub<A> {
             part: Some(part),
             notes: None,
             beside_first,
+            rerun,
         };
         Ok(self.execute(&plan, request.commit, stop, &Junit).await?.map(Some))
     }
@@ -4185,51 +4379,65 @@ impl<A: Api> GitHub<A> {
         let said = self.run_words()?;
         let (fast, slow) = (self.config.fast_poll, self.config.slow_poll);
         let start = self.config.start;
-        let asked = match &plan.earlier {
-            Some(listed) => listed.clone(),
-            None => {
-                let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
-                    return Ok(None);
-                };
-                asked
-            }
-        };
-        // A run cancelled judged nothing, and is passed over: the request asks for another.
-        let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled).map(|r| r.id).collect();
-        if asked.len() == cancelled.len() {
-            // The lookup can finish before the push. A stop during the rest of the push still rules out a new run.
-            if stop.was_told() {
+        // The attempt a run that a job of it was asked to run again in must show before it is taken as ended: none for a run
+        // asked for anew, which has only the one.
+        let mut need: Option<u64> = None;
+        let cancelled: Vec<u64> = if let Some(rerun) = plan.rerun {
+            // The run is the one found before, and is followed by its number from the start.
+            *found = Some(rerun.run);
+            let Some(attempt) = self.rerun_asked(plan, rerun, commit, stop).await? else {
                 return Ok(None);
-            }
-            if plan.measures && plan.runner == HOSTED && !stop.can_measure().await {
-                return Ok(None);
-            }
-            if !plan.measures && !self.config.machines.wait_for_recovery(plan.runner, stop).await? {
-                return Ok(None);
-            }
-            // The inputs are made last, so that the time they may hold is that of the dispatch itself.
-            let inputs = plan.dispatch_inputs(|| self.config.machines.now())?;
-            (self.api.dispatch(workflow, main, &inputs).await).map_err(|failed| {
-                failed.said(|why| {
-                    fill(
-                        &said.dispatch_refused,
-                        &[
-                            ("workflow", workflow),
-                            ("main", main),
-                            ("commit", commit),
-                            ("why", &why),
-                        ],
-                    )
-                })
-            })?;
+            };
+            need = Some(attempt);
+            Vec::new()
         } else {
-            // The run asked for before is found: it is followed by its number from here, which the latest runs may not
-            // hold, and not looked for again among the runs made since the call began at each look.
-            *found = (asked.iter())
-                .filter(|r| !cancelled.contains(&r.id))
-                .map(|r| r.id)
-                .min();
-        }
+            let asked = match &plan.earlier {
+                Some(listed) => listed.clone(),
+                None => {
+                    let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
+                        return Ok(None);
+                    };
+                    asked
+                }
+            };
+            // A run cancelled judged nothing, and is passed over: the request asks for another.
+            let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled).map(|r| r.id).collect();
+            if asked.len() == cancelled.len() {
+                // The lookup can finish before the push. A stop during the rest of the push still rules out a new run.
+                if stop.was_told() {
+                    return Ok(None);
+                }
+                if plan.measures && plan.runner == HOSTED && !stop.can_measure().await {
+                    return Ok(None);
+                }
+                if !plan.measures && !self.config.machines.wait_for_recovery(plan.runner, stop).await? {
+                    return Ok(None);
+                }
+                // The inputs are made last, so that the time they may hold is that of the dispatch itself.
+                let inputs = plan.dispatch_inputs(|| self.config.machines.now())?;
+                (self.api.dispatch(workflow, main, &inputs).await).map_err(|failed| {
+                    failed.said(|why| {
+                        fill(
+                            &said.dispatch_refused,
+                            &[
+                                ("workflow", workflow),
+                                ("main", main),
+                                ("commit", commit),
+                                ("why", &why),
+                            ],
+                        )
+                    })
+                })?;
+            } else {
+                // The run asked for before is found: it is followed by its number from here, which the latest runs may
+                // not hold, and not looked for again among the runs made since the call began at each look.
+                *found = (asked.iter())
+                    .filter(|r| !cancelled.contains(&r.id))
+                    .map(|r| r.id)
+                    .min();
+            }
+            cancelled
+        };
         let began = tokio::time::Instant::now();
         let mut waiting = Waiting::new(began);
         let mut behind = Behind {
@@ -4375,7 +4583,12 @@ impl<A: Api> GitHub<A> {
             // Once the run is found, it is near its end from half the workflow's usual time after the wait began.
             let near_from = mine.as_ref().and(usual).map(|usual| began + usual / 2);
             match mine {
-                Some(run) if run.completed => break run,
+                // A run a job of which was asked to run again is not ended while it shows the attempt before.
+                Some(run)
+                    if run.completed && need.is_none_or(|need| run.attempt.is_some_and(|attempt| attempt >= need)) =>
+                {
+                    break run;
+                }
                 // A check the project runs first failed beside the run: it is cancelled once, and waited for as one
                 // cancelled for its time is.
                 Some(run) if cancelled_at.is_none() && first_failed => {
@@ -6180,6 +6393,7 @@ mod deadline {
             part: None,
             notes: None,
             beside_first: None,
+            rerun: None,
         }
     }
 

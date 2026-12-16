@@ -458,7 +458,7 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_
         "{failed}"
     );
     assert!(
-        failed.contains(&format!("`slow.yml` was run again on the commit {}", commits[2])),
+        failed.contains(&format!("of `slow.yml` did not pass on the commit {}", commits[2])),
         "{failed}"
     );
     let key = |workflow: &str, commit: &str| (workflow.to_string(), commit.to_string());

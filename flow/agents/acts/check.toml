@@ -36,14 +36,15 @@ again_on_main = "What failed again was run on the head of {main}, {head}:\n\n{ru
 flaky = "The test `{test}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 flaky_check = "The check `{check}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 # Where a job of a full workflow did not pass with no failed test of its own to explain it, the check runs that workflow
-# again on the commit, once. A job that passed there is said as `flaky_job` among the check's notes, and kept as an
+# again on the commit, once; where it is the job that sums up the others and no other job did not pass, only that job is
+# run again, in its own run. A job that passed there is said as `flaky_job` among the check's notes, and kept as an
 # observation in the same words: `{job}` its name, `{workflow}` the workflow's, `{commit}` the commit checked, `{failed}`
-# the link of the run it did not pass in, `{again}` the link of the run again, `{step}` the step GitHub lists as the
-# first that failed, as `step_named` says it with `{step}` its name, and nothing where GitHub lists none. A workflow
-# that has such a job again in the run again fails the commit, and `again_whole` says it after what the full workflows
-# found, with `{jobs}` the jobs of the first run that did not pass so, each as `check_named` says it, joined by
-# `tests_between`, and the other words as above.
-flaky_job = "The job `{job}` of `{workflow}` did not pass on the commit {commit} ({failed}){step}, with no failed test of its own, and passed when the check ran `{workflow}` again on that commit ({again}): it may be flaky."
+# the link of the run it did not pass in, `{again}` the link of the run it was run again in (for a job run again in its
+# own run, of its attempts), `{step}` the step GitHub lists as the first that failed, as `step_named` says it with
+# `{step}` its name, and nothing where GitHub lists none. A workflow that has such a job again in the run again fails
+# the commit, and `again_whole` says it after what the full workflows found, with `{jobs}` the jobs of the first run that
+# did not pass so, each as `check_named` says it, joined by `tests_between`, and the other words as above.
+flaky_job = "The job `{job}` of `{workflow}` did not pass on the commit {commit} ({failed}){step}, with no failed test of its own, and passed when the check ran it again on that commit ({again}): it may be flaky."
 step_named = " at the step `{step}`"
 # What the check says of the budgets the project gives the steps its commands took: a file ending `.budgets.csv` beside
 # their files of seconds. It is kept as an observation of the last work of the lot, and fails and holds nothing. Steps
@@ -60,7 +61,7 @@ budget_unit = " for the unit `{unit}`"
 # line breaks, with `{step}`, `{command}`, `{unit}` as `budget_unit` says it, `{budget}` in seconds and `{file}`.
 budget_unmatched = "Every job of the full workflows passed, yet these budgets match no step they ran, so no step was judged by them. A name or a unit in the file may be wrong:\n{rows}"
 budget_unmatched_row = "- the step `{step}` of `{command}`{unit}, budget {budget} s, in `{file}`"
-again_whole = "`{workflow}` was run again on the commit {commit}, once, as {jobs} did not pass with no failed test of its own ({failed}); it did not pass again ({again})."
+again_whole = "{jobs} of `{workflow}` did not pass on the commit {commit} with no failed test of its own ({failed}), and did not pass when run again, once ({again})."
 # A full workflow that did not pass on the commit only by jobs nothing of its own explains, and did not pass again when
 # run again, is read on the head of {main} as well, once for each head; where the check runs it there, `again_on_main`
 # says what its run found. Those that did not pass there either are said as `workflow_on_main_too`, `{workflows}` each

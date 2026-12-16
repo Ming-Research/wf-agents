@@ -1468,6 +1468,29 @@ async fn a_workflow_dispatch_sends_a_json_manifest_as_one_string_input() {
     assert_eq!(asked, json!({"ref":"main","inputs":{"review_manifest":value}}));
 }
 
+// Running a job again is a POST to the job's own rerun, by its number, and only GitHub's 201 takes it: a refusal says
+// GitHub's words, and a 204, which GitHub gives no rerun, is no run again. A script stands in for `gh` that writes each
+// call's arguments to a file; it runs in milliseconds, and no other test holds what is sent to run a job again.
+#[tokio::test]
+async fn a_job_is_run_again_by_a_post_to_its_rerun_and_only_a_201_takes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_pages(dir.path(), &[answer("201 Created", "")]);
+    gh.rerun_job(77).await.expect("GitHub took the job again");
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert!(asked.contains("--method POST"), "{asked}");
+    assert!(asked.contains("repos/o/r/actions/jobs/77/rerun"), "{asked}");
+    let refusal = answer(
+        "403 Forbidden",
+        r#"{"message":"Resource not accessible by integration"}"#,
+    );
+    for (status, answered) in [("403", refusal), ("204", answer("204 No Content", ""))] {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = gh_with_pages(dir.path(), &[answered]);
+        let refused = gh.rerun_job(77).await.expect_err(status);
+        assert!(refused.why.contains(status), "{}", refused.why);
+    }
+}
+
 /// A job of a run as GitHub lists it, that ran and passed.
 fn passed_job(id: u64) -> Value {
     json!({ "id": id, "name": format!("job {id}"), "status": "completed", "conclusion": "success",
