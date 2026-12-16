@@ -3201,8 +3201,14 @@ fn what_the_opening_causes_and_an_observation_of_the_engine_are_told() {
     // The driver opened pauses a work in the store beside the harness's, which is not the one tested from here on.
     h.checking = false;
     let (mut driver, _) = opened.expect("the driver opens, though the records of one work cannot be held");
-    let decision = driver.view(wa).expect("the work is there").decision;
-    assert!(matches!(decision, Decision::Fault(_)), "{decision:?}");
+    let hold = driver.fault_hold(wa).expect("the driver stopped the work");
+    assert!(matches!(
+        hold.cause,
+        Some(driver::FaultCause::Refused(engine::Refused::RunLacks {
+            what: "the time of one of its rounds",
+            ..
+        }))
+    ));
     let mut wanted = before;
     wanted.push(format!("{a} \"a\" is stuck: its records cannot be read as a work's."));
     assert_eq!(told_by(&driver, ours), wanted);

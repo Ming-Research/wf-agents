@@ -174,7 +174,7 @@ pub enum Line {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         left_resets: Option<u64>,
     },
-    /// The work's records cannot be those of a work.
+    /// A fault stopped the work.
     Fault { of: Of, since: u64, now: Now },
     /// The engine cannot work out what the work does now ([`Now::Broken`]), since the last thing that happened to it.
     Broken { of: Of, since: u64, now: Now },
@@ -345,7 +345,7 @@ pub enum Stuck {
     Stalled,
     /// Its work waits in turn for items none of which is going on.
     ItemsNotGoingOn,
-    /// Its work's records cannot be those of a work.
+    /// A fault stopped its work.
     Fault,
 }
 
@@ -1105,7 +1105,9 @@ pub(crate) fn gather(
                 things.push(thing(line, 2, work));
             }
         }
-        if let Some((since, actor)) = unexplained(driver, work) {
+        if !matches!(s.now, Now::Fault { .. })
+            && let Some((since, actor)) = unexplained(driver, work)
+        {
             let line = Line::Unexplained {
                 of: of_item(item),
                 since: since.0,

@@ -19,7 +19,7 @@ use service::Levels;
 use super::{Said, ago, char_start, cut_at};
 use crate::record::{Entry, Found, Record, RecordChange, Walk};
 use crate::works::{
-    Back, Broken, Continues, ItemChanged, QuestionPage, Run, RunEnd, Step, WorkPage, Writer, actor_of, added_by,
+    Back, Broken, Continues, ItemChanged, Now, QuestionPage, Run, RunEnd, Step, WorkPage, Writer, actor_of, added_by,
 };
 
 /// The parts of an item's view, in the order the view gives them.
@@ -229,7 +229,8 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
 fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, before: Option<u64>) -> Vec<Part> {
     let head = head(said, kept);
     let broken = |head: Part, Broken(words): Broken| {
-        let now = said.text("now_broken", &[("words", &words)]);
+        let now = Now::fault_hold(driver, kept).unwrap_or(Now::Broken { words });
+        let now = said.doing_now(kept, &now, None, false);
         let now = format!("{}\n", said.text("now", &[("now", &now)]));
         vec![head, Part::whole("now", now, Vec::new())]
     };

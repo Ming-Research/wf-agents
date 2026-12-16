@@ -1541,6 +1541,9 @@ enum Ending {
 /// that ends it, the merge, finished, the latest finish of all; or cancelled when its item was; or merged outside the
 /// engine when its item was ended as so merged, which the engine did not merge and is counted as no merge of its own.
 fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Option<Ending>, Broken> {
+    if driver.fault_hold(kept.head.number).is_some() {
+        return Ok(None);
+    }
     let view = viewed_at(driver, kept.head.number, at_once)?;
     let Decision::Ended(end) = view.decision else {
         return Ok(None);

@@ -641,7 +641,7 @@ fn an_unreadable_work_cannot_confirm_a_recognized_wait() {
     let plain = Arc::new(plain());
     let on = crate::On::installed_flow(&plain);
     let sample = held(&(plain, on), 1, Vec::new(), Work::default(), None);
-    let decision = decide::Decision::Fault(decide::RecordFault::WithoutEnd);
+    let decision = decide::Decision::Fault(decide::RecordFault::PlaceTwice(Seq(1)));
     let status = check::status(
         &sample,
         &decision,
@@ -658,7 +658,7 @@ fn a_driver_hold_cannot_confirm_a_recognized_wait() {
     let plain = Arc::new(plain());
     let on = crate::On::installed_flow(&plain);
     let mut sample = held(&(plain, on), 1, Vec::new(), Work::default(), None);
-    sample.hold_at_fault(sample.work.clone(), None);
+    sample.hold_at_fault(sample.work.clone(), None, Time(2), None);
     let decision = decide::decide(&sample.flow.flow, &sample.work.records);
     let status = check::status(
         &sample,

@@ -1250,7 +1250,7 @@ mod tests {
             block: "text".into(),
         };
         for decision in [
-            Decision::Fault(decide::RecordFault::WithoutEnd),
+            Decision::Fault(decide::RecordFault::PlaceTwice(Seq(1))),
             stalled,
             at("write", vec![Waited::Slot]),
             at("merge", vec![outside]),

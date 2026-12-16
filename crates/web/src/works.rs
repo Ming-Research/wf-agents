@@ -1,7 +1,6 @@
 //! The items and the works as the pages read them: their own types, named for what the owner reads, made from what
-//! the driver holds, and read back by the command line. Nothing here is decided: what a work does now is the deciding
-//! code's own account of it ([`decide::view`]), so that what is shown and what is decided cannot differ (property
-//! `records-give-the-same-walk`). `client/src/works-api.ts` gives the same types to the pages, field for field.
+//! the driver holds, and read back by the command line. The page uses the driver's hold for a work it stopped, and
+//! the walk's view of the records otherwise. `client/src/works-api.ts` gives the same types to the pages, field for field.
 //!
 //! The pages are given a work's history without the content of what was written: each write says how long its
 //! content is, and the content of a version, of what a round handed in and of a call's result is asked for by itself,
@@ -34,7 +33,7 @@ use decide::{
     Pauser as PauserOf, Records, RunId, Seq, Unrun as UnrunOf, VersionView, View, Waited as WaitedOf, Who,
 };
 use driver::history::{ByAPerson, Tally};
-use driver::{Along, Driver, Kept, Under, Until as UntilOf};
+use driver::{Along, Driver, FaultCause, FaultHold, Kept, Under, Until as UntilOf};
 use flow::Kind;
 use serde::{Deserialize, Serialize};
 use service::{Levels, Projects};
@@ -879,7 +878,7 @@ pub const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Now {
-    /// Its records cannot be those of a work, and nothing is decided on them; in words.
+    /// The work stopped at a fault, with the cause in words.
     Fault { words: String },
     /// The engine could not work out what the work does now, and says why in the words of what it could not read; the
     /// engine goes on with the work, and the rest of the summary is as worked out.
@@ -3353,15 +3352,16 @@ impl Item {
     /// no other item from being given.
     pub(crate) fn of(kept: Kept<'_>, driver: &Driver, every: &EveryWork<'_>, levels: &Levels, now: Time) -> Item {
         let number = kept.head.number;
-        // What waits on the owner is read from the work's view alone, so a work whose records cannot be read still says it.
+        let incomplete = |Broken(words), waits| {
+            let now = Now::fault_hold(driver, kept).unwrap_or(Now::Broken { words });
+            Summary::broken(kept, now, levels, waits)
+        };
         let work = match viewed_at(driver, number, every.at_once) {
-            Ok(view) => Summary::of(kept, &view, driver, every, levels, now)
-                // default: a state that cannot be worked out is given as `Broken` with the reason.
-                .unwrap_or_else(|broken| {
-                    let held = driver.held_at(number, every.at_once);
-                    Summary::broken(kept, broken, levels, waits_of(driver, kept, &view, held, every.at_once))
-                }),
-            Err(broken) => Summary::broken(kept, broken, levels, Vec::new()),
+            Ok(view) => Summary::of(kept, &view, driver, every, levels, now).unwrap_or_else(|broken| {
+                let held = driver.held_at(number, every.at_once);
+                incomplete(broken, waits_of(driver, kept, &view, held, every.at_once))
+            }),
+            Err(broken) => incomplete(broken, Vec::new()),
         };
         Item {
             number: kept.item.number.0,
@@ -3726,11 +3726,9 @@ impl Summary {
 
     /// The work as far as it is certain, where the records the rest of its summary is made from cannot be read, and
     /// why: what its head, its item, its pause, its moments and its pull request say, and the levels its rounds run
-    /// at, and what waits on the owner, which the work's view says, with its state [`Now::Broken`] and
-    /// [`Summary::unreadable`] set.
-    pub(crate) fn broken(kept: Kept<'_>, why: Broken, levels: &Levels, waits: Vec<Wait>) -> Summary {
+    /// at, and what waits on the owner. The current state carries the known fault or the reason the read failed.
+    pub(crate) fn broken(kept: Kept<'_>, now: Now, levels: &Levels, waits: Vec<Wait>) -> Summary {
         let work = kept.work;
-        let now = Now::Broken { words: why.0 };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
         let state = State::of(&now, &waits, &[]);
         Summary {
@@ -4318,6 +4316,9 @@ impl Now {
         at_once: &driver::AtOnce,
         outages: &Outages,
     ) -> Now {
+        if let Some(fault) = Self::fault_hold(driver, kept) {
+            return fault;
+        }
         let number = kept.head.number;
         Now::or_broken(Now::of(
             kept,
@@ -4327,6 +4328,24 @@ impl Now {
             &driver.along_of(number),
             &Others::of(driver, number, at_once),
         ))
+    }
+
+    pub(crate) fn fault_hold(driver: &Driver, kept: Kept<'_>) -> Option<Now> {
+        driver
+            .fault_hold(kept.head.number)
+            .map(|hold| Now::from_hold(kept, hold))
+    }
+
+    fn from_hold(kept: Kept<'_>, hold: &FaultHold) -> Now {
+        let words = match &hold.cause {
+            Some(FaultCause::Refused(engine::Refused::WithoutEnd(_))) => {
+                "what is decided on the work's records leads to deciding again without end".to_string()
+            }
+            Some(FaultCause::Refused(refused)) => driver::refused_clause(&kept.flow.waits, refused),
+            Some(FaultCause::Unsaved(fault)) => service::store_fault_words(fault),
+            None => "the cause is unknown".to_string(),
+        };
+        Now::Fault { words }
     }
 
     /// What the work does now. Of what holds it back, its own pause is said first, then the stop of the engine, then the
@@ -4824,7 +4843,12 @@ impl WorkPage {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        Self::read(driver, levels, kept, (now, cut), summary, &driver.at_once()).map(Some)
+        Self::read(driver, levels, kept, (now, cut), summary, &driver.at_once())
+            .map(Some)
+            .map_err(|broken| match Now::fault_hold(driver, kept) {
+                Some(Now::Fault { words }) => Broken(format!("the work cannot go on: {words}. {}", broken.0)),
+                _ => broken,
+            })
     }
 
     pub(crate) fn of_at(
@@ -4918,7 +4942,7 @@ impl WorkPage {
         }
         // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
         // owner's words.
-        let ended = matches!(view.decision, Decision::Ended(_));
+        let ended = driver.fault_hold(number).is_none() && matches!(view.decision, Decision::Ended(_));
         Ok(WorkPage {
             summary,
             title: kept.item.title.clone(),
@@ -11622,12 +11646,25 @@ pub(crate) mod tests {
             None,
         )
         .expect("the levels are made");
-        let summary = Summary::broken(kept, Broken(words.clone()), &levels, Vec::new());
+        let summary = Summary::broken(kept, Now::Broken { words: words.clone() }, &levels, Vec::new());
         assert_eq!(summary.now, Now::Broken { words: words.clone() });
         assert_eq!(summary.state, State::Broken);
         // What waits on the owner is what the state is, as it is for every summary.
-        let waiting = Summary::broken(kept, Broken(words.clone()), &levels, vec![owner_wait()]);
+        let waiting = Summary::broken(kept, Now::Broken { words: words.clone() }, &levels, vec![owner_wait()]);
         assert_eq!(waiting.state, State::Owner);
+        let held = FaultHold {
+            since: Time(2000),
+            cause: None,
+        };
+        let fault = Summary::broken(kept, Now::from_hold(kept, &held), &levels, Vec::new());
+        assert_eq!(
+            fault.now,
+            Now::Fault {
+                words: "the cause is unknown".to_string()
+            }
+        );
+        assert_eq!(fault.state, State::Stuck);
+        assert!(fault.unreadable);
         assert!(summary.unreadable);
         assert_eq!((summary.number, summary.item, summary.flow.as_str()), (1, 1, "small"));
         assert_eq!(summary.last, Some(1500));
