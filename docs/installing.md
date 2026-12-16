@@ -318,6 +318,11 @@ The engine lands a work's merge on main itself, and what lands is the commit the
 check makes it outside the work's branch: main's head is its parent, the work's head is its second parent where the
 project merges by `merge` or the repository is local, and its tree is the two merged.
 
+When the engine advances a checked-out local main to a fetched head or a checked commit, Git refuses an update that
+would overwrite an ignored file and preserves the checkout's files and current commit. After a GitHub fetch, the
+engine uses the fetched head and logs the reason for the refusal. In a local repository, the merge reports Git's
+reason for each checked work that was to land.
+
 A project may let several works be checked and merged together, as a lot (`lot_most` of `[pull_request]`, 1 where left
 out): the works that have waited longest for the project's turn, in that order, each told the list. Each work's commit
 is made on the commit of the work before it, the first on main, and the full workflows run on the last commit alone,

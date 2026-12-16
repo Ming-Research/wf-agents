@@ -287,7 +287,7 @@ impl Host for Local {
                 self.project.main
             )));
         }
-        git::git(Git::Change, repo, &["merge", "--ff-only", "--quiet", &last.checked]).await?;
+        git::fast_forward_main(repo, &last.checked).await?;
         Ok(Pushed::Landed)
     }
 
