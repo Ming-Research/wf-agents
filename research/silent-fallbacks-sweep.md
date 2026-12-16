@@ -5,7 +5,11 @@ default or normal, and nothing says so. Principle nothing-passes-for-normal asks
 the owner or the architect already sees. This is the record of the sweep that work #572 made of the non-test code of
 `crates/{backup,carry,claude,context,decide,driver,engine,flow,program,reading,service,store,web,wf-agents,work}` and
 `client/src` on 2026-11-29, after the audit of 2026-11-26 had found the first ones. `crates/program` has no hit. The
-files of `crates/carry_base/src` named below were in `crates/carry/src` when the sweep was made.
+files of `crates/carry_base/src` named below were in `crates/carry/src` when the sweep was made. `keychain.rs` is in
+`crates/carry/src` again, and `zone_offset` is in `crates/carry/src/outside.rs`: both run their program by
+`carry::output_blocking`, so that the three functions of `keychain.rs` named below as `reader`, `waited` and `pipe` are
+gone, and a pipe that cannot be read to its end is refused by the shared run (`Pipes::into_kept`, test
+`a_pipe_that_cannot_be_read_to_its_end_is_kept_with_why` in `crates/carry/src/process.rs`).
 
 ## How the hits were found
 
@@ -113,7 +117,7 @@ share a line. A line says the function, a class, and why.
 - crates/carry_base/src/failure.rs:reaches — default is right: the function answers whether the host resolves and takes a connection, so a failure to resolve or connect is the answer "no".
 - crates/carry_base/src/failure.rs:Class::of — not a fallback: a status with no class gives none, and `failure::of` then goes on to the words and does not take the failure as passing.
 - crates/carry_base/src/failure.rs:Class::kind — default is right: a refusal whose words tell no kind is `Other`, which pauses the work with why, not `Passing`.
-- crates/carry_base/src/failure.rs:zone_offset — not a fallback: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the reset not being known.
+- crates/carry_base/src/failure.rs:zone_offset (now crates/carry/src/outside.rs) — not a fallback: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the reset not being known.
 - crates/carry/src/git.rs:cat_file — not a fallback: a timeout is returned as an error naming the limit.
 - crates/carry/src/git.rs:batch — default is right: a missing separator after the last object is harmless, and a size that cannot be read, or output that ends early, is an error.
 - crates/carry/src/git.rs:start — not a fallback: any exit code of `merge-base` other than 0 or 1 is returned as an error.
@@ -216,12 +220,12 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/kept.rs:size — default is right: a text that is not there takes no room, which is zero bytes, and is counted so.
 - crates/carry/src/kept.rs:back — default is right: a program that failed and gave no reason is said with the words for no reason given, not shown as a pass.
 - crates/carry/src/kept.rs:doing — not a fallback: the strip of the data directory only shortens the name of a file in a message.
-- crates/carry_base/src/keychain.rs:Keychain::run — default is right: an output pipe whose reader thread was lost reads as empty, and an empty token is refused by `token` and an empty message is filled with the program's exit status.
-- crates/carry_base/src/keychain.rs:reader — fixed here: a pipe that cannot be read to its end is why and no longer the part read taken as the whole; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
-- crates/carry_base/src/keychain.rs:waited — default is right: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill and wait after the time is up are a best-effort clean-up of a process already given up on.
-- crates/carry_base/src/keychain.rs:Keychain::token — not a fallback: only a trailing newline is stripped, and an empty or non-text token is refused.
-- crates/carry_base/src/keychain.rs:Keychain::let_go — not a fallback: only an item that is not there (the NOT_FOUND code) counts as let go and every other end is the error.
-- crates/carry_base/src/keychain.rs:Keychain::pipe — fixed here: a pipe that fails before its end, or whose reading thread panics, is why and not the part read as the whole; a pipe the program was never given has no bytes; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
+- crates/carry/src/keychain.rs:Keychain::run — default is right: an output pipe whose reader thread was lost reads as empty, and an empty token is refused by `token` and an empty message is filled with the program's exit status.
+- crates/carry/src/keychain.rs:reader (removed since) — fixed here: a pipe that cannot be read to its end is why and no longer the part read taken as the whole; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
+- crates/carry/src/keychain.rs:waited (removed since) — default is right: a failed `try_wait` is tried again until the time is up and then said as no answer, and the kill and wait after the time is up are a best-effort clean-up of a process already given up on.
+- crates/carry/src/keychain.rs:Keychain::token — not a fallback: only a trailing newline is stripped, and an empty or non-text token is refused.
+- crates/carry/src/keychain.rs:Keychain::let_go — not a fallback: only an item that is not there (the NOT_FOUND code) counts as let go and every other end is the error.
+- crates/carry/src/keychain.rs:Keychain::pipe (removed since) — fixed here: a pipe that fails before its end, or whose reading thread panics, is why and not the part read as the whole; a pipe the program was never given has no bytes; test: a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole.
 - crates/carry/src/lib.rs:carry_keeping — default is right: no tokens given means use the login keychain, which the doc says, and an unset `HOME` means there is no home directory to withhold from the agents' view.
 - crates/carry/src/outside.rs:Check::found — fixed here: a look at the network that panicked was read as a network that does not reach the service and is now said to have failed, with the panic; test: a_look_at_the_network_that_panics_is_said_so_and_not_taken_for_a_network_that_is_down.
 - crates/carry/src/outside.rs:Check::asked — fixed here: a clock that cannot be read no longer makes the reset of a usage limit from time 0: the reset is none and the words say why; test: a_limit_whose_reset_is_a_time_of_day_has_no_reset_where_the_clock_cannot_be_read_and_the_words_say_so.

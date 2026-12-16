@@ -17,8 +17,6 @@ use std::time::Duration;
 use decide::run::Failure;
 use program::{Fields, Program};
 
-use crate::programs::Purpose;
-
 /// How long a look at the network waits for the service's host to take a connection.
 const LOOK_WAIT: Duration = Duration::from_secs(5);
 
@@ -180,31 +178,6 @@ pub fn resets(
         return (passed <= JUST_PASSED as u64 * 1000).then_some(now);
     }
     (at - now <= FURTHEST).then_some(at)
-}
-
-/// A time zone's distance from UTC in seconds, as `date` gives it there; the local one for none.
-pub fn zone_offset(zone: Option<&str>) -> Option<i64> {
-    let mut c = crate::programs::command_std(Purpose::ZoneOffset);
-    c.arg("+%z");
-    if let Some(z) = zone {
-        c.env("TZ", z);
-    }
-    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
-    // reset not being known.
-    let out = c.output().ok()?;
-    let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let (sign, digits) = match t.split_at_checked(1)? {
-        ("-", d) => (-1, d),
-        ("+", d) => (1, d),
-        _ => return None,
-    };
-    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
-    // reset not being known.
-    let h: i64 = digits.get(..2)?.parse().ok()?;
-    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
-    // reset not being known.
-    let m: i64 = digits.get(2..4)?.parse().ok()?;
-    Some(sign * (h * 3600 + m * 60))
 }
 
 #[cfg(test)]

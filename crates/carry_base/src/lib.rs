@@ -8,7 +8,6 @@
 //!   their values.
 //! - [`account`]: the account the agents' program makes its calls under: the variables it is given of it, the token
 //!   or the login directory of the account in use, the program's directory, and the usage its stream says.
-//! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
 //! - [`session`]: the sessions of each line of each work, worked out from the installation's id.
 //! - [`permissions`]: what the agents of a line may run, and what they are told of it.
 //! - [`programs`]: the one entry by which every program is started, for a purpose of its list, and what the
@@ -37,7 +36,6 @@ pub mod comparing;
 mod cost;
 pub mod failure;
 pub mod guard;
-pub mod keychain;
 pub mod permissions;
 pub mod programs;
 pub mod returns;

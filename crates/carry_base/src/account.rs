@@ -1,5 +1,5 @@
 //! The account the agents' program makes its calls under, as the carrier gives it. The owner adds accounts, each a
-//! name and a credential: a long-lived token the program makes, kept in the login keychain ([`crate::keychain`]), or,
+//! name and a credential: a long-lived token the program makes, kept in the login keychain (by the crate `carry`), or,
 //! for a program whose sign-in has no such token, a login directory the engine makes in the data directory
 //! ([`LOGINS`]), in which the owner signs the program in and which the program renews the sign-in of itself. The
 //! account in use is the engine's own state, handed out with every round, and the program is given the credential of
@@ -556,8 +556,9 @@ mod tests {
         }
     }
 
-    /// What keeps both a token under the name `plan` and the login directory of an account of that name, as the carrier
-    /// has them where a login was left behind by an account removed while a start ran in it.
+    /// What keeps tokens in memory and enters the login directories of the accounts of one program: both a token under
+    /// the name `plan` and the login directory of an account of that name, as the carrier has them where a login was
+    /// left behind by an account removed while a start ran in it.
     struct Both {
         kept: service::KeptTokens,
         logins: Arc<Logins>,
@@ -593,9 +594,10 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let logins = logins(data.path());
         signed_in(&logins);
-        let keychain = crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil())
-            .with_logins_of("codex", Some(logins.clone()));
-        let tokens: Arc<dyn Tokens> = Arc::new(keychain);
+        let tokens: Arc<dyn Tokens> = Arc::new(Both {
+            kept: service::KeptTokens::new(),
+            logins: logins.clone(),
+        });
         let under = credential_of(&tokens, Some(&account("plan", AccountKind::Login)), NONE)
             .await
             .expect("a login");
@@ -644,9 +646,10 @@ mod tests {
     #[tokio::test]
     async fn a_login_account_whose_directory_is_gone_is_to_be_signed_in_again_and_not_a_token_that_cannot_be_read() {
         let data = tempfile::tempdir().unwrap();
-        let keychain = crate::keychain::Keychain::new(Path::new("/nowhere/security"), &uuid::Uuid::nil())
-            .with_logins_of("codex", Some(logins(data.path())));
-        let tokens: Arc<dyn Tokens> = Arc::new(keychain);
+        let tokens: Arc<dyn Tokens> = Arc::new(Both {
+            kept: service::KeptTokens::new(),
+            logins: logins(data.path()),
+        });
         let lacking = credential_of(&tokens, Some(&account("plan", AccountKind::Login)), NONE)
             .await
             .err()

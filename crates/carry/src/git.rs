@@ -239,11 +239,18 @@ fn build(purpose: Git, dir: &Path, with: &With, args: &[&str]) -> std::process::
     command
 }
 
+/// How long a git command that is waited for in a thread may take: the reads that use it, of one object or one path of a
+/// commit, end in milliseconds, so one that has not ended in this long is hung and is stopped. A thread that runs it is
+/// waited for as the engine stops in order, so this is also the most that stop waits for it.
+const BLOCKING_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Runs git for the purpose in the directory and waits for it in the thread that calls, for the places that are not
-/// tasks: what it printed and how it ended, or why it cannot be started. It is given no time to end in, as the reads of
-/// one object or one path of a commit that use it end at once.
-pub(crate) fn blocking(purpose: Git, dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
-    build(purpose, dir, &With::default(), args).output()
+/// tasks, as [`said_with`] does in a task ([`crate::process::output_blocking`]): in a group of its own, with
+/// [`BLOCKING_LIMIT`], its end waited for and not its pipes', and what it left stopped. What it printed and how it
+/// ended; or why it cannot be run or did not end in time.
+pub(crate) fn blocking(purpose: Git, dir: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    crate::process::output_blocking(build(purpose, dir, &With::default(), args), &[], BLOCKING_LIMIT)
+        .map_err(String::from)
 }
 
 /// Runs git in the directory as [`blocking`] does, for the settings page's keeping of the installation's file
@@ -251,7 +258,7 @@ pub(crate) fn blocking(purpose: Git, dir: &Path, args: &[&str]) -> std::io::Resu
 /// cannot take the engine's crates in, and is given it as a function; it reads the answer itself, since only it says
 /// what an exit code means for each of its questions.
 pub fn blocking_settings(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
-    blocking(Git::Settings, dir, args)
+    blocking(Git::Settings, dir, args).map_err(std::io::Error::other)
 }
 
 /// Runs git for the purpose in the directory and gives its standard output; or says what failed, with what git said.
@@ -416,27 +423,15 @@ pub(crate) struct Found {
 
 /// The objects these names name, each with what it is and its content, in their order, as one run of
 /// `git cat-file --batch` in the directory gives them, waited for in the thread that calls as [`blocking`] is; none for
-/// a name that names no object, or more than one. The names are given on git's input, which they must fit in the pipe
-/// before git is read from: a few short names do. One start of git answers every name.
+/// a name that names no object, or more than one. The names are given on git's input, which is written while its output
+/// is read, as [`contents`] gives them. One start of git answers every name.
 pub(crate) fn blocking_found(purpose: Git, dir: &Path, names: &[&str]) -> Result<Vec<Option<Found>>, String> {
-    use std::io::Write;
     if let Some(name) = names.iter().find(|name| unreadable(name)) {
         return Err(unreadable_said(name));
     }
-    let mut reading = build(purpose, dir, &With::default(), &["cat-file", "--batch"]);
-    reading
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = reading.spawn().map_err(|e| format!("git cannot be run: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("git cat-file was given no input")?;
+    let reading = build(purpose, dir, &With::default(), &["cat-file", "--batch"]);
     let input: String = names.iter().map(|name| format!("{name}\n")).collect();
-    stdin
-        .write_all(input.as_bytes())
-        .map_err(|e| format!("git cat-file: {e}"))?;
-    // Closed once written, so that git ends.
-    drop(stdin);
-    let output = child.wait_with_output().map_err(|e| format!("git cat-file: {e}"))?;
+    let output = crate::process::output_blocking(reading, input.as_bytes(), BLOCKING_LIMIT).map_err(String::from)?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr).trim_end().to_string();
         return Err(format!("git cat-file --batch failed in {}: {said}", dir.display()));

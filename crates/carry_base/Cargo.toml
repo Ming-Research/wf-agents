@@ -18,7 +18,7 @@ serde.workspace = true
 serde_json.workspace = true
 service = { path = "../service" }
 store = { path = "../store" }
-# The files a round's hooks read and write, the children the engine starts, and the keychain's calls off the loop.
+# The files a round's hooks read and write, the children the engine starts, and the accounts' calls off the loop.
 tokio = { workspace = true, features = ["fs", "process", "rt"] }
 toml.workspace = true
 uuid.workspace = true
@@ -31,8 +31,6 @@ claude = { path = "../claude" }
 codex = { path = "../codex" }
 # What is written beside the repository's flows, read once for a process.
 repo_flows = { path = "../repo_flows" }
-# The look in the keychain's test whether a program that did not answer is still running, by the system's call itself.
-rustix = { workspace = true, features = ["process"] }
 tempfile.workspace = true
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }

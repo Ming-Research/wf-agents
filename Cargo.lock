@@ -202,7 +202,6 @@ dependencies = [
  "flow",
  "program",
  "repo_flows",
- "rustix",
  "serde",
  "serde_json",
  "service",

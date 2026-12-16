@@ -13,7 +13,11 @@
 //! A program run for what it prints, as git, `gh`, `curl` and the agents' program's short request are, runs the same
 //! way ([`output_given`]): in a process group of its own, waited for until it ends, not until its pipes close, with what
 //! it left in its group stopped as it ends, and its pipes read of what they hold at its end ([`Pipes::until`]). Only a
-//! round's program has a group stopper and its descendants' groups noted.
+//! round's program has a group stopper and its descendants' groups noted. A place that waits for such a program in a
+//! thread of its own, with no task to wait in, runs it by [`output_blocking`], which is the same run in a thread and a
+//! runtime made for it, so that the program has a limit and a group there too. The engine, as it stops in order, drops
+//! the run of a program waited for in a task, which kills its group; one waited for in a thread is waited for to its end
+//! or its limit, since a runtime waits for the blocking task that holds it.
 //!
 //! A program may start what puts itself in a process group of its own, as a command line runs each command its model
 //! asks for: such a group outlives a stop of the program's. So while the program runs, the groups its descendants lead
@@ -1304,7 +1308,7 @@ pub(crate) fn shell_given(
 
 /// Why a program run for what it prints gave none: the kind is the type, so that nothing reads the words to tell it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Unrun {
+pub enum Unrun {
     /// It could not be run, as the system says.
     Cannot(String),
     /// It did not end within the limit, and was stopped.
@@ -1341,6 +1345,45 @@ pub(crate) async fn output_given(
     limit: Duration,
 ) -> Result<std::process::Output, Unrun> {
     output_with(command, stdin, limit, PACE).await
+}
+
+/// Runs the program as [`output_given`] does, for a place that waits for it in a thread, not in a task: the same run,
+/// by a runtime of its own made for the one run, in a thread of its own, so that it may be called in a task's thread
+/// as well as in a plain one. The program is given a group of its own, a limit, its end waited for and not its pipes',
+/// and what it left in its group stopped, as in a task. Why it cannot be run, or that it did not end within the limit
+/// and was stopped, is given as [`Unrun`]. A runtime is made for each run, and not one kept for all, since the places that call it
+/// run a program a few times as a page is saved or a project's declaration is read, which a shared runtime and the
+/// state it would keep for them would not make cheaper.
+///
+/// A task that holds this call is waited for by the runtime that holds it as the engine stops in order, so what it runs
+/// is waited for to its end or to `limit`, which a caller therefore gives as short as the program's own end needs.
+pub fn output_blocking(
+    command: std::process::Command,
+    stdin: &[u8],
+    limit: Duration,
+) -> Result<std::process::Output, Unrun> {
+    let program = crate::programs::named(command.get_program());
+    let named = program.clone();
+    std::thread::scope(|scope| -> Result<std::process::Output, Unrun> {
+        let run = std::thread::Builder::new()
+            .name("short command".to_string())
+            .spawn_scoped(scope, move || -> Result<std::process::Output, Unrun> {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| {
+                        Unrun::Cannot(format!("{named} cannot be run: no runtime could be made for it: {e}"))
+                    })?;
+                runtime.block_on(output_given(Command::from(command), stdin, limit))
+            })
+            .map_err(|e| {
+                Unrun::Cannot(format!(
+                    "{program} cannot be run: no thread could be started for it: {e}"
+                ))
+            })?;
+        run.join()
+            .map_err(|_| Unrun::Cannot(format!("the thread that ran {program} ended in a panic")))?
+    })
 }
 
 /// Kills the process group it names where it is dropped before it is let go of: a short command whose run is dropped
@@ -3119,6 +3162,164 @@ while [ ! -s '{file}' ]; do sleep 0.001; done"#,
             gone(started).await,
             "what the command started runs on after its run was dropped"
         );
+    }
+
+    /// Whether the process is gone within ten seconds, in a thread that waits for it; it is killed where it is not.
+    fn gone_in_a_thread(process: u32) -> bool {
+        let began = std::time::Instant::now();
+        loop {
+            let said = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &process.to_string()])
+                .output()
+                .expect("ps runs");
+            let stat = String::from_utf8_lossy(&said.stdout);
+            if stat.trim().is_empty() || stat.trim().starts_with('Z') {
+                return true;
+            }
+            if began.elapsed() > Duration::from_secs(10) {
+                // default: the process is only killed so that a failed test leaves none behind.
+                let _ = std::process::Command::new("kill")
+                    .args(["-s", "KILL", &process.to_string()])
+                    .status();
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The process number a shell command of a test wrote in the file as it began.
+    fn said_process(file: &Path) -> u32 {
+        std::fs::read_to_string(file)
+            .expect("the command said its process")
+            .trim()
+            .parse()
+            .expect("a process number")
+    }
+
+    /// A shell command that starts a process that sleeps, says its number in the file, prints `done` and ends: the
+    /// process holds the command's pipes after it ended.
+    fn leaving_a_process(file: &Path) -> std::process::Command {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", &format!("sleep 1000 & echo $! > '{}'; echo done", file.display())]);
+        command
+    }
+
+    /// Runs a command that ends leaving a process holding its pipes by [`output_blocking`], and says it is given at its
+    /// end with what it printed and what it left is stopped.
+    fn a_run_ends_with_the_program_and_stops_what_it_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("left");
+        let began = std::time::Instant::now();
+        let ran = output_blocking(leaving_a_process(&file), &[], Duration::from_secs(60)).expect("the command ends");
+        let took = began.elapsed();
+        let left = said_process(&file);
+        let stopped = gone_in_a_thread(left);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "done\n");
+        assert!(ran.status.success(), "{ran:?}");
+        assert!(took < Duration::from_secs(10), "the command was waited for {took:?}");
+        assert!(stopped, "what the command left runs on after it ended");
+    }
+
+    // A short command waited for in a plain thread is given at its end with what it printed though a process it left
+    // holds its pipes, and what it left is stopped: the end of its pipes is not waited for, as the standard library's
+    // `output` does, to the thousand seconds the process sleeps. Fails where the command is read to the end of its pipes
+    // or what it left runs on. A few milliseconds.
+    #[test]
+    fn a_short_command_run_in_a_thread_is_given_at_its_end_and_what_it_left_is_stopped() {
+        a_run_ends_with_the_program_and_stops_what_it_left();
+    }
+
+    // The same in a thread of a runtime that runs tasks, as the engine's places that wait for a command are: a runtime
+    // may not be started in a thread that a runtime runs a task in, so the run has a thread of its own. Fails where the
+    // run is started in the caller's thread.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_short_command_run_in_a_task_s_thread_is_given_at_its_end_and_what_it_left_is_stopped() {
+        a_run_ends_with_the_program_and_stops_what_it_left();
+    }
+
+    // A short command waited for in a thread that does not end within its limit is stopped with what it started in its
+    // group and said not to have ended, whatever it was run from: the run has a thread of its own either way, which the
+    // test above and the one below show for a run that ends and for one that is given up, so this one is run once. Fails
+    // where only the program is killed, the limit is not kept or what it started is left running. The input is given to a
+    // command by the same call, which `blocking_found`'s test reads back. A tenth of a second of the real clock and a
+    // little over: the shell starts what it holds in a few milliseconds, which the limit leaves ten times over; the kind
+    // of the failure is told, not its words, which say whole seconds.
+    #[test]
+    fn a_short_command_run_in_a_thread_that_does_not_end_is_given_up_at_its_limit_with_its_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("started");
+        let mut command = std::process::Command::new("sh");
+        command.args([
+            "-c",
+            &format!("sleep 1000 >/dev/null 2>&1 & echo $! > '{}'; wait", file.display()),
+        ]);
+        let began = std::time::Instant::now();
+        let given_up = output_blocking(command, &[], Duration::from_millis(100)).expect_err("given up");
+        let took = began.elapsed();
+        let started = said_process(&file);
+        let stopped = gone_in_a_thread(started);
+        let Unrun::Timeout(why) = given_up else {
+            panic!("not said to be given up at its limit: {given_up:?}");
+        };
+        assert!(why.contains("was stopped"), "{why}");
+        assert!(took < Duration::from_secs(8), "the command was waited for {took:?}");
+        assert!(stopped, "what the command started runs on after it was given up");
+    }
+
+    // A command that cannot be started is said so by its name and the system's words. Fails where it is said as a
+    // command that ended.
+    #[test]
+    fn a_short_command_that_cannot_be_started_in_a_thread_is_said_so() {
+        let unrun = output_blocking(
+            std::process::Command::new("/nowhere/no-such-program"),
+            &[],
+            Duration::from_secs(5),
+        )
+        .expect_err("it cannot be run");
+        let Unrun::Cannot(why) = unrun else {
+            panic!("not said to be one that cannot be run: {unrun:?}");
+        };
+        assert!(why.contains("cannot be run"), "{why}");
+        assert!(why.contains("/nowhere/no-such-program"), "{why}");
+    }
+
+    // A runtime dropped while a blocking task of it runs a short command waits for the task, so a command run in a
+    // thread is waited for to its end or its limit as the engine stops in order, and then it has been given up as one
+    // that did not end, its group gone: the limit is what bounds the stop. It is also the run of a command given up from
+    // a thread of a runtime. Fails where the runtime does not wait, the command is not given up or its group is left
+    // running. A tenth of a second of the real clock and a little over.
+    #[test]
+    fn a_runtime_dropped_while_a_short_command_runs_in_a_thread_waits_for_it_to_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("started");
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", &format!("echo $$ > '{}'; exec sleep 1000", file.display())]);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (sent, ended) = std::sync::mpsc::channel();
+        let began = std::time::Instant::now();
+        drop(runtime.spawn_blocking(move || {
+            // default: the test holds the receiver until after the runtime is dropped, so the send cannot fail.
+            let _ = sent.send(output_blocking(command, &[], Duration::from_millis(100)));
+        }));
+        while !std::fs::read_to_string(&file).is_ok_and(|text| text.ends_with('\n')) {
+            assert!(began.elapsed() < Duration::from_secs(10), "the command did not begin");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        drop(runtime);
+        // The run began after `began` and ends at its limit at the soonest, so a runtime that did not wait is back sooner.
+        let waited = began.elapsed();
+        let started = said_process(&file);
+        let stopped = gone_in_a_thread(started);
+        let given_up = ended.try_recv().expect("the task ended before the runtime was dropped");
+        assert!(
+            waited >= Duration::from_millis(100),
+            "the runtime did not wait: {waited:?}"
+        );
+        assert!(matches!(given_up, Err(Unrun::Timeout(_))), "{given_up:?}");
+        assert!(stopped, "the command runs on after the runtime was dropped");
     }
 
     // A shell given an environment of its own is started by its path, so that the standard library starts it with

@@ -4,6 +4,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use carry::building::{Build, Github, TAR};
 use carry::programs::{Purpose, command_std};
@@ -17,6 +18,17 @@ use crate::talk;
 
 /// What the build workflow's tar holds: the program.
 const PROGRAM: &str = "wf-agents";
+
+/// How long `tar` is given to unpack the artifact, a program of some megabytes: it ends in a second or two, so one that
+/// has not ended in this long is hung and is stopped.
+const UNPACK_WAIT: Duration = Duration::from_secs(120);
+
+/// How long the new program is given to say its version: it ends at once.
+const VERSION_WAIT: Duration = Duration::from_secs(30);
+
+/// How long the new program is given to check the installation: it reads the settings and the flows it carries, which
+/// takes seconds, and starts nothing that waits on the network.
+const CHECK_WAIT: Duration = Duration::from_secs(120);
 
 pub(super) struct Real {
     data: PathBuf,
@@ -106,13 +118,10 @@ impl Outside for Real {
 pub(super) fn unpack(tar: &[u8], into: &Path) -> Result<PathBuf, String> {
     let file = into.join(TAR);
     std::fs::write(&file, tar).map_err(|e| format!("{}: {e}", file.display()))?;
-    let ran = command_std(Purpose::Unpack)
-        .arg("-xf")
-        .arg(&file)
-        .arg("-C")
-        .arg(into)
-        .output()
-        .map_err(|e| format!("`tar` cannot be run to unpack the artifact: {e}"))?;
+    let mut command = command_std(Purpose::Unpack);
+    command.arg("-xf").arg(&file).arg("-C").arg(into);
+    let ran = carry::output_blocking(command, &[], UNPACK_WAIT)
+        .map_err(|e| format!("the artifact cannot be unpacked: {}", String::from(e)))?;
     if !ran.status.success() {
         return Err(format!("the artifact cannot be unpacked: {}", said_by(&ran.stderr)));
     }
@@ -126,8 +135,10 @@ pub(super) fn unpack(tar: &[u8], into: &Path) -> Result<PathBuf, String> {
 
 /// What the program says to `--version`.
 pub(super) fn version_of(program: &Path) -> Result<String, String> {
-    let ran = (command_std(Purpose::Installed(program)).arg("--version").output())
-        .map_err(|e| format!("{}: the program cannot be run: {e}", program.display()))?;
+    let mut command = command_std(Purpose::Installed(program));
+    command.arg("--version");
+    let ran = carry::output_blocking(command, &[], VERSION_WAIT)
+        .map_err(|e| format!("{}: the program cannot be run: {}", program.display(), String::from(e)))?;
     if !ran.status.success() {
         return Err(format!(
             "{}: `--version` failed: {}",
@@ -147,8 +158,12 @@ pub(super) fn check_with(program: &Path, data: &Path, settings: &Path) -> Result
         .arg(data)
         .arg("--settings")
         .arg(settings);
-    match command.output() {
-        Err(e) => Err(vec![format!("{}: the program cannot be run: {e}", program.display())]),
+    match carry::output_blocking(command, &[], CHECK_WAIT) {
+        Err(e) => Err(vec![format!(
+            "{}: the program cannot be run: {}",
+            program.display(),
+            String::from(e)
+        )]),
         Ok(ran) if ran.status.success() => Ok(()),
         Ok(ran) => {
             let said = |bytes: &[u8]| -> Vec<String> {

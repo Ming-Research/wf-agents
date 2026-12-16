@@ -5,8 +5,8 @@
 //!
 //! The modules of the carriers that, with their tests, use nothing of the carriers outside them are the crate
 //! `carry_base` beneath this one, and its public modules are named again here as this crate's own: [`settings`],
-//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`keychain`], [`guard`],
-//! [`programs`] and [`comparing`].
+//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`guard`], [`programs`] and
+//! [`comparing`].
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
 //!   their values.
@@ -39,7 +39,8 @@
 //! - `held` and `process`: what a carrier holds while it carries something out, and the programs it runs to do so.
 //! - [`account`]: the account the agents' program makes its calls under: the variables it is given of it, the token
 //!   or the login directory of the account in use, the program's directory, and the usage its stream says.
-//! - [`keychain`]: the tokens of the accounts, kept in the login keychain.
+//! - [`keychain`]: the tokens of the accounts, kept in the login keychain through `security`, which it runs in a thread
+//!   by [`output_blocking`], as everything that runs a short program there does.
 
 #![cfg_attr(
     test,
@@ -64,6 +65,7 @@ mod held;
 mod hold;
 mod host;
 mod kept;
+pub mod keychain;
 pub mod live;
 pub mod look;
 pub mod outside;
@@ -81,9 +83,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acts::Acts;
-pub use carry_base::{
-    account, cli, comparing, failure, guard, keychain, permissions, programs, returns, session, settings,
-};
+pub use carry_base::{account, cli, comparing, failure, guard, permissions, programs, returns, session, settings};
 use host::Host;
 use live::Swap;
 pub use program::Registry;
@@ -96,7 +96,7 @@ pub use acts::{Head, Line, LineWatch, MAIN, RECENT, WATCH, Watch, Words, faults,
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use host::github::{GhOffsite, Keeping, NIGHTLY_EVERY, Nightly, Starts, UPLOAD_RATE, building};
-pub use process::{STOP_WAIT, TAIL};
+pub use process::{STOP_WAIT, TAIL, Unrun, output_blocking};
 pub use settings::{InstallNeeds, Programs, Settings, Wait};
 pub use tools::{Cancel, Limits, QUERY, Querying, RUN_TESTS};
 

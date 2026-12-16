@@ -43,10 +43,17 @@ The agents' program gives its output as a stream of JSON, one line for each thin
 - replaced: Giving the message as plain input was on main; the owner changed it, because the old engine streamed it, and a stream can carry pictures.
 
 ### decision an-agent-ends-with-the-engine
-An agent's program is stopped as the engine's process ends, however it ends, by a small shell in its own group; a short command's group is killed at its limit and as the engine stops in order.
+An agent's program is stopped as the engine's process ends, however it ends, by a small shell in its own group.
 - replaced: Letting the agents' programs outlive the engine, with the next engine stopping them before it runs a round, was on main; the owner changed it, because a program left running spends and changes the worktree unseen: one ran eight seconds after the engine ended and committed.
+
+### decision a-short-command-ends-at-its-limit
+A short command, async or sync, runs in a group of its own and is killed at its limit; an async one also as the engine stops in order, a sync one is waited for, and a crash leaves it to end by itself.
 - replaced: Short commands in the engine's own process group, with what they left never stopped and a limit that killed the program alone, was on main; the architect changed it for the owner, because a command that had ended still held the engine to its limit, and what it left kept running unseen.
 - rejected: an agent proposed a small shell in its own process group for each short command, as for an agent's program; the architect rejected it for the owner, because each of the engine's many git commands would start one more outside program, and the engine's cost and code would grow.
+
+### decision a-program-run-from-a-thread-is-run-only-by-one-entry
+A program the engine runs from a thread and waits for is run by one entry in carry with a limit; clippy refuses std's output and wait_with_output outside tests, save in the guards' crate.
+- rejected: a reviewer agent proposed running the program in `carry_base` beside the entry that makes each command; the architect rejected it for the owner, because the group-stopping code a round also uses, which needs carry's stop type, would be split in two crates, to save one exception.
 
 ### decision the-engine-signals-by-the-system-call
 The engine sends a signal to a process group it runs, and looks whether a group or a process is there, by the system call through the crate rustix, and starts no program for either.

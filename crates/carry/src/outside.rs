@@ -43,6 +43,36 @@ const REQUEST_WAIT: Duration = Duration::from_secs(120);
 /// to the service, with no model's answer to wait for.
 const USAGE_WAIT: Duration = Duration::from_secs(30);
 
+/// How long `date` is given to say a time zone's distance from UTC: it ends at once, so one that has not ended in this
+/// long is hung and is stopped.
+const ZONE_WAIT: Duration = Duration::from_secs(10);
+
+/// A time zone's distance from UTC in seconds, as `date` gives it there; the local one for none. Run by
+/// [`process::output_blocking`], in a group of its own and with a limit, where a usage limit's reset is worked out.
+pub(crate) fn zone_offset(zone: Option<&str>) -> Option<i64> {
+    let mut c = crate::programs::command_std(Purpose::ZoneOffset);
+    c.arg("+%z");
+    if let Some(z) = zone {
+        c.env("TZ", z);
+    }
+    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
+    // reset not being known.
+    let out = process::output_blocking(c, &[], ZONE_WAIT).ok()?;
+    let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let (sign, digits) = match t.split_at_checked(1)? {
+        ("-", d) => (-1, d),
+        ("+", d) => (1, d),
+        _ => return None,
+    };
+    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
+    // reset not being known.
+    let h: i64 = digits.get(..2)?.parse().ok()?;
+    // default: a `date` that cannot run or an offset that cannot be read gives none, which `resets_at` takes as the
+    // reset not being known.
+    let m: i64 = digits.get(2..4)?.parse().ok()?;
+    Some(sign * (h * 3600 + m * 60))
+}
+
 /// The check of the outside of the agents' rounds, as the installation's settings say how they run.
 pub struct Check {
     /// The agents' program in use.
@@ -373,9 +403,7 @@ impl Check {
         // that is not now is wrong, and one left out unsaid is taken for a limit that gives none.
         let mut why = why;
         let resets = match (failure == decide::run::Failure::UsageLimit).then(|| self.clock.now()) {
-            Some(Ok(now)) => {
-                failure::resets(&report, &no.said, now.0, &failure::zone_offset, self.program.as_ref()).map(Time)
-            }
+            Some(Ok(now)) => failure::resets(&report, &no.said, now.0, &zone_offset, self.program.as_ref()).map(Time),
             Some(Err(clock)) => {
                 why = format!("{why} (when the limit resets is not known: the clock cannot be read: {clock})");
                 None
@@ -815,6 +843,19 @@ mod tests {
         };
         assert!(resets.is_some(), "the reset its words say");
         assert_eq!(heard.usage, Some(Said::Limit { resets }));
+    }
+
+    // A zone's offset is what the system's `date` says of it, read from the program run by the entry that gives a
+    // short command a limit: a zone named in the form that needs no tables of zones, whose name and offset a person
+    // writes, gives its offset east of UTC in seconds, and the zone of no name gives the local one's. Fails where `date`
+    // is not run with the zone, or its answer is read as another sign or unit. A few milliseconds.
+    #[test]
+    fn the_offset_of_a_time_zone_is_what_date_says_of_it() {
+        assert_eq!(zone_offset(Some("UTC0")), Some(0));
+        assert_eq!(zone_offset(Some("IST-5:30")), Some(5 * 3600 + 30 * 60));
+        assert_eq!(zone_offset(Some("EST5")), Some(-5 * 3600));
+        let local = zone_offset(None).expect("the local zone has an offset");
+        assert!(local.abs() < 15 * 3600 && local % 900 == 0, "{local}");
     }
 
     // A limit whose reset is told as a time of day is worked out from the time now; where the clock cannot be read, the

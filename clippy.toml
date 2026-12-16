@@ -11,9 +11,13 @@ allow-print-in-tests = true
 
 # A start of an outside program costs milliseconds, so the engine starts every program from one entry, for a purpose
 # that says why it must be started and why no cheaper way does (`crates/carry_base/src/programs.rs`). The tests start
-# programs of their own to make what they test, and allow it at the root of their crate.
+# programs of their own to make what they test, and allow it at the root of their crate. A program the engine waits for
+# in a thread is run by `carry::output_blocking`, which `output` and `wait_with_output` of the standard library would
+# go around: they wait for the end of the program's pipes, which what it left holds open, and give it no limit.
 disallowed-methods = [
   { path = "std::process::Command::new", reason = "start a program by `carry_base::programs`, for a purpose of its list; a crate's tests allow it at the crate's root" },
+  { path = "std::process::Command::output", reason = "run a program for what it prints by `carry::output_blocking`, which gives it a process group of its own and a limit, waits for the program's end and not for the end of its pipes, which what it left holds open, and stops what it left" },
+  { path = "std::process::Child::wait_with_output", reason = "run a program for what it prints by `carry::output_blocking`, which gives it a process group of its own and a limit, waits for the program's end and not for the end of its pipes, which what it left holds open, and stops what it left" },
   { path = "tokio::process::Command::new", reason = "start a program by `carry_base::programs`, for a purpose of its list; a crate's tests allow it at the crate's root", allow-invalid = true },
   { path = "tokio::process::Child::wait_with_output", reason = "run a program for what it prints by `process::output_given`, which waits for the program's end and stops what it left, not for the end of its pipes, which what it left holds open" },
   { path = "tokio::process::Command::output", reason = "run a program for what it prints by `process::output_given`, which waits for the program's end and stops what it left, not for the end of its pipes, which what it left holds open" },

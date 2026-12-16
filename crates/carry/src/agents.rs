@@ -3561,7 +3561,7 @@ fn resets(
     // default: the usage limit's reset time is an Option that already means not known, so a clock that cannot be read
     // gives no time while the failure is still the usage limit.
     let now = clock.now().ok()?;
-    failure::resets(report, said, now.0, &failure::zone_offset, program).map(work::Time)
+    failure::resets(report, said, now.0, &crate::outside::zone_offset, program).map(work::Time)
 }
 
 /// A round that failed, with the reason in the engine's words, `why`, and what the program itself reported of it,

@@ -9,16 +9,16 @@
 //! same [`Tokens`].
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Output, Stdio};
+use std::process::Output;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use service::{Login, Token, Tokens};
 use store::AccountKind;
 
 use crate::account::Logins;
+use crate::process::Unrun;
 use crate::programs::Purpose;
 
 /// The program that keeps the items of the login keychain.
@@ -79,56 +79,23 @@ impl Keychain {
     }
 
     /// The program run with these arguments, given this on its standard input, as it ended; or why it could not be
-    /// run or did not end in time. Its output is read as it comes, so that a full pipe does not hold it.
+    /// run or did not end in time. It is run as a short command in a thread is ([`output_blocking`]): in a group of its
+    /// own, waited for until it ends and not until its pipes do, which a process it left holds open, and given this
+    /// keychain's wait, at the end of which it and what it started are stopped. Its output is what its pipes held as it
+    /// ended, or why it could not be read whole: a token cut short would be one that is wrong.
     fn run(&self, args: &[&str], stdin: Option<&str>) -> Result<Output, String> {
-        let mut child = crate::programs::command_std(Purpose::Keychain(&self.program))
-            .args(args)
-            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("{} could not be run: {e}", self.program.display()))?;
-        if let (Some(text), Some(mut input)) = (stdin, child.stdin.take()) {
-            input
-                .write_all(text.as_bytes())
-                .map_err(|e| format!("{} could not be told: {e}", self.program.display()))?;
-        }
-        let (stdout, stderr) = (child.stdout.take().map(reader), child.stderr.take().map(reader));
-        let status = waited(&mut child, self.wait).ok_or_else(|| {
-            format!(
+        let mut command = crate::programs::command_std(Purpose::Keychain(&self.program));
+        command.args(args);
+        // default: a program given no input has its standard input closed, as an empty input does.
+        let input = stdin.unwrap_or_default().as_bytes();
+        crate::output_blocking(command, input, self.wait).map_err(|unrun| match unrun {
+            Unrun::Timeout(_) => format!(
                 "{} did not answer within {:?}: the login keychain may be locked",
                 self.program.display(),
                 self.wait
-            )
-        })?;
-        Ok(Output {
-            status,
-            stdout: self.pipe(stdout, "output")?,
-            stderr: self.pipe(stderr, "error")?,
+            ),
+            Unrun::Cannot(why) => why,
         })
-    }
-
-    /// What the thread that read one of the program's pipes read, all of it; or why it could not: a token cut short
-    /// would be one that is wrong.
-    fn pipe(
-        &self,
-        read: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
-        name: &str,
-    ) -> Result<Vec<u8>, String> {
-        let Some(read) = read else {
-            return Ok(Vec::new());
-        };
-        match read.join() {
-            Ok(Ok(bytes)) => Ok(bytes),
-            Ok(Err(e)) => Err(format!(
-                "the standard {name} of {} could not be read to its end: {e}",
-                self.program.display()
-            )),
-            Err(_) => Err(format!(
-                "the thread that read the standard {name} of {} ended in a panic",
-                self.program.display()
-            )),
-        }
     }
 
     /// What the program said, its standard error, with this token taken out of it, in one line.
@@ -141,34 +108,6 @@ impl Keychain {
             said = format!("{} ended with {}", SECURITY, output.status);
         }
         said
-    }
-}
-
-/// Reads all of a pipe on a thread of its own: what it read, or why it could not read to the end.
-fn reader(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
-    std::thread::spawn(move || {
-        let mut read = Vec::new();
-        pipe.read_to_end(&mut read)?;
-        Ok(read)
-    })
-}
-
-/// How the child ended, where it ended within this time; it is stopped where it did not.
-fn waited(child: &mut Child, wait: Duration) -> Option<std::process::ExitStatus> {
-    let until = Instant::now() + wait;
-    loop {
-        // default: a failed `try_wait` is tried again until the time is up and then said as no answer.
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some(status);
-        }
-        if Instant::now() >= until {
-            // default: the kill after the time is up is a best-effort clean-up of a process already given up on.
-            let _ = child.kill();
-            // default: the wait after the kill only reaps the process given up on; a failure leaves nothing to do.
-            let _ = child.wait();
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -266,38 +205,9 @@ impl Tokens for Keychain {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
 
     use super::*;
-
-    /// A pipe that gives some bytes and then fails.
-    struct Breaks(bool);
-
-    impl Read for Breaks {
-        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-            if self.0 {
-                return Err(std::io::Error::other("the pipe broke"));
-            }
-            self.0 = true;
-            into[..3].copy_from_slice(b"sk-");
-            Ok(3)
-        }
-    }
-
-    // A pipe that cannot be read to its end is why, and not what was read of it as the whole: a token cut short is a wrong
-    // token. Fails where the failed read is dropped and the part read is the output.
-    #[test]
-    fn a_pipe_that_fails_before_its_end_is_why_and_not_the_part_read_as_the_whole() {
-        let keychain = Keychain::new(Path::new("/usr/bin/security"), &uuid::Uuid::nil());
-        let why = keychain
-            .pipe(Some(reader(Breaks(false))), "output")
-            .expect_err("the read failed");
-        assert!(why.contains("could not be read to its end: the pipe broke"), "{why}");
-        assert_eq!(
-            keychain.pipe(Some(reader(&b"all of it"[..])), "output"),
-            Ok(b"all of it".to_vec())
-        );
-        assert_eq!(keychain.pipe(None, "error"), Ok(Vec::new()));
-    }
 
     /// A stand-in for the program, which keeps each item as a file named by its account in the directory, its
     /// arguments, a line a call, in `args`, and what it read on its standard input in `stdin`. As the program does, it
@@ -489,6 +399,41 @@ esac
         assert_eq!(format!("{:?}", plain.wait), "30s");
     }
 
+    // A program that ends leaving a process holding its output, as a program that starts a helper may, is answered at its
+    // end with what it printed, and what it left is stopped: the end of its pipes is not waited for. Fails where the
+    // output is read to the end of the pipes, which the process left holds for thirty seconds, or it is left running.
+    #[test]
+    fn a_program_that_ends_leaving_a_process_holding_its_output_is_answered_at_its_end_and_what_it_left_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("security");
+        let script = format!(
+            "#!/bin/sh\nsleep 30 &\necho $! > '{}/left'\necho sk-answered\n",
+            dir.path().display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let keychain = Keychain::new(&program, &uuid::Uuid::nil());
+        let began = Instant::now();
+        let token = keychain.token("work");
+        let took = began.elapsed();
+        let left = std::fs::read_to_string(dir.path().join("left")).expect("the program said its helper");
+        let left = rustix::process::Pid::from_raw(left.trim().parse().unwrap()).expect("a process number");
+        let stopped = (0..2000).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            rustix::process::test_kill_process(left).is_err()
+        });
+        if !stopped {
+            // default: the helper is only killed so that a failed test leaves none behind.
+            let _ = rustix::process::kill_process(left, rustix::process::Signal::KILL);
+        }
+        assert_eq!(
+            token.map(|token| token.secret().to_string()),
+            Ok("sk-answered".to_string())
+        );
+        assert!(took < Duration::from_secs(10), "the program was waited for {took:?}");
+        assert!(stopped, "what the program left runs on after it ended");
+    }
+
     // A program that is not there is said so by its path, and one that ends with no words says how it ended. Fails where
     // either is said as an item the keychain lacks or as nothing.
     #[test]
@@ -497,7 +442,7 @@ esac
         let missing = dir.path().join("none");
         let keychain = Keychain::new(&missing, &uuid::Uuid::nil());
         let why = keychain.token("work").unwrap_err();
-        assert!(why.contains("none could not be run"), "{why}");
+        assert!(why.contains("none cannot be run"), "{why}");
         let program = dir.path().join("security");
         std::fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
