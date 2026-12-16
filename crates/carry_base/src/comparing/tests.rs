@@ -307,6 +307,28 @@ const NEEDS_30: [f64; 6] = [0.97, 1.025, 0.985, 1.015, 0.975, 1.005];
 /// Six rounds of a candidate whose estimate is 42 rounds.
 const NEEDS_42: [f64; 6] = [0.965, 1.03, 0.98, 1.02, 0.97, 1.01];
 
+#[test]
+fn a_longer_job_can_leave_no_time_for_the_next_slice() {
+    let total = declared(&[("total", Some(0.02))]);
+    let mut first = Slice {
+        rows: runs("near", 1, &against_steady(NEEDS_12), 1),
+        seconds: 30.0,
+    };
+
+    // The 18 rows took 18 seconds. The 30-second job leaves 35 seconds for another 30-second slice.
+    let judged = judge(&total, std::slice::from_ref(&first), 65.0);
+    let next = judged.next.expect("the next slice fits after a 30-second job");
+    assert_eq!((next.first, next.rounds, next.pieces), (7, 6, vec!["near".to_string()]));
+
+    // Four more seconds beside the same rows leave 31 seconds for a slice now expected to take 34.
+    first.seconds = 34.0;
+    let judged = judge(&total, &[first], 65.0);
+    assert_eq!(judged.next, None);
+    assert!(judged.time_ran_out);
+    let comparison = of(&judged, "near", "total", "candidate");
+    assert_eq!((comparison.rounds, comparison.state), (6, State::Unresolved));
+}
+
 /// A first slice of the pieces `costly`, whose runs took 10 s, 30 s a round, and `cheap`, whose runs took 1 s, 3 s a
 /// round, their candidates of these ratios against a steady twin, with 20 s beside the rounds: 218 s. With it, the time
 /// all the slices may take, 318 s, which leaves 100 s after it: the slice of both, 20 + 6 * 33 = 218 s, does not fit,
