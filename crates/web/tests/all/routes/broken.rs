@@ -89,6 +89,19 @@ impl Storage for Unreadable {
         self.store.results_not_kept()
     }
 
+    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<store::SlotNotice>, Fault> {
+        self.store.latest_slot_notice(work)
+    }
+
+    fn keep_slot_notice(
+        &mut self,
+        work: WorkNumber,
+        notice: decide::Seq,
+        change: store::SlotNoticeChange<'_>,
+    ) -> Result<(), Fault> {
+        self.store.keep_slot_notice(work, notice, change)
+    }
+
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
         self.store.keep_pause_batch(at)
     }

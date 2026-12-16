@@ -147,6 +147,10 @@ fn ended(item: ItemNumber, title: &str, cell: &str) -> String {
     format!("{item} \"{title}\" ended: its cell {cell} finished.")
 }
 
+fn free_slot(count: usize, item: ItemNumber, title: &str) -> String {
+    format!("The project has a free slot and {count} of its items could start, including {item} \"{title}\".")
+}
+
 fn cancelled(item: ItemNumber, title: &str, who: &str, why: &str) -> String {
     format!("{item} \"{title}\" was cancelled by {who}. Why: {why}")
 }
@@ -238,7 +242,7 @@ fn an_item_cancelled_reopened_and_cancelled_again_tells_the_architect_of_each_ca
     assert_eq!(told(&h, ours), std::slice::from_ref(&first), "opened again");
     // Reopened, the item is paused, and could start: the slot free is told, as what followed from the reopening.
     h.changes_by(vec![(a, Asked::Reopen)], "It is needed after all.", &Actor::Owner);
-    let free = format!("A slot of the project came free while 1 of its items could start, the first {a} \"a\".");
+    let free = free_slot(1, a, "a");
     assert_eq!(told(&h, ours), [first.clone(), free.clone()], "a reopening is no entry");
     h.changes_by(vec![(a, Asked::Cancel)], "Not needed again.", &Actor::Owner);
     let second = cancelled(a, "a", "the owner", "Not needed again.");
@@ -259,8 +263,8 @@ fn the_architects_own_cancel_tells_it_nothing() {
 }
 
 // An item paused to wait for another, which the owner then cancels: the architect is told of the cancel and that the
-// pause is over, naming what it waited for, each once. Fails where the pause over is not told, or told again at a
-// later call.
+// pause is over. The end makes the waiting item a new candidate while a slot is free, so that is told once too.
+// Fails where the pause over or the new opportunity is lost or repeated.
 #[test]
 fn a_pause_over_tells_the_architect_once() {
     let mut h = harness(SLOTS);
@@ -274,7 +278,11 @@ fn a_pause_over_tells_the_architect_once() {
     let (c, _) = h.add_by(waiting, &by);
     h.changes_by(vec![(b, Asked::Cancel)], "Done another way.", &Actor::Owner);
     let over = format!("Every item the pause of {c} \"c\" waited for has merged or was cancelled: {b} \"b\".");
-    let wanted = [cancelled(b, "b", "the owner", "Done another way."), over];
+    let wanted = [
+        cancelled(b, "b", "the owner", "Done another way."),
+        over,
+        free_slot(1, c, "c"),
+    ];
     assert_eq!(told(&h, ours), wanted);
     h.outside("main", "Main is at 2.");
     assert_eq!(told(&h, ours), wanted, "told once");
@@ -1858,8 +1866,488 @@ fn a_slot_come_free_while_an_item_could_start_tells_the_architect() {
     let (b, _) = h.add_by(under(top, "b", "plain"), &by);
     assert_eq!(told(&h, ours), Vec::<String>::new(), "the slot is taken");
     h.through(wa);
-    let free = format!("A slot of the project came free while 1 of its items could start, the first {b} \"b\".");
+    let free = free_slot(1, b, "b");
     assert_eq!(told(&h, ours), [free, ended(a, "a", "Merge")]);
+}
+
+/// A project with one slot, a work using it, and another item that could be let on.
+fn busy_slot(db: Db) -> (H, WorkNumber, WorkNumber) {
+    let mut h = H::with_db(db, vec![project_architect(true), plain()], slots_of(1), None);
+    let (top, ours) = start_architect(&mut h);
+    let by = Actor::Architect {
+        project: PROJECT.to_string(),
+        work: ours.0,
+        run: RunId(1),
+        call: HaltId(1),
+    };
+    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
+    h.let_on(busy);
+    h.add(under(top, "candidate", "plain"));
+    (h, ours, busy)
+}
+
+fn slot_entries(h: &H, ours: WorkNumber) -> Vec<String> {
+    told(h, ours)
+        .into_iter()
+        .filter(|entry| entry.starts_with("The project has a free slot"))
+        .collect()
+}
+
+fn frees_the_slot(h: &mut H, busy: WorkNumber) -> HaltId {
+    let todos = h.returns(busy, Came::asks(vec![tool("ci")]));
+    todos
+        .iter()
+        .find_map(|todo| match &todo.effect {
+            Effect::Halt { halt, .. } if todo.work == busy => Some(*halt),
+            _ => None,
+        })
+        .expect("the work's tool call")
+}
+
+fn deliver_slot_entries(h: &mut H, ours: WorkNumber) {
+    let after = Time(h.clock + 10 * 60 * 1000);
+    assert_eq!(rounds(&h.tick(after, None)), [(ours, "K1".to_string(), 1)]);
+}
+
+// The same work could be let on at both openings before delivery. Acknowledging the first notice while the slot
+// stays free must leave one notice, even though the other work freed the slot twice.
+#[test]
+fn the_same_item_with_a_free_slot_needs_only_one_pending_notice() {
+    let (mut h, ours, busy) = busy_slot(Db::new());
+    let call = frees_the_slot(&mut h, busy);
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+    h.answer(busy, call);
+    assert_eq!(h.d().slots()[PROJECT].taken, 1);
+    let next = frees_the_slot(&mut h, busy);
+    h.answer(busy, next);
+    h.through(busy);
+    assert_eq!(slot_entries(&h, ours).len(), 1, "still gathering the first notice");
+    deliver_slot_entries(&mut h, ours);
+    deals_with_everything(&mut h, ours);
+    assert_eq!(slot_entries(&h, ours).len(), 1, "no reopening followed delivery");
+}
+
+// The architect saw the first notice, then missed a reopening before it acknowledged the notice. The reopening
+// survives a restart and is told once, after acknowledgment.
+#[test]
+fn a_slot_reopened_after_delivery_is_told_after_acknowledgment_even_across_restart() {
+    let (mut h, ours, busy) = busy_slot(Db::new());
+    let call = frees_the_slot(&mut h, busy);
+    deliver_slot_entries(&mut h, ours);
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+
+    h.answer(busy, call);
+    assert_eq!(h.d().slots()[PROJECT].taken, 1);
+    let next = frees_the_slot(&mut h, busy);
+    h.answer(busy, next);
+    h.through(busy);
+    assert_eq!(slot_entries(&h, ours).len(), 1, "the first notice is pending");
+
+    stop_with_the_works_going_on(&mut h);
+    h.reopen_with_the_works_going_on();
+    assert_eq!(
+        slot_entries(&h, ours).len(),
+        1,
+        "opening the driver is not acknowledgment"
+    );
+    deals_with_everything(&mut h, ours);
+    assert_eq!(slot_entries(&h, ours).len(), 2, "the slot is still available");
+    stop_with_the_works_going_on(&mut h);
+    h.reopen_with_the_works_going_on();
+    assert_eq!(slot_entries(&h, ours).len(), 2, "the follow-up was kept");
+}
+
+// The architect guide starts the batch wait when the follow-up is written, even when the opening was earlier.
+#[test]
+fn the_slot_follow_up_is_gathered_from_acknowledgment_time() {
+    let (mut h, ours, busy) = busy_slot(Db::new());
+    let first = frees_the_slot(&mut h, busy);
+    deliver_slot_entries(&mut h, ours);
+    let notice = told(&h, ours);
+    assert_eq!(notice.len(), 1);
+
+    h.answer(busy, first);
+    frees_the_slot(&mut h, busy);
+    let reopened = h.clock;
+    assert_eq!(told(&h, ours), notice, "the opening itself writes nothing");
+    assert!(rounds(&h.tick(Time(reopened + 60_000), None)).is_empty());
+    assert!(rounds(&deals_with_everything(&mut h, ours)).is_empty());
+    let acknowledged = h.clock;
+    assert_eq!(told(&h, ours), [notice[0].clone(), notice[0].clone()]);
+
+    let wait = 10 * 60 * 1000;
+    assert!(rounds(&h.tick(Time(reopened + wait), None)).is_empty());
+    assert_eq!(
+        rounds(&h.tick(Time(acknowledged + wait), None)),
+        [(ours, "K1".to_string(), 1)]
+    );
+}
+
+// Only the installed flow's inputs can reach a cell. A notice in a retired datum cannot cover the next opening.
+#[test]
+fn a_slot_notice_in_a_retired_datum_does_not_cover_a_new_opening() {
+    let (mut h, ours, busy) = busy_slot(Db::new());
+    let first = frees_the_slot(&mut h, busy);
+    let notice = told(&h, ours);
+    assert_eq!(notice.len(), 1);
+    h.answer(busy, first);
+    assert_eq!(h.d().slots()[PROJECT].taken, 1);
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
+    let mut source = flow::read(&dir).expect("the architect's flow is read");
+    source.flow = source.flow.replace("\"happened\"", "\"project_events\"");
+    let k1 = source.cells.get_mut("K1").expect("K1 has a file");
+    *k1 = k1.replace("happened", "project_events");
+    let datum = source.files.remove("../data/happened.toml").expect("the old datum");
+    source.files.insert("../data/project_events.toml".to_string(), datum);
+
+    stop_with_the_works_going_on(&mut h);
+    h.install(vec![compile_architect(&source), plain()]);
+    assert!(
+        entries(&h, ours, "project_events").is_empty(),
+        "the project is still full"
+    );
+    frees_the_slot(&mut h, busy);
+    assert_eq!(
+        entries(&h, ours, "project_events"),
+        notice,
+        "the installed flow's watcher can receive the opening"
+    );
+}
+
+// The new notices supersede the old follow-up even if the original candidates return before acknowledgment.
+#[test]
+fn new_slot_notices_supersede_a_deferred_opening_even_when_the_candidates_return() {
+    let (mut h, ours, busy) = busy_slot(Db::new());
+    let call = frees_the_slot(&mut h, busy);
+    deliver_slot_entries(&mut h, ours);
+    let (old_run, cell, ..) = h.round(ours);
+    let old_notice = h.reader.latest_slot_notice(ours).unwrap().unwrap().version;
+
+    h.answer(busy, call);
+    h.through(busy);
+    assert!(h.reader.latest_slot_notice(ours).unwrap().unwrap().deferred);
+    let before = slot_entries(&h, ours);
+    assert_eq!(before.len(), 1);
+
+    let top = h.d().work(ours).unwrap().head.item;
+    let (extra, _) = h.add(under(top, "another candidate", "plain"));
+    assert_eq!(slot_entries(&h, ours).len(), 2);
+    h.changes_by(vec![(extra, Asked::Cancel)], "It is no longer needed.", &Actor::Owner);
+    let changed = slot_entries(&h, ours);
+    assert_eq!(changed.len(), 3, "each candidate change writes a notice");
+    assert_eq!(changed.last(), before.first(), "the original list returned");
+
+    stop_with_the_works_going_on(&mut h);
+    h.reopen_with_the_works_going_on();
+    assert_eq!(h.round(ours).0, old_run);
+    assert_eq!(slot_entries(&h, ours), changed, "restart adds no notice");
+    deals_with_everything(&mut h, ours);
+    let stored = h.reader.load(ours).expect("the architect's work reloads");
+    let consumed = decide::view::consumed_version(&stored.records, &cell.as_str().into(), &block("happened"));
+    assert_eq!(consumed, Some(old_notice), "only the old notice was acknowledged");
+    assert_eq!(slot_entries(&h, ours), changed, "the old follow-up was superseded");
+}
+
+#[test]
+fn a_failed_slot_notice_save_keeps_neither_the_acknowledgment_nor_its_follow_up() {
+    let (mut h, ours, busy) = busy_slot(Db::new());
+    let call = frees_the_slot(&mut h, busy);
+    deliver_slot_entries(&mut h, ours);
+    h.answer(busy, call);
+    h.through(busy);
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+
+    stop_with_the_works_going_on(&mut h);
+    let (run, ..) = h.round(ours);
+    let came = Came::works(vec![block("happened")], Vec::new());
+    let spent = h.spent();
+    let returned = Event::Returned { run, came, spent };
+    h.arm(Plan::Fail {
+        op: Some(Op::SlotNotice),
+        n: 1,
+        on: true,
+    });
+    let now = h.now();
+    assert!(matches!(
+        h.try_on(now, ours, returned.clone()),
+        Outcome::Stopped { kept: false }
+    ));
+    assert_eq!(
+        h.reader.latest_slot_notice(ours).unwrap().map(|notice| notice.deferred),
+        Some(true)
+    );
+    h.reopen_with_the_works_going_on();
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+    h.on(ours, returned);
+    assert_eq!(slot_entries(&h, ours).len(), 2);
+}
+
+#[test]
+fn acknowledging_the_old_slot_notice_while_full_leaves_the_next_opening_to_be_told() {
+    let (mut h, ours, busy) = busy_slot(Db::new());
+    let first = frees_the_slot(&mut h, busy);
+    deliver_slot_entries(&mut h, ours);
+    h.answer(busy, first);
+    let second = frees_the_slot(&mut h, busy);
+    h.answer(busy, second);
+    assert_eq!(h.d().slots()[PROJECT].taken, 1);
+
+    deals_with_everything(&mut h, ours);
+    assert_eq!(slot_entries(&h, ours).len(), 1, "the slot is no longer available");
+    h.through(busy);
+    assert_eq!(slot_entries(&h, ours).len(), 2, "the next opening is told");
+}
+
+#[test]
+fn usable_slots_increasing_without_filling_the_project_are_told_while_a_notice_is_pending() {
+    let mut h = H::with_slots(vec![project_architect(true), plain()], 1);
+    let (top, ours) = start_architect(&mut h);
+    h.add(under(top, "first", "plain"));
+    h.add(under(top, "second", "plain"));
+    h.set_slots(2);
+    deliver_slot_entries(&mut h, ours);
+    let before = slot_entries(&h, ours).len();
+
+    h.set_slots(1);
+    assert_eq!(slot_entries(&h, ours).len(), before);
+    h.set_slots(2);
+    assert_eq!(
+        slot_entries(&h, ours).len(),
+        before + 1,
+        "the project can again use two slots"
+    );
+}
+
+#[test]
+fn a_run_waiting_for_a_lost_look_result_has_not_received_the_slot_notice() {
+    let mut db = Db::new();
+    db.results_not_kept.insert("look".to_string());
+    let (mut h, ours, busy) = busy_slot(db);
+    h.set_architect_answers(true);
+    let asks = h.returns(ours, Came::asks(vec![tool("look")]));
+    let look = asks
+        .iter()
+        .find_map(|todo| match &todo.effect {
+            Effect::Halt { halt, .. } if todo.work == ours => Some(*halt),
+            _ => None,
+        })
+        .expect("the architect asked to look");
+    h.on(
+        ours,
+        Event::Paused {
+            by: Pauser::Person,
+            why: Some("Wait for the owner to let it on.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+    // The harness normally compares the live work with the store. A result of look is held only in memory.
+    h.checking = false;
+    h.answer(ours, look);
+    let busy_call = frees_the_slot(&mut h, busy);
+    h.answer(busy, busy_call);
+    stop_with_the_works_going_on(&mut h);
+    h.reopen_with_the_works_going_on();
+
+    // The Driver returns the reissued call directly. The harness's pending check expects a call with no answer
+    // recorded, or a round already under way waiting for the result.
+    let now = h.now();
+    let resumed = h
+        .dm()
+        .happened(now, ours, Event::Resumed)
+        .expect("the architect resumes");
+    assert!(
+        resumed
+            .iter()
+            .any(|todo| matches!(todo.effect, Effect::Halt { halt, .. } if halt == look))
+    );
+    let kept = h.d().work(ours).unwrap();
+    let start = kept.work.records.started.last().unwrap();
+    let version = start.basis[&block("happened")].expect("the run includes the notice");
+    assert!(kept.work.contents[&(block("happened"), version)].starts_with("The project has a free slot"));
+    assert_eq!(
+        kept.work.records.rounds_of(start.run).0,
+        0,
+        "the round is still waiting"
+    );
+
+    h.slots.insert(PROJECT.to_string(), 2);
+    let now = h.now();
+    let reopened = h.dm().set_slots(now, PROJECT, 2).expect("a slot becomes free");
+    assert!(
+        rounds(&reopened).is_empty(),
+        "the architect still waits for the look result"
+    );
+    assert_eq!(h.d().slots()[PROJECT].taken, 1);
+    let notice = h.reader.latest_slot_notice(ours).unwrap().unwrap();
+    assert!(!notice.deferred, "the first notice has not reached a round");
+    let now = h.now();
+    let ready = h
+        .dm()
+        .happened(
+            now,
+            ours,
+            Event::Done {
+                halt: look,
+                result: "New startable list.".to_string(),
+            },
+        )
+        .expect("the look result is taken");
+    assert_eq!(rounds(&ready), [(ours, "K1".to_string(), 1)]);
+    let (run, cell, ..) = h.round(ours);
+    let now = h.now();
+    let spent = h.spent();
+    let returned = Event::Returned {
+        run,
+        came: Came::works(vec![block("happened")], Vec::new()),
+        spent,
+    };
+    h.dm()
+        .happened(now, ours, returned)
+        .expect("the acknowledgment is taken");
+    let stored = h.reader.load(ours).expect("the architect's work reloads");
+    let consumed = decide::view::consumed_version(&stored.records, &cell.as_str().into(), &block("happened"));
+    assert_eq!(consumed, Some(version));
+    h.checking = true;
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+}
+
+#[test]
+fn an_unsaved_slot_notice_does_not_attach_to_an_earlier_project_entry() {
+    let mut h = harness(1);
+    let (top, ours, by) = architect(&mut h);
+    let (first, _) = h.add_by(under(top, "first", "plain"), &by);
+    h.add_by(under(top, "second", "plain"), &by);
+    let (cancel, _) = h.add_by(
+        NewItem {
+            depends_on: vec![first],
+            ..under(top, "cancelled", "plain")
+        },
+        &by,
+    );
+    h.changes_by(
+        vec![(cancel, Asked::Cancel)],
+        "There is no more work here.",
+        &Actor::Owner,
+    );
+    let before = told(&h, ours);
+    assert_eq!(before.len(), 1, "only the cancel is recorded");
+    h.arm(Plan::Diverge { n: 1 });
+    h.set_slots(2);
+    assert!(h.failed(), "the store refused the slot notice write");
+    assert_eq!(told(&h, ours), before);
+    assert!(
+        h.reader.latest_slot_notice(ours).unwrap().is_none(),
+        "the cancel is no slot notice"
+    );
+}
+
+#[test]
+fn changing_a_candidate_behind_the_first_is_told_while_the_slot_stays_free() {
+    let mut h = harness(2);
+    let (top, ours, by) = architect(&mut h);
+    let (blocker, blocking) = h.add_by(under(top, "blocker", "plain"), &by);
+    h.let_on(blocking);
+    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
+    h.let_on(busy);
+    let (first, _) = h.add_by(under(top, "first", "plain"), &by);
+    let (before, _) = h.add_by(under(top, "before", "plain"), &by);
+    let (after, _) = h.add_by(
+        NewItem {
+            depends_on: vec![blocker],
+            ..under(top, "after", "plain")
+        },
+        &by,
+    );
+    h.through(busy);
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+
+    h.changes_by(
+        vec![
+            (before, Asked::Item(store::ItemChange::DependsOn(blocker))),
+            (after, Asked::Item(store::ItemChange::NoLongerDependsOn(blocker))),
+        ],
+        "The dependency is for the earlier item.",
+        &Actor::Owner,
+    );
+    let notices = slot_entries(&h, ours);
+    let pair = free_slot(2, first, "first");
+    assert_eq!(
+        notices,
+        [pair.clone(), pair],
+        "a different pair can start while the slot stays free"
+    );
+}
+
+#[test]
+fn more_candidates_or_more_usable_slots_are_told_while_a_slot_stays_free() {
+    let mut h = harness(1);
+    let (top, ours, by) = architect(&mut h);
+    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
+    h.let_on(busy);
+    h.add_by(under(top, "first", "plain"), &by);
+    h.through(busy);
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+
+    h.add(under(top, "second", "plain"));
+    assert_eq!(slot_entries(&h, ours).len(), 2, "the candidate list grew");
+    h.set_slots(2);
+    assert_eq!(slot_entries(&h, ours).len(), 3, "two candidates could use the slots");
+    h.set_slots(3);
+    assert_eq!(slot_entries(&h, ours).len(), 3, "both candidates already had a slot");
+}
+
+#[test]
+fn another_pause_of_the_same_candidate_is_told_while_the_slot_stays_free() {
+    let mut h = harness(1);
+    let (top, ours, by) = architect(&mut h);
+    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
+    h.let_on(busy);
+    let (_, candidate) = h.add_by(under(top, "candidate", "plain"), &by);
+    h.through(busy);
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+
+    h.on(
+        candidate,
+        Event::Paused {
+            by: Pauser::Person,
+            why: Some("The candidate can now be considered for a different project need.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+    assert_eq!(slot_entries(&h, ours).len(), 2, "the release condition changed");
+}
+
+#[test]
+fn a_pause_for_the_owner_beneath_another_pause_is_no_slot_candidate() {
+    let mut h = harness(1);
+    let (top, ours, by) = architect(&mut h);
+    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
+    h.let_on(busy);
+    let (_, held) = h.add_by(
+        NewItem {
+            why: Some("The owner decides whether to start.".to_string()),
+            waits_on_owner: true,
+            ..under(top, "held for the owner", "plain")
+        },
+        &by,
+    );
+    h.on(
+        held,
+        Event::Paused {
+            by: Pauser::Person,
+            why: Some("It can wait until later.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+    h.through(busy);
+    assert!(slot_entries(&h, ours).is_empty());
 }
 
 #[test]
@@ -2205,8 +2693,8 @@ fn a_stop_after_a_batchs_write_keeps_neither_the_batch_nor_its_entries() {
 }
 
 // The architect cancels in a batch an item that another item's pause waits for, the owner having added both: the
-// architect is told that the pause is over, which followed from its cancel, and nothing of the cancel itself, its own
-// act. Fails where the architect's own call tells it nothing of its project, or tells it of its own act.
+// architect is told that the pause is over and another item could use the free slot. The cancel itself is its own
+// act. Fails where the architect's own call loses either consequence or tells it of the cancel.
 #[test]
 fn the_architects_own_batch_tells_it_what_followed_from_its_acts() {
     let mut h = H::with(vec![acting_keeper(), plain()]);
@@ -2226,6 +2714,7 @@ fn the_architects_own_batch_tells_it_what_followed_from_its_acts() {
     wanted.push(format!(
         "Every item the pause of {c} \"c\" waited for has merged or was cancelled: {b} \"b\"."
     ));
+    wanted.push(free_slot(1, c, "c"));
     assert_eq!(told(&h, ours), wanted);
     h.outside("main", "Main is at 2.");
     assert_eq!(told(&h, ours), wanted, "a later call tells it again");

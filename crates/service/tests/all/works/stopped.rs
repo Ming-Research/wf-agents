@@ -417,6 +417,19 @@ impl Storage for Failing {
     fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
         self.store.results_not_kept()
     }
+
+    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<store::SlotNotice>, store::Fault> {
+        self.store.latest_slot_notice(work)
+    }
+
+    fn keep_slot_notice(
+        &mut self,
+        work: WorkNumber,
+        notice: decide::Seq,
+        change: store::SlotNoticeChange<'_>,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_slot_notice(work, notice, change)
+    }
 }
 
 /// The loop on a store that fails as the rigs say, which fails nowhere until they say it does, and the rigs.

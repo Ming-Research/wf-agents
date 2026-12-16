@@ -55,3 +55,7 @@ K1 gathers only what happened, for twenty entries or ten minutes, and runs at on
 - replaced: A round of K1 for each thing that happened was on main; the owner changed it, because a round costs about the same for one entry as for twenty.
 - replaced: Gathering the overseer's and other architects' words with what happened was on main; the architect changed it for the owner, because the overseer's relay of the owner's release waited up to ten minutes while every slot stood empty.
 - rejected: an agent proposed that the overseer mark the words to be dealt with at once, and only marked words run K1 at once; the architect rejected it for the owner, because it adds a switch, and words the overseer forgets to mark wait ten minutes again.
+
+### decision a-slot-reopening-awaits-acknowledgment
+A reopening from full for the same candidates and no more usable slots stays with its delivered, pending notice across restarts and is told once at acknowledgment if still actionable.
+- rejected: an agent proposed writing the follow-up as soon as the slot reopens; the architect rejected it for the owner, because the slot could already be taken when that entry is delivered.

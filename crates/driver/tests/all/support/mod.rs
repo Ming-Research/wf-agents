@@ -451,6 +451,7 @@ pub fn with_homes(mut flows: Vec<Compiled>) -> Vec<Compiled> {
 pub struct Db {
     _dir: TempDir,
     pub path: PathBuf,
+    pub results_not_kept: BTreeSet<String>,
 }
 
 /// Where the system keeps files in memory, where it has such a place: a store there waits on no disk.
@@ -469,12 +470,18 @@ impl Db {
         };
         let dir = dir.expect("a directory for the database");
         let path = dir.path().join("store.db");
-        Self { _dir: dir, path }
+        Self {
+            _dir: dir,
+            path,
+            results_not_kept: BTreeSet::new(),
+        }
     }
 
     /// A store on the file, opened anew.
     pub fn open(&self) -> Store {
-        Store::open(&self.path).expect("the store opens")
+        Store::open(&self.path)
+            .expect("the store opens")
+            .not_keeping_results_of(self.results_not_kept.clone())
     }
 }
 
@@ -537,6 +544,8 @@ pub enum Op {
     Works,
     Load,
     Save,
+    /// The keeping of a slot notice or of what happened to its follow-up.
+    SlotNotice,
     /// The keeping of a batch of pauses.
     PauseBatch,
     /// The turning off of the retired pause of everything.
@@ -719,6 +728,20 @@ impl Storage for Failing {
 
     fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
         self.store.results_not_kept()
+    }
+
+    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<store::SlotNotice>, store::Fault> {
+        self.store.latest_slot_notice(work)
+    }
+
+    fn keep_slot_notice(
+        &mut self,
+        work: WorkNumber,
+        notice: decide::Seq,
+        change: store::SlotNoticeChange<'_>,
+    ) -> Result<(), store::Fault> {
+        self.call(Op::SlotNotice)?;
+        self.store.keep_slot_notice(work, notice, change)
     }
 
     fn open_scope(&mut self) -> Result<(), store::Fault> {
@@ -1357,13 +1380,22 @@ impl H {
     /// The driver opened on an empty store, with these flows, the slots of each project and the policy this makes, each
     /// time it is opened: it has nothing to do.
     pub fn with_project_slots(
+        flows: Vec<Compiled>,
+        slots: BTreeMap<String, usize>,
+        policy: Option<fn() -> driver::Policy>,
+    ) -> Self {
+        Self::with_db(Db::new(), flows, slots, policy)
+    }
+
+    /// Opens the harness on the given empty database, with its settings for this and later openings.
+    pub fn with_db(
+        db: Db,
         mut flows: Vec<Compiled>,
         slots: BTreeMap<String, usize>,
         policy: Option<fn() -> driver::Policy>,
     ) -> Self {
         // The flow of the item every other stands under, where a test brings none.
         flows = with_homes(flows);
-        let db = Db::new();
         let made = policy.map(|make| make());
         let (opened, calls) = open_with_policy(
             &db,

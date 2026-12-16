@@ -76,9 +76,9 @@ question or in the item's talk.
   it left is still a red of main, under the rule above.
 - **An item of another project that an item of yours depends on was cancelled**: see whether your item can still be
   done, and change or cancel it.
-- **A slot came free while an item could start**: let on the next item by section 9, and say why it was chosen among
-  those that could start. An item that continues a pull request half done goes before the others; an old pull request
-  is continued by an item or closed.
+- **A slot is free and an item could start**: check current slots and candidates, then let on the next item by
+  section 9 and say why. An item that continues a pull request half done goes before the others; an old pull
+  request is continued by an item or closed.
 
 Where the owner's words in a talk give a new direction or ask for a thing, write it into the deliver items it concerns,
 or into `policy_change` where it changes the project's direction, and go through the unfinished items it touches:

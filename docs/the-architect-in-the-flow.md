@@ -259,17 +259,23 @@ talk comes with its item whole, at most 32 KB, so three bound the items a round 
 
 ### What happened in the project
 
-The engine writes an entry of `happened` once, as the thing happens. It reaches K1 within ten minutes: K1 gathers
-`happened`, so an entry waits for twenty new versions of `happened` or for ten minutes from the
-earliest new one, unless anyone's words, a new policy or the owner's switch run K1 first. So a main gone red, a slot
-freed and a question to answer in words reach K1 up to ten minutes late. K1 deals with it and says so in its return, and
-the entry is done; one it did not deal with stays new, and K1 is run again for it as any gathered entry runs it. Nothing is said a second time after a
-while, as `wf-agents wait` does for a session that might miss it: a cell's return is what says that a thing was dealt
-with. What the architect's own acts made writes no entry, as the records say who made it: an item it ended, a pause it
-made, an item it made depend on another project's cancelled item, a slot free where only items its acts reached could
-start. What followed from its acts in the same call does: a pause it did not make that is over, a work the engine
-paused as the slots were given away. As the engine starts, what the start itself caused is told, such as a work it
-paused for a look it refused, or how a work stands as a newly installed flow reads it; what stood before is not.
+The engine usually writes a `happened` entry with the change that caused it. K1 gathers until there are twenty new
+entries or ten minutes have passed since the earliest new entry was written. Anyone's words, a new policy, the
+owner's switch or a work's immediate wait can run K1 sooner. K1 acknowledges the entries it dealt with in its
+return. The rest stay new for a later run.
+
+The engine filters out changes made by the architect's own acts. It tells the architect what follows from those
+acts, such as the conditions of someone else's pause being met or a work the engine pauses while giving away slots.
+At startup it writes changes caused by the startup, such as a pause for a refused look or a newly installed flow
+revealing a stuck work.
+
+The engine writes a notice when a slot becomes available to eligible candidates. It also writes a notice if the
+list or its release conditions change while a slot is free, or if more candidates can use the free slots. This
+includes capacity returning to an earlier level while a slot stayed free. After the project fills, a reopening
+with the same candidates and no more usable slots shares the pending notice. If a round already received that
+notice, the engine records the reopening with it across restarts. It writes one follow-up at acknowledgment if the
+opportunity still stands. A newer notice supersedes the deferred opening. The follow-up counts toward a batch from
+the time it is written. The architect checks current slots and candidates before acting.
 
 | What happened | What K1 does |
 | --- | --- |
@@ -283,7 +289,7 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 | Main went red; a nightly workflow failed, or did not run as usual | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
 | A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is too large or of the wrong scope |
-| A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then the order of the policy's classes, then within a class the one the most items wait for |
+| The project has a free slot and an item could start | Checks current slots and candidates, then lets on the next item by the rules' section 9 |
 
 When an engineer's run finishes, the first occurrence of each full report text in that work becomes a numbered
 observation. The round history keeps every report as handed in. An engineer who may be repeating a finding checks
@@ -528,11 +534,9 @@ any such answer does. How the owner finds what the architect answered after retu
 ### Slots
 
 Each project has its own number of slots (decision slots-in-the-scheduler). Within a project the architect sets the
-order: when one of the project's slots comes free, K1 lets on the next item by the rules' section 9, and the rest stay
-paused. The architect's own cells take no slot (`takes_slot = false`): the slots bound the project's works, and an
-architect that waited for a slot could not let on the next item while every slot is taken. K1 gathers what happened, and
-a slot that comes free is one such entry, so a slot may stand empty for up to ten minutes before K1 lets on the next item,
-unless twenty new versions gather first or the owner speaks.
+order. On receiving a [slot notice](#what-happened-in-the-project), K1 checks the available slots and lets on the
+next eligible item by the rules' section 9. The architect's own cells take no slot (`takes_slot = false`), so it can
+plan while every slot is taken.
 
 ### What grows for as long as the architect runs
 

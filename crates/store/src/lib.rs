@@ -74,6 +74,7 @@ mod nightly_starts;
 mod observations;
 mod overseer_messages;
 mod samples;
+mod slot_notices;
 mod tables;
 mod talks;
 
@@ -119,6 +120,7 @@ pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
 };
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
+pub use slot_notices::{SlotCandidate, SlotNotice, SlotNoticeChange};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
 /// How a measurement's turn on a machine ended, as the table `machine_holds` says it.
@@ -676,6 +678,12 @@ pub trait Storage {
     /// history. Where the work lacks the entry a table ends with, or holds it otherwise, nothing is kept and the fault
     /// says where. Saving a work the store holds whole keeps nothing.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault>;
+
+    /// The last slot notice kept for this work, with its outstanding follow-up if any.
+    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<SlotNotice>, Fault>;
+
+    /// Keeps an effect of the slot watch in the same scope as the call and any notice it wrote.
+    fn keep_slot_notice(&mut self, work: WorkNumber, notice: Seq, change: SlotNoticeChange<'_>) -> Result<(), Fault>;
 
     /// The tools whose results the store keeps no text of, by name ([`Store::not_keeping_results_of`]), but of a call
     /// whose result brought in what the records hold nowhere else (`work::Work::brought`): whoever holds a work in
@@ -1361,6 +1369,14 @@ impl Storage for Store {
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         items::known(&self.db, work)?;
         tables::load(&self.db, work)
+    }
+
+    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<SlotNotice>, Fault> {
+        slot_notices::latest(&self.db, work)
+    }
+
+    fn keep_slot_notice(&mut self, work: WorkNumber, notice: Seq, change: SlotNoticeChange<'_>) -> Result<(), Fault> {
+        self.write(|db| slot_notices::keep(db, work, notice, change))
     }
 
     fn part(&self, work: WorkNumber, from: Seq, to: Seq) -> Result<Work, Fault> {

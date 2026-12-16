@@ -157,7 +157,7 @@ pub enum Unrun {
 }
 
 /// How a work ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum End {
     /// A cell that ends the work, the merge, the conclusion of a study or the delivery of an item, has a run that
     /// finished.

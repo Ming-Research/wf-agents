@@ -10,16 +10,21 @@
 //! their versions, the question in which a cell asks how its work is to be split told apart by the cell's file; how
 //! many observations each work's runs kept from their returns; each observation of the project the engine added since
 //! the driver opened; each round that ended past a line the engine draws from the rounds before it ([`crate::judged`]);
-//! the items of other projects that an item of the project depends on and that were cancelled; and whether a slot of
-//! the project is free while an item of it could start.
+//! the items of other projects that an item of the project depends on and that were cancelled; and which items its
+//! architect could let on, with how many of them the project's free slots could hold.
 //!
 //! The driver keeps the set of each project in memory. Each call of the driver that keeps something works the sets out
-//! again as it ends ([`Driver::filled`]), adds one entry of [`HAPPENED`] to the project's architect for each thing that
-//! came to be since the set before ([`happened`], a function of the two sets alone), and keeps the new sets. The call
+//! again as it ends ([`Driver::filled`]), finds what changed ([`happened`]), and keeps the new sets. It writes most
+//! entries of [`HAPPENED`] with the change. A slot follow-up can wait for acknowledgment. The call
 //! opens a scope of the store as it begins, where a project is watched, and commits it as it ends
-//! ([`Driver::open_watch`], [`Driver::close_watch`]), so that what the call keeps and the entries it causes are kept
-//! together or not at all. What the engine reads of a nightly workflow, and an observation it adds, outside such a call
-//! are told by the next call that keeps something.
+//! ([`Driver::open_watch`], [`Driver::close_watch`]), keeping its entries and the facts that caused them together.
+//! Nightly readings and engine observations added outside those calls are told by the next call that keeps something.
+//!
+//! A pending slot notice covers a reopening after the project fills for the same candidates and no more usable
+//! slots. If a round has received the notice, the driver keeps the reopening with that version across restarts and
+//! writes a follow-up with acknowledgment if the opportunity still stands. A changed list or an increase in usable
+//! slots while room remains earns a new notice, even if capacity only returns to an earlier level. The batch wait
+//! counts from the first new entry's write.
 //!
 //! What costs more than the rest to work out is worked out again only where what it is read from changed: what is kept
 //! of a work, only where the work's revision changed ([`Driver::revision`]); whether main is red, only where a work of
@@ -65,7 +70,7 @@ use decide::run::Unmet;
 use decide::{BlockId, End, HaltId, Outsider, Pauser, RunId, Seq};
 use engine::Event;
 use flow::agents::fill;
-use store::{ItemNumber, NewObservation, WorkNumber};
+use store::{ItemNumber, NewObservation, SlotCandidate, SlotNotice, SlotNoticeChange, Storage, WorkNumber};
 use work::{Actor, Time};
 
 use crate::entries::{HAPPENED, OWNER_WAITS};
@@ -94,7 +99,7 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 ///   `{what}`: `past_cost`, `past_time` or `past_both`.
 /// - `cancelled_elsewhere`: the item `{other}` of the project `{project}`, which the item depends on, was cancelled by
 ///   `{who}`.
-/// - `slot_free`: a slot of the project came free while `{count}` of its items could start, among them `{item}`.
+/// - `slot_free`: the project has a free slot and `{count}` of its items could start, among them `{item}`.
 /// - `owner`, `session` (`{name}`), `architect` (`{project}`), `engine`: who did it; `because`, `{why}`: the first
 ///   words of the reason they gave, after the sentence, where they gave one; `between`, between two items or names.
 /// - `not_found`: what stands in place of a part of an entry the records do not give, the entry being written all the
@@ -178,9 +183,15 @@ pub struct Watched {
     pub past_lines: BTreeMap<(ItemNumber, RunId, usize), (bool, bool)>,
     /// Each item of the project with an item of another project that it depends on and that was cancelled.
     pub cancelled_elsewhere: BTreeSet<(ItemNumber, ItemNumber)>,
-    /// Whether a slot of the project is free while an item of it could start: the works of the project's architect
-    /// left out of the slots taken, so that its own rounds neither take nor free one here.
-    pub slot_free: bool,
+    /// The works that could start and how many of them the free slots could hold.
+    slots: SlotOpening,
+}
+
+/// A project's capacity for its current candidates, apart from its architect's own use of slots.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlotOpening {
+    candidates: Vec<SlotCandidate>,
+    usable: usize,
 }
 
 /// A question to the owner that stands unanswered: of the item's work, under its name, at its latest version, by the
@@ -233,6 +244,13 @@ impl WaitKey {
 struct Notices {
     waits: Vec<(BlockId, String)>,
     happened: Vec<Happened>,
+}
+
+/// The write that a slot notice must be saved as before the driver keeps its identity.
+struct SlotWrite {
+    block: BlockId,
+    content: String,
+    opening: SlotOpening,
 }
 
 pub(crate) enum Handoff<'a> {
@@ -292,19 +310,19 @@ pub enum Happened {
     },
     /// The item `other`, of another project, which the item depends on, was cancelled.
     CancelledElsewhere { item: ItemNumber, other: ItemNumber },
-    /// A slot of the project came free while an item of it could start.
-    SlotFree,
+    /// A new opportunity to let on an item while the project has a free slot.
+    SlotFree(SlotOpening),
 }
 
 /// What happened in a project between two sets of what its architect watches, in the order an entry of each is written:
 /// main and its nightly workflows, then what ended, then what waits, then what was asked and observed, then the rounds
-/// past their lines, then a slot that came free. A thing is new where `now` holds it and `before` does not: main red,
+/// past their lines, then a new opportunity to fill a slot. A thing is new where `now` holds it and `before` does not: main red,
 /// or no longer red where `before` had it red, the one thing told as it goes; a nightly workflow failed or not run
 /// since a time `before` did not hold; an item ended, or ended otherwise than before; a pause over, a pause of the
 /// engine, a work waiting at a limit, a work stuck, a question at a version, an observation of the engine's, a round
 /// past its lines and an item of another project cancelled that `before` did not hold; each observation past those
-/// `before` counted; and a slot free where `before` had none. What else `before` holds and `now` does not, such as a
-/// question answered, an item reopened or a slot taken, is no entry.
+/// `before` counted; and room for more candidates or a change in the candidates when there is room. What else `before`
+/// holds and `now` does not, such as a question answered, an item reopened or a slot taken, is no entry.
 pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
     let mut found = Vec::new();
     match (before.main_red, now.main_red) {
@@ -375,8 +393,10 @@ pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
             });
         }
     }
-    if now.slot_free && !before.slot_free {
-        found.push(Happened::SlotFree);
+    if now.slots.usable > 0
+        && (now.slots.usable > before.slots.usable || now.slots.candidates != before.slots.candidates)
+    {
+        found.push(Happened::SlotFree(now.slots.clone()));
     }
     found
 }
@@ -508,18 +528,6 @@ impl OfWork {
         self.stuck == Some(true)
     }
 
-    /// Whether this work counts toward a vacancy notice, given which items have ended.
-    fn could_start(&self, ended: impl Fn(&ItemNumber) -> bool) -> bool {
-        self.planning_pause
-            && self.end.is_none()
-            && !self.at_fault()
-            && self
-                .pause
-                .as_ref()
-                .is_some_and(|(_, _, waits)| waits.iter().all(&ended))
-            && self.depends_on.iter().all(ended)
-    }
-
     /// Takes how the work stood before the driver opened as not known, the opening having moved it onto the flow
     /// installed or found its records to be no work's: as going on and not stuck. It is worked out again at the next
     /// call, its revision being nought, which no work is given, as revisions are counted from one.
@@ -590,6 +598,8 @@ pub(crate) struct Beside {
     ended_waits: BTreeMap<WorkNumber, BTreeMap<WaitKey, String>>,
     /// The latest unconsumed entry for each wait, by the receiving work.
     wait_queues: BTreeMap<WorkNumber, WaitQueue>,
+    /// The last notice loaded for each recipient, with its follow-up fact if one is still pending.
+    slot_notices: BTreeMap<WorkNumber, Option<SlotNotice>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -711,17 +721,16 @@ impl Driver {
         })
     }
 
-    /// Works out again what the architect of each project watches, adds an entry of [`HAPPENED`] to each work of the
-    /// project that keeps the record for each thing that happened since the set before ([`happened`]), and keeps the
-    /// new sets; where it added any, gives away the slots again, and adds what is to be done to `todos`. A project
-    /// watched for the first time is told nothing; the project whose architect makes the call is told nothing its own
-    /// acts made ([`Driver::made_by`]). Where the store fails, the fault is given.
+    /// Updates what each project watches and writes the entries due ([`Driver::told_now`]). A repeated opening can
+    /// be recorded for a follow-up written with acknowledgment. After writing entries, gives away the slots again
+    /// and adds the work to do to `todos`. A project watched for the first time is told nothing. The architect's
+    /// own acts are filtered out ([`Driver::made_by`]). A store failure is returned.
     pub(crate) fn notice(&mut self, now: Time, todos: &mut Vec<Todo>) -> Result<(), Fault> {
         self.notice_with(now, Handoff::None, todos)
     }
 
     pub(crate) fn notice_with(&mut self, now: Time, handoff: Handoff<'_>, todos: &mut Vec<Todo>) -> Result<(), Fault> {
-        let mut told = self.told_now(now, &handoff);
+        let mut told = self.told_now(now, &handoff)?;
         let mut batch = BTreeMap::new();
         for (&work, held) in &self.works {
             if held.standing != Standing::Going || held.item.project.is_none() {
@@ -729,6 +738,7 @@ impl Driver {
             }
             let starting = matches!(&handoff, Handoff::Installed { watchers, .. } if watchers.contains(&work));
             let mut writes = Vec::new();
+            let mut slot = None;
             if starting {
                 writes.extend(self.wanted(held).map(|event| (Source::Dependencies, event)));
             }
@@ -741,33 +751,45 @@ impl Driver {
                         .into_iter()
                         .map(|(block, content)| outside_write(block, content)),
                 );
-                writes.extend(notices.happened.drain(..).filter_map(|event| {
-                    self.entry(work, &event)
-                        .map(|(block, content)| outside_write(block, content))
-                }));
+                for notice in notices.happened.drain(..) {
+                    if let Some((event, slot_write)) = self.notice_write(work, notice) {
+                        if slot_write.is_some() {
+                            slot = slot_write;
+                        }
+                        writes.push(event);
+                    }
+                }
             }
             // On startup this work was left for its first walk with the handoff.
             if writes.is_empty() && starting {
                 writes.push((Source::Look, Event::Look));
             }
             if !writes.is_empty() {
-                batch.insert(work, writes);
+                batch.insert(work, (writes, slot));
             }
         }
         let mut wrote = !batch.is_empty();
-        for (work, writes) in batch {
+        for (work, (writes, slot)) in batch {
             let mut writes = writes.into_iter();
             if let Some((from, event)) = writes.next() {
+                let before = slot.as_ref().map(|_| self.works[&work].work.records.written.len());
                 let following = writes.map(|(_, event)| event).collect();
                 let holding = self.holding();
                 self.step_with(now, work, (from, event, following, None), false, &holding, todos)?;
+                if let Some((slot, before)) = slot.zip(before) {
+                    self.keep_written_slot(work, before, slot)?;
+                }
                 self.index_wait_queue(work);
             }
         }
         for (work, notices) in told {
-            for happened in notices.happened {
-                if let Some((block, content)) = self.entry(work, &happened) {
-                    self.step_one(now, work, outside_write(block, content), false, todos)?;
+            for notice in notices.happened {
+                if let Some((event, slot)) = self.notice_write(work, notice) {
+                    let before = slot.as_ref().map(|_| self.works[&work].work.records.written.len());
+                    self.step_one(now, work, event, false, todos)?;
+                    if let Some((slot, before)) = slot.zip(before) {
+                        self.keep_written_slot(work, before, slot)?;
+                    }
                     wrote = true;
                 }
             }
@@ -778,14 +800,74 @@ impl Driver {
         Ok(())
     }
 
-    /// What a call of the driver that keeps something tells, before it is written ([`Driver::notice`]): works out again
-    /// what the architect of each project watches, and gives, for each work of a project that keeps the record, each
-    /// thing that happened since the set before, but what the acts of the project's architect that makes the call made;
-    /// keeps the new sets, and keeps apart each work whose end they hold ([`ToldEnd`]).
-    fn told_now(&mut self, now: Time, handoff: &Handoff<'_>) -> BTreeMap<WorkNumber, Notices> {
+    fn notice_write(&self, work: WorkNumber, notice: Happened) -> Option<((Source, Event), Option<SlotWrite>)> {
+        let (block, content) = self.entry(work, &notice)?;
+        let slot = match notice {
+            Happened::SlotFree(opening) => Some(SlotWrite {
+                block: block.clone(),
+                content: content.clone(),
+                opening,
+            }),
+            _ => None,
+        };
+        Some((outside_write(block, content), slot))
+    }
+
+    /// Keep the identity only when this step saved the notice. If the recipient was paused or isolated after a
+    /// refused write, its held records can contain earlier entries of the same block and none from this step.
+    fn keep_written_slot(&mut self, work: WorkNumber, before: usize, slot: SlotWrite) -> Result<(), Fault> {
+        let kept = &self.works[&work].work;
+        let SlotWrite {
+            block,
+            content,
+            opening,
+        } = slot;
+        let version = kept.records.written.after(before).iter().rev().find_map(|written| {
+            (written.block == block
+                && written.by == Outsider::Outside
+                && kept
+                    .contents
+                    .get(&(block.clone(), written.at))
+                    .is_some_and(|text| text.as_ref() == content))
+            .then_some(written.at)
+        });
+        let Some(version) = version else {
+            return Ok(());
+        };
+        self.store
+            .keep_slot_notice(
+                work,
+                version,
+                SlotNoticeChange::Written {
+                    candidates: &opening.candidates,
+                    usable: opening.usable,
+                },
+            )
+            .map_err(Fault::Store)?;
+        self.beside_watched.slot_notices.insert(
+            work,
+            Some(SlotNotice {
+                version,
+                candidates: opening.candidates,
+                usable: opening.usable,
+                deferred: false,
+            }),
+        );
+        Ok(())
+    }
+
+    /// Compares what each architect watches and gives the entries due to each work that keeps the record. Filters the
+    /// architect's own acts and checks whether a repeated opening is due now or at acknowledgment. Keeps the new
+    /// sets and sets aside the works whose ends they hold ([`ToldEnd`]).
+    fn told_now(&mut self, now: Time, handoff: &Handoff<'_>) -> Result<BTreeMap<WorkNumber, Notices>, Fault> {
         let watching = self.watching();
         let sets = self.watched_now(&watching, now);
         self.beside_watched.wait_queues.retain(|work, _| {
+            self.works
+                .get(work)
+                .is_some_and(|held| held.standing == Standing::Going)
+        });
+        self.beside_watched.slot_notices.retain(|work, _| {
             self.works
                 .get(work)
                 .is_some_and(|held| held.standing == Standing::Going)
@@ -799,11 +881,17 @@ impl Driver {
             let works = &watching[project];
             let own = (self.acting.as_ref())
                 .filter(|by| matches!(by, Actor::Architect { work, .. } if works.contains(&WorkNumber(*work))));
-            let found: Vec<_> = before
+            let mut found: Vec<_> = before
                 .into_iter()
                 .flat_map(|before| happened(before, set))
                 .filter(|happened| own.is_none_or(|by| !self.made_by(by, happened)))
                 .collect();
+            let slot_from = before
+                .map(|before| &before.slots)
+                .filter(|_| matches!(found.last(), Some(Happened::SlotFree(_))));
+            if slot_from.is_some() {
+                found.truncate(found.len() - 1);
+            }
             for &work in works {
                 let waits = self.architect_answers && self.watches_waits(work);
                 let immediate = if waits {
@@ -811,11 +899,25 @@ impl Driver {
                 } else {
                     Vec::new()
                 };
-                let happened: Vec<_> = found
+                let mut happened: Vec<_> = found
                     .iter()
                     .filter(|event| !waits || !set.covers_wait(event))
                     .cloned()
                     .collect();
+                let held = &self.works[&work];
+                if let Some((block, _)) = record_of(&held.flow, HAPPENED)
+                    && slot_notice_due(
+                        &mut self.beside_watched.slot_notices,
+                        self.store.as_mut(),
+                        held,
+                        block,
+                        &set.slots,
+                        slot_from,
+                    )
+                    .map_err(Fault::Store)?
+                {
+                    happened.push(Happened::SlotFree(set.slots.clone()));
+                }
                 if !immediate.is_empty() || !happened.is_empty() {
                     told.insert(
                         work,
@@ -829,7 +931,7 @@ impl Driver {
         }
         self.watched = sets;
         self.keep_ends_apart();
-        told
+        Ok(told)
     }
 
     /// The wait entries the calling run was given and its cell has yet to acknowledge.
@@ -1100,12 +1202,6 @@ impl Driver {
         }
     }
 
-    /// Whether the item's work ended, read of what is kept of each work and of the ends told kept apart
-    /// ([`ended_in`]).
-    fn item_ended(&self, item: &ItemNumber) -> bool {
-        ended_in(&self.of_item, &self.of_works, &self.beside_watched.told_ended, item).is_some()
-    }
-
     /// Whether the flow of any work keeps the record of what happened, so that a project may be watched.
     pub(crate) fn watches_any(&self) -> bool {
         (self.flows.values())
@@ -1329,7 +1425,6 @@ impl Driver {
         let ended = |item: &ItemNumber| ended_as(item).is_some();
         let mut watched = Watched::default();
         let mut keys = BTreeMap::new();
-        let mut could_start = false;
         for (number, one) in of {
             #[cfg(test)]
             SET_READ.with(|read| read.set(read.get() + 1));
@@ -1359,13 +1454,31 @@ impl Driver {
                     if !waits.is_empty() && waits.iter().all(ended) {
                         watched.pauses_over.insert((one.item, *at));
                     }
+                    if one.planning_pause && !one.at_fault() {
+                        let conditions = |items: &[ItemNumber]| -> Option<Vec<_>> {
+                            let mut ends = items
+                                .iter()
+                                .map(|item| ended_as(item).map(|(_, end)| (*item, end)))
+                                .collect::<Option<Vec<_>>>()?;
+                            ends.sort_unstable_by_key(|&(item, _)| item);
+                            Some(ends)
+                        };
+                        if let (Some(waits_for), Some(dependencies)) = (conditions(waits), conditions(&one.depends_on))
+                        {
+                            watched.slots.candidates.push(SlotCandidate {
+                                item: one.item,
+                                pause: *at,
+                                waits_for,
+                                dependencies,
+                            });
+                        }
+                    }
                 }
                 Some((Pauser::Engine, at, _)) => {
                     watched.held.insert((one.item, *at));
                 }
                 None => {}
             }
-            could_start |= one.could_start(ended);
             if let Some((cell, let_go)) = &one.limited {
                 watched.at_limit.insert((one.item, cell.clone(), *let_go));
             }
@@ -1394,7 +1507,15 @@ impl Driver {
                 keys.insert(*number, main_key(held));
             }
         }
-        watched.slot_free = could_start && self.slot_free_beside(project, architect);
+        if !watched.slots.candidates.is_empty() {
+            watched
+                .slots
+                .candidates
+                .sort_unstable_by_key(|candidate| candidate.item);
+            watched.slots.usable = self
+                .slots_free_beside(project, architect)
+                .min(watched.slots.candidates.len());
+        }
         (watched, keys)
     }
 
@@ -1468,16 +1589,16 @@ impl Driver {
         past
     }
 
-    /// Whether a slot of the project is free, the rounds of its architect, these works, not counted among those that
+    /// How many slots of the project are free, the rounds of its architect, these works, not counted among those that
     /// take one. A project the slots do not name has none free.
-    fn slot_free_beside(&self, project: &str, architect: &BTreeSet<WorkNumber>) -> bool {
+    fn slots_free_beside(&self, project: &str, architect: &BTreeSet<WorkNumber>) -> usize {
         let Some(&slots) = self.slots.get(project) else {
-            return false;
+            return 0;
         };
         let taking: BTreeSet<WorkNumber> = (self.taking().into_iter())
             .filter(|work| !architect.contains(work))
             .collect();
-        self.taken_of(&taking, Some(project), None) < slots
+        slots.saturating_sub(self.taken_of(&taking, Some(project), None))
     }
 
     /// Whether what happened is what an act of `by`, the architect of the project that makes the call, made, as the
@@ -1497,13 +1618,10 @@ impl Driver {
             Happened::PauseOver { item } => (self.held_of(*item))
                 .is_some_and(|held| acted_by(held, decide::pause(&held.work.records).map(|pause| pause.at))),
             Happened::CancelledElsewhere { item, .. } => self.reached_by(*item, by),
-            Happened::SlotFree => {
-                let Actor::Architect { project, .. } = by else {
-                    return false;
-                };
-                let could = self.could_start(project);
-                !could.is_empty() && could.iter().all(|item| self.reached_by(*item, by))
-            }
+            Happened::SlotFree(opening) => opening
+                .candidates
+                .iter()
+                .all(|candidate| self.reached_by(candidate.item, by)),
             _ => false,
         }
     }
@@ -1708,13 +1826,12 @@ impl Driver {
                 );
                 format!("{sentence}{why}")
             }
-            Happened::SlotFree => {
-                let could = match project {
-                    Some(project) => self.could_start(project),
-                    None => Vec::new(),
-                };
-                let first = could.first().map(|item| self.named(*item));
-                let found = [("count", could.len().to_string()), ("item", or_not_found(first))];
+            Happened::SlotFree(opening) => {
+                let first = opening.candidates.first().map(|candidate| self.named(candidate.item));
+                let found = [
+                    ("count", opening.candidates.len().to_string()),
+                    ("item", or_not_found(first)),
+                ];
                 fill(
                     words("slot_free"),
                     &found.each_ref().map(|(name, value)| (*name, value.as_str())),
@@ -1792,20 +1909,6 @@ impl Driver {
             .map(|why| fill(words("because"), &[("why", &first_words(&why))]));
         // default: where no reason was given, the entry ends with its sentence.
         (who, why.unwrap_or_default())
-    }
-
-    /// The project's vacancy candidates in item order, as [`OfWork::could_start`] counts them.
-    fn could_start(&self, project: &str) -> Vec<ItemNumber> {
-        // default: a project no work watches has no architect, whose works would be left out.
-        let architect = self.watching().remove(project).unwrap_or_default();
-        let ended = |item: &ItemNumber| self.item_ended(item);
-        let mut could: Vec<ItemNumber> = (self.of_works.iter())
-            .filter(|(number, of)| of.project.as_deref() == Some(project) && !architect.contains(*number))
-            .filter(|(_, of)| of.could_start(ended))
-            .map(|(_, of)| of.item)
-            .collect();
-        could.sort();
-        could
     }
 
     /// The work of the item, as the driver holds it.
@@ -1891,6 +1994,66 @@ fn wait_queue_boundary(held: &Held, block: &BlockId, include_open: bool) -> Seq 
         .min()
         // default: no cell of the flow watches the block, so nothing reads a copy: every queued copy counts as unread.
         .unwrap_or_default()
+}
+
+/// Coalesce openings while the previous notice is pending. A given notice can already have prompted a look, so
+/// keep the later opening with it until acknowledgment. A newer written notice replaces the old one and its follow-up.
+fn slot_notice_due(
+    notices: &mut BTreeMap<WorkNumber, Option<SlotNotice>>,
+    store: &mut dyn Storage,
+    held: &Held,
+    block: &BlockId,
+    now: &SlotOpening,
+    changed_from: Option<&SlotOpening>,
+) -> Result<bool, store::Fault> {
+    let changed = changed_from.is_some();
+    let work = held.head.number;
+    let last = match notices.entry(work) {
+        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(store.latest_slot_notice(work)?),
+    };
+    let Some(last) = last else {
+        return Ok(changed);
+    };
+    if !changed && !last.deferred {
+        return Ok(false);
+    }
+    let records = &held.work.records;
+    // A flow move can retire the datum. Check where the old notice reads on the installed flow before using
+    // that datum's consumption cursor.
+    if records.written_at(block, last.version).is_none() {
+        return Ok(changed);
+    }
+    let same = last.candidates == now.candidates;
+    if wait_queue_boundary(held, block, false) >= last.version {
+        if changed || (last.deferred && same && now.usable > 0) {
+            return Ok(true);
+        }
+        if last.deferred {
+            store.keep_slot_notice(work, last.version, SlotNoticeChange::Resolved)?;
+            last.deferred = false;
+        }
+        return Ok(false);
+    }
+    let Some(before) = changed_from else {
+        return Ok(false);
+    };
+    if before.usable > 0 || !same || now.usable > last.usable {
+        return Ok(true);
+    }
+    if !last.deferred
+        && held.flow.flow.cells().iter().any(|cell| {
+            cell.runs_on.contains(block)
+                && records
+                    .latest_run_with_round(&cell.id)
+                    .and_then(|run| records.run_told(run, block))
+                    .is_some_and(|given| given >= last.version)
+        })
+    {
+        store.keep_slot_notice(work, last.version, SlotNoticeChange::Deferred)?;
+        last.deferred = true;
+    }
+    Ok(false)
 }
 
 fn outside_write(block: BlockId, content: String) -> (Source, Event) {

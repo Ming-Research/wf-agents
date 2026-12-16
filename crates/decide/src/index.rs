@@ -250,6 +250,7 @@ impl Copies for CellRuns {
             runs,
             finished,
             ended_here: _,
+            latest_with_round: _,
         } = self;
         runs.copies() + finished.copies()
     }
@@ -355,6 +356,8 @@ struct RunDid {
 struct CellRuns {
     /// Its runs, by the start that stands for each, in the order of those starts' places.
     runs: SharedVec<(Seq, RunId)>,
+    /// The latest start whose run began at least one round.
+    latest_with_round: Option<(Seq, RunId)>,
     /// Its runs that finished, in the order of their finishes' places.
     finished: SharedVec<FinishAt>,
     /// Whether a run that finished has a start of this cell, whichever of its starts stands for it.
@@ -610,6 +613,7 @@ impl Runs {
         #[derive(Default)]
         struct Found {
             runs: Vec<(Seq, RunId)>,
+            latest_with_round: Option<(Seq, RunId)>,
             finished: Vec<FinishAt>,
             ended_here: bool,
         }
@@ -630,6 +634,9 @@ impl Runs {
             let s = records.started.at(start);
             let cell = named(&mut cells, &s.cell);
             cell.runs.push((s.at, id));
+            if !run.rounds.is_empty() {
+                cell.latest_with_round = cell.latest_with_round.max(Some((s.at, id)));
+            }
             match run.finish {
                 Some(finish) => cell.finished.push(FinishAt {
                     run: id,
@@ -653,6 +660,7 @@ impl Runs {
                 }
                 let runs = CellRuns {
                     runs: found.runs.into(),
+                    latest_with_round: found.latest_with_round,
                     finished: found.finished.into(),
                     ended_here: found.ended_here,
                 };

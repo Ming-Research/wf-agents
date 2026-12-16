@@ -28,6 +28,18 @@ fn workflow(name: &str, since: u64) -> (String, Time) {
     (name.to_string(), Time(since))
 }
 
+fn opening(candidate: u64, pause: u64, waits_for: Vec<(ItemNumber, End)>) -> SlotOpening {
+    SlotOpening {
+        candidates: vec![SlotCandidate {
+            item: item(candidate),
+            pause: Seq(pause),
+            waits_for,
+            dependencies: Vec::new(),
+        }],
+        usable: 1,
+    }
+}
+
 /// A set that holds one thing of each kind, which the cases change one thing of; main is not red in it.
 fn one_of_each() -> Watched {
     Watched {
@@ -46,7 +58,7 @@ fn one_of_each() -> Watched {
         questions: [question(5, "scope", 6, false)].into(),
         observed: [(item(6), 1)].into(),
         cancelled_elsewhere: [(item(7), item(70))].into(),
-        slot_free: true,
+        slots: opening(11, 10, Vec::new()),
     }
 }
 
@@ -324,7 +336,7 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
         (
             "the slot that was free was taken",
             with(&|w| {
-                w.slot_free = false;
+                w.slots.usable = 0;
             }),
             vec![],
         ),
@@ -332,10 +344,10 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
     for (case, now, wanted) in cases {
         assert_eq!(happened(&base, &now), wanted, "{case}");
     }
-    let taken = with(&|w| w.slot_free = false);
+    let taken = with(&|w| w.slots.usable = 0);
     assert_eq!(
         happened(&taken, &base),
-        vec![Happened::SlotFree],
+        vec![Happened::SlotFree(base.slots.clone())],
         "a slot came free while an item could start"
     );
     let red = with(&|w| w.main_red = true);
@@ -391,7 +403,7 @@ fn several_things_that_came_to_be_together_are_told_in_one_order() {
                 cost: true,
                 time: false,
             },
-            Happened::SlotFree,
+            Happened::SlotFree(now.slots),
         ]
     );
 }
@@ -651,8 +663,8 @@ fn a_thing_whose_parts_the_records_do_not_give_is_told_all_the_same() {
             ),
         ),
         (
-            Happened::SlotFree,
-            format!("A slot of the project came free while 0 of its items could start, the first {not_found}."),
+            Happened::SlotFree(SlotOpening::default()),
+            format!("The project has a free slot and 0 of its items could start, including {not_found}."),
         ),
         (
             Happened::EngineObserved { number: 7 },
@@ -870,10 +882,13 @@ fn stands(driver: &mut Driver, work: WorkNumber, standing: Standing) {
 /// What a call of the driver tells the architect of the project `one`, the work 1, as [`Driver::notice`] works it out
 /// ([`Driver::told_now`]), the entries not written, since the works are held behind the store's back.
 fn call(driver: &mut Driver, now: Time) -> Vec<Happened> {
-    (driver.told_now(now, &super::Handoff::None).into_iter())
-        .find(|(work, _)| *work == WorkNumber(1))
-        .map(|(_, found)| found.happened)
-        .unwrap_or_default()
+    (driver
+        .told_now(now, &super::Handoff::None)
+        .expect("the watch is read")
+        .into_iter())
+    .find(|(work, _)| *work == WorkNumber(1))
+    .map(|(_, found)| found.happened)
+    .unwrap_or_default()
 }
 
 // A work whose end was told is kept apart from the works the sets are worked out of, and is read for whether it ended
@@ -917,7 +932,7 @@ fn a_work_whose_end_was_told_is_kept_apart_and_told_again_only_once_it_ended_aga
             end: End::Cancelled,
         },
         Happened::PauseOver { item: item(3) },
-        Happened::SlotFree,
+        Happened::SlotFree(opening(3, 1, vec![(item(2), End::Cancelled)])),
     ];
     assert_eq!(call(&mut driver, now), cancel);
     assert!(driver.beside_watched.told_ended.contains_key(&WorkNumber(2)));
@@ -925,7 +940,16 @@ fn a_work_whose_end_was_told_is_kept_apart_and_told_again_only_once_it_ended_aga
         !driver.of_works.contains_key(&WorkNumber(2)),
         "the sets are worked out without it"
     );
-    assert!(driver.item_ended(&item(2)), "kept apart, it is read as ended");
+    assert!(
+        ended_in(
+            &driver.of_item,
+            &driver.of_works,
+            &driver.beside_watched.told_ended,
+            &item(2)
+        )
+        .is_some(),
+        "kept apart, it is read as ended"
+    );
     let of = driver.of_works.clone();
     let (two, _) = driver.watched_of("two", &BTreeSet::new(), &of);
     assert_eq!(

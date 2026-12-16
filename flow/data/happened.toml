@@ -1,14 +1,16 @@
-# What in the project needs its architect, one version for each thing that happened, which the engine adds to each work
-# of the project whose flow has this datum, the work of the project's root. Each version is an entry beside those before
-# it, written though it reads as one before it does, as two things that happened may be told in the same words. It stops
-# no round under way: what happened reaches the architect's next round.
+# The project events the engine tells its architect, in the order their entries are written. Each version is a new
+# entry even if an earlier entry had the same words. The entries reach the architect's next round.
 #
 # The engine works out, as each of its calls that keeps something ends, what the architect watches of the project's
-# other works and of its main, and adds an entry for each thing that came to be since the call before, in the same
-# transaction as what caused it, so that a stop keeps both or neither. What the engine reads of a nightly workflow, and
-# an observation it adds, outside such a call are told by the next one. As the engine starts, what its start caused is
-# told: a work it paused for a look it refused, a work whose records it could not read, and how a work stands as a
-# newly installed flow reads it. What the architect's own acts made adds no entry; what followed from them does. A
+# other works and its main. It keeps the entries with the call that caused them. A reopening after the project
+# fills can share a pending slot notice for the same candidates and no more usable slots. If a round has received
+# the notice, the engine keeps the reopening with it across restarts and writes a follow-up with acknowledgment
+# if the opportunity still stands.
+# Only written entries count toward the batch, whose wait starts when its earliest entry is written.
+#
+# The next call tells the architect about nightly readings and observations added between calls. On startup the
+# engine tells it what startup caused, including a pause for a refused look, a work whose records it could not read,
+# or how a work stands under a newly installed flow. The engine tells the consequences of the architect's own acts. A
 # round that goes past the line the engine draws from its cell's past rounds is told as it ends: no call of the engine
 # marks when it crosses the line by the clock. A work the page calls Broken, whose state the page could not work out,
 # is the page's alone: the engine has no such state to compare, and tells only that a work is stuck.
@@ -49,7 +51,7 @@ past_cost = "what it cost"
 past_time = "how long it took"
 past_both = "what it cost and how long it took"
 cancelled_elsewhere = "{other} of the project {project}, which {item} depends on, was cancelled by {who}."
-slot_free = "A slot of the project came free while {count} of its items could start, the first {item}."
+slot_free = "The project has a free slot and {count} of its items could start, including {item}."
 owner = "the owner"
 session = "the session {name}"
 architect = "the architect of {project}"

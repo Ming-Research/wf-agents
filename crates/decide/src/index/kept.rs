@@ -459,6 +459,11 @@ impl Records {
         })
     }
 
+    /// The cell's latest run that began a round. A run can be started while its first round waits for a tool result.
+    pub fn latest_run_with_round(&self, cell: &CellId) -> Option<RunId> {
+        self.with_index(|index, _, _| index.runs.cells.get(cell)?.latest_with_round.map(|(_, run)| run))
+    }
+
     /// The first start of the run ([`Records::started_of`]), read through this index of the records.
     fn first_start(&self, index: &Index, checked: &Checked<'_>, run: RunId) -> Option<&Started> {
         match checked.result() {
@@ -919,7 +924,13 @@ impl Kept {
             named(&mut index.cells, &s.cell);
         }
         for round in r.rounds.tail_from(from[ROUNDS]).iter() {
-            index.runs.runs.get_or_default(round.run).rounds.push(round.at);
+            let run = index.runs.runs.get_or_default(round.run);
+            run.rounds.push(round.at);
+            if let Some(start) = run.start {
+                let start = r.started.at(start);
+                let cell = named(&mut index.runs.cells, &start.cell);
+                cell.latest_with_round = cell.latest_with_round.max(Some((start.at, round.run)));
+            }
             touched.insert(round.run);
         }
         // A run that finished before these entries is given no return after: one would change what it asked for as its

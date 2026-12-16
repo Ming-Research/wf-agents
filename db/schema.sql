@@ -314,6 +314,21 @@ CREATE TABLE written (
     PRIMARY KEY (work, at)
 );
 
+-- A slot notice written for the architect's work, by its version. Phase 0 keeps the candidates and usable slots
+-- it was about, phase 1 records a reopening after delivery, and phase 2 ends it when no follow-up should be sent.
+-- Hidden from agents.
+CREATE TABLE slot_notices (
+    work INTEGER NOT NULL,
+    notice INTEGER NOT NULL,
+    phase INTEGER NOT NULL CHECK (phase IN (0, 1, 2)),
+    candidates TEXT,
+    usable INTEGER,
+    PRIMARY KEY (work, notice, phase),
+    FOREIGN KEY (work, notice) REFERENCES written (work, at),
+    CHECK ((phase = 0 AND candidates IS NOT NULL AND usable IS NOT NULL AND usable > 0)
+        OR (phase <> 0 AND candidates IS NULL AND usable IS NULL))
+);
+
 -- A version of a question put to the owner, named by its place: its name, the cell it belongs to, the run whose return
 -- brought it, whether the engine itself asked it rather than the run's agent, whether its cell waits for the answer, and
 -- whether it withdraws the question. What it asks is kept with what came back from the run's round, or, of a question
