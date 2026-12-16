@@ -25,6 +25,7 @@ use crate::routes::{
 enum MissingRoundData {
     Given,
     Times,
+    TimesBefore(Time),
 }
 
 /// A store that gives the first work without one part needed to read its rounds.
@@ -86,6 +87,7 @@ impl Storage for Unreadable {
             match self.missing {
                 MissingRoundData::Given => loaded.given.clear(),
                 MissingRoundData::Times => loaded.moments.clear(),
+                MissingRoundData::TimesBefore(kept) => loaded.moments.retain(|moment| moment.at >= kept),
             }
         }
         Ok(loaded)
@@ -462,6 +464,18 @@ fn kept(path: &Path, pauser: Pauser) -> driver::Driver {
     driver
 }
 
+fn cancel_first(path: &Path, at: u64) {
+    let mut driver = kept(path, Pauser::Person);
+    driver
+        .change(
+            Time(at),
+            Some("Work withdrawn."),
+            &work::Actor::Owner,
+            vec![(ItemNumber(2), driver::Asked::Cancel)],
+        )
+        .unwrap();
+}
+
 /// A store with the two works kept, as it is or as the one that cannot give the first work's rounds gives it.
 fn store_of(unreadable: bool) -> (Box<dyn Storage + Send>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
@@ -570,17 +584,7 @@ async fn an_ended_work_keeps_its_ending_and_outline_when_startup_cannot_read_its
     let path = dir.path().join("store.sqlite");
     let source = after_losing_the_plan_cell(&path);
     let cancelled = START - 7000;
-    {
-        let mut driver = kept(&path, Pauser::Person);
-        driver
-            .change(
-                Time(cancelled),
-                Some("Work withdrawn."),
-                &work::Actor::Owner,
-                vec![(ItemNumber(2), driver::Asked::Cancel)],
-            )
-            .unwrap();
-    }
+    cancel_first(&path, cancelled);
     {
         let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
         let (driver, _) = driver::Driver::open(
@@ -637,6 +641,46 @@ async fn an_ended_work_keeps_its_ending_and_outline_when_startup_cannot_read_its
             && line["title"] == "A refusal for a work that had ended"),
         "{attention}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_untimed_history_leaves_the_cancelled_work_detail_and_its_saved_outline_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let cancelled = START - 7000;
+    cancel_first(&path, cancelled);
+    let mut source = trial_flow();
+    let plan = source.cells.get_mut("plan").unwrap();
+    *plan = plan.replace("title = \"Plan\"", "title = \"A newer plan\"");
+    assert!(plan.contains("A newer plan"));
+    let store = Unreadable {
+        store: Store::open(path).unwrap(),
+        missing: MissingRoundData::TimesBefore(Time(cancelled)),
+    };
+    let carriers = Scripted::new(trial_script()).carriers(&projects());
+    let running = running_flow(Box::new(store), dir, carriers, &source);
+    let router = &running.router;
+    let items = get_json(router, "/api/v1/items").await;
+    let ending = &items["items"][1]["work"]["now"];
+    assert_eq!(*ending, json!({"kind":"cancelled","time":cancelled}));
+
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(page["summary"]["now"], *ending);
+    assert_eq!(page["summary"]["unreadable"], true);
+    assert_eq!(page["flow"], Value::Null);
+    assert_eq!(page["record"], Value::Null);
+    assert_eq!(page["steps"], json!([]));
+    let error = page["historyFailed"]
+        .as_str()
+        .expect("the page reports why history is unreadable");
+    assert!(error.contains("has no time"), "{error}");
+    let plan = page["outline"]["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cell| cell["id"] == "plan")
+        .unwrap();
+    assert_eq!(plan["title"], "Plan");
 }
 
 // With the round time missing, the rest of the summary cannot be read. The item and attention can still say why
