@@ -8124,7 +8124,9 @@ fn tally_up(
     // round's line and the usage's sessions are read by.
     let was_on = versions::WasOn::of(work, on.outline(), passed);
     let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at);
-    tally.catch_up(by, work, (&from, &line_was), &now, model_of(policy));
+    let line_of = |cell: &CellId| on.outline()?.cell(cell)?.line.clone();
+    let current = on.outline().map(|_| &line_of as &dyn Fn(&CellId) -> Option<String>);
+    tally.catch_up_on(by, work, (&from, &line_was), current, &now, model_of(policy));
 }
 
 /// What follows from outside a work on the installed version as a step reads it, before the walk ([`engine::handle_then`]):

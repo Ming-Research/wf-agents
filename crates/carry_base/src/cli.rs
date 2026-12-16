@@ -5,7 +5,7 @@
 //! them, the cost of a round and whether it is known, the run guard's counts and what is taken as the return, is here,
 //! once for every program.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -853,6 +853,17 @@ impl Stream {
             let told = results.get(span).is_some_and(|result| result.since.is_some());
             !told && spent.unknown > 0
         })
+    }
+
+    /// The models of calls for which a completed stream still needs prices.
+    pub fn models_without_reported_cost(&self) -> BTreeSet<&str> {
+        let results = self.reader.results();
+        self.reader
+            .calls()
+            .iter()
+            .filter(|call| !results.get(call.span).is_some_and(|result| result.since.is_some()))
+            .map(|call| self.program.model_of(&call.model))
+            .collect()
     }
 
     /// What the calls cost, as of the prices the stream has now: as kept where they are those it was kept with, and

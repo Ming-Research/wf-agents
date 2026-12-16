@@ -439,7 +439,10 @@ of each part.
     it can identify, including an opening message's failure when the question has no result. For a program that can
     fork only at the session's end, the engine refuses where it recorded a later attempt for that session. The tool
     names the requested run and round, the later attempt's existence and the program's limit. The attempt record
-    alone leaves message delivery unknown. The tool says when the cause is unknown and distinguishes a plain reply
+    alone leaves message delivery unknown. The round's start identifies its session, and the first later recorded
+    try gives the cache reference. The request takes the necessary records from the driver's tally as it is asked.
+    The command line's response reads the list of later rounds left out from that snapshot. The tool's reply needs
+    no list. The tool says when the cause is unknown and distinguishes a plain reply
     and a missing, blank or invalid block. A return that contains both an outcome and a tool request gives no answer.
     The tool uses fixed messages for these facts. What a model reads of the tool's words and of the sentence that names
     the block can be tried only on a fork of a past round once the words are installed, since the engine runs a commit of

@@ -981,11 +981,21 @@ fn handing(real: &Real) -> service::Carriers {
 fn fork_request(real: &Real, work: WorkNumber, run: RunId, question: &str) -> service::Fork {
     let driver = real.service.driver();
     let kept = driver.work(work).expect("the work");
+    let outline = Arc::new(kept.on.outline().expect("the version the work is on is kept").clone());
+    let tally = driver.tally(work).expect("the tally");
+    let origin = tally.fork_origin(kept.work, &outline, run, 1);
+    let prices = origin
+        .as_ref()
+        .and_then(|source| source.last.as_ref())
+        .map(|last| tally.fork_prices(&last.on.program))
+        .unwrap_or_default();
     service::Fork {
         work,
-        outline: Arc::new(kept.on.outline().expect("the version the work is on is kept").clone()),
+        outline,
         item: kept.item.clone(),
-        kept: Arc::new(kept.work.clone()),
+        origin,
+        results: service::ForkResultFile::of_round(tally, kept.work, run, 1),
+        prices,
         run,
         round: 1,
         question: question.to_string(),
@@ -1115,6 +1125,9 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
         .await
         .expect("the fork at the session's end runs");
     assert_eq!(forked.answer.as_deref(), Some(r#"{"fork":"of stand-in-1"}"#));
+    // The script records a model call, but neither it nor the work's earlier rounds report its model's price.
+    assert_eq!(forked.took.cached_tokens, 1_000);
+    assert_eq!((forked.took.usd_micros, forked.took.unpriced), (0, true));
     let [fork] = starts_with(&real, "--fork")[..] else {
         panic!("one fork ran")
     };
@@ -1379,25 +1392,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
         real.tokens.clone(),
     )
     .expect("the carriers are made");
-    let fork = {
-        let driver = real.service.driver();
-        let kept = driver.work(work).expect("the work");
-        service::Fork {
-            work,
-            outline: Arc::new(kept.on.outline().expect("the version the work is on is kept").clone()),
-            item: kept.item.clone(),
-            kept: Arc::new(kept.work.clone()),
-            run: real.run_of(work, "plan"),
-            round: 1,
-            question: "Why the plan?".to_string(),
-            into: "code".to_string(),
-            ended: false,
-            accounts: driver.accounts().clone(),
-            limits: driver.limits(),
-            began: service::ForkBegins::to_none(work),
-            cut: tokio::sync::watch::channel(false).1,
-        }
-    };
+    let fork = fork_request(&real, work, real.run_of(work, "plan"), "Why the plan?");
     let refused = carriers.agents.fork(fork).await.expect_err("refused");
     assert!(
         refused.why.contains("made by the agents' program claude"),

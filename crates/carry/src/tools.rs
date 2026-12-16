@@ -369,9 +369,13 @@ pub fn given(
 /// `version` and `look`, is worked out again when asked again, and has a file only where it is cut (decision
 /// a-tools-result-is-kept-whole-and-given-cut).
 fn filed(work: &work::Work, call: HaltId, tool: Option<&Tool>) -> bool {
+    filed_result(work.brought.contains_key(&call), tool)
+}
+
+fn filed_result(brought: bool, tool: Option<&Tool>) -> bool {
     // default: a call of a tool the words beside the flows do not name is filed as a kept tool's result is, so that
     // its whole is never lost.
-    work.brought.contains_key(&call) || tool.is_none_or(|tool| tool.kept)
+    brought || tool.is_none_or(|tool| tool.kept)
 }
 
 /// The sentence a round is given in place of a result it is not given whole, as `results.toml` words it: of a result
@@ -452,7 +456,27 @@ pub async fn keep_wholes(
     dir: &Path,
     calls: impl IntoIterator<Item = HaltId>,
 ) -> Result<(), String> {
-    let wholes = wholes(work, tools, dir, calls);
+    write_wholes(dir, wholes(work, tools, dir, calls)).await
+}
+
+/// Restores whole results from a fork's request snapshot.
+pub async fn keep_fork_results(
+    results: &[service::ForkResultFile],
+    tools: &BTreeMap<String, Tool>,
+    dir: &Path,
+) -> Result<(), String> {
+    let wholes = results
+        .iter()
+        .filter_map(|result| {
+            let tool = tools.get(&result.tool);
+            (result.tool != VERSION && (filed_result(result.brought, tool) || is_cut(&result.tool, &result.text, tool)))
+                .then(|| (file_of(dir, result.call), result.text.as_ref()))
+        })
+        .collect();
+    write_wholes(dir, wholes).await
+}
+
+async fn write_wholes(dir: &Path, wholes: Vec<(PathBuf, &str)>) -> Result<(), String> {
     if wholes.is_empty() {
         return Ok(());
     }

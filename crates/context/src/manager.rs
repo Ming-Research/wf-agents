@@ -584,24 +584,28 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
 /// each once: those each round was given, but a round that failed, which the next gives again; and those of the round
 /// itself. The round is sent those its session lacks ([`enter`]), and a fork of it may read the files of those cut.
 pub fn given_results(work: &Work, run: RunId, number: usize) -> Vec<HaltId> {
-    let mut results: Vec<HaltId> = Vec::new();
-    for k in 1..=number {
-        let given = if k == number {
-            work.given.get(&(run, k))
-        } else {
-            // A round that failed is given again by the next, which tells what it was given.
-            let failed = matches!(work.back.get(&(run, k)).map(|b| &**b), Some(Back::Failed { .. }));
-            work.given.get(&(run, k)).filter(|_| !failed)
-        };
-        if let Some(Given::Results(calls)) = given {
-            for call in calls {
-                if !results.contains(call) {
-                    results.push(*call);
-                }
-            }
-        }
-    }
-    results
+    let inputs = (work.given.range((run, 0)..=(run, number))).filter_map(|(key, given)| {
+        // A failed earlier round is given again by the next round, which has its own record.
+        (matches!(given, Given::Results(_))
+            && key.1 != 0
+            && (key.1 == number || !matches!(work.back.get(key).map(|b| &**b), Some(Back::Failed { .. }))))
+        .then_some(given)
+    });
+    given_result_calls(inputs)
+}
+
+/// The call IDs in the selected round inputs, in first-seen order and each once.
+pub fn given_result_calls<'a>(inputs: impl Iterator<Item = &'a Given>) -> Vec<HaltId> {
+    let mut seen = BTreeSet::new();
+    inputs
+        .filter_map(|given| match given {
+            Given::Results(calls) => Some(calls),
+            _ => None,
+        })
+        .flatten()
+        .copied()
+        .filter(|call| seen.insert(*call))
+        .collect()
 }
 
 /// What the carrier works out for the round of this number of the run before it is entered ([`Carried`]), so that it

@@ -555,7 +555,7 @@ is given are in the data's table above; the page's are in part 2.
   in place only through one method, which empties the kept index, so a reading with nothing added takes the index as it
   is kept, and a debug build holds an index caught up to one built anew at its first catch-up and every third after
   (decision
-  records-change-only-by-entries-added-or-through-one-path-that-empties-the-kept-index). The copy of the records each round, ping, call or fork is
+  records-change-only-by-entries-added-or-through-one-path-that-empties-the-kept-index). The copy of the records each round, ping or call is
   handed out with shares the index, which keeps what grows with the work in structures a copy shares whole and a
   change copies only in part (crate `decide`, module `shared`): the next change of the held work's index copies the
   nodes on the paths it changes, each of at most 32 entries, and not the index. The same index reads them as they stood before a place,
@@ -766,7 +766,16 @@ is given are in the data's table above; the page's are in part 2.
   root's work does not grow in memory for as long as it lives; the page reads it from the message of the round it was
   given in. The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
   batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
-- A copy of the work: each round, call, ping, release and fork the engine hands out is given a copy of the work, which
+- A fork request takes its origin, cache references, tool-result references and pricing reports from the work as it
+  stands when the request is made. The driver's tally finds the next attempted round of that session by a search.
+  The round's start identifies its session. The first later attempt and any qualifying ping determine the cache
+  reference, whose time the work finds by searching its moments. The tally indexes earlier rounds that received tool
+  results and came back without a recorded failure. The fork reads those rounds of its run and the requested round's
+  own inputs. Fork requests share the driver's index. The command line expands the full list of later
+  rounds the fork left out. After the fork ends, the carrier reads historical pricing reports only for models whose
+  calls lack a reported cost. It reads those reports in the original pricing order, so the amount stays reproducible
+  and the read grows with the model's reports.
+- A copy of the work: each round, call, ping and release the engine hands out is given a copy of the work, which
   it holds while it runs. Each text of the work (the content of a version, what a round handed back, the result of a
   call) is held once and shared by the copies, so a copy copies no text. The records and the rest of the work are
   still copied, in proportion to the work's entries. `research/work-copies-measured.md` gives the numbers before and

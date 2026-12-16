@@ -2990,7 +2990,7 @@ impl ForkPage {
             held: forked.held,
             expired: forked.expired,
             round: (forked.round.0.0, forked.round.1),
-            later: forked.later.into_iter().map(|(run, round)| (run.0, round)).collect(),
+            later: forked.later.iter().map(|(run, round)| (run.0, round)).collect(),
             kept: forked.kept,
             account: forked.account,
             instead: forked.instead.map(|instead| match instead {
@@ -12956,6 +12956,64 @@ pub(crate) mod tests {
             (Some(90), None, false)
         );
 
+        let mut outline = flow::Outline::of(&repo_flows::deliver());
+        outline.cells[0].agent = true;
+        outline.cells[0].line = Some("engineer".to_string());
+        let run = decide::RunId(7);
+        let another = decide::RunId(8);
+        let mut work = work::Work::default();
+        for (run, at) in [(run, 1), (another, 2)] {
+            work.records.push_started(decide::Started {
+                run,
+                at: decide::Seq(at),
+                cell: outline.cells[0].id.clone(),
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+        }
+        let add_round = |work: &mut work::Work, run, round, at| {
+            work.records.push_rounds(decide::Round {
+                run,
+                at: decide::Seq(at),
+            });
+            work.records.push_returned(decide::Returned {
+                run,
+                at: decide::Seq(at + 3),
+                ended: decide::Ending::CameBack,
+                calls_line: None,
+            });
+            for attempt in 1..=2 {
+                work.ran.push(work::Ran {
+                    run,
+                    round,
+                    attempt,
+                    at: decide::Seq(at + attempt as u64),
+                    on: work::RanOn {
+                        program: "claude".to_string(),
+                        level: "1".to_string(),
+                        model: "model".to_string(),
+                        effort: None,
+                        directory: None,
+                        account: None,
+                    },
+                });
+            }
+        };
+        add_round(&mut work, run, 1, 4);
+        add_round(&mut work, another, 1, 8);
+        add_round(&mut work, run, 2, 12);
+        let as_named = |_: &str, model: &str| model.to_string();
+        let mut tally = Tally::of_outline(&outline, &work, &as_named);
+        let before_append = tally.id();
+        let later = tally.fork_origin(&work, &outline, run, 1).expect("the origin").later;
+        add_round(&mut work, another, 2, 16);
+        tally.catch_up_outline(&outline, &work, &as_named);
+        assert_eq!(tally.id(), before_append, "the fork index caught up without rebuilding");
+        let current = tally.fork_origin(&work, &outline, run, 1).expect("the origin");
+        assert_eq!(
+            current.later.iter().collect::<Vec<_>>(),
+            [(another, 1), (run, 2), (another, 2)]
+        );
         let forked = service::Forked {
             into: "found".to_string(),
             answer: None,
@@ -12972,14 +13030,21 @@ pub(crate) mod tests {
             held: Some(10_000),
             expired: None,
             round: (decide::RunId(7), 1),
-            later: Vec::new(),
+            later,
             kept: "/k/7-1.fork.1.answer".to_string(),
             account: "work".to_string(),
             instead: None,
             usage: None,
             left: 0,
         };
+        let before = decide::entries_read();
         let page = ForkPage::of(forked);
+        assert_eq!(
+            decide::entries_read() - before,
+            2,
+            "the page reads only the omitted rounds"
+        );
+        assert_eq!(page.later, [(8, 1), (7, 2)]);
         assert_eq!(
             (page.read, page.first_context, page.compacted_first),
             (Some(9_000), Some(9_100), true)

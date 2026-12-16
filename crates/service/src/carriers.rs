@@ -188,9 +188,8 @@ pub trait Rounds: Send + Sync {
     }
 }
 
-/// A fork of a round's session, asked a question: the work as it is kept, the outline of the version of its flow it is
-/// on, by which its rounds are placed in their sessions whichever version is installed, its item, the run and the round
-/// of it whose session is forked, the question, the block of its return the fork writes its answer in, whether the work has ended, and the accounts and the usage limits that
+/// A fork of a round's session. Its origin, results and reports are taken from the work when the question is asked.
+/// It also holds the outline of the work's flow version and the accounts and the usage limits that
 /// stand as they are, by which the fork runs under its session's account, or the one in use where that one was removed,
 /// the session ran under none, or that one is at its usage limit ([`Accounts::of_session`]).
 #[derive(Clone, Debug)]
@@ -198,7 +197,9 @@ pub struct Fork {
     pub work: WorkNumber,
     pub outline: Arc<flow::Outline>,
     pub item: Item,
-    pub kept: Arc<Work>,
+    pub origin: Option<driver::history::ForkOrigin>,
+    pub results: Vec<ForkResultFile>,
+    pub prices: driver::prices::ForkPrices,
     pub run: RunId,
     pub round: usize,
     pub question: String,
@@ -212,6 +213,33 @@ pub struct Fork {
     /// Told, by being set, once whoever asked has given the fork up, or never where the way to tell it was dropped: the
     /// fork's program is stopped, and the fork ends having taken what its stream says.
     pub cut: watch::Receiver<bool>,
+}
+
+/// A tool result whose text the requested round may need to read again.
+#[derive(Clone, Debug)]
+pub struct ForkResultFile {
+    pub call: HaltId,
+    pub tool: String,
+    pub text: Arc<str>,
+    pub brought: bool,
+}
+
+impl ForkResultFile {
+    pub fn of_round(tally: &driver::history::Tally, work: &Work, run: RunId, round: usize) -> Vec<Self> {
+        (context::given_result_calls(tally.fork_result_inputs(work, run, round)).into_iter())
+            .filter_map(|call| {
+                let work::Halt::Asked(work::Ask::Tool { name, .. }) = work.halts.get(&call)? else {
+                    return None;
+                };
+                Some(Self {
+                    call,
+                    tool: name.clone(),
+                    text: work.results.get(&call)?.clone(),
+                    brought: work.brought.contains_key(&call),
+                })
+            })
+            .collect()
+    }
 }
 
 /// The way for a fork to say to the loop that it began, and to wait for the loop to have recorded it ([`Event::ForkBegan`]).
@@ -470,7 +498,7 @@ pub struct Forked {
     pub held: Option<u64>,
     pub expired: Option<u64>,
     pub round: (RunId, usize),
-    pub later: Vec<(RunId, usize)>,
+    pub later: driver::history::LaterRounds,
     pub kept: String,
     pub account: String,
     pub instead: Option<Instead>,

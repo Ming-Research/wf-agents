@@ -20,9 +20,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{CellId, RunId};
+use decide::{CellId, RunId, Seq, SharedMap};
 use flow::Compiled;
-use work::{Spent, Work};
+use work::{Spent, Took, Work};
 
 use crate::history::Tally;
 
@@ -79,6 +79,50 @@ pub type ModelOf<'a> = &'a dyn Fn(&str, &str) -> String;
 /// A model as the prices know it: the name of the program it ran under and the model's name by [`ModelOf`]. Two
 /// programs may name a model alike, and each is priced from its own reports.
 pub type Priced = (String, String);
+
+/// The reports for one program at the time a fork was asked. Feeding rounds in key order followed by pings gives
+/// the same floating point fit, and hence the same charge at a rounding boundary, as the whole-record reader.
+#[derive(Clone, Debug, Default)]
+pub struct ForkPrices(SharedMap<String, ModelReports>);
+
+#[derive(Clone, Debug, Default)]
+struct ModelReports {
+    rounds: SharedMap<(RunId, usize), Took>,
+    pings: SharedMap<Seq, Took>,
+}
+
+impl ForkPrices {
+    pub(crate) fn round(&mut self, model: String, round: (RunId, usize), took: Took) {
+        self.0.get_or_default(model).rounds.insert(round, took);
+    }
+
+    pub(crate) fn ping(&mut self, model: String, at: Seq, took: Took) {
+        self.0.get_or_default(model).pings.insert(at, took);
+    }
+
+    /// Fits prices from the reports of the program the fork uses, when its program needs prices.
+    pub fn learned_for<'a>(
+        &self,
+        program: &str,
+        models: impl IntoIterator<Item = &'a str>,
+        shape: &Shape,
+    ) -> BTreeMap<Priced, Prices> {
+        models
+            .into_iter()
+            .filter_map(|model| {
+                let reports = self.0.get(model)?;
+                let mut fit = Reports::default();
+                let rounds = reports.rounds.iter().map(|(_, took)| took);
+                let pings = reports.pings.iter().map(|(_, took)| took);
+                for took in rounds.chain(pings) {
+                    decide::count_read(1);
+                    fit.add_took(took, shape);
+                }
+                Some(((program.to_string(), model.to_string()), fit.prices()?))
+            })
+            .collect()
+    }
+}
 
 /// What the tokens of the model `model` of the program `program` cost, in the service's shape, as the work's own
 /// reports show them: the rounds of the work on the model whose cost the program reported, and the pings that read the
@@ -252,16 +296,20 @@ impl Reports {
     /// be split: each of them is left out; and so is every report, where the shape does not say what a token that
     /// comes back costs, since its cost cannot then be split into the two prices.
     fn add(&mut self, spent: &Spent, shape: &Shape) {
-        let (Some(written), Some(output)) = (spent.took.cache_written_tokens, shape.output) else {
+        self.add_took(&spent.took, shape);
+    }
+
+    fn add_took(&mut self, took: &Took, shape: &Shape) {
+        let (Some(written), Some(output)) = (took.cache_written_tokens, shape.output) else {
             return;
         };
-        if spent.took.usd_micros == 0 || spent.took.unpriced {
+        if took.usd_micros == 0 || took.unpriced {
             return;
         }
-        let cost = spent.took.usd_micros as f64;
-        let sent = spent.took.uncached_tokens.saturating_sub(written) as f64;
-        let a = (sent + shape.written * written as f64 + output * spent.took.output_tokens as f64) / cost;
-        let b = spent.took.cached_tokens as f64 / cost;
+        let cost = took.usd_micros as f64;
+        let sent = took.uncached_tokens.saturating_sub(written) as f64;
+        let a = (sent + shape.written * written as f64 + output * took.output_tokens as f64) / cost;
+        let b = took.cached_tokens as f64 / cost;
         self.aa += a * a;
         self.ab += a * b;
         self.bb += b * b;
@@ -299,6 +347,50 @@ mod tests {
         output: Some(5.0),
         read_most: 0.1,
     };
+
+    #[test]
+    fn a_forks_round_reports_keep_the_price_at_a_charge_rounding_boundary() {
+        let reports =
+            [(1_000, 0, 2_500), (22, 10, 58), (40, 10, 103)].map(|(uncached_tokens, cached_tokens, usd_micros)| Took {
+                uncached_tokens,
+                cached_tokens,
+                usd_micros,
+                cache_written_tokens: Some(0),
+                ..Took::NOTHING
+            });
+        let mut fork = ForkPrices::default();
+        let mut arrival_order = Reports::default();
+        for index in [0, 2, 1] {
+            let took = reports[index];
+            fork.round("model".to_string(), (RunId(index as u64 + 1), 1), took);
+            arrival_order.add_took(&took, &SHAPE);
+        }
+        // The cost of one fresh token is the fitted input price rounded to millionths of a dollar.
+        let priced = fork.learned_for("program", ["model"], &SHAPE);
+        let input = priced[&("program".to_string(), "model".to_string())].input;
+        assert_eq!(input.round() as u64, 3);
+        assert_eq!(arrival_order.prices().expect("a fit").input.round() as u64, 2);
+        let mut delayed = ForkPrices::default();
+        delayed.round("model".to_string(), (RunId(1), 1), reports[0]);
+        delayed.ping("model".to_string(), Seq(3), reports[2]);
+        delayed.ping("model".to_string(), Seq(2), reports[1]);
+        assert_eq!(delayed.learned_for("program", ["model"], &SHAPE), priced);
+
+        // Combining separate running totals for rounds and pings also changes the charge for this history.
+        let mut rounds = Reports::default();
+        rounds.add_took(&reports[0], &SHAPE);
+        let mut pings = Reports::default();
+        pings.add_took(&reports[1], &SHAPE);
+        pings.add_took(&reports[2], &SHAPE);
+        let combined = Reports {
+            aa: rounds.aa + pings.aa,
+            ab: rounds.ab + pings.ab,
+            bb: rounds.bb + pings.bb,
+            a: rounds.a + pings.a,
+            b: rounds.b + pings.b,
+        };
+        assert_eq!(combined.prices().expect("a fit").input.round() as u64, 2);
+    }
 
     /// What these prices of a token sent fresh and one read from the cache are, a token that comes back following.
     const fn p(input: f64, read: f64) -> Prices {

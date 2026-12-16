@@ -81,15 +81,15 @@ pub use act_tool::Acting;
 pub use carriers::{
     Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
     FileChanged, Fork, ForkAttempt, ForkBegins, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft,
-    ForkPreparation, ForkProblem, ForkProgress, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login,
-    Mark, MeasurementStatus, MeasurementWatch, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed,
-    PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply,
-    Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told,
-    ToolCall, Tools, Try, Views, YEAR_MS,
+    ForkPreparation, ForkProblem, ForkProgress, ForkResultFile, Forked, Heard, HostBranch, HostRead, Hosting,
+    KeptTokens, LOOK, Login, Mark, MeasurementStatus, MeasurementWatch, Network, OfWork, OpenPull, Outside, Ping,
+    PingReply, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall,
+    RecoveryRead, RecoveryReply, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller,
+    Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, ProgramRead, Queued, Said, Under, Window};
-pub use fork_tool::written as fork_written;
+pub use fork_tool::{result as fork_tool_result, written as fork_written};
 pub use levels::{Level, Levels, LevelsFault, ordered as ordered_levels};
 pub use projects::Projects;
 pub use script::Script;
@@ -2661,7 +2661,7 @@ impl Service {
             let asked = run_fork(agents, to, fork).await;
             let result = match *cut_seen.borrow() {
                 true => withdrawn,
-                false => fork_tool::result(&words, &into, &asked),
+                false => fork_tool_result(&words, &into, &asked),
             };
             // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
             (forks.lock().unwrap_or_else(PoisonError::into_inner)).insert(key, Forking::Replied);
@@ -3959,7 +3959,7 @@ async fn run_fork(
 /// the fork, or why none can be asked. The round asked is the run's last that has ended where none is named, and one
 /// that has not ended is refused. A question that says nothing, and no block to write the answer in, are refused first,
 /// for the command line and the tool alike: a fork is paid for with something to answer and somewhere to write it.
-fn fork_of(
+pub fn fork_of(
     driver: &Driver,
     (work, run, round): (WorkNumber, RunId, Option<usize>),
     (question, into): (String, String),
@@ -3976,14 +3976,15 @@ fn fork_of(
         );
     }
     let kept = driver.work(work)?;
+    let tally = driver.tally(work)?;
     let ended = matches!(kept.decision(), decide::Decision::Ended(_));
-    let ran = (kept.work.ran.iter()).filter(|r| r.run == run).map(|r| r.round).max();
+    let ran = tally.last_tried_round(run);
     // Of a work that has not ended, a round has ended once its run has come back from as many rounds. One under way is
     // not forked: its session is being written, and the round's last message is not yet there to begin at. A work that
     // has ended has no round under way, whether or not each round it was cut in came back.
     let back = match ended {
         true => usize::MAX,
-        false => (kept.work.records.returned.iter()).filter(|r| r.run == run).count(),
+        false => tally.returned(run),
     };
     let Some(round) = round.or(ran.map(|ran| ran.min(back)).filter(|round| *round > 0)) else {
         return refuse(
@@ -3994,7 +3995,7 @@ fn fork_of(
             ForkPreparation::RoundUnavailable,
         );
     };
-    if !kept.work.ran.iter().any(|r| r.run == run && r.round == round) {
+    if tally.last_try(kept.work, run, round).is_none() {
         return refuse(
             format!("{work} has no round {round} of run {} that ran.", run.0),
             ForkPreparation::RoundUnavailable,
@@ -4027,11 +4028,20 @@ fn fork_of(
         Ok(outline) => outline,
         Err(why) => return refuse(why, ForkPreparation::SessionUnavailable),
     };
+    let origin = tally.fork_origin(kept.work, &outline, run, round);
+    let prices = origin
+        .as_ref()
+        .and_then(|origin| origin.last.as_ref())
+        .map(|last| tally.fork_prices(&last.on.program));
+    // default: without a recorded session program there is no price view to take.
+    let prices = prices.unwrap_or_default();
     Some(Ok(Fork {
         work,
         outline,
         item: kept.item.clone(),
-        kept: Arc::new(kept.work.clone()),
+        origin,
+        results: carriers::ForkResultFile::of_round(tally, kept.work, run, round),
+        prices,
         run,
         round,
         question,
@@ -4128,7 +4138,7 @@ mod tests {
             held: Some(10_000),
             expired: None,
             round: (RunId(7), 1),
-            later: Vec::new(),
+            later: Default::default(),
             kept: "/k/7-1.fork.1.answer".to_string(),
             account: "work".to_string(),
             instead: None,
@@ -4296,6 +4306,309 @@ mod tests {
                     .to_string()
             )
         );
+    }
+
+    /// A completed work with one growing session, or with the first two attempts in an earlier session.
+    /// The final run may retry its task before the requested round.
+    fn fork_history(length: u64, another_session: bool, last_run_rounds: usize) -> (Driver, WorkNumber) {
+        let mut stored = Stored::new();
+        stored.outline = flow::Outline::of(&stored.installed);
+        let cell = &mut stored.outline.cells[0];
+        cell.agent = true;
+        cell.line = Some("engineer".to_string());
+        let cell = cell.id.clone();
+        let work = &mut stored.work;
+        work.added_on("earlier".to_string());
+        work.moments.push(work::Moment {
+            from: Seq(1),
+            at: Time(1),
+            launch: None,
+        });
+        let mut at = 8;
+        for run in 1..=length {
+            if another_session && run == 3 {
+                work.sessions.push(work::Session {
+                    at: Seq(at - 1),
+                    line: "engineer".to_string(),
+                    why: work::Why::Owner,
+                });
+            }
+            let run = RunId(run);
+            work.records.push_started(decide::Started {
+                run,
+                cell: cell.clone(),
+                at: Seq(at),
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+            let rounds = if run.0 == length { last_run_rounds } else { 1 };
+            for round in 1..=rounds {
+                let failed = round < rounds;
+                work.records.push_rounds(decide::Round { run, at: Seq(at + 1) });
+                work.ran.push(work::Ran {
+                    at: Seq(at + 2),
+                    run,
+                    round,
+                    attempt: 1,
+                    on: RanOn {
+                        program: "claude".to_string(),
+                        level: "1".to_string(),
+                        model: "model".to_string(),
+                        effort: None,
+                        directory: None,
+                        account: None,
+                    },
+                });
+                work.given.insert((run, round), work::Given::Task);
+                work.records.push_returned(decide::Returned {
+                    run,
+                    at: Seq(at + 4),
+                    ended: if failed {
+                        decide::Ending::Failed
+                    } else {
+                        decide::Ending::CameBack
+                    },
+                    calls_line: None,
+                });
+                if failed {
+                    work.back.insert(
+                        (run, round),
+                        Arc::new(work::Back::Failed {
+                            why: "The program failed.".to_string(),
+                            failure: decide::run::Failure::Passing,
+                            resets: None,
+                            hindrance: None,
+                        }),
+                    );
+                }
+                let report = match (run.0, round) {
+                    (1, 1) => Some((3_000, 1_000, 0)),
+                    (2, 1) => Some((30_000, 0, 100_000)),
+                    _ => None,
+                };
+                let spent = if let Some((usd_micros, uncached_tokens, cached_tokens)) = report {
+                    work.measured.push(work::Measured {
+                        at: Seq(at + 3),
+                        run,
+                        round,
+                        attempt: 1,
+                        measures: work::Measures::default(),
+                    });
+                    work::Spent {
+                        took: work::Took {
+                            usd_micros,
+                            uncached_tokens,
+                            cached_tokens,
+                            cache_written_tokens: Some(0),
+                            ..work::Took::NOTHING
+                        },
+                        ..work::Spent::NOTHING
+                    }
+                } else {
+                    work::Spent::NOTHING
+                };
+                work.spent.insert((run, round), spent);
+                at += 8;
+            }
+            work.records.push_abandoned(decide::Abandoned {
+                at: Seq(at - 3),
+                run,
+                guarded: false,
+            });
+        }
+        work.records.push_cancels(Seq(at - 2));
+        let mut store = store::Store::in_memory().expect("the store");
+        store
+            .keep_flow(&store::KeptFlow {
+                version: "earlier".to_string(),
+                name: stored.head.flow.clone(),
+                files: BTreeMap::new(),
+                outline: serde_json::to_string(&stored.outline).expect("the outline"),
+            })
+            .expect("the outline is kept");
+        let first = First {
+            title: stored.item.title.clone(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        let (_, number) = store
+            .add(&first, &stored.head.flow, Time(0), work, Default::default())
+            .expect("the work is kept");
+        let (driver, _) = Driver::open(
+            Box::new(store),
+            vec![stored.installed],
+            BTreeMap::new(),
+            None,
+            Default::default(),
+            Time(10),
+            Launch::new("test", &["claude"]),
+        )
+        .expect("the driver opens");
+        (driver, number)
+    }
+
+    #[test]
+    fn a_fork_request_reads_only_its_origin_and_does_not_copy_the_work() {
+        let read = |length: u64, another_session: bool| {
+            let (driver, number) = fork_history(length, another_session, 1);
+            let request = |run| {
+                let (before, copies) = (decide::entries_read(), decide::entries_copied());
+                let fork: Fork = fork_of(
+                    &driver,
+                    (number, run, Some(1)),
+                    ("Why?".to_string(), "found".to_string()),
+                    (ForkBegins::to_none(number), watch::channel(false).1),
+                )
+                .expect("the work exists")
+                .expect("the request");
+                let reads = decide::entries_read() - before;
+                assert_eq!(decide::entries_copied() - copies, 0);
+                assert_eq!((fork.run, fork.round), (run, 1));
+                (fork, reads)
+            };
+            let (first, first_reads) = request(RunId(1));
+            let (_, last_reads) = request(RunId(length));
+            (first, [first_reads, last_reads])
+        };
+        let (fork, short) = read(4, false);
+        for (small, large) in short.into_iter().zip(read(64, false).1) {
+            // Only the extra comparisons of a halving search may grow with the matching history.
+            assert!(large <= small + 6, "the request grew from {small} reads to {large}");
+        }
+        assert_eq!(
+            read(64, true).1[0],
+            read(4, true).1[0],
+            "unrelated attempts are not read"
+        );
+
+        assert!(fork.ended);
+        // The driver opened with no keep-warm policy, but the fork of its ended work still has its price reports.
+        let shape = driver::prices::Shape {
+            written: 1.25,
+            output: Some(5.0),
+            read_most: 0.1,
+        };
+        let learned = fork.prices.learned_for("claude", ["model"], &shape);
+        let price = &learned[&("claude".to_string(), "model".to_string())];
+        assert!((price.input - 3.0).abs() < 1e-12);
+        assert!((price.read - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_fork_request_skips_task_rounds_of_its_run() {
+        let read = |round| {
+            let (driver, number) = fork_history(1, false, round);
+            let before = decide::entries_read();
+            let request = fork_of(
+                &driver,
+                (number, RunId(1), Some(round)),
+                ("Why?".to_string(), "found".to_string()),
+                (ForkBegins::to_none(number), watch::channel(false).1),
+            )
+            .expect("the work exists")
+            .expect("the request");
+            let read = decide::entries_read() - before;
+            assert!(request.results.is_empty());
+            read
+        };
+        let short = read(4);
+        let long = read(64);
+        // There can be extra probes in the search for the round's attempt, but no reads of the task records.
+        assert!(long <= short + 6, "the request grew from {short} reads to {long}");
+    }
+
+    #[test]
+    fn a_fork_restores_results_without_reading_failed_retries() {
+        let read = |rounds| {
+            let stored = Stored::new();
+            let mut work = stored.work;
+            let mut tally = driver::history::Tally::default();
+            let model_of = |_: &str, model: &str| model.to_string();
+            let run = RunId(1);
+            let [first, repeated, retried, later] = [3, 1, 2, 4].map(HaltId);
+            for call in [first, repeated, retried, later] {
+                work.halts.insert(
+                    call,
+                    work::Halt::Asked(work::Ask::Tool {
+                        name: "query".to_string(),
+                        input: String::new(),
+                    }),
+                );
+                work.results.insert(call, "the result".into());
+            }
+            work.moments.push(work::Moment {
+                from: Seq(1),
+                at: Time(1),
+                launch: None,
+            });
+            work.records.push_started(decide::Started {
+                at: Seq(2),
+                run,
+                cell: stored.outline.cells[0].id.clone(),
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+            for round in 1..=rounds + 1 {
+                let failed = (2..rounds).contains(&round);
+                let calls = if round == 1 {
+                    vec![first, repeated]
+                } else if round <= rounds {
+                    vec![retried, repeated]
+                } else {
+                    vec![later]
+                };
+                let at = 2 * round as u64 + 1;
+                work.records.push_rounds(decide::Round { run, at: Seq(at) });
+                work.given.insert((run, round), work::Given::Results(calls));
+                work.records.push_returned(decide::Returned {
+                    run,
+                    at: Seq(at + 1),
+                    ended: if failed {
+                        decide::Ending::Failed
+                    } else {
+                        decide::Ending::CameBack
+                    },
+                    calls_line: None,
+                });
+                let back = if failed {
+                    work::Back::Failed {
+                        why: "The program failed.".to_string(),
+                        failure: decide::run::Failure::Passing,
+                        resets: None,
+                        hindrance: None,
+                    }
+                } else {
+                    work::Back::HandedIn(Vec::new())
+                };
+                work.back.insert((run, round), back.into());
+                if round == 1 {
+                    tally.catch_up_outline(&stored.outline, &work, &model_of);
+                }
+            }
+            let tally_id = tally.id();
+            tally.catch_up_outline(&stored.outline, &work, &model_of);
+            assert_eq!(
+                tally.id(),
+                tally_id,
+                "the tally kept the earlier result round as it caught up"
+            );
+            [rounds - 1, rounds].map(|target| {
+                let before = decide::entries_read();
+                let results = ForkResultFile::of_round(&tally, &work, run, target);
+                let reads = decide::entries_read() - before;
+                assert_eq!(
+                    results.iter().map(|result| result.call).collect::<Vec<_>>(),
+                    [first, repeated, retried]
+                );
+                reads
+            })
+        };
+        let short = read(4);
+        let long = read(64);
+        assert_eq!(long, short, "the same results should read the same records");
     }
 
     fn round(run: u64) -> Todo {

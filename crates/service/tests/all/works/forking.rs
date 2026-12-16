@@ -106,7 +106,7 @@ pub(super) fn answered(took: Took) -> Forked {
         held: Some(25_800),
         expired: None,
         round: (RunId(1), 1),
-        later: Vec::new(),
+        later: Default::default(),
         kept: "kept.answer".to_string(),
         account: ACCOUNT.to_string(),
         instead: None,

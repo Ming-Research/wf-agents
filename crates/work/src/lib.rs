@@ -585,8 +585,17 @@ impl Work {
     /// last entry gives the time of the last thing that happened, and a place before the first gives none. Every entry
     /// of a work the store gives has a time: the store refuses one that does not ([`Work::untimed`]).
     pub fn time_of(&self, place: Seq) -> Option<Time> {
+        self.time_of_with_probes(place, || {})
+    }
+
+    /// Looks up the time as [`Work::time_of`] does and calls `probe` for each moment compared during the search.
+    #[doc(hidden)]
+    pub fn time_of_with_probes(&self, place: Seq, mut probe: impl FnMut()) -> Option<Time> {
         // The moments are in the order of their places: the latest at or before this place is found by halving.
-        let after = self.moments.partition_point(|m| m.from <= place);
+        let after = self.moments.partition_point(|m| {
+            probe();
+            m.from <= place
+        });
         after.checked_sub(1).map(|i| self.moments[i].at)
     }
 
@@ -1727,5 +1736,21 @@ mod tests {
         assert!(Arc::ptr_eq(&work.contents[&version], &copy.contents[&version]));
         assert!(Arc::ptr_eq(&work.back[&round], &copy.back[&round]));
         assert!(Arc::ptr_eq(&work.results[&call], &copy.results[&call]));
+    }
+
+    #[test]
+    fn a_work_copy_reads_as_many_round_inputs_with_results_as_without() {
+        let copy = |input: Given| {
+            let mut work = Work::default();
+            for round in 1..=64 {
+                work.given.insert((RunId(1), round), input.clone());
+            }
+            let before = decide::entries_read();
+            let snapshot = work.clone();
+            let reads = decide::entries_read() - before;
+            assert_eq!(snapshot.given.len(), 64);
+            reads
+        };
+        assert_eq!(copy(Given::Results(vec![HaltId(1)])), copy(Given::Task));
     }
 }
