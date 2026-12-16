@@ -3216,8 +3216,18 @@ export const SYSTEM_TIMELINE = {
   markSpanClassNum: ' <span class="num">',
   allProjects: 'All projects',
   all: 'All',
-  ciCost: 'CI & cost',
-  tokensRounds: 'Tokens & rounds',
+  linesChanged: 'Lines changed',
+  hourlyLines: 'Lines / h',
+  hourlyTokens: 'Tokens / h',
+  linesDescription: 'Lines added plus lines removed in committed text files, including tests and documentation',
+  lineGap: 'No change count',
+  unknownDiffs: ' missing change counts',
+  lines: ' lines',
+  tokensUsed: ' tokens',
+  tokenInput: ' uncached in',
+  tokenOutput: ' out',
+  hourlyHint: 'Lines use merge time. Tokens use the time of each charge. The first and last hours can be partial.',
+  costDetails: 'Uncached input and output tokens for the whole work, including maintenance and forks',
   cost: 'Cost',
   uncachedInput: 'Uncached input',
   compactions: 'Compactions',
@@ -3273,13 +3283,13 @@ export const SYSTEM_TIMELINE = {
   meanTimeOfRecordedRunsWhiskersShowTheir: 'Mean time of recorded runs. Whiskers show their range',
   fullCI: 'Full CI',
   durationOfTheLastRecordedFullCheck: 'Duration of the last recorded full check',
-  workCostThroughTheLatestReading: 'Work cost through the latest reading',
+  workCostThroughTheLatestReading: 'Work cost through the latest reading, including maintenance and forks',
   uncached: 'Uncached',
   uncachedInputTokens: 'Uncached input tokens',
   output: 'Output',
   outputTokens: 'Output tokens',
   rounds: 'Rounds',
-  recordedAgentRoundsInThisWork: 'Recorded agent rounds in this work',
+  recordedAgentRoundsInThisWork: 'Completed rounds with recorded usage. Session maintenance and forks do not add rounds.',
   colorMixInSrgb: 'color-mix(in srgb,',
   markGClassAxisLayerDataScale: '<g class="axis-layer" data-scale="',
   merges: 'merges',
@@ -3294,11 +3304,11 @@ export const SYSTEM_TIMELINE = {
   selectToKeepThisScale: '. Select to keep this scale.">',
   markSvgViewBoxAriaHiddenTrue: '<svg viewBox="0 0 16 12" aria-hidden="true">',
   noValuesRecorded: 'No values recorded',
-  markGClassSeriesIdLayer: '<g class="series" id="layer',
+  markGClassSeriesIdLayer: '<g class="series" id="',
   markPathClassCurveD: '<path class="curve" d="',
   markStrokeLinecapRoundStrokeLinejoinRoundStrokeDasharray:
     '" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="',
-  markRectClassHitFillTransparentX: '<g id="inspect" class="hoverline"></g><rect class="hit" fill="transparent" x="',
+  markInspect: '" class="hoverline"></g><rect class="hit" fill="transparent" x="',
   timingIncomplete: 'Timing incomplete',
   elapsed: ' elapsed, ',
   excluded: ' excluded',
@@ -3613,16 +3623,26 @@ export const SYSTEM_TIMELINE = {
 <section>
   <div class="chart-title">
     <span class="group-name">By work</span><h2>Merged work</h2><span class="sub" id="merge-note"></span>
-    <button id="all" type="button" hidden>Full period</button>
     <span class="grow"></span>
-    <span class="hint" id="guide"></span>
-    <div class="buttons" role="group" aria-label="Merged work metrics" id="metric"></div>
+    <span class="hint" id="merge-guide"></span>
   </div>
   <div class="fold"><div class="graph" id="merge" role="group" aria-label="Click or drag the solid line to a merged work. Left and right arrows select adjacent works." tabindex="0">
-    <div id="legend" class="line-legend" role="group" aria-label="Highlight one measure. Select it again to show all."></div>
+    <div id="merge-legend" class="line-legend" role="group" aria-label="Highlight one measure. Select it again to show all."></div>
     <svg id="merge-plot" role="img" aria-label="One point per work, at the time its pull request merged"></svg>
   </div></div>
   <div class="read" id="merge-read"></div>
+</section>
+<section>
+  <div class="chart-title">
+    <h2>CI &amp; merge queue</h2><span class="sub" id="ci-note"></span>
+    <span class="grow"></span>
+    <span class="hint" id="ci-guide"></span>
+  </div>
+  <div class="fold"><div class="graph" id="ci" role="group" aria-label="Click or drag the solid line to a merged work. Left and right arrows select adjacent works." tabindex="0">
+    <div id="ci-legend" class="line-legend" role="group" aria-label="Highlight one measure. Select it again to show all."></div>
+    <svg id="ci-plot" role="img" aria-label="One point per work, at the time its pull request merged"></svg>
+  </div></div>
+  <div class="read" id="ci-read"></div>
 </section>
 <section id="work-compactions">
   <div class="chart-title"><h2>Compactions per work</h2><span class="sub">Mean per agent · Each point is one merged work</span><span class="grow"></span><span class="hint">By merge time · square-root scale</span></div>
@@ -3641,7 +3661,7 @@ export const SYSTEM_TIMELINE = {
   <p>Work and round links open their records in a new tab. Project and time selections affect the charts.</p>
   <p>Failures are rounds that ended in failure, including temporary service and usage limits. A return sent back for correction is counted when the correction round starts. The money shown is the recorded cost of those rounds. A CI failure counts a request with a failed job, across its workflows. It can be an expected development failure. No red CI event by itself means a work remains blocked. A work link opens its current record.</p>
   <p>Failures, corrections and CI use the time the engine recorded each event. Each line runs from zero to its own highest count in the selected window. Equal heights indicate the same share of each peak. Click or drag the solid line to compare counts at a time. Hover over a category to see its scale. Select it to keep the scale and see its causes. Each cause bar counts all events with that cause. The gaps separate works, largest first. Pale segments group works too small to draw separately. The time bars share a square-root scale. One event can contribute to several causes. A time bar selects the events in that interval, a segment selects one work. The number on the right is the highest count in one interval. CI totals count requests with job records.</p>
-  <p>Times use your browser's time zone. The available history ends at the last reading. The activity rows count merges and charges in each interval. Each step shows the largest number of distinct works running or queued at once. The cursor shows the shorter peak interval alongside the totals interval. Running includes agent rounds, engine rounds and tool calls. The queue uses recorded waits for a project's turn to check and merge. It is a lower bound because open works may have no saved wait history. A blank queue means no recorded wait.</p>
+  <p>Times use your browser's time zone. The available history ends at the last reading. The activity rows count merges and charges in each interval. Lines and tokens always use clock hours. Lines count additions plus deletions at merge time, including changes to documentation and tests. A replacement counts twice. Binary files contribute no lines. A dash means the change count is unknown. A lower bound excludes missing counts. Tokens count uncached input and output when recorded, even for work that has not merged. Cache reads are excluded. Each step shows the largest number of distinct works running or queued at once. The cursor shows the shorter peak interval alongside the totals interval. Running includes agent rounds, engine rounds and tool calls. The queue uses recorded waits for a project's turn to check and merge. It is a lower bound because open works may have no saved wait history. A blank queue means no recorded wait.</p>
   <p>Delivery time runs from the first round to confirmed merge. It excludes recorded pauses and engine stops. Overlapping pauses count once. An agent finishing a turn during a pause still counts. Other waits, including CI and the merge queue, count while the work is unpaused.</p>
   <p>Agent time counts the time an agent program ran before merge, from the recorded start of each try to its reported measurements. It includes work inside the program. Separate engine tool calls, CI and waits between tries add no time. Concurrent agents on a work count once. Missing timing records leave a gap.</p>
   <p>Bar height on the top strip counts merged PRs for the chosen projects. Blue marks the selection. Point at a bar to see its time range and count. Drag across the strip to select an interval, move its middle or resize either edge. Arrows step by one window. Latest keeps the duration. Drag the plots to move their data. Scroll sideways anywhere on the strip or plots to scroll the same data. Shift with the wheel also pans. Pinch or use Ctrl with the wheel to zoom around the pointer. On the top strip the wheel alone zooms. The minimum window is five minutes.</p>
@@ -3649,7 +3669,7 @@ export const SYSTEM_TIMELINE = {
   <p>Agent efficiency counts completed agent rounds by end time and by the program that ran them. Cache hit is cached input divided by all input tokens. Added per round uses the measured context growth of rounds with records. Compactions occur in the same session. A change counts the first round that uses a reopened session on that line. Several resets before one round count once. The chart shows changes per 100 completed rounds with a known line. Show works gives totals for the selected interval, including work that has yet to merge. Each set of bars shares its scale across agents. A gap means no observations. Missing line records are excluded from both the count and its denominator.</p>
   <p>Merged work uses the time the engine confirmed a merge, including the merge records kept by earlier versions. Queue time is the sum of recorded waits for that work. Fast CI shows the mean of timed runs with the range from shortest to longest. Full CI uses the last recorded check, from the first job creation to the last completion across its workflows. Lines connect adjacent works unless a value is missing. The cost and token figures cover the whole work through the last reading, including charges recorded after the merge. Each measure has its own scale. Long durations use a square-root scale. Point at a measure to read its scale, or select it to keep the scale visible. The dots sit at each merge time.</p>
   <p>Usage by work includes charges for rounds, session maintenance and forks at the time they were recorded. The left bars compare totals on one linear scale across the entire list. Each vertical bar on the right counts only that interval. Heights use a shared square-root scale for the visible rows, so even small charges show. An orange mark indicates an unpriced record. Empty intervals have no bar. Values in dollars are cost estimates. A lower bound excludes unpriced records. All time charts share the selected window.</p>
-  <p>The time charts share one cursor. It snaps to the start of each peak interval. Totals stay the same until the next totals interval. The work charts share another, snapped to a merge. The solid lines keep their values as you scroll. Point to preview a position with a dashed line. Click to select it or drag the solid line. Drag elsewhere to pan. Intervals start on the clock. The first and last intervals count only the part inside the window. Use Usage by work to see charges for each work under Activity. Point at a series name to highlight it or select it to keep its scale visible. Select a point to move the work cursor.</p>
+  <p>The time charts share one cursor. It snaps to the start of each peak interval. Totals stay the same until the next totals interval. The work, CI and compaction charts share another, snapped to a merge. The solid lines keep their values as you scroll. Point to preview a position with a dashed line. Click to select it or drag the solid line. Drag elsewhere to pan. Intervals start on the clock. The first and last intervals count only the part inside the window. Use Usage by work to see charges for each work under Activity. Point at a series name to highlight it or select it to keep its scale visible. Select a point to move the work cursor.</p>
 </div></details>
 </main>`,
 };

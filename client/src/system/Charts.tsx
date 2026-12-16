@@ -2,11 +2,12 @@
 // The first page covers a day. Fill the comparison strip in a separate read.
 // Extending the window reads only the missing pages, latest first.
 import { useEffect, useRef, useState } from 'react';
-import { useChanges } from '../works/source';
+import type { Diffstat } from '../works-api';
+import { useChanges, useItems } from '../works/source';
 import { SYSTEM_TIMELINE as words } from '../works/words';
 import { SPAN_EVERY_MS, usePaced } from './paced';
 import { seriesFor, type ChartPage, type ChartReader } from './series';
-import { mountTimeline, type Interval, type Timeline } from './timeline';
+import { mountTimeline, type Changes, type Interval, type Timeline } from './timeline';
 
 const day = 86_400_000;
 
@@ -21,6 +22,20 @@ export function Charts({
   hidden: boolean;
   openDetails: () => void;
 }) {
+  // The bar and the console already share the engine's per-work Git summaries.
+  // Their read may finish after the chart read. A failed or missing look is a gap.
+  const { value } = useItems();
+  const changes = useRef<Changes>(new Map());
+  const mounted = useRef<Timeline | null>(null);
+  useEffect(() => {
+    if (!value) return;
+    const seen = new Map<number, Diffstat>();
+    for (const { work } of value.items) {
+      if (work.changed && !work.lookFailed) seen.set(work.number, work.changed);
+    }
+    changes.current = seen;
+    mounted.current?.updateChanges(seen);
+  }, [value]);
   const host = useRef<HTMLDivElement>(null);
   const refresh = useRef<() => void>(() => {});
   const [failure, setFailure] = useState<string | null>(null);
@@ -65,7 +80,8 @@ export function Charts({
           else if (page.until > page.from) pages.unshift(page);
         }
         if (!chart) {
-          chart = mountTimeline(container, seriesFor(pages), extend, openDetails);
+          chart = mountTimeline(container, seriesFor(pages), extend, openDetails, changes.current);
+          mounted.current = chart;
           setLoading(false);
         }
         const cut = pages[0].until;
@@ -114,6 +130,7 @@ export function Charts({
     void load();
     return () => {
       closed = true;
+      mounted.current = null;
       chart?.dispose();
     };
   }, [read, openDetails]);

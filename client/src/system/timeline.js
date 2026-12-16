@@ -3,7 +3,7 @@
 import styles from '../styles/timeline.css?inline';
 import { SYSTEM_TIMELINE as labels } from '../works/words';
 
-export function mountTimeline(host, db, request, openDetails) {
+export function mountTimeline(host, db, request, openDetails, changes) {
   const shadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
   shadow.innerHTML = labels.markup;
   const sheet = document.createElement('style');
@@ -180,11 +180,8 @@ export function mountTimeline(host, db, request, openDetails) {
   const passes = (w) => project < 0 || db.works[w][0] === project;
   let days = 1,
     project = -1,
-    metric = 0,
-    solo = -1,
     usage = 0,
     page = 0,
-    hot = -1,
     highlight = -1,
     selected = -1,
     ranking = -1;
@@ -211,9 +208,9 @@ export function mountTimeline(host, db, request, openDetails) {
     summaries,
     ranked,
     history,
-    geometry,
     view,
     historyBox,
+    hours = [],
     bins = [],
     motion = [],
     spans = [],
@@ -304,13 +301,6 @@ export function mountTimeline(host, db, request, openDetails) {
     scope = null;
     setWindow(finish - ranges[i], finish);
     timeline();
-  });
-  buttons('metric', [labels.ciCost, labels.tokensRounds], 0, (i) => {
-    if (metric !== i) {
-      metric = i;
-      solo = hot = -1;
-      switchPlot('merge', mergeChart);
-    }
   });
   buttons('usage', [labels.cost, labels.uncachedInput, labels.compactions], 0, (i) => {
     if (usage !== i) {
@@ -805,7 +795,12 @@ export function mountTimeline(host, db, request, openDetails) {
     const a = Array.from({ length: n }, (_, i) => ({
       from: Math.max(from, origin + i * bucket),
       until: Math.min(until, origin + (i + 1) * bucket),
-      v: [0, 0, 0, 0],
+      v: [0, 0, 0, 0, 0, 0],
+      added: 0,
+      removed: 0,
+      missing: 0,
+      input: 0,
+      output: 0,
       q: [],
       qtime: 0,
       unpriced: 0,
@@ -815,12 +810,23 @@ export function mountTimeline(host, db, request, openDetails) {
       const pick = (t) => (t >= from && t < until ? a[Math.floor((t - origin) / bucket)] : null);
       for (const m of allWork) {
         const item = pick(m[0]);
-        if (item) item.v[0]++;
+        if (!item) continue;
+        item.v[0]++;
+        const diff = changes.get(m[1]);
+        if (!diff) item.missing++;
+        else {
+          item.added += diff.added;
+          item.removed += diff.removed;
+          item.v[4] += diff.added + diff.removed;
+        }
       }
-      for (const [t, w, c, u, k, round, unknown] of funding) {
+      for (const [t, w, c, input, , , unknown, output] of funding) {
         const b = pick(t);
         if (!b) continue;
         b.v[3] += c;
+        b.input += input;
+        b.output += output;
+        b.v[5] += input + output;
         b.unpriced += unknown;
         // default: Each work starts at zero in a new interval.
         if (c > 0 || unknown) b.by.set(w, (b.by.get(w) || 0) + c);
@@ -867,6 +873,8 @@ export function mountTimeline(host, db, request, openDetails) {
     peakStep = step === H ? 5 * MIN : step >= 15 * MIN ? MIN : step === 5 * MIN ? 30000 : 5000;
     peakOrigin = clockStart(start, peakStep);
     bins = aggregate(start, step, slices, finish, false, bucketOrigin);
+    const hourStart = clockStart(start, H);
+    hours = step === H ? bins : aggregate(start, H, Math.ceil((finish - hourStart) / H), finish, false, hourStart);
     const block = span <= D ? D : 7 * D,
       back = span <= D ? 7 : 4;
     const n = Math.min(back, Math.floor((finish - db.since) / block));
@@ -884,7 +892,7 @@ export function mountTimeline(host, db, request, openDetails) {
     $('peaks').innerHTML =
       labels.markSvgViewBox + path('M0 10H5V3H10V7H16', blue) + '</svg>' + sliceName(peakStep) + labels.peaks;
     hideGhost();
-    hot = highlight = -1;
+    highlight = -1;
     page = 0;
     chosenCause = null;
     agentPlotState = null;
@@ -916,7 +924,7 @@ export function mountTimeline(host, db, request, openDetails) {
     medium = !compact && W < 910;
     L = compact ? (narrow ? 136 : 198) : medium ? 213 : Math.min(287, Math.max(250, Math.round(W * 0.16) + 55));
     R = W - (narrow ? 13 : 42);
-    $('merge').style.setProperty('--rail', L + 'px');
+    $('by-work').style.setProperty('--rail', L + 'px');
     issuePlot = agentPlotState = null;
     $('work-compactions').selectPoint = null;
     timeline();
@@ -924,7 +932,7 @@ export function mountTimeline(host, db, request, openDetails) {
     if (!$('ledger-panel').hidden) rankChart();
     monitor();
     plotAgents();
-    mergeChart();
+    for (const plot of workPlots) plot.draw();
     compactionPlot();
     placeGuides();
   }
@@ -989,7 +997,8 @@ export function mountTimeline(host, db, request, openDetails) {
     selected = i;
     workID = workRows[i][1];
     workMark = workRows[i][0];
-    mergeRead();
+    for (const plot of workPlots) plot.read();
+    $('work-compactions').selectPoint?.(selected);
     placeGuides(labels.work);
   }
   function stepCursor(e, work) {
@@ -1115,17 +1124,17 @@ export function mountTimeline(host, db, request, openDetails) {
     const html = clockTicks(a, b, dx, fit, (x, label, anchor, tx) => text(l + tx, y, label, anchor, 'axis'));
     return labels.markGClassTimeAxisDataLeft + l + '" data-width="' + dx + '" data-y="' + y + '">' + html + '</g>';
   }
-  function strips(l, r, y, vs, peak, h, previous = false, title = null) {
-    const dx = (r - l) / (previous ? vs.length : columns),
+  function strips(l, r, y, vs, peak, h, previous = false, title = null, buckets = bins) {
+    const dx = (r - l) / (previous ? vs.length : buckets.length),
       pad = Math.min(dx * 0.2, previous ? 2 : 4);
     return vs
       .map((n, i) => {
         const height = n ? Math.max(1, (n / Math.max(1, peak)) * h) : 0;
         if (!n) return '';
-        const width = dx * (previous ? 1 : binWidth(i)),
+        const width = previous ? dx : ((r - l) * (buckets[i].until - buckets[i].from)) / (finish - start),
           gap = Math.min(width * 0.2, pad);
         const bar = rect(
-          l + dx * (previous ? i : binLeft(i)) + gap / 2,
+          (previous ? l + dx * i : timeX(l, r, buckets[i].from)) + gap / 2,
           y - height,
           width - gap,
           height,
@@ -1155,17 +1164,34 @@ export function mountTimeline(host, db, request, openDetails) {
     }
     return result;
   }
+  const count = (n) => n.toLocaleString('en-US');
+  const diffText = (d) => '+' + count(d.added) + ' / −' + count(d.removed);
+  function changedIn(b, compact) {
+    if (b.missing && b.missing === b.v[0]) return '—';
+    return (b.missing ? '≥' : '') + (compact ? short(b.v[4]) : count(b.v[4]));
+  }
+  function changeDetail(b) {
+    if (b.missing === 0) return diffText(b);
+    if (b.missing === b.v[0]) return labels.lineGap;
+    return diffText(b) + ' · ' + b.missing + labels.unknownDiffs;
+  }
+  const tokenText = (input, output) => short(input) + labels.tokenInput + ' / ' + short(output) + labels.tokenOutput;
   function activityChart() {
     const svg = $('activity').querySelector('svg'),
       a = narrow ? 76 : L - (compact || medium ? 73 : 102),
       b = L - (narrow ? 9 : 18);
+    const rows = [
+      [labels.mergedPRs, 0],
+      [labels.hourlyLines, 4],
+      [labels.cost, 3],
+      [labels.hourlyTokens, 5],
+      [labels.peakRunning, 1],
+      [compact ? labels.peakQueue : labels.peakQueued, 2],
+    ];
     const sy = compact ? 42 : 35,
       top = 18,
-      h = sy * 4 + top;
-    historyBox = { a, b, sy, top, h, levels: [] };
-    const names = compact
-      ? [labels.mergedPRs, labels.peakRunning, labels.peakQueue, labels.cost]
-      : [labels.mergedPRs, labels.peakRunning, labels.peakQueued, labels.cost];
+      h = sy * rows.length + top;
+    historyBox = { a, b, sy, top, h, rows, levels: [] };
     let s = text(0, 11, compact ? labels.totals2 : spanName(finish - start).toUpperCase() + labels.totals3);
     s += text(
       (a + b) / 2,
@@ -1174,24 +1200,44 @@ export function mountTimeline(host, db, request, openDetails) {
       'middle',
     );
     s += line((L + b) / 2, 0, (L + b) / 2, h - 3);
-    for (let j = 0; j < 4; j++) {
-      const y = top + sy * (j + 1) - 3,
-        vals = bins.map((b) => b.v[j]),
+    for (const [index, [name, j]] of rows.entries()) {
+      const buckets = j >= 4 ? hours : bins;
+      const y = top + sy * (index + 1) - 3,
+        vals = buckets.map((b) => b.v[j]),
         p = Math.max(...vals),
         v = history.map((b) => b.v[j]);
-      const total = (j === 3 && summaries.unpriced ? '≥' : '') + fmtValue(summaries.v[j], j);
-      const name = names[j];
-      historyBox.levels.push((v) => y - ((j === 0 || j === 3 ? sy - 15 : sy - 9) * v) / Math.max(1, p));
+      const show = (b) =>
+        j === 4
+          ? changedIn(b, true)
+          : j === 5
+            ? short(b.v[j])
+            : (j === 3 && b.unpriced ? '≥' : '') + fmtValue(b.v[j], j);
+      const total = show(summaries);
+      const isPeak = j === 1 || j === 2;
+      historyBox.levels.push((v) => y - ((isPeak ? sy - 9 : sy - 15) * v) / Math.max(1, p));
       if (compact) s += text(0, y - 22, name) + text(0, y - 5, total, 'start', 'amount');
       else s += text(0, y - 11, name, 'start', 'label') + text(a - 10, y - 11, total, 'end', 'amount');
       s += line(a, y, b, y) + line(L, y, R, y);
       s += strips(a, b, y, v, Math.max(...v), sy - 12, true);
-      if (j === 0 || j === 3) {
-        s += strips(L, R, y, vals, p, sy - 15);
+      if (!isPeak) {
+        s += strips(L, R, y, vals, p, sy - 15, false, null, buckets);
+        if (j === 4) {
+          for (const bucket of buckets) {
+            if (!bucket.missing) continue;
+            const left = timeX(L, R, bucket.from),
+              right = timeX(L, R, bucket.until);
+            s +=
+              '<g><title>' +
+              esc(changeDetail(bucket)) +
+              '</title>' +
+              line(left, y, right, y, axisCol, 2, 1, '2 2') +
+              '</g>';
+          }
+        }
         if (p && !narrow) {
           const k = vals.indexOf(p),
-            pos = L + (binCenter(k) * (R - L)) / columns;
-          s += text(cap(pos, L + 13, R - 14), y - sy + 11, fmtValue(p, j), 'middle', 'axis', ink);
+            pos = timeX(L, R, (buckets[k].from + buckets[k].until) / 2);
+          s += text(cap(pos, L + 13, R - 14), y - sy + 11, show(buckets[k]), 'middle', 'axis', ink);
         }
       } else if (p > 0)
         s += steps(
@@ -1217,7 +1263,13 @@ export function mountTimeline(host, db, request, openDetails) {
         (past.v[2] ? '≥' + past.v[2] + labels.queued : labels.noRecordedQueue) +
         ' · ' +
         (past.unpriced ? '≥' : '') +
-        dollars(past.v[3]);
+        dollars(past.v[3]) +
+        ' · ' +
+        changedIn(past, true) +
+        labels.lines +
+        ' · ' +
+        short(past.v[5]) +
+        labels.tokensUsed;
       s += '<g><title>' + esc(title) + '</title>' + rect(a + i * w, top, w, h - top, 'transparent') + '</g>';
     });
     s += labels.markRectIdZoneFillTransparentX + L + '" width="' + (R - L) + '" height="' + h + '"/>';
@@ -1230,17 +1282,28 @@ export function mountTimeline(host, db, request, openDetails) {
       p = pressures[pinnedPeak],
       { sy, top } = historyBox;
     const x = timeX(L, R);
-    const values = [b.v[0], p.v[1], p.v[2], b.v[3]];
+    const hour = hours[cap(Math.floor((timeMark - clockStart(start, H)) / H), 0, hours.length - 1)];
+    const values = [b.v[0], p.v[1], p.v[2], b.v[3], hour.v[4], hour.v[5]];
     $('time-selection').textContent = peakStep < MIN ? hms(timeMark) : stamp(timeMark);
-    $('activity-cursor').innerHTML = values
-      .map((v, j) => {
-        const n = j === 3 ? (b.unpriced ? '≥' : '') + dollars(v) : j === 2 && v ? '≥' + v : String(v);
+    $('activity-cursor').innerHTML = historyBox.rows
+      .map(([, j], index) => {
+        const v = values[j];
+        const n =
+          j === 4
+            ? changedIn(hour, false)
+            : j === 5
+              ? short(v)
+              : j === 3
+                ? (b.unpriced ? '≥' : '') + dollars(v)
+                : j === 2 && v
+                  ? '≥' + v
+                  : String(v);
         return pointTags(
           x,
-          [{ j: 0, n, y: historyBox.levels[j](v) }],
+          [{ j: 0, n, y: historyBox.levels[index](v) }],
           R,
-          top + sy * j + 8,
-          top + sy * (j + 1) - 8,
+          top + sy * index + 8,
+          top + sy * (index + 1) - 8,
           C,
           L,
         );
@@ -1251,6 +1314,9 @@ export function mountTimeline(host, db, request, openDetails) {
       word(binLabel(pinned), 'num') +
       word(n + labels.merged) +
       word((b.unpriced ? '≥' : '') + dollars(cost), 'num') +
+      (step === H ? '' : word(interval(hour.from, hour.until), 'num')) +
+      word(changeDetail(hour), 'num') +
+      word(count(hour.v[5]) + labels.tokensUsed + ' · ' + tokenText(hour.input, hour.output), 'num') +
       word(interval(p.from, p.until), 'num') +
       word(active + labels.running2) +
       word(q ? '≥' + q + labels.queued : labels.noRecordedQueue2);
@@ -1280,25 +1346,32 @@ export function mountTimeline(host, db, request, openDetails) {
     color: C[5],
     explain: labels.timeWithAnAgentRunningBeforeMergeConcurrent,
   };
-  const series = [
-    [
-      { key: labels.queue, field: 3, unit: 'time', explain: labels.totalTimeWaitingForAMergeTurn },
-      { key: labels.fastCI, field: 4, unit: 'time', explain: labels.meanTimeOfRecordedRunsWhiskersShowTheir },
-      { key: labels.fullCI, field: 8, unit: 'time', explain: labels.durationOfTheLastRecordedFullCheck },
-      { key: labels.cost, field: 9, unit: 'money', dash: '5 3', explain: labels.workCostThroughTheLatestReading },
-      delivery,
-      agentTime,
-    ],
-    [
-      { key: labels.uncached, field: 10, unit: 'tokens', explain: labels.uncachedInputTokens },
-      { key: labels.output, field: 11, unit: 'tokens', explain: labels.outputTokens },
-      { key: labels.rounds, field: 13, unit: 'count', explain: labels.recordedAgentRoundsInThisWork },
-      delivery,
-      agentTime,
-    ],
+  const fast = { key: labels.fastCI, field: 4, unit: 'time', explain: labels.meanTimeOfRecordedRunsWhiskersShowTheir };
+  const linesChanged = { key: labels.linesChanged, unit: 'count', color: C[0], explain: labels.linesDescription };
+  const workMetrics = [
+    linesChanged,
+    {
+      key: labels.cost,
+      field: 9,
+      unit: 'money',
+      color: C[3],
+      dash: '5 3',
+      explain: labels.workCostThroughTheLatestReading,
+    },
+    { key: labels.rounds, field: 13, unit: 'count', color: C[2], explain: labels.recordedAgentRoundsInThisWork },
+    delivery,
+    agentTime,
   ];
-  // default: Series without a dash pattern use a solid line.
-  const mergeDash = (k) => series[metric][k].dash || '';
+  const checks = [
+    { key: labels.queue, field: 3, unit: 'time', explain: labels.totalTimeWaitingForAMergeTurn },
+    fast,
+    { key: labels.fullCI, field: 8, unit: 'time', explain: labels.durationOfTheLastRecordedFullCheck },
+  ];
+  function valueOf(row, spec) {
+    if (spec !== linesChanged) return row[spec.field];
+    const diff = changes.get(row[1]);
+    return diff ? diff.added + diff.removed : null;
+  }
   const format = (v, unit) =>
     v == null ? '—' : unit === 'time' ? duration(v) : unit === 'money' ? dollars(v) : short(v);
   function lineAxis(
@@ -1365,10 +1438,10 @@ export function mountTimeline(host, db, request, openDetails) {
     maximumSignificantDigits: 3,
     useGrouping: false,
   });
-  function measureScale(k) {
-    const { unit, field } = series[metric][k];
+  function measureScale(spec) {
+    const { unit } = spec;
     const vals = workRows
-      .flatMap((row) => (unit === 'time' && k === 1 ? [row[field], row[6]] : [row[field]]))
+      .flatMap((row) => (spec === fast ? [row[4], row[6]] : [valueOf(row, spec)]))
       .filter((v) => v != null);
     if (!vals.length) return null;
     const max = Math.max(...vals),
@@ -1388,250 +1461,289 @@ export function mountTimeline(host, db, request, openDetails) {
           : axisNumber.format(v);
     return { peak, normal, label, curved, position: (v) => normal(v / step) };
   }
-  function mergeChart() {
-    const svg = $('merge-plot'),
-      legend = $('legend');
-    const cycle = series[metric],
-      ks = cycle.map((s, k) => k);
-    const n = workRows.length;
-    let note = n + ' ' + (n === 1 ? 'merge' : labels.merges) + labels.deliveryExcludesPauses;
-    const incomplete = workRows.filter((r) => ks.some((k) => r[cycle[k].field] == null)).length;
-    if (incomplete) note += ' · ' + incomplete + labels.withGaps;
-    $('merge-note').textContent = note + labels.independentScales;
-    if (!n) {
-      legend.hidden = true;
-      svg.setAttribute('height', 87);
-      svg.innerHTML =
-        text(W / 2, 38, labels.noEngineMergesInThisInterval, 'middle', 'strong') +
-        line(L, 65, R, 65) +
-        timeAxis(L, R, 80, begin, finish);
-      $('merge-read').textContent = view.length ? labels.seeUsageByWorkInActivityForCharges : '';
-      $('guide').textContent = '';
-      geometry = null;
-      return;
-    }
-    const l = L,
-      r = R,
-      top = 10,
-      baseline = 115 + 32 * (cycle.length - 4);
-    // default: A series without its own colour takes its position in the palette.
-    const colors = cycle.map((s, k) => s.color ?? C[k]);
-    const scales = ks.map(measureScale);
-    const X = (t) => l + ((r - l) * (t - begin)) / (finish - begin);
-    // default: An empty series has no height and draws no point.
-    const Y = (v, k) => baseline - (scales[k]?.position(v) || 0) * (baseline - top);
-    const coords = workRows.map((row) =>
-      cycle.map((s, k) => (row[s.field] == null ? null : [X(row[0]), Y(row[s.field], k)])),
-    );
-    geometry = { l, r, top, baseline, X, Y, coords, ks, scales, colors, focus: null };
-    $('guide').textContent = [
-      !metric && labels.fastCIRange,
-      scales.some((s) => s?.curved) && labels.longTimesOnSquareRootScales,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    legend.hidden = false;
-    legend.innerHTML = cycle
-      .map(
-        ({ key, explain }, k) =>
-          labels.markButtonTypeButtonStyleSeries +
-          colors[k] +
-          '" aria-pressed="' +
-          (solo === k) +
-          '" title="' +
-          esc(explain) +
-          labels.selectToKeepThisScale +
-          labels.markSvgViewBoxAriaHiddenTrue +
-          line(0, 6, 16, 6, colors[k], 1.6, 1, mergeDash(k)) +
-          pointSymbol(k, 8, 6, 3.4, colors) +
-          '</svg>' +
-          word(key) +
-          '<b id="v' +
-          k +
-          '"></b></button>',
-      )
-      .join('');
-    [...legend.children].forEach((el, k) => {
-      el.onpointerenter = el.onfocus = () => {
-        hot = k;
-        mergeRead();
-      };
-      el.onpointerleave = el.onblur = () => {
-        hot = -1;
-        mergeRead();
-      };
-      el.onclick = () => {
-        hot = -1;
-        solo = solo === k ? -1 : k;
-        mergeRead();
-      };
-    });
-    let out = '<g id="merge-axis"></g>';
-    if (!scales.some(Boolean)) out += text((l + r) / 2, baseline / 2, labels.noValuesRecorded, 'middle');
-    const dense = n > (r - l) / 4;
-    for (const k of ks) {
-      let d = '',
-        dots = '',
-        range = '';
-      for (let i = 0; i < n; i++) {
-        const co = coords[i][k],
-          m = workRows[i];
-        if (!co) continue;
-        const [x, y] = co;
-        if (k === 1 && !metric && m[7] > 1) {
-          const a = Y(m[5], 1),
-            b = Y(m[6], 1);
-          range += line(x, a, x, b, colors[1], 1, 0.4);
-          if (!dense)
-            range += line(x - 2, a, x + 2, a, colors[1], 1, 0.5) + line(x - 2, b, x + 2, b, colors[1], 1, 0.5);
-        }
-        const prior = coords[i - 1]?.[k],
-          next = coords[i + 1]?.[k];
-        d += (prior ? 'L' : 'M') + x + ',' + y;
-        const near = (prior && x - prior[0] < 7) || (next && next[0] - x < 7);
-        dots += dense || near ? circle(x, y, dense ? 1.15 : 1.7, colors[k]) : pointSymbol(k, x, y, 2.35, colors);
-      }
-      out +=
-        labels.markGClassSeriesIdLayer +
-        k +
-        '">' +
-        range +
-        labels.markPathClassCurveD +
-        d +
-        '" stroke="' +
-        colors[k] +
-        '" stroke-width="' +
-        (dense ? 1.05 : 1.6) +
-        labels.markStrokeLinecapRoundStrokeLinejoinRoundStrokeDasharray +
-        mergeDash(k) +
-        '" fill="none"/>' +
-        dots +
-        '</g>';
-    }
-    const bottom = baseline;
-    out +=
-      timeAxis(l, r, bottom + 16, begin, finish) +
-      labels.markRectClassHitFillTransparentX +
-      l +
-      '" y="0" width="' +
-      (r - l) +
-      '" height="' +
-      bottom +
-      '"/>';
-    svg.setAttribute('height', bottom + 21);
-    svg.innerHTML = out;
-    mergeRead();
-    placeGuides(labels.work);
-  }
-  function mergeRead() {
-    if (!geometry || !workRows.length) return;
-    const m = workRows[selected],
-      { l, r, top, baseline, coords, X, scales, colors } = geometry;
-    if (!m) return;
-    const x = X(m[0]),
-      active = hot >= 0 ? hot : solo;
-    let s = '';
-    if (geometry.focus !== active) {
-      const scale = scales[active];
-      showScale('merge-axis', active, () =>
-        lineAxis(l, r, top, baseline, colors[active], scale?.peak, scale?.normal, scale?.label),
-      );
-      geometry.focus = active;
-    }
-    const tags = [];
-    series[metric].forEach((spec, k) => {
-      const val = m[spec.field],
-        value = (spec.field === 9 && m[14] ? '≥' : '') + format(val, spec.unit);
-      $('v' + k).textContent = value;
-      const el = $('legend').children[k];
-      if (spec === delivery || spec === agentTime) {
-        const detail =
-          val == null
-            ? labels.timingIncomplete
-            : spec === delivery
-              ? duration(m[15]) + labels.elapsed + duration(m[15] - val) + labels.excluded
-              : labels.excludesSeparateToolCallsAndCIWaits;
-        el.title = spec.explain + '. ' + detail + labels.selectToKeepThisScale2;
-      }
-      el.setAttribute('aria-pressed', String(solo === k));
-      highlightSeries(el, $('layer' + k), active, k);
-      const v = coords[selected][k];
-      if (v && (solo < 0 || solo === k)) tags.push({ j: k, y: v[1], n: value });
-    });
-    s += pointTags(x, tags, r, top, baseline, colors, l);
-    $('inspect').innerHTML = s;
-    $('work-compactions').selectPoint?.(selected);
-    const id = m[1],
-      proj = projectOf(id),
-      num = m[2];
-    const pr =
-      num && db.repositories[id]
-        ? jump(db.repositories[id] + '/pull/' + num, 'PR' + num)
-        : num
-          ? word('PR' + num, 'num')
-          : '';
-    const periodCharges = view.filter((v) => v[1] === id);
-    const charged = sum(periodCharges.map((v) => v[2]));
-    const known = periodCharges.every((v) => !v[6]);
-    const ci = m[7]
-      ? m[7] +
-        labels.fast +
-        (m[7] === 1 ? 'run' : labels.runs) +
-        (m[7] === 1 ? '' : ' · ' + duration(m[5]) + '–' + duration(m[6]))
-      : labels.noFastCITime;
-    $('merge-read').innerHTML =
-      work(id) +
-      word(proj) +
-      pr +
-      word(stamp(m[0]), 'num') +
-      word((m[14] ? '≥' : '') + dollars(m[9]) + labels.lifetime) +
-      word((known ? '' : '≥') + dollars(charged) + labels.inView) +
-      word(metric ? m[12] + labels.compactions2 + m[13] + labels.rounds2 : ci) +
-      (metric === 0 && m[8] == null ? word(labels.noFullCITime) : '');
-  }
-  const figure = $('merge-plot');
-  function hitWork(e) {
-    if (!geometry) return null;
-    const { l, r, coords, ks } = geometry,
-      bb = figure.getBoundingClientRect();
-    const x = e.clientX - bb.left,
-      y = e.clientY - bb.top;
-    if (x < l || x > r) return null;
-    const nearest = nearestWork(begin + ((x - l) * (finish - begin)) / (r - l));
-    let best = 9,
-      which = nearest,
-      near = -1;
-    coords.forEach((set, i) => {
-      if (Math.abs(geometry.X(workRows[i][0]) - x) > best) return;
-      for (const j of ks) {
-        if ((solo >= 0 && solo !== j) || !set[j]) continue;
-        const distance = Math.hypot(set[j][0] - x, set[j][1] - y);
-        if (distance < best) {
-          best = distance;
-          which = i;
-          near = j;
-        }
-      }
-    });
-    return { which, near };
-  }
-  figure.pickWork = (e, move) => {
-    const hit = hitWork(e);
-    // default: No hit leaves all lines in view.
-    const near = !move && solo < 0 ? (hit?.near ?? -1) : -1;
-    if (hot !== near) {
-      hot = near;
-      mergeRead();
-    }
-    return hit?.which;
-  };
-  figure.onpointerleave = () => {
-    if (hot >= 0) {
+  // Give each plot its own highlight, scales and geometry. Both select the
+  // same work, even if more than one merge has the very same timestamp.
+  function workPlot(id, cycle) {
+    const ciPlot = cycle === checks;
+    const part = (name) => $(id + '-' + name);
+    const svg = part('plot'),
+      legend = part('legend');
+    const ks = cycle.map((s, k) => k);
+    let geometry = null,
+      solo = -1,
       hot = -1;
+    // default: lines without a dash pattern are solid.
+    const mergeDash = (k) => cycle[k].dash || '';
+    function drawPlot() {
+      hot = -1;
+      const n = workRows.length;
+      const incomplete = workRows.filter((r) => cycle.some((spec) => valueOf(r, spec) == null)).length;
+      let note = ciPlot
+        ? labels.fastCIRange
+        : n + ' ' + (n === 1 ? 'merge' : labels.merges) + labels.deliveryExcludesPauses;
+      if (incomplete) note += ' · ' + incomplete + labels.withGaps;
+      part('note').textContent = note + labels.independentScales;
+      if (!n) {
+        legend.hidden = true;
+        svg.setAttribute('height', 87);
+        svg.innerHTML =
+          text(W / 2, 38, labels.noEngineMergesInThisInterval, 'middle', 'strong') +
+          line(L, 65, R, 65) +
+          timeAxis(L, R, 80, begin, finish);
+        part('read').textContent = !ciPlot && view.length ? labels.seeUsageByWorkInActivityForCharges : '';
+        part('guide').textContent = '';
+        geometry = null;
+        return;
+      }
+      const l = L,
+        r = R,
+        top = 10,
+        baseline = 115 + 32 * (cycle.length - 4);
+      // default: A series without its own colour takes its position in the palette.
+      const colors = cycle.map((s, k) => s.color ?? C[k]);
+      const scales = cycle.map(measureScale);
+      const X = (t) => l + ((r - l) * (t - begin)) / (finish - begin);
+      // default: An empty series has no height and draws no point.
+      const Y = (v, k) => baseline - (scales[k]?.position(v) || 0) * (baseline - top);
+      const coords = workRows.map((row) =>
+        cycle.map((spec, k) => {
+          const value = valueOf(row, spec);
+          return value == null ? null : [X(row[0]), Y(value, k)];
+        }),
+      );
+      geometry = { l, r, top, baseline, X, Y, coords, ks, scales, colors, focus: null };
+      part('guide').textContent = [scales.some((s) => s?.curved) && labels.longTimesOnSquareRootScales]
+        .filter(Boolean)
+        .join(' · ');
+      legend.hidden = false;
+      legend.innerHTML = cycle
+        .map(
+          ({ key, explain }, k) =>
+            labels.markButtonTypeButtonStyleSeries +
+            colors[k] +
+            '" aria-pressed="' +
+            (solo === k) +
+            '" title="' +
+            esc(explain) +
+            labels.selectToKeepThisScale +
+            labels.markSvgViewBoxAriaHiddenTrue +
+            line(0, 6, 16, 6, colors[k], 1.6, 1, mergeDash(k)) +
+            pointSymbol(k, 8, 6, 3.4, colors) +
+            '</svg>' +
+            word(key) +
+            '<b></b></button>',
+        )
+        .join('');
+      [...legend.children].forEach((el, k) => {
+        el.onpointerenter = el.onfocus = () => {
+          hot = k;
+          mergeRead();
+        };
+        el.onpointerleave = el.onblur = () => {
+          hot = -1;
+          mergeRead();
+        };
+        el.onclick = () => {
+          hot = -1;
+          solo = solo === k ? -1 : k;
+          mergeRead();
+        };
+      });
+      let out = '<g id="' + id + '-axis"></g>';
+      if (!scales.some(Boolean)) out += text((l + r) / 2, baseline / 2, labels.noValuesRecorded, 'middle');
+      const dense = n > (r - l) / 4;
+      for (const k of ks) {
+        let d = '',
+          dots = '',
+          range = '';
+        for (let i = 0; i < n; i++) {
+          const co = coords[i][k],
+            m = workRows[i];
+          if (!co) continue;
+          const [x, y] = co;
+          if (cycle[k] === fast && m[7] > 1) {
+            const a = Y(m[5], k),
+              b = Y(m[6], k);
+            range += line(x, a, x, b, colors[k], 1, 0.4);
+            if (!dense)
+              range += line(x - 2, a, x + 2, a, colors[k], 1, 0.5) + line(x - 2, b, x + 2, b, colors[k], 1, 0.5);
+          }
+          const prior = coords[i - 1]?.[k],
+            next = coords[i + 1]?.[k];
+          d += (prior ? 'L' : 'M') + x + ',' + y;
+          const near = (prior && x - prior[0] < 7) || (next && next[0] - x < 7);
+          dots += dense || near ? circle(x, y, dense ? 1.15 : 1.7, colors[k]) : pointSymbol(k, x, y, 2.35, colors);
+        }
+        out +=
+          labels.markGClassSeriesIdLayer +
+          id +
+          '-layer-' +
+          k +
+          '">' +
+          range +
+          labels.markPathClassCurveD +
+          d +
+          '" stroke="' +
+          colors[k] +
+          '" stroke-width="' +
+          (dense ? 1.05 : 1.6) +
+          labels.markStrokeLinecapRoundStrokeLinejoinRoundStrokeDasharray +
+          mergeDash(k) +
+          '" fill="none"/>' +
+          dots +
+          '</g>';
+      }
+      const bottom = baseline;
+      out +=
+        timeAxis(l, r, bottom + 16, begin, finish) +
+        '<g id="' +
+        id +
+        '-inspect' +
+        labels.markInspect +
+        l +
+        '" y="0" width="' +
+        (r - l) +
+        '" height="' +
+        bottom +
+        '"/>';
+      svg.setAttribute('height', bottom + 21);
+      svg.innerHTML = out;
       mergeRead();
     }
-  };
-  $('merge').onkeydown = (e) => stepCursor(e, true);
+    function mergeRead() {
+      if (!geometry || !workRows.length) return;
+      const m = workRows[selected],
+        { l, r, top, baseline, coords, X, scales, colors } = geometry;
+      if (!m) return;
+      const x = X(m[0]),
+        active = hot >= 0 ? hot : solo;
+      let s = '';
+      if (geometry.focus !== active) {
+        const scale = scales[active];
+        showScale(id + '-axis', active, () =>
+          lineAxis(l, r, top, baseline, colors[active], scale?.peak, scale?.normal, scale?.label),
+        );
+        geometry.focus = active;
+      }
+      const tags = [];
+      cycle.forEach((spec, k) => {
+        const val = valueOf(m, spec),
+          value = (spec.field === 9 && m[14] ? '≥' : '') + format(val, spec.unit);
+        const el = legend.children[k];
+        el.querySelector('b').textContent = spec === linesChanged && val != null ? count(val) : value;
+        if (spec === delivery || spec === agentTime) {
+          const detail =
+            val == null
+              ? labels.timingIncomplete
+              : spec === delivery
+                ? duration(m[15]) + labels.elapsed + duration(m[15] - val) + labels.excluded
+                : labels.excludesSeparateToolCallsAndCIWaits;
+          el.title = spec.explain + '. ' + detail + labels.selectToKeepThisScale2;
+        }
+        el.setAttribute('aria-pressed', String(solo === k));
+        highlightSeries(el, part('layer-' + k), active, k);
+        const v = coords[selected][k];
+        if (v && (solo < 0 || solo === k)) tags.push({ j: k, y: v[1], n: value });
+      });
+      s += pointTags(x, tags, r, top, baseline, colors, l);
+      part('inspect').innerHTML = s;
+    }
+    function readDetails() {
+      const m = workRows[selected];
+      if (!m) return;
+      const id = m[1],
+        proj = projectOf(id),
+        num = m[2];
+      const pr =
+        num && db.repositories[id]
+          ? jump(db.repositories[id] + '/pull/' + num, 'PR' + num)
+          : num
+            ? word('PR' + num, 'num')
+            : '';
+      const ref = work(id) + word(proj) + pr + word(stamp(m[0]), 'num');
+      if (ciPlot) {
+        const ci = m[7]
+          ? m[7] +
+            labels.fast +
+            (m[7] === 1 ? 'run' : labels.runs) +
+            (m[7] === 1 ? '' : ' · ' + duration(m[5]) + '–' + duration(m[6]))
+          : labels.noFastCITime;
+        part('read').innerHTML = ref + word(ci) + (m[8] == null ? word(labels.noFullCITime) : '');
+        return;
+      }
+      const periodCharges = view.filter((v) => v[1] === id);
+      const charged = sum(periodCharges.map((v) => v[2]));
+      const known = periodCharges.every((v) => !v[6]);
+      const diff = changes.get(id);
+      part('read').innerHTML =
+        ref +
+        word(diff ? count(diff.added + diff.removed) + labels.lines + ' · ' + diffText(diff) : labels.lineGap, 'num') +
+        word((m[14] ? '≥' : '') + dollars(m[9]) + labels.lifetime, 'num') +
+        table(
+          labels.costDetails,
+          labels.tokensUsed.trim(),
+          count(m[10]) + labels.tokenInput + ' / ' + count(m[11]) + labels.tokenOutput,
+        ) +
+        word((known ? '' : '≥') + dollars(charged) + labels.inView);
+    }
+    function hitWork(e) {
+      if (!geometry) return null;
+      const { l, r, coords, ks } = geometry,
+        bb = svg.getBoundingClientRect();
+      const x = e.clientX - bb.left,
+        y = e.clientY - bb.top;
+      if (x < l || x > r) return null;
+      const nearest = nearestWork(begin + ((x - l) * (finish - begin)) / (r - l));
+      let best = 9,
+        which = nearest,
+        near = -1;
+      coords.forEach((set, i) => {
+        if (Math.abs(geometry.X(workRows[i][0]) - x) > best) return;
+        for (const j of ks) {
+          if ((solo >= 0 && solo !== j) || !set[j]) continue;
+          const distance = Math.hypot(set[j][0] - x, set[j][1] - y);
+          if (distance < best) {
+            best = distance;
+            which = i;
+            near = j;
+          }
+        }
+      });
+      return { which, near };
+    }
+    svg.pickWork = (e, move) => {
+      const hit = hitWork(e);
+      // default: No hit leaves all lines in view.
+      const near = !move && solo < 0 ? (hit?.near ?? -1) : -1;
+      if (hot !== near) {
+        hot = near;
+        mergeRead();
+      }
+      return hit?.which;
+    };
+    svg.onpointerleave = () => {
+      if (hot >= 0) {
+        hot = -1;
+        mergeRead();
+      }
+    };
+    $(id).onkeydown = (e) => stepCursor(e, true);
+    return {
+      draw() {
+        drawPlot();
+        readDetails();
+      },
+      read() {
+        mergeRead();
+        readDetails();
+      },
+      clear() {
+        solo = hot = -1;
+        mergeRead();
+      },
+    };
+  }
+  const workPlots = [workPlot('merge', workMetrics), workPlot('ci', checks)];
 
   // A work has one row, even when many others charge at the same time.
   const amount = (n, exact = false) => (usage === 0 ? dollars(n, exact ? 2 : 0) : usage === 1 ? short(n) : String(n));
@@ -1870,9 +1982,8 @@ export function mountTimeline(host, db, request, openDetails) {
   listen(shadow, 'keydown', (e) => {
     if (e.key !== 'Escape' || e.target.tagName === 'SELECT') return;
     hideGhost();
-    solo = hot = -1;
     if (expanded('agent-works')) toggleAgentWorks(false);
-    mergeRead();
+    for (const plot of workPlots) plot.clear();
   });
   const installed = '/#/';
   function jump(url, label, title = labels.openInANewTab) {
@@ -3254,6 +3365,15 @@ export function mountTimeline(host, db, request, openDetails) {
     },
     notice(message) {
       $('read-notice').textContent = message;
+    },
+    updateChanges(next) {
+      const changed = db.merges.some(([, id]) => {
+        const a = changes.get(id),
+          b = next.get(id);
+        return a?.added !== b?.added || a?.removed !== b?.removed;
+      });
+      changes = next;
+      if (changed) reset(false);
     },
     update(next, windowMs) {
       const name = db.projects[project];

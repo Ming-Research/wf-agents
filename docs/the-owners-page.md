@@ -58,8 +58,15 @@ and those of its look.
     System opens on a rolling day. The time bar shows nearby merges. The owner can move either edge, pan or zoom
     the window, step by its width, or go back to the latest data. Each chart follows the window and the project.
     Activity, Failures and retries and Agent efficiency share a time cursor. Totals use clock intervals. A finer
-    cursor lets the owner check short peaks without splitting the totals. Merged work and Compactions per work
-    share a second cursor at the selected merge. Pointing shows a guide. Clicking or dragging sets the cursor.
+    cursor lets the owner check short peaks without splitting the totals. Merged work, CI and the merge queue, and
+    Compactions per work share a second cursor at the selected merge. The work chart shows changed lines, rounds,
+    cost and times. The selected cost has its uncached input and output beside it. CI has its own chart so the
+    owner can compare fast and full checks with the merge queue without changing views.
+
+    Activity counts lines added and removed in each clock hour by merge time. It uses the same committed text
+    changes as the work summary. A missing count leaves a gap or a lower bound. Tokens use the time a charge was
+    recorded, including charges for work that has yet to merge. The chart counts uncached input plus output.
+    Pointing shows a guide. Clicking or dragging sets the cursor.
     Pointing at a series reveals its own scale. Lines join successive observations even far apart. A missing
     measurement leaves a gap. Delivery time excludes pauses. Agent time counts overlapping rounds only once.
 

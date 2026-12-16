@@ -23,7 +23,15 @@ interface WorkSeries {
   project: string | null;
   pull_url: string | null;
   merged: Merge | null;
-  charges: [time: number, cost: number, input: number, compactions: number, rounds: number, unpriced: number][];
+  charges: [
+    time: number,
+    cost: number,
+    input: number,
+    compactions: number,
+    rounds: number,
+    unpriced: number,
+    output: number,
+  ][];
   agents: [
     end: number,
     program: string,

@@ -335,11 +335,11 @@ button[aria-expanded='true'] {
 #merge {
   --agent-runtime: color-mix(in srgb, color-mix(in oklch, var(--flow-line-1) 56%, var(--flow-line-3)) 71%, var(--text));
 }
-#merge,
+#by-work,
 #alarms {
   --axis-room: calc(var(--space-24) + var(--space-16) + var(--space-4));
 }
-#legend {
+#by-work .line-legend {
   position: absolute;
   left: 0;
   top: 0;
@@ -426,6 +426,7 @@ details p {
     font-size: var(--tiny);
   }
   #merge-read .num,
+  #ci-read .num,
   #activity-read .num,
   #rank-read .num {
     font-size: var(--tiny);
@@ -471,7 +472,7 @@ details p {
     font-size: var(--tiny);
     min-height: var(--bar);
   }
-  #legend {
+  #by-work .line-legend {
     position: relative;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -589,14 +590,14 @@ details p {
 .line-legend svg {
   height: var(--space-12);
 }
-#merge-axis {
+:is(#merge-axis, #ci-axis) {
   pointer-events: none;
 }
 #issue-axis {
   pointer-events: none;
 }
 #issue-axis .axis,
-#merge-axis .axis {
+:is(#merge-axis, #ci-axis) .axis {
   font-weight: var(--weight-strong);
 }
 @media (max-width: 940px) {
