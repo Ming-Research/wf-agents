@@ -7921,10 +7921,10 @@ fn step_following(
         Ok(effects) => effects,
         // The deciding code goes round without end on the work's records: what was done to the work for this is let
         // go, the work is held at fault as the store keeps it, nothing more is decided of it, and the rest go on.
-        Err(Refused::WithoutEnd(_)) => {
+        Err(refused @ Refused::WithoutEnd(_)) => {
             let mut kept = store.load(held.head.number).map_err(StepFailed::Store)?;
             kept.read_through(&held.work.readings);
-            held.hold_at_fault(kept, policy, now, None);
+            held.hold_at_fault(kept, policy, now, Some(FaultCause::Refused(refused)));
             return Ok((Vec::new(), true));
         }
         Err(refused) => {
