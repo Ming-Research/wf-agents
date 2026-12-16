@@ -664,7 +664,8 @@ async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
     let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
     rounds[0].fails = Some("the agent's service is unavailable".to_string());
     rounds[0].failure = Some(Failure::Unavailable);
-    rounds[1].took.ms = Some(60_000);
+    rounds[1].took.ms = Some(10_000);
+    rounds[2].took.ms = Some(60_000);
     let (running, _, _, _) = kept_on(script, BOUND_MS, None, &taking);
     let router = &running.router;
     for title in ["Holds the turn", "Waits for the turn"] {
@@ -690,14 +691,16 @@ async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
     let before = get_json(router, path).await;
     pass(5_000).await;
     let during = get_json(router, path).await;
-    pass(40_000).await;
+    pass(30_000).await;
+    let retry = get_json(router, path).await;
+    pass(15_000).await;
     let after = get_json(router, path).await;
 
     let wait = |page: &Value| page["summary"]["now"]["on"][0].clone();
-    assert_eq!(wait(&before)["kind"], "turn", "{before}");
-    assert_eq!(wait(&during)["kind"], "agents", "{during}");
-    assert_eq!(wait(&during)["outage"]["failure"], "unavailable", "{during}");
-    assert_eq!(wait(&after)["kind"], "turn", "{after}");
+    assert_eq!(wait(&before)["kind"], "turn");
+    assert_eq!(wait(&during)["kind"], "agents");
+    assert_eq!(wait(&during)["outage"]["failure"], "unavailable");
+    assert_eq!(wait(&after)["kind"], "turn");
     assert_eq!(wait(&before), wait(&after));
 
     let bar = |page: &Value| {
@@ -706,7 +709,15 @@ async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
         cells.into_iter().collect::<String>()
     };
     assert_eq!(bar(&before), "q");
-    assert_eq!((bar(&during), bar(&after)), ("qu".to_string(), "quq".to_string()));
+    assert_eq!(
+        (bar(&during), bar(&after)),
+        ("qu".to_string(), "quq".to_string()),
+        "{}",
+        json!([&during, &retry, &after].map(|page| json!({
+            "now": page["summary"]["now"],
+            "bar": page["summary"]["bar"],
+        })))
+    );
 }
 
 // A work whose flow never ends changes with time alone as what it spent leaves the last 24 hours: its summary is worked
