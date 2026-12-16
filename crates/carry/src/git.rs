@@ -1226,8 +1226,7 @@ pub async fn merge(
             }),
             Standing::Next => {
                 refuses_not_by(repo, "HEAD", checked, &project.identity).await?;
-                // Main's head is the commit's first parent, so the merge moves main on to the commit itself.
-                git(Git::Change, repo, &["merge", "--ff-only", "--quiet", checked]).await?;
+                fast_forward_main(repo, checked).await?;
                 Ok(checked.to_string())
             }
         };
@@ -1257,11 +1256,10 @@ pub(crate) async fn main_checkout(project: &Project, place: &Place) -> Result<St
     Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?)
 }
 
-/// Refuses where the checkout in `dir` is not fit for the main branch to be moved on there: it is not on the main
-/// branch, it holds an uncommitted change, or a merge is under way in it. Whoever asks refuses the repository's own
-/// configuration first, since the look at what is uncommitted runs the filters it names. This is the one rule for
-/// moving main in a checkout, whether a merge of a work does it or the main the host fetched is followed
-/// ([`follow_main`]).
+/// Refuses a checkout in `dir` that is off main, holds an uncommitted tracked change, or has a merge under way.
+/// The caller checks the repository's configuration first, since looking for uncommitted changes can run the filters
+/// it names. This is the rule for landing checked work and following fetched main ([`follow_main`]). Git checks for
+/// untracked files it would overwrite during the update itself ([`fast_forward_main`]).
 async fn fit_checkout(project: &Project, dir: &Path) -> Result<(), Failed> {
     let on = git(Git::Read, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
     if on != project.main {
@@ -1287,6 +1285,17 @@ async fn fit_checkout(project: &Project, dir: &Path) -> Result<(), Failed> {
             dir.display()
         )));
     }
+    Ok(())
+}
+
+/// Moves a checked-out main forward to `head`, refusing to overwrite untracked files, including ignored ones.
+pub(crate) async fn fast_forward_main(dir: &Path, head: &str) -> Result<(), String> {
+    git(
+        Git::Change,
+        dir,
+        &["merge", "--ff-only", "--quiet", "--no-overwrite-ignore", head],
+    )
+    .await?;
     Ok(())
 }
 
@@ -1355,9 +1364,8 @@ pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Foll
     if let Err(failed) = fit_checkout(project, &dir).await {
         return Ok(Followed::Left(failed.why));
     }
-    match git(Git::Change, &dir, &["merge", "--ff-only", "--quiet", fetched]).await {
-        Ok(_) => Ok(Followed::Moved),
-        // Git refuses a merge that would overwrite a file it does not track, and leaves the checkout as it was.
+    match fast_forward_main(&dir, fetched).await {
+        Ok(()) => Ok(Followed::Moved),
         Err(why) => Ok(Followed::Left(why)),
     }
 }

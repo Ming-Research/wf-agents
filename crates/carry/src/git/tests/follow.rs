@@ -1,7 +1,7 @@
 //! The local main branch following the main the host fetched ([`follow_main`]): moved forward where it can be moved
 //! without losing anything, and left, with the reason, where it cannot.
 
-use super::{Repo, commit, run};
+use super::{Repo, commit, run, write_ignored};
 use crate::git::{Followed, follow_main};
 
 /// A repository whose main is checked out, with a commit of `weather.txt` on another branch `fetched` that is main's
@@ -28,9 +28,29 @@ async fn a_main_that_no_directory_holds_is_moved_to_the_fetched_head() {
 async fn a_main_checked_out_clean_is_moved_with_its_files() {
     let (repo, head) = behind();
     let dir = &repo.project.repo;
+    write_ignored(dir, "notes.txt", "Mine.\n");
     assert_eq!(follow_main(&repo.project, &head).await, Ok(Followed::Moved));
     assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), head);
     assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Sunny.\n");
+    assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "Mine.\n");
+}
+
+#[tokio::test]
+async fn fetched_main_that_would_overwrite_an_ignored_file_leaves_main_and_the_file() {
+    let (repo, head) = behind();
+    let dir = &repo.project.repo;
+    let was = run(dir, &["rev-parse", "refs/heads/main"]);
+    write_ignored(dir, "weather.txt", "Mine.\n");
+
+    let result = follow_main(&repo.project, &head).await;
+
+    assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Mine.\n");
+    assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was);
+    assert_eq!(run(dir, &["status", "--porcelain", "--untracked-files=no"]), "");
+    let Ok(Followed::Left(why)) = result else {
+        panic!("the checkout and main are left: {result:?}");
+    };
+    assert!(why.contains("weather.txt") && why.contains("untracked"), "{why}");
 }
 
 #[tokio::test]
