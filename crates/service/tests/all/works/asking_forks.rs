@@ -227,6 +227,25 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_fork_asked_to_read_the_original_tree_is_refused_when_the_round_has_no_tree_version() {
+    let request = r#"{"work": 3, "run": 1, "round": 1, "into": "found", "question": "Read the relevant design files.", "read_tree": true}"#;
+    let mut trial = Trial::asking_forks(request);
+    let (_, work) = trial.add("Greet the user", &[]);
+    // If the request falls through to an ordinary fork, let it finish so the result shows the error.
+    trial.will_answer(Ok(wrote("An ordinary fork ran.")));
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.drive(work).await;
+
+    let kept = trial.work(work);
+    let (_, result) = fork_call(&kept);
+    let result = result.expect("the call has its result");
+    assert!(result.starts_with("The fork's program did not start."), "{result}");
+    assert!(result.contains("design tree") && result.contains("version"), "{result}");
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert!(kept.fork_began.is_empty() && kept.forked.is_empty());
+}
+
 // Reads: the work that asked gives the call up (it is cancelled) while its fork runs: the fork is cut, the call has the
 // carriers' words for a withdrawn call, and what the cut fork took is kept with the work it was asked of. Fails where the
 // fork goes on for ever, or the call is left with no result.
