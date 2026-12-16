@@ -15,4 +15,6 @@ allow-print-in-tests = true
 disallowed-methods = [
   { path = "std::process::Command::new", reason = "start a program by `carry_base::programs`, for a purpose of its list; a crate's tests allow it at the crate's root" },
   { path = "tokio::process::Command::new", reason = "start a program by `carry_base::programs`, for a purpose of its list; a crate's tests allow it at the crate's root", allow-invalid = true },
+  { path = "tokio::process::Child::wait_with_output", reason = "run a program for what it prints by `process::output_given`, which waits for the program's end and stops what it left, not for the end of its pipes, which what it left holds open" },
+  { path = "tokio::process::Command::output", reason = "run a program for what it prints by `process::output_given`, which waits for the program's end and stops what it left, not for the end of its pipes, which what it left holds open" },
 ]

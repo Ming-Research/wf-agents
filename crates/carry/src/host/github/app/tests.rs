@@ -3,6 +3,7 @@
 //! reads.
 
 use std::path::Path;
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 

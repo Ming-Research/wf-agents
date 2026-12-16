@@ -43,8 +43,10 @@ The agents' program gives its output as a stream of JSON, one line for each thin
 - replaced: Giving the message as plain input was on main; the owner changed it, because the old engine streamed it, and a stream can carry pictures.
 
 ### decision an-agent-ends-with-the-engine
-An agent's program, like every program the engine runs, is stopped when the engine's process ends, however it ends, by a small shell in its own process group that waits on a pipe the engine holds.
+An agent's program is stopped as the engine's process ends, however it ends, by a small shell in its own group; a short command's group is killed at its limit and as the engine stops in order.
 - replaced: Letting the agents' programs outlive the engine, with the next engine stopping them before it runs a round, was on main; the owner changed it, because a program left running spends and changes the worktree unseen: one ran eight seconds after the engine ended and committed.
+- replaced: Short commands in the engine's own process group, with what they left never stopped and a limit that killed the program alone, was on main; the architect changed it for the owner, because a command that had ended still held the engine to its limit, and what it left kept running unseen.
+- rejected: an agent proposed a small shell in its own process group for each short command, as for an agent's program; the architect rejected it for the owner, because each of the engine's many git commands would start one more outside program, and the engine's cost and code would grow.
 
 ### decision the-engine-signals-by-the-system-call
 The engine sends a signal to a process group it runs, and looks whether a group or a process is there, by the system call through the crate rustix, and starts no program for either.

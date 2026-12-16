@@ -9,12 +9,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
 
 use super::Credential;
 use super::api::{
@@ -23,6 +21,7 @@ use super::api::{
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
+use crate::process::Unrun;
 use crate::programs::Purpose;
 use decide::{Obstacle, Retry};
 
@@ -130,35 +129,26 @@ impl Gh {
         if body.is_some() {
             args.extend(["--input", "-"]);
         }
-        let mut child = crate::programs::command(Purpose::GitHub(&self.command))
+        let mut command = crate::programs::command(Purpose::GitHub(&self.command));
+        command
             .args(&args)
             .env_clear()
             .envs(self.env.iter().cloned())
-            .env(GH_TOKEN, &token)
-            .stdin(if body.is_some() { Stdio::piped() } else { Stdio::null() })
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("{} cannot be started: {e}", self.command))?;
-        if let (Some(body), Some(mut pipe)) = (body, child.stdin.take()) {
-            let bytes = body.to_string().into_bytes();
-            tokio::spawn(async move {
-                // default: a failed write of the body to `gh` leaves `gh` with a cut or empty body, which it refuses
-                // and the answer or the missing answer is returned as the error.
-                let _ = pipe.write_all(&bytes).await;
-            });
-        }
-        let waited = tokio::time::timeout(self.limit, child.wait_with_output()).await;
-        // Given up, the child is dropped with the wait, and killed with it.
-        let waited = waited.map_err(|_| {
-            format!(
-                "{} api {method} {path} did not end within {} seconds, and was stopped",
-                self.command,
-                self.limit.as_secs()
-            )
-        })?;
-        let output = waited.map_err(|e| format!("{} could not be waited for: {e}", self.command))?;
+            .env(GH_TOKEN, &token);
+        let input = match &body {
+            Some(body) => body.to_string().into_bytes(),
+            None => Vec::new(),
+        };
+        let output = crate::process::output_given(command, &input, self.limit)
+            .await
+            .map_err(|unrun| match unrun {
+                Unrun::Timeout(_) => format!(
+                    "{} api {method} {path} did not end within {} seconds, and was stopped",
+                    self.command,
+                    self.limit.as_secs()
+                ),
+                Unrun::Cannot(why) => why,
+            })?;
         let out = String::from_utf8_lossy(&output.stdout);
         match included(&out) {
             Some(answer) => Ok(answer),
@@ -180,26 +170,22 @@ impl Gh {
     /// where it failed, or why the credential gave no token, in which case `gh` is not run.
     async fn output(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
         let token = self.credential.token().await?;
-        let child = crate::programs::command(Purpose::GitHub(&self.command))
+        let mut command = crate::programs::command(Purpose::GitHub(&self.command));
+        command
             .args(args)
             .env_clear()
             .envs(self.env.iter().cloned())
-            .env(GH_TOKEN, &token)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("{} cannot be started: {e}", self.command))?;
-        let waited = tokio::time::timeout(limit, child.wait_with_output()).await;
-        let output = (waited.map_err(|_| {
-            format!(
-                "{} {} did not end in time, and was stopped",
-                self.command,
-                args[..2].join(" ")
-            )
-        }))?
-        .map_err(|e| format!("{} could not be waited for: {e}", self.command))?;
+            .env(GH_TOKEN, &token);
+        let output = crate::process::output(command, limit)
+            .await
+            .map_err(|unrun| match unrun {
+                Unrun::Timeout(_) => format!(
+                    "{} {} did not end in time, and was stopped",
+                    self.command,
+                    args[..2].join(" ")
+                ),
+                Unrun::Cannot(why) => why,
+            })?;
         if output.status.success() {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }

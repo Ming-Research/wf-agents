@@ -16,15 +16,14 @@
 //! tried: the engine has none.
 
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use service::Clock;
-use tokio::io::AsyncWriteExt;
 
 use super::gh::{Answer, LIMIT, epoch, included, read_json, refused};
 use crate::host::Failed;
+use crate::process::Unrun;
 use crate::programs::Purpose;
 use crate::settings;
 
@@ -211,7 +210,8 @@ impl App {
     /// given up as a call of `gh` is ([`LIMIT`]).
     async fn asked(&self, signed: &str) -> Result<Answer, Failed> {
         let url = format!("{}/app/installations/{}/access_tokens", self.api, self.installation);
-        let mut child = crate::programs::command(Purpose::AppToken(&self.curl))
+        let mut command = crate::programs::command(Purpose::AppToken(&self.curl));
+        command
             // `--disable` comes first, so that no `.curlrc` of the home directory is read.
             .args([
                 "--disable",
@@ -225,31 +225,18 @@ impl App {
             .args(["--header", "X-GitHub-Api-Version: 2022-11-28"])
             .arg(&url)
             .env_clear()
-            .envs(crate::programs::kept().iter().cloned())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("{} cannot be started: {e}", self.curl))?;
-        if let Some(mut pipe) = child.stdin.take() {
-            let header = format!("Authorization: Bearer {signed}\n").into_bytes();
-            tokio::spawn(async move {
-                // default: a header that cannot be written to `curl` leaves a request that GitHub or `curl` answers
-                // with a failure, which is returned; and `_` is that failure.
-                let _ = pipe.write_all(&header).await;
-            });
-        }
-        let waited = tokio::time::timeout(LIMIT, child.wait_with_output()).await;
-        // Given up, the child is dropped with the wait, and killed with it.
-        let waited = waited.map_err(|_| {
-            format!(
-                "{} POST {url} did not end within {} seconds, and was stopped",
-                self.curl,
-                LIMIT.as_secs()
-            )
-        })?;
-        let output = waited.map_err(|e| format!("{} could not be waited for: {e}", self.curl))?;
+            .envs(crate::programs::kept().iter().cloned());
+        let header = format!("Authorization: Bearer {signed}\n").into_bytes();
+        let output = crate::process::output_given(command, &header, LIMIT)
+            .await
+            .map_err(|unrun| match unrun {
+                Unrun::Timeout(_) => format!(
+                    "{} POST {url} did not end within {} seconds, and was stopped",
+                    self.curl,
+                    LIMIT.as_secs()
+                ),
+                Unrun::Cannot(why) => why,
+            })?;
         // `curl` ends well whatever GitHub's status, and otherwise only where no answer came.
         match included(&String::from_utf8_lossy(&output.stdout)) {
             Some(answer) if output.status.success() => Ok(answer),
@@ -279,28 +266,16 @@ impl App {
                 self.key.display()
             ))
         };
-        let mut child = crate::programs::command(Purpose::AppSigning)
+        let mut command = crate::programs::command(Purpose::AppSigning);
+        command
             .args(["dgst", "-sha256", "-passin", "pass:", "-sign"])
             .arg(&self.key)
             .env_clear()
-            .envs(crate::programs::kept().iter().cloned())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| cannot(format!("it cannot be started: {e}")))?;
-        if let Some(mut pipe) = child.stdin.take() {
-            let bytes = bytes.to_vec();
-            tokio::spawn(async move {
-                // default: bytes that could not be written leave a signature GitHub refuses, and a failed `openssl` is
-                // an error.
-                let _ = pipe.write_all(&bytes).await;
-            });
-        }
-        let waited = tokio::time::timeout(SIGN_LIMIT, child.wait_with_output()).await;
-        let output = (waited.map_err(|_| cannot(format!("it did not end within {} seconds", SIGN_LIMIT.as_secs()))))?
-            .map_err(|e| cannot(format!("it could not be waited for: {e}")))?;
+            .envs(crate::programs::kept().iter().cloned());
+        let output = (crate::process::output_given(command, bytes, SIGN_LIMIT).await).map_err(|unrun| match unrun {
+            Unrun::Timeout(_) => cannot(format!("it did not end within {} seconds", SIGN_LIMIT.as_secs())),
+            Unrun::Cannot(why) => cannot(why),
+        })?;
         if !output.status.success() || output.stdout.is_empty() {
             let said = String::from_utf8_lossy(&output.stderr).trim().replace('\n', " ");
             return Err(cannot(format!(

@@ -373,37 +373,19 @@ pub(crate) async fn two(dir: &Path, one: &str, other: &str) -> Result<(String, S
 /// What one run of `git cat-file` in `mode` gives for each of these lines, which it is given on its input one to a
 /// line; a line git would read as another is refused.
 async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<Vec<u8>, String> {
-    use tokio::io::AsyncWriteExt;
     if let Some(line) = lines.iter().map(AsRef::as_ref).find(|line| unreadable(line)) {
         return Err(unreadable_said(line));
     }
-    let mut reading = command(Git::Read, dir, &With::default(), &["cat-file", mode]);
-    reading
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = reading.spawn().map_err(|e| format!("git cannot be run: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("git cat-file was given no input")?;
     let input: String = lines.iter().map(|line| format!("{}\n", line.as_ref())).collect();
     // The input is written while the output is read: git answers each line as it reads it, and would wait for its
     // output to be read while its input waits to be written. It is closed once written, so that git ends.
-    let writing = async move {
-        stdin
-            .write_all(input.as_bytes())
-            .await
-            .map_err(|e| format!("git cat-file: {e}"))?;
-        drop(stdin);
-        Ok::<(), String>(())
-    };
-    let (written, output) = tokio::join!(writing, async {
-        match tokio::time::timeout(LIMIT, child.wait_with_output()).await {
-            Ok(output) => output.map_err(|e| format!("git cat-file: {e}")),
-            Err(_) => Err(format!("git cat-file did not end within {} seconds", LIMIT.as_secs())),
-        }
-    });
-    written?;
-    let output = output?;
+    let reading = command(Git::Read, dir, &With::default(), &["cat-file", mode]);
+    let output = crate::process::output_given(reading, input.as_bytes(), LIMIT)
+        .await
+        .map_err(|unrun| match unrun {
+            crate::process::Unrun::Timeout(_) => format!("git cat-file did not end within {} seconds", LIMIT.as_secs()),
+            crate::process::Unrun::Cannot(why) => why,
+        })?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr).trim_end().to_string();
         return Err(format!("git cat-file {mode} failed in {}: {said}", dir.display()));
