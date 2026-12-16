@@ -517,6 +517,7 @@ async fn check_held_fault(router: &axum::Router, reason: &str, unreadable: bool)
         ),
         "item: {now}; attention: {attention}"
     );
+    assert_eq!(work["waits"], json!([]));
 }
 
 // The engine holds a work at fault when a round's recorded flow version lacks its cell. The owner's item and the
@@ -570,6 +571,9 @@ async fn a_round_without_its_time_is_reported_as_a_known_fault_on_the_item_and_i
     };
     let running = running_on(Box::new(store), dir);
     check_held_fault(&running.router, "the time of one of its rounds", true).await;
+    let (status, detail) = crate::routes::refused(&running.router, "/api/v1/works/2").await;
+    assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(detail.contains("the time of one of its rounds"), "{detail}");
 }
 
 #[test]

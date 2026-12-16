@@ -21,3 +21,11 @@ Evidence for #1447, for the engineer and reviewers checking work fault reporting
   missing-round-time reason when the page cannot read the rest of the summary. In the same run the missing-cell
   regression also checked that the startup observation was present.
   [CI run 49809105286](https://github.com/Ming-Research/wf-agents/actions/runs/49809105286)
+
+After the fix, the same startup tests reported a fault and the driver's cause in both reads. The `look` test also
+reported the known cause with the round time missing. [CI run 49813417923](https://github.com/Ming-Research/wf-agents/actions/runs/49813417923)
+
+The probe on `59c6b9d34e54fe5fbd7d030ef5e715dbaf724158` used the lowered bound again. The work and attention routes
+gave the same reason even though the last saved time did not change, and querying attention with the new mark gave
+no second fault line. Chromium rendered the missing-time reason with the item marked unreadable. The probe and its
+lowered bound were reverted. [CI run 49813412402](https://github.com/Ming-Research/wf-agents/actions/runs/49813412402)

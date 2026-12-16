@@ -658,17 +658,37 @@ fn a_driver_hold_cannot_confirm_a_recognized_wait() {
     let plain = Arc::new(plain());
     let on = crate::On::installed_flow(&plain);
     let mut sample = held(&(plain, on), 1, Vec::new(), Work::default(), None);
-    sample.hold_at_fault(sample.work.clone(), None, Time(2), None);
-    let decision = decide::decide(&sample.flow.flow, &sample.work.records);
-    let status = check::status(
-        &sample,
-        &decision,
-        None,
-        owner::Shared::default(),
-        WaitKey::Paused(Seq(1)),
-        "#1/pause/1",
-    );
-    assert!(matches!(status, OwnerWaitStatus::Undetermined(UncheckedWait::NoState)));
+    engine::handle(
+        &sample.flow,
+        &mut sample.work,
+        Time(2).into(),
+        engine::Event::Paused {
+            by: decide::Pauser::Engine,
+            why: Some("The last round failed.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    )
+    .unwrap();
+    let pause = decide::pause(&sample.work.records).unwrap().at;
+    let status = |sample: &Held| {
+        let decision = decide::decide(&sample.flow.flow, &sample.work.records);
+        check::status(
+            sample,
+            &decision,
+            None,
+            owner::Shared::default(),
+            WaitKey::Paused(pause),
+            &format!("#1/pause/{}", pause.0),
+        )
+    };
+    assert!(matches!(status(&sample), OwnerWaitStatus::Waiting(_)));
+    sample.hold_at_fault(sample.work.clone(), None, Time(3), None);
+    assert!(matches!(
+        status(&sample),
+        OwnerWaitStatus::Undetermined(UncheckedWait::NoState)
+    ));
 }
 
 #[test]
