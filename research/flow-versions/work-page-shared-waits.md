@@ -94,3 +94,31 @@ the service's own edges. Keep what ran and explicit holds of a call ahead of the
 Use the same intervals for the bar and [System](../../crates/web/src/system/part.rs). Leave the
 [stretches saved when a work ended](../../crates/work/src/time.rs) intact. Where a past gap cannot be attributed,
 the [page already has a mark for unknown](../../client/src/works/words.ts).
+
+## When the current cause began
+
+The following cases follow from the code at [578d1304](https://github.com/Ming-Research/wf-agents/commit/578d1304404919a808ae3bbef6c0ccc913b6d931).
+They are examples for tests. The route runs above did not exercise them.
+
+| What happened | What a reader can date |
+| --- | --- |
+| At 10:00 a round finds the service unavailable. At 10:02 a check finds the network down. At 10:04 another check says the same. | The outage began at 10:00. The network has held rounds since 10:02. The latest check was at 10:04. |
+| At 10:06 a check finds the service well. No round can begin until 10:07. The service answers that round at 10:08. | Between 10:06 and 10:07 no shared cause holds the rounds. The first retry holds other eligible works from 10:07 up to 10:08. |
+
+In [the driver](../../crates/driver/src/outage.rs), `outage_in` dates `since` from the first contributing failure.
+`began` identifies the wait for the checks. [The page](../../client/src/works/words.ts) can pair the latest
+cause with the first failure's time. Even the latest check's time would give the wrong start in the first
+example. The [attention line](../../crates/driver/src/attention.rs) uses the original time, and its
+[fingerprint](../../crates/web/src/attention.rs) deliberately ignores the progress of the checks.
+Keep those meanings separate from the start of the current cause.
+
+For the time covered by the new records, the change that applies at a time gives both the cause and its start.
+The same lookup at the latest committed change gives the current reading. A slice needs the state in force at
+its left edge and only the changes inside it, including changes of which account applies. A release ends the
+preceding hold even when no work moves. The order of the committed changes distinguishes changes at one time
+and tells the item cache about a whole wait between reads.
+
+The old [history reader](../../crates/driver/src/outage.rs) joins every service's and account's stretches into
+one list in `Outside::join`. [Saving an ended work](../../crates/driver/src/lib.rs) copies that list in
+`keep_times`. Borrowing the index for just the work's span avoids both copies for covered time. This is a
+property to check by counting the entries visited with and without an older prefix. No speed was measured.
