@@ -594,13 +594,13 @@ async fn an_ended_work_keeps_its_ending_and_outline_when_startup_cannot_read_its
     assert_eq!(page["summary"]["now"], summary["now"]);
     assert_eq!(page["summary"]["unreadable"], true);
     assert!(page["flow"].is_null(), "{page}");
-    assert!(
-        page["outline"]["cells"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|cell| cell["id"] != "plan")
-    );
+    let plan = page["outline"]["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cell| cell["id"] == "plan")
+        .expect("the historical round names its cell");
+    assert!(plan["title"].is_null(), "{plan}");
 
     let graph = get_json(router, "/api/v1/plan/graph/2").await;
     assert_eq!(graph["item"]["standing"], "cancelled");

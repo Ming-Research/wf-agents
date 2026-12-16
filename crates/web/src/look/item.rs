@@ -228,11 +228,9 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
 /// now, which says why.
 fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, before: Option<u64>) -> Vec<Part> {
     let head = head(said, kept);
-    let broken = |head: Part, Broken(words)| {
-        let (now, refused) = match Now::fault_hold(driver, kept) {
-            Some(fault) => (fault, Some(said.text("refused", &[("why", &words)]))),
-            None => (Now::Broken { words }, None),
-        };
+    let broken = |head: Part, error: Broken| {
+        let now = Now::after_failed_read(driver, kept, error.clone());
+        let refused = (!matches!(now, Now::Broken { .. })).then(|| said.text("refused", &[("why", &error.0)]));
         let now = said.doing_now(kept, &now, None, false);
         let mut now = format!("{}\n", said.text("now", &[("now", &now)]));
         if let Some(refused) = refused {

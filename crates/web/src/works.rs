@@ -482,9 +482,8 @@ pub struct Summary {
     /// Which state the work is in, worked out once here from `now`, `waits` and `cells` ([`State::of`]): the page and the
     /// command line read it and say it each in its own words. Without a default: a summary that lacks it is refused.
     pub state: State,
-    /// The engine could not read the records the rest of this summary is made from, so `cells`, `spent`, `pinged`,
-    /// `forked`, `from`, `bar`, `sent_back` and `ahead` are not worked out and hold nothing; `waits` is what the work's
-    /// view says, none where it has none. False of every other summary, whose `now` may still be [`Now::Broken`].
+    /// Part of the history could not be read. The summary gives what it can, including the recorded ending of an
+    /// ended work. Where the summary itself could not be worked out, only the certain parts are given.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unreadable: bool,
     /// Each cell of its flow as it stands for this work, in the order of the walk.
@@ -3720,7 +3719,7 @@ impl Summary {
             // What git says of it is worked out off the loop, after this ([`Summary::saw`]).
             changed: None,
             look_failed: None,
-            unreadable: false,
+            unreadable: end.is_some() && tally.first_unreadable().is_some(),
             lately: driver
                 .spent_lately(number, when)
                 .map(|lately| Lately::of(&lately, kept, tally)),
@@ -4340,21 +4339,33 @@ impl Now {
     }
 
     /// What is known of the work's state when some of its details could not be read.
-    fn after_failed_read(driver: &Driver, kept: Kept<'_>, Broken(words): Broken) -> Now {
+    pub(crate) fn after_failed_read(driver: &Driver, kept: Kept<'_>, Broken(words): Broken) -> Now {
         match Self::fault_hold(driver, kept) {
             Some(fault) => fault,
-            None => Now::Broken { words },
+            None => match kept.decision() {
+                Decision::Ended(end) => {
+                    let at = decide::ended_at(end, &kept.work.records);
+                    let time = at.and_then(|at| kept.work.time_of(at)).map(|time| time.0);
+                    Self::ended(end, time)
+                }
+                _ => Now::Broken { words },
+            },
+        }
+    }
+
+    fn ended(end: End, time: Option<u64>) -> Now {
+        match end {
+            End::Merged | End::MergedOutside => Now::Merged { time },
+            End::Cancelled => Now::Cancelled { time },
         }
     }
 
     fn from_hold(kept: Kept<'_>, hold: &FaultHold) -> Now {
         let words = match &hold.cause {
-            Some(FaultCause::Refused(engine::Refused::WithoutEnd(_))) => {
-                "the engine reached its limit on repeated decisions for this work".to_string()
-            }
+            Some(FaultCause::Refused(engine::Refused::WithoutEnd(_))) => kept.flow.waits.fault.decision_bound.clone(),
             Some(FaultCause::Refused(refused)) => driver::refused_clause(&kept.flow.waits, refused),
             Some(FaultCause::Unsaved(fault)) => service::store_fault_words(fault),
-            None => "the cause is unknown".to_string(),
+            None => kept.flow.waits.fault.unknown.clone(),
         };
         Now::Fault { words }
     }
@@ -4421,10 +4432,7 @@ impl Now {
                     Some(place) => Some(time(work, place)?),
                     None => None,
                 };
-                match end {
-                    End::Merged | End::MergedOutside => Now::Merged { time },
-                    End::Cancelled => Now::Cancelled { time },
-                }
+                Self::ended(*end, time)
             }
             Decision::Busy { cell, run } => {
                 let (round, _) = work.records.rounds_of(*run);

@@ -1979,7 +1979,7 @@ impl Driver {
                 }
                 let passed = versions::passed(&work, &outlines);
                 let number = head.number;
-                // A work whose records the engine cannot hold is held at fault, and the others go on.
+                // A work that has not ended and whose history the engine cannot read is held at fault.
                 let mut forks = history::ForkRecovery::of_work(number, &work);
                 let (held, refused) = Held::opened(
                     head,
@@ -5618,19 +5618,29 @@ impl Driver {
         }
     }
 
-    /// Adds, for each work whose records the engine refused as it started and holds at fault, the observation of the
-    /// engine's own project that says what was refused, which the owner's page cannot say of a work that was not
-    /// paused. Gives whether it added any. Each is added once: the engine reads the records again only as it starts.
+    /// Adds an observation of the engine's own project for each work whose history it could not read as it started.
+    /// Gives whether it added any. Each is added once: the engine reads the records again only as it starts.
     pub fn note_unreadable(&mut self, now: Time, engine_project: &str) -> Result<bool, Fault> {
         let unreadable = std::mem::take(&mut self.unreadable);
-        let noted = !unreadable.is_empty();
+        let mut noted = false;
         for (work, refused) in unreadable {
             let Some(held) = self.works.get(&work) else {
                 continue;
             };
-            let said = refused::held_observed(&held.flow.waits, work, &Source::Start, &refused);
+            let waits = &held.flow.waits;
+            let said = if matches!(held.standing, Standing::Ended(_)) {
+                let Some(said) =
+                    refused::observed(waits, work, refused::state_said(waits, false), &Source::Start, &refused)
+                else {
+                    continue;
+                };
+                said
+            } else {
+                refused::held_observed(waits, work, &Source::Start, &refused)
+            };
             let project = held.item.project.clone();
             self.add_observed(now, work, project, said, engine_project)?;
+            noted = true;
         }
         Ok(noted)
     }
@@ -7399,8 +7409,7 @@ impl Held {
         Ok(held)
     }
 
-    /// The work held as the engine starts: where its records are refused as it is held, it is held at fault, none of its
-    /// rounds being given, and what was refused is given beside it.
+    /// The work held as the engine starts, with any refusal to read its history. An ended work keeps its ending.
     fn opened(
         head: WorkHead,
         item: Item,
@@ -7414,7 +7423,12 @@ impl Held {
         match held.update_with_fork_starts(policy, forks) {
             Ok(()) => (held, None),
             Err(refused) => {
-                held.finish_holding_at_fault(taken.at, Some(FaultCause::Refused(refused.clone())));
+                if matches!(held.standing, Standing::Ended(_)) {
+                    held.actors_up();
+                    held.revision = next_revision();
+                } else {
+                    held.finish_holding_at_fault(taken.at, Some(FaultCause::Refused(refused.clone())));
+                }
                 (held, Some(refused))
             }
         }
@@ -7469,9 +7483,8 @@ impl Held {
     }
 
     /// The work as the store keeps it, held at fault by the driver: nothing more is decided of it, so it no longer holds
-    /// the turn of its project and wants none, and the works that wait for the turn go on. Its rounds are read as the
-    /// store keeps them, and none where its records do not give them: what cannot be decided of the work is why it is
-    /// held, and holding it fails never.
+    /// the turn of its project and wants none, and the works that wait for the turn go on. It keeps the cause where
+    /// known and uses the rounds the store can give. Holding it fails never.
     fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>, since: Time, cause: Option<FaultCause>) {
         self.stored = kept.results.keys().copied().collect();
         self.alone = HeldAlone::of(&kept);
@@ -7490,8 +7503,8 @@ impl Held {
         self.gathered = None;
         self.turned.clear();
         let rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work, Some(&self.item));
-        // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
-        // it has none to wait on, and holding the work must not fail.
+        // default: the hold already has its cause. If the records give no readable rounds, the driver has no rounds
+        // it can wait on.
         self.rounds = rounds.unwrap_or_default();
         self.rounds.read_anew();
         self.turn_up();

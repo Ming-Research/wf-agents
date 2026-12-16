@@ -131,7 +131,7 @@ pub enum Stuck {
     Stalled,
     /// Its work waits in turn for items none of which is going on.
     ItemsNotGoingOn,
-    /// Its work's records cannot be those of a work.
+    /// The walk found faulty records or the driver stopped its work at fault.
     Fault,
 }
 
