@@ -581,6 +581,23 @@ async fn an_ended_work_keeps_its_ending_and_outline_when_startup_cannot_read_its
             )
             .unwrap();
     }
+    {
+        let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
+        let (driver, _) = driver::Driver::open(
+            Box::new(Store::open(&path).unwrap()),
+            vec![flow, repo_flows::home(), repo_flows::deliver()],
+            crate::routes::project_slots(2),
+            None,
+            driver::ToolWords::default(),
+            Time(START),
+            driver::Launch::new("test", &["claude"]),
+        )
+        .unwrap();
+        let work = WorkNumber(2);
+        assert_eq!(driver.work(work).unwrap().on.end(), Some(decide::End::Cancelled));
+        assert!(driver.tally(work).unwrap().first_unreadable().is_some());
+        assert!(driver.fault_hold(work).is_none(), "{:?}", driver.fault_hold(work));
+    }
     let store = Store::open(path).unwrap();
     let carriers = Scripted::new(trial_script()).carriers(&projects());
     let running = running_flow(Box::new(store), dir, carriers, &source);

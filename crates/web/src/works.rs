@@ -8010,6 +8010,10 @@ pub(crate) mod tests {
 
     /// The same, the writer's file holding these lines besides.
     pub(crate) fn flow_with(own: &str) -> flow::Compiled {
+        flow_with_waits(own, include_str!("../../../flow/agents/waits.toml"))
+    }
+
+    fn flow_with_waits(own: &str, waits: &str) -> flow::Compiled {
         let text = r#"
             name = "small"
             order = ["write", "merge"]
@@ -8032,7 +8036,7 @@ pub(crate) mod tests {
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
             files: test_support::texts(&[
-                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (&flow::waits_file(), waits),
                 (
                     &flow::act_file("merge"),
                     include_str!("../../../flow/agents/acts/merge.toml"),
@@ -11676,15 +11680,16 @@ pub(crate) mod tests {
 
     #[test]
     fn the_decision_bound_and_unknown_hold_use_the_compiled_flows_words() {
-        let mut flow = flow();
-        let mut waits: toml::Value = include_str!("../../../flow/agents/waits.toml").parse().unwrap();
-        waits["fault"] = r#"
+        let mut waits: toml::Table = toml::from_str(include_str!("../../../flow/agents/waits.toml")).unwrap();
+        let fault: toml::Table = toml::from_str(
+            r#"
             decision_bound = "this flow says the decision limit was reached"
             unknown = "this flow says the cause could not be determined"
-        "#
-        .parse()
+        "#,
+        )
         .unwrap();
-        flow.waits = waits.try_into().unwrap();
+        waits.insert("fault".to_string(), toml::Value::Table(fault));
+        let flow = flow_with_waits("", &toml::to_string(&waits).unwrap());
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
         let work = Work::default();
