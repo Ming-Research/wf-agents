@@ -212,6 +212,20 @@ impl<'a> Reading<'a> {
         self.of(block).iter().rev().find(|v| v.at < place)
     }
 
+    /// The version of the block a run of the cell that started at this place would start from, and be told of: the
+    /// block's latest version before the place; but of a block the cell takes as a queue of so many entries, where
+    /// more of its versions are new to the cell than that, the last of the earliest so many, so that the run consumes
+    /// only those and the rest stay new (design document `data-and-context`, 8; decision
+    /// a-datum-is-given-in-a-kind-its-cell-chooses).
+    pub fn starts_from(&self, cell: &Cell, block: &BlockId, place: Seq) -> Option<&Version> {
+        let queued = cell.told_at_most.get(block).and_then(|most| {
+            let new = self.new_to(&cell.id, block, place);
+            let most = most.get() as usize;
+            (new.len() > most).then(|| new[most - 1])
+        });
+        queued.or_else(|| self.current_before(block, place))
+    }
+
     /// The block's current version.
     pub fn current(&self, block: &BlockId) -> Option<&Version> {
         self.of(block).last()
@@ -635,9 +649,9 @@ impl Reading<'_> {
     /// now: each such run had the block among its reasons and was told a version that says what that one does, one
     /// written over it that changes nothing in meaning being no new data. A run that asked for calls is passed over;
     /// one told to hand in what it had ends the row.
-    pub fn left_in_a_row(&self, cell: &CellId, blocks: &[&BlockId], place: Seq) -> usize {
+    pub fn left_in_a_row(&self, cell: &Cell, blocks: &[&BlockId], place: Seq) -> usize {
         let mut row = 0;
-        for s in self.finished_since_let_go(cell, place).into_iter().rev() {
+        for s in self.finished_since_let_go(&cell.id, place).into_iter().rev() {
             let f = self.finished[&s.run];
             let ended = (self.records.returned.iter())
                 .filter(|e| e.run == s.run)
@@ -652,7 +666,7 @@ impl Reading<'_> {
                 break;
             }
             let left = blocks.iter().all(|block| {
-                let version = self.current_before(block, place);
+                let version = self.starts_from(cell, block, place);
                 // The meaning of the version the run was told of, none where the run was told of no version of it.
                 let seen = (self.told(s.run, block))
                     .and_then(|told| self.of(block).iter().find(|v| v.at == told))
@@ -697,9 +711,8 @@ impl Reading<'_> {
                 Reason::Results { .. } => None,
             })
             .collect();
-        let leaves = changed.is_some_and(|blocks| {
-            !blocks.is_empty() && self.left_in_a_row(&cell.id, &blocks, now) >= cell.leaves as usize
-        });
+        let leaves = changed
+            .is_some_and(|blocks| !blocks.is_empty() && self.left_in_a_row(cell, &blocks, now) >= cell.leaves as usize);
         ways || calls || leaves
     }
 

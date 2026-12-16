@@ -2746,13 +2746,19 @@ impl H {
         spent(self.ended)
     }
 
-    /// The round of the work under way, and the two after it, return nothing and ask for nothing, so that each is sent
-    /// back until the run reaches its limit of returns: the owner's call, which the third return makes.
+    /// The round of the work under way, and the two after it, deal with nothing and ask for nothing but write the block
+    /// `text` anew, so that each is sent back until the run reaches its limit of returns: the owner's call, which the
+    /// third return makes.
     pub fn at_limit(&mut self, work: WorkNumber) -> HaltId {
+        self.at_limit_writing(work, "text")
+    }
+
+    /// The same, where the cell writes this block.
+    pub fn at_limit_writing(&mut self, work: WorkNumber, block: &str) -> HaltId {
         for _ in 0..2 {
-            self.returns(work, Came::asks(vec![]));
+            self.returns(work, writes_unasked(block));
         }
-        let todos = self.returns(work, Came::asks(vec![]));
+        let todos = self.returns(work, writes_unasked(block));
         let calls: Vec<HaltId> = (todos.iter())
             .filter_map(|todo| match &todo.effect {
                 Effect::Halt { halt: call, .. } => Some(*call),
@@ -3519,6 +3525,11 @@ pub fn handed(block: &str, value: Option<&str>) -> Handed {
         matters: true,
         value: value.map(str::to_string),
     }
+}
+
+/// What came back that deals with nothing, asks for nothing and writes a new version of this block: it is sent back.
+pub fn writes_unasked(block: &str) -> Came {
+    Came::works(Vec::new(), vec![handed(block, None)])
 }
 
 /// What came back: these blocks handed in.

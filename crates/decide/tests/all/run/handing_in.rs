@@ -59,10 +59,10 @@ fn a_round_told_to_hand_in_what_it_has_is_held_to_no_block_its_cell_must_write_a
         step(vec![handed_in(vec![prose("plan")])], &s),
         finish(vec![prose("plan")])
     );
-    // The same return of a round that was not told is sent back, for what it deals with and for what it lacks.
+    // The same return of a round that was not told is sent back for what it lacks: it writes nothing, so it is not sent
+    // back for what it deals with.
     let s = must_write(&["verdict", "plan"]);
     let unmet = vec![
-        Unmet::DealtWithNothing,
         Unmet::NotHandedIn {
             block: "verdict".into(),
         },
@@ -237,7 +237,7 @@ fn a_return_that_names_what_did_not_run_its_round_or_names_a_block_twice_deals_w
     let round = works(&["request", "plan", "request"], vec![]);
     assert_eq!(step(vec![round], &spec()), finish);
     // Naming only what did not run the round, it deals with nothing.
-    let round = works(&["plan", "plan"], vec![]);
+    let round = works(&["plan", "plan"], vec![prose("plan")]);
     assert_eq!(step(vec![round], &spec()), send_back(vec![Unmet::DealtWithNothing]));
 }
 

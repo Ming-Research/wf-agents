@@ -44,10 +44,12 @@
 //! cell = "plan"
 //! asks = [{ tool = "ci", input = "the branch" }]
 //!
-//! # The first round of the first run of review asks for nothing and hands nothing in, so that it is sent back.
+//! # The first round of the first run of review hands in a version of its opinions and says it dealt with nothing that
+//! # ran it, so that it is sent back.
 //! [[flows.trial.rounds]]
 //! cell = "review"
-//! asks = []
+//! dealt_with = []
+//! hands_in = [{ block = "opinions" }]
 //!
 //! # The first round of the merge's check runs as the CI run at this link.
 //! [[flows.trial.rounds]]
@@ -231,8 +233,12 @@ pub struct RoundScript {
     pub took: Took,
     /// The blocks it hands in.
     pub hands_in: Option<Vec<HandIn>>,
-    /// The tools it asks for; none, where it asks for nothing and so is sent back.
+    /// The tools it asks for; none, where it asks for nothing: a return that asks for nothing and writes nothing is
+    /// taken, and what ran the round stays new.
     pub asks: Option<Vec<ToolAsk>>,
+    /// Of what ran the round, the blocks it names as dealt with, where it hands in blocks; each of what ran it, where
+    /// the entry names none. A round that names none, hands in a block and asks for nothing is sent back.
+    pub dealt_with: Option<Vec<String>>,
     /// What it came across beyond its work, each a text, where it does the cell's work.
     pub observations: Option<Vec<String>>,
     /// What it committed, where it does the cell's work: each block of the work's branch it moved, as its carrier reads
@@ -362,6 +368,9 @@ impl Script {
                 }
                 if round.hands_in.is_some() && round.asks.is_some() {
                     faults.push(format!("{at}: a round either hands in or asks, not both"));
+                }
+                if round.dealt_with.is_some() && round.hands_in.is_none() {
+                    faults.push(format!("{at}: only a round that hands in says what it dealt with"));
                 }
                 if round.fails.is_some() && (round.hands_in.is_some() || round.asks.is_some()) {
                     faults.push(format!("{at}: a round that fails neither hands in nor asks"));
@@ -495,9 +504,11 @@ impl Script {
             }
             Some(RoundScript { asks: Some(asks), .. }) => Came::asks(asks.iter().map(ToolAsk::ask).collect()),
             Some(RoundScript {
-                hands_in: Some(handed), ..
-            }) => Came::hands_in(
-                (handed.iter())
+                hands_in: Some(handed),
+                dealt_with,
+                ..
+            }) => {
+                let handed = (handed.iter())
                     .map(|h| Handed {
                         block: BlockId(h.block.clone()),
                         // default: the script is the tests' stand-in that gives its own named defaults (cost, tokens,
@@ -506,8 +517,12 @@ impl Script {
                         matters: h.matters,
                         value: h.value.clone().or_else(|| value(&h.block)),
                     })
-                    .collect(),
-            ),
+                    .collect();
+                match dealt_with {
+                    Some(names) => Came::works(names.iter().map(|name| BlockId(name.clone())).collect(), handed),
+                    None => Came::hands_in(handed),
+                }
+            }
             _ => {
                 said_nothing = true;
                 let place = flow.flow.place(&cell.id);

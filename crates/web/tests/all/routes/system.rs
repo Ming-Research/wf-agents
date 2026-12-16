@@ -7,7 +7,7 @@ use store::Store;
 
 use crate::routes::{
     START, add_item, get_json, greeted, levels, pass, post, refused, running_kept, running_scripted, trial_flow,
-    trial_script,
+    trial_script, unscripted,
 };
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -17,7 +17,7 @@ async fn merged() -> crate::routes::Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let mut script = trial_script();
-    script.flows.get_mut("trial").unwrap().rounds[0].asks = None;
+    unscripted(&mut script.flows.get_mut("trial").unwrap().rounds[0]);
     let running = running_scripted(Box::new(store), dir, script);
     let router = &running.router;
     let item = json!({
@@ -152,7 +152,7 @@ async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let carriers = service::Scripted::new({
         let mut script = trial_script();
-        script.flows.get_mut("trial").unwrap().rounds[0].asks = None;
+        unscripted(&mut script.flows.get_mut("trial").unwrap().rounds[0]);
         script
     })
     .carriers(&crate::routes::projects());
@@ -287,7 +287,7 @@ async fn a_work_with_two_pull_requests_is_the_work_of_the_latest_alone() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let mut script = trial_script();
-    script.flows.get_mut("trial").unwrap().rounds[0].asks = None;
+    unscripted(&mut script.flows.get_mut("trial").unwrap().rounds[0]);
     let mut carriers = service::Scripted::new(script).carriers(&crate::routes::projects());
     carriers.agents = std::sync::Arc::new(Repulling {
         agents: carriers.agents.clone(),
@@ -516,7 +516,7 @@ async fn a_round_sent_back_is_given_with_why_and_a_round_that_failed_with_its_ca
     let plan = script.flows.get_mut("trial").unwrap();
     let mut failing = plan.rounds[0].clone();
     failing.round = 4;
-    failing.asks = None;
+    unscripted(&mut failing);
     failing.fails = Some(WHY.to_string());
     plan.rounds.push(failing);
     let running = running_scripted(Box::new(store), dir, script);

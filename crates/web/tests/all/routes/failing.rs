@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use store::Store;
 
-use crate::routes::{START, get_json, greeted, pass, post, running_scripted, trial_script};
+use crate::routes::{START, get_json, greeted, pass, post, running_scripted, trial_script, unscripted};
 use decide::run::Failure;
 
 const WHY: &str = "The agent's program could not start.";
@@ -18,7 +18,7 @@ async fn a_failed_round_and_the_engines_pause_are_given_with_the_reason() {
     let plan = script.flows.get_mut("trial").unwrap();
     let mut failing = plan.rounds[0].clone();
     failing.round = 4;
-    failing.asks = None;
+    unscripted(&mut failing);
     failing.took = Default::default();
     failing.fails = Some(WHY.to_string());
     plan.rounds.push(failing);
@@ -89,7 +89,7 @@ async fn a_wait_every_work_shares_is_given_once_for_all_and_as_what_each_work_it
     let plan = script.flows.get_mut("trial").unwrap();
     let mut failing = plan.rounds[0].clone();
     failing.round = 4;
-    failing.asks = None;
+    unscripted(&mut failing);
     failing.took = Default::default();
     failing.fails = Some("You've hit your limit".to_string());
     failing.failure = Some(Failure::UsageLimit);
@@ -150,7 +150,7 @@ async fn a_command_line_that_cannot_run_is_what_each_work_waits_on_the_owner_for
     let plan = script.flows.get_mut("trial").unwrap();
     let mut failing = plan.rounds[0].clone();
     failing.round = 4;
-    failing.asks = None;
+    unscripted(&mut failing);
     failing.took = Default::default();
     failing.fails = Some("no account is in use".to_string());
     failing.failure = Some(Failure::CannotRun);

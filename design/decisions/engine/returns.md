@@ -13,6 +13,10 @@ A return that does the cell's work names in `dealt_with` which of what ran the r
 - replaced: Counting every trigger a round was told of as dealt with once the round ended was on main; the owner changed it, because a cell stopped during its run could not be told apart from one with nothing to change, and then one rule covers stopping, waiting on a call and answering first alike.
 - replaced: Sending back a return that names a thing its cell is given that did not run the round, or names one twice, or lists in `meaning_unchanged` an output it does not write, was on main; the owner changed it, because these change nothing and rewording the send-back did not lessen them.
 
+### decision a-return-that-writes-nothing-new-is-taken-though-it-deals-with-nothing
+A return that deals with nothing and asks for no call is sent back only where it writes a version giving its block a meaning; one that writes nothing new is taken, and the limit of leaves holds it.
+- replaced: Sending back each return that dealt with nothing and asked for no call was on main; the architect changed it for the owner, because a cell that could deal with none of it had to pad with calls (data: `research/calls-rows-counted-whole-replayed.md`).
+
 ### decision a-wait-left-standing-is-sent-back
 A return dealing with a block of waits is sent back for a wait left with no act clearing it or, where it may be left to the owner, a talk giving its reference; a stop no act touches is not asked.
 - rejected: an agent proposed taking a talk that says the wait is dealt with as the disposition; the architect rejected it for the owner, because the check must not parse the talk, and a remark or a talk with the wait's reference is what the engine already verifies.

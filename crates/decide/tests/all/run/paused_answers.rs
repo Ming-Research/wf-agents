@@ -9,7 +9,7 @@ fn a_paused_run_for_what_a_person_wrote_begins_and_is_sent_back() {
     assert_eq!(step_paused_answering(vec![], &s), Step::Begin);
     assert_eq!(step_paused_answering(vec![wanting()], &s), send_back(wanting_unmet()));
     assert_eq!(
-        step_paused_answering(vec![asks_nothing()], &s),
+        step_paused_answering(vec![writes_unasked()], &s),
         send_back(vec![Unmet::DealtWithNothing])
     );
 }

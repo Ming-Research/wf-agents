@@ -500,8 +500,10 @@ pub enum Unmet {
     /// The return named the block, or the group of this name, as dealt with twice. Returns are no longer sent back for
     /// it, as for [`Unmet::NotRunBy`].
     DealtWithTwice { block: BlockId },
-    /// Something ran the round, and the return deals with none of it, asks for no call and has no question that waits
-    /// for the owner's answer: the cell would be entered again at once for the same.
+    /// Something ran the round, and the return deals with none of it, asks for no call, has no question that waits for
+    /// the owner's answer and writes a version that gives its block a meaning: what it wrote would reach the cells
+    /// after it while the cell is entered again at once for the same. A return that writes nothing new is taken: what
+    /// ran the round stays new, and the limit of leaves holds a cell that leaves it three times.
     DealtWithNothing,
     /// The block got this version from another writer after the round was told of the one it writes over: the return
     /// would write over what the round never saw. The next round is told of the version. An entry added to a record
@@ -1494,8 +1496,27 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     if calls > 0 && works && !found.contains(&Unmet::AsksAndWorks) {
         unmet.push(Unmet::AsksAndWorks);
     }
-    // A question that waits stops the work at the cell, which may leave all that ran it for after the answer.
-    if calls == 0 && dealt_with.is_empty() && !told.ran_by.is_empty() && !waits && !told.hurried {
+    // Whether a write gives its block a meaning, as the walk reads one: a version that changes nothing is new to no cell.
+    // A mark that is sent back for stands for nothing: the write is read as the version it is.
+    let changes = |w: &Write| {
+        let standing = told.outputs.get(&w.block).filter(|s| s.latest.is_some());
+        let over = standing.map(|s| s.value.as_deref());
+        let saw = standing.is_none_or(|s| s.added || s.saw);
+        let nothing =
+            crate::meaning::says_nothing(w.empty, standing.map(|s| s.empty), standing.is_some_and(|s| s.added));
+        let marked = w.meaning_unchanged && !in_dialogue(&w.block) && has_before(&w.block);
+        crate::meaning::gives_meaning(w.value.as_deref(), over, !marked, saw, nothing)
+    };
+    // A question that waits stops the work at the cell, which may leave all that ran it for after the answer. A return
+    // that writes nothing new is taken as it is: it leaves what ran the round new, and the cell is entered again for it
+    // until the limit of leaves holds it.
+    if calls == 0
+        && dealt_with.is_empty()
+        && !told.ran_by.is_empty()
+        && !waits
+        && !told.hurried
+        && writes.iter().any(&changes)
+    {
         unmet.push(Unmet::DealtWithNothing);
     }
     // The one woken in a dialogue owes the next word (design document `data-and-context`, 41, 42): a maker woken by a
@@ -1508,16 +1529,6 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     // version, and the mark that is sent back for is not read as one. The round saw what it writes over where it was
     // told of the latest; one that did not is sent back for it, whatever it says.
     if calls == 0 && !told.waits {
-        let changes = |w: &Write| {
-            let standing = told.outputs.get(&w.block).filter(|s| s.latest.is_some());
-            let over = standing.map(|s| s.value.as_deref());
-            let saw = standing.is_none_or(|s| s.added || s.saw);
-            let nothing =
-                crate::meaning::says_nothing(w.empty, standing.map(|s| s.empty), standing.is_some_and(|s| s.added));
-            // A mark that is sent back for stands for nothing: the write is read as the version it is.
-            let marked = w.meaning_unchanged && !in_dialogue(&w.block) && has_before(&w.block);
-            crate::meaning::gives_meaning(w.value.as_deref(), over, !marked, saw, nothing)
-        };
         let said = || (writes.iter()).filter(|w| changes(w)).map(|w| &w.block);
         for (dialogue, watched) in requires.dialogues {
             let woken = told.points.contains(dialogue) && dealt_with.contains(dialogue);

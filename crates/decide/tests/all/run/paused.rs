@@ -10,7 +10,7 @@ fn a_paused_run_with_no_round_yet_is_held_from_its_first_round() {
 #[test]
 fn a_paused_run_whose_return_is_sent_back_is_held_from_the_round_that_would_say_why() {
     assert_eq!(step_paused(vec![wanting()], &spec()), Step::Held);
-    assert_eq!(step_paused(vec![asks_nothing()], &spec()), Step::Held);
+    assert_eq!(step_paused(vec![writes_unasked()], &spec()), Step::Held);
 }
 
 #[test]

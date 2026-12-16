@@ -124,17 +124,20 @@ ms = 0
 
 [[flows.trial.rounds]]
 cell = "plan"
-asks = []
+dealt_with = []
+hands_in = [{ block = "plan" }]
 
 [[flows.trial.rounds]]
 cell = "plan"
 round = 2
-asks = []
+dealt_with = []
+hands_in = [{ block = "plan" }]
 
 [[flows.trial.rounds]]
 cell = "plan"
 round = 3
-asks = []
+dealt_with = []
+hands_in = [{ block = "plan" }]
 
 [[flows.trial.rounds]]
 cell = "build"

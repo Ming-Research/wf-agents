@@ -477,7 +477,7 @@ fn a_check_that_failed_in_passing_keeps_the_turn_while_it_waits_to_be_tried_agai
 fn a_work_that_let_go_of_the_turn_waits_for_it_once_its_walk_comes_back_to_the_check() {
     let (mut h, works, _) = due(2);
     let (a, b) = (works[0], works[1]);
-    let word = h.at_limit(a);
+    let word = h.at_limit_writing(a, "verdict");
     assert_eq!(
         h.round(b).1,
         "check",

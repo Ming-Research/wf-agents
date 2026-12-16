@@ -71,7 +71,12 @@ the owner's pauses, when a work is at its end.
    runs it, for the first version of those of its blocks that a person or a source outside the work writes, which no one is asked to
    rule on. So a work that has started and
    comes to depend on an item finishes the round it has under way and waits where it stands, going on from there once
-   the items have merged or were cancelled.
+   the items have merged or were cancelled. A return that deals with nothing, asks for no call and writes nothing that
+   gives its block a meaning (9) is taken as it is: what ran the round stays new, the cell is entered again for it, and
+   the cell that leaves it as many times in a row as its limit of leaves allows, with nothing new to it, waits for the
+   owner (6). One that writes such a
+   version while it deals with nothing is sent back, since what it wrote would reach the cells after it while its own
+   cell is entered again for the same.
 
 9. What the round hands in becomes new versions of the cell's outputs. They are new to the other cells that watch them,
    and not to the cell that wrote them. A round that hands in nothing new makes nothing new, and no cell runs because of

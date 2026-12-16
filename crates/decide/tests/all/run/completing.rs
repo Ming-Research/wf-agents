@@ -185,10 +185,8 @@ fn nothing_is_carried_out_of_a_return_that_asks_for_calls_beside_work() {
         }),
         sent_back: vec![Unmet::AsksAndWorks],
     };
-    assert_eq!(
-        step(vec![beside, works(&[], vec![])], &spec()),
-        send_back(vec![Unmet::DealtWithNothing])
-    );
+    // Nothing of it is carried: the next return writes nothing and deals with nothing, and is taken as it is.
+    assert_eq!(step(vec![beside, works(&[], vec![])], &spec()), finish_asking());
 }
 
 /// The cell with a third block it may write, which a line of the design tree is written in.

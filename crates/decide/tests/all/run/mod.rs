@@ -322,12 +322,19 @@ fn asks(calls: usize) -> Round {
     }
 }
 
-/// A round whose return dealt with nothing, wrote nothing and asked for nothing. Where another round follows it, that
-/// round was told it dealt with nothing.
+/// A round whose return dealt with nothing, wrote nothing and asked for nothing: it changes nothing for the cells after
+/// it, so it is taken, and what ran the round stays new.
 fn asks_nothing() -> Round {
+    asks(0)
+}
+
+/// A round whose return dealt with nothing and asked for nothing, but wrote a new version of the plan: it would reach
+/// the cells after it while the cell is entered again for the same, so it is sent back. Where another round follows it,
+/// that round was told it dealt with nothing.
+fn writes_unasked() -> Round {
     Round {
         sent_back: vec![Unmet::DealtWithNothing],
-        ..asks(0)
+        ..works(&[], vec![prose("plan")])
     }
 }
 

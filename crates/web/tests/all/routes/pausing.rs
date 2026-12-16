@@ -286,7 +286,7 @@ async fn a_return_the_engine_sends_back_that_a_pause_holds_is_a_cell_to_be_given
     let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(page["summary"]["cells"][0]["state"], "running");
     post(router, "/api/v1/works/2/acts", &json!({ "kind": "pause" })).await;
-    // The plan's first round returns nothing, which the engine sends back; the pause holds the round it is given again.
+    // The plan's first round deals with nothing, which the engine sends back; the pause holds the round it is given again.
     pass(3000).await;
     let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(page["summary"]["now"]["kind"], "paused");

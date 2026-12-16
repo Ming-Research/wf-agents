@@ -12,21 +12,25 @@ output_tokens = 450
 answer = "Every check passed."
 ms = 2500
 
-# The plan returns nothing in each of its first three rounds, so that each is sent back and its run reaches its limit of
-# returns: the work waits for the owner, who lets the run go on, and the plan then hands in the plan.
+# The plan hands in a version of the plan in each of its first three rounds and says it dealt with nothing of what ran
+# it, so that each is sent back and its run reaches its limit of returns: the work waits for the owner, who lets the run
+# go on, and the plan then hands in the plan.
 [[flows.trial.rounds]]
 cell = "plan"
-asks = []
+dealt_with = []
+hands_in = [{ block = "plan" }]
 
 [[flows.trial.rounds]]
 cell = "plan"
 round = 2
-asks = []
+dealt_with = []
+hands_in = [{ block = "plan" }]
 
 [[flows.trial.rounds]]
 cell = "plan"
 round = 3
-asks = []
+dealt_with = []
+hands_in = [{ block = "plan" }]
 
 # The build runs the CI before it hands in the code.
 [[flows.trial.rounds]]

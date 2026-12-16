@@ -14,7 +14,7 @@ use store::{AccountAct, AccountKind, AccountRecord, AccountTaker, ItemChange, St
 use crate::routes::{
     START, add_item, edit, get_json, greeted, home, levels, not_homes, pass, post, post_as, projects, refused, rooted,
     running, running_compiled, running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has,
-    trial_script,
+    trial_script, unscripted,
 };
 
 /// The trial item's line once its plan's run reached its limit of returns and called the owner, call 2, five and a half
@@ -174,7 +174,7 @@ async fn what_wait_gives_as_waiting_on_the_owner_is_what_the_page_counts() {
     let plan = script.flows.get_mut("trial").unwrap();
     let mut failing = plan.rounds[0].clone();
     failing.round = 4;
-    failing.asks = None;
+    unscripted(&mut failing);
     failing.took = Default::default();
     failing.fails = Some("The agent's program could not start.".to_string());
     plan.rounds.push(failing);
@@ -624,7 +624,7 @@ async fn a_work_the_engine_paused_as_its_round_failed_is_given_with_the_reason_s
     let plan = script.flows.get_mut("trial").unwrap();
     let mut failing = plan.rounds[0].clone();
     failing.round = 4;
-    failing.asks = None;
+    unscripted(&mut failing);
     failing.took = Default::default();
     failing.fails = Some("The agent's program could not start.".to_string());
     plan.rounds.push(failing);
@@ -714,7 +714,7 @@ async fn a_work_that_ended_while_a_request_was_held_is_given_once() {
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let mut script = trial_script();
     // The plan's first round hands in the plan, so that nothing of the work is for a person before it merges.
-    script.flows.get_mut("trial").unwrap().rounds[0].asks = None;
+    unscripted(&mut script.flows.get_mut("trial").unwrap().rounds[0]);
     let running = running_scripted(Box::new(store), dir, script);
     let router = running.router.clone();
     assert_eq!(

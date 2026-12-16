@@ -559,7 +559,7 @@ fn a_round_asks_for_what_its_entry_says() {
             },
         ]))
     );
-    // A round that asks for nothing returns nothing, and is sent back.
+    // A round that asks for nothing returns nothing.
     assert_eq!(
         script.round(&flow, cell(&flow, "plan"), 1, 2, &BTreeMap::new()).ends,
         Ends::came(Came::asks(vec![]))
@@ -594,6 +594,50 @@ fn a_round_fails_where_its_entry_says_and_takes_what_it_says() {
         script.round(&flow, cell(&flow, "plan"), 1, 2, &BTreeMap::new()).ends,
         Ends::Came(ref came) if came.asks.is_empty()
     ));
+}
+
+#[test]
+fn a_round_that_hands_in_names_what_it_dealt_with_or_else_deals_with_all_that_ran_it() {
+    let flow = trial();
+    let script = Script::read(
+        r#"
+        [[flows.trial.rounds]]
+        cell = "plan"
+        dealt_with = []
+        hands_in = [{ block = "plan", content = "A plan." }]
+
+        [[flows.trial.rounds]]
+        cell = "plan"
+        round = 2
+        hands_in = [{ block = "plan", content = "A plan." }]
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        script.round(&flow, cell(&flow, "plan"), 1, 1, &BTreeMap::new()).ends,
+        Ends::came(Came::works(Vec::new(), vec![handed("plan", "A plan.", None)]))
+    );
+    assert_eq!(
+        script.round(&flow, cell(&flow, "plan"), 1, 2, &BTreeMap::new()).ends,
+        Ends::came(Came::hands_in(vec![handed("plan", "A plan.", None)]))
+    );
+}
+
+#[test]
+fn a_round_that_does_not_hand_in_is_told_it_says_nothing_of_what_it_dealt_with() {
+    let script = Script::read(
+        r#"
+        [[flows.trial.rounds]]
+        cell = "plan"
+        dealt_with = []
+        asks = []
+        "#,
+    )
+    .unwrap();
+    assert_eq!(
+        script.check(&[trial()]),
+        ["flows.trial.rounds[0]: only a round that hands in says what it dealt with"]
+    );
 }
 
 #[test]

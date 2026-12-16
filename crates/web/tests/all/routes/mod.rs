@@ -379,6 +379,15 @@ pub fn running_carried(
     running_flow(store, dir, carriers, &trial_flow())
 }
 
+/// A round of the trial script as the script says nothing of it: it hands in what its cell hands in by default, asking
+/// for nothing and naming nothing as dealt with, so that an entry of the script that has the plan deal with nothing, and
+/// be sent back, is none.
+pub fn unscripted(round: &mut service::script::RoundScript) {
+    round.asks = None;
+    round.hands_in = None;
+    round.dealt_with = None;
+}
+
 /// The trial flow's files.
 pub fn trial_flow() -> Source {
     flow::read(&trial_dir().join("flow")).unwrap()

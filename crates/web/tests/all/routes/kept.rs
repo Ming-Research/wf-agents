@@ -21,7 +21,7 @@ use web::items_cache::{BOUND_MS, ItemsCache};
 
 use crate::routes::{
     Running, add_item, edit, get_json, greeted, levels, next, pass, post, projects, rooted, running_kept, trial_flow,
-    trial_script,
+    trial_script, unscripted,
 };
 
 /// The CI run a round is said to stand as, where the test has it said.
@@ -450,7 +450,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     let plan = script.flows.get_mut("trial").unwrap();
     let mut failing = plan.rounds[0].clone();
     failing.round = 4;
-    failing.asks = None;
+    unscripted(&mut failing);
     failing.took = Default::default();
     failing.fails = Some("no account is in use".to_string());
     failing.failure = Some(Failure::CannotRun);
@@ -718,7 +718,7 @@ async fn a_run_abandoned_for_the_run_guard_is_told_on_the_summary_for_24_hours_a
     let rounds = &mut (script.flows.get_mut("trial").expect("the trial flow's script")).rounds;
     let plan: Vec<_> = rounds.iter().filter(|round| round.cell == "plan").cloned().collect();
     for round in (rounds.iter_mut()).filter(|round| round.cell == "plan" && round.run == 1 && round.round <= 2) {
-        round.asks = None;
+        unscripted(round);
         round.fails = Some("The run guard stopped the round.".to_string());
         round.failure = Some(Failure::Guarded);
     }

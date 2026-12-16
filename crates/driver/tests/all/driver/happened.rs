@@ -1218,7 +1218,7 @@ fn a_pause_holds_a_sent_back_round() -> (H, ItemNumber, WorkNumber, ItemNumber, 
     h.on(work, wrote("request", Outsider::Person, None));
     h.let_on(work);
     h.on(work, engine_pause("It has spent more than its budget."));
-    h.returns(work, Came::asks(vec![]));
+    h.returns(work, writes_unasked("text"));
     assert!(
         matches!(h.decision(work), Decision::GoOn { .. }),
         "the sent-back run goes on once the pause is lifted: {:?}",
@@ -1304,7 +1304,7 @@ fn a_later_engine_pause_of_the_same_work_is_told_as_a_pause_of_its_own() {
     let (mut h, _, ours, _, work) = a_pause_holds_a_sent_back_round();
     h.let_on(work);
     h.on(work, engine_pause("It has spent more than its budget again."));
-    h.returns(work, Came::asks(vec![]));
+    h.returns(work, writes_unasked("text"));
     let references = references_of_all(&h, ours, "owner_waits");
     assert_eq!(references.len(), 2, "told of both pauses: {references:?}");
     assert_ne!(references[0], references[1]);
@@ -1519,7 +1519,7 @@ fn a_question_that_stands_again_after_a_person_paused_the_work_is_not_told_again
             waits_on_owner: false,
         },
     );
-    h.returns(work, Came::asks(vec![]));
+    h.returns(work, writes_unasked("text"));
     assert!(
         matches!(h.decision(work), Decision::GoOn { .. }),
         "the pause holds the sent-back round: {:?}",

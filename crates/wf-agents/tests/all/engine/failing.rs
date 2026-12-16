@@ -9,7 +9,7 @@ const WHY: &str = "The agent's program could not start";
 fn a_failed_round_and_the_engines_pause_are_said_with_the_reason() {
     // The plan's first round fails in place of being sent back; the rounds after it are sent back, and no more than
     // twice, so that its run never reaches its limit of returns.
-    let first = "cell = \"plan\"\nasks = []";
+    let first = "cell = \"plan\"\ndealt_with = []\nhands_in = [{ block = \"plan\" }]";
     assert!(SCRIPT.contains(first));
     let place = Place::new(&SCRIPT.replacen(first, &format!("cell = \"plan\"\nfails = \"{WHY}\""), 1));
     let engine = Engine::start(&place);

@@ -95,6 +95,9 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
     let mut dealt_with: Vec<BlockId> = Vec::new();
     let mut writes = Vec::new();
     let mut handed: Vec<&str> = Vec::new();
+    // Whether the return writes a block in a shape it takes, with a meaning of its own: the plan over its version before
+    // unless it is named as unchanged, and the choice and the cell's own words, which have none before.
+    let mut new_meaning = false;
     let mut waits = false;
     let mut misshapen = false;
     let mut asked: Vec<&'static str> = Vec::new();
@@ -181,11 +184,13 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
                 if same {
                     unchanged.push("plan");
                 }
+                new_meaning |= !same;
                 writes.push(("plan".into(), "Greet by name.".to_string(), None, same));
             }
             55..65 if !clean => {
                 outputs.insert("plan".into(), json!({"value": "yes", "why": "It is."}));
                 handed.push("plan");
+                new_meaning = true;
                 faults.push(Unmet::NotAChoice { block: "plan".into() });
             }
             65..70 if !clean => {
@@ -200,6 +205,7 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
             let value = if rng.chance(50) { "yes" } else { "no" };
             outputs.insert("ok".into(), json!({"value": value, "why": "It says how."}));
             handed.push("ok");
+            new_meaning = true;
             writes.push(("ok".into(), "It says how.".to_string(), Some(value.to_string()), false));
             if !clean && rng.chance(15) {
                 // A block is unchanged in meaning only over a version before it, and the choice has none yet.
@@ -211,11 +217,13 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
                 60..70 => {
                     outputs.insert("ok".into(), json!("yes"));
                     handed.push("ok");
+                    new_meaning = true;
                     faults.push(Unmet::NoValue { block: "ok".into() });
                 }
                 70..80 => {
                     outputs.insert("ok".into(), json!({"value": "maybe", "why": "Unsure."}));
                     handed.push("ok");
+                    new_meaning = true;
                     faults.push(Unmet::NotAValue {
                         block: "ok".into(),
                         value: "maybe".to_string(),
@@ -250,6 +258,7 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
         let speaks = dealt_with.contains(&BlockId::from("write_words"));
         if (speaks && (clean || rng.chance(80))) || rng.chance(20) {
             outputs.insert("write_words".into(), json!("By first name."));
+            new_meaning = true;
             writes.push((
                 "write_words".into(),
                 "An agent:\n\nBy first name.".to_string(),
@@ -279,8 +288,9 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
     if with_calls && with_outcome {
         faults.push(Unmet::AsksAndWorks);
     }
-    // What the run's check finds beside, from the records.
-    if asks == 0 && dealt_with.is_empty() && !waits {
+    // What the run's check finds beside, from the records: a return that deals with nothing is sent back only where it
+    // writes a version that gives its block a meaning; one that writes nothing new is taken.
+    if asks == 0 && dealt_with.is_empty() && !waits && new_meaning {
         faults.push(Unmet::DealtWithNothing);
     }
     if asks == 0 && !waits && !handed.contains(&"ok") && !misshapen && !answers_alone {

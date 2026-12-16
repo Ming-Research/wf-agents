@@ -66,8 +66,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
     // The request is new to the plan, whose run has dealt with nothing yet.
     let for_the_request = json!([{ "kind": "changed", "block": "request", "workedFrom": null, "behind": false }]);
     let flow = get_json(&running.router, "/api/v1/flows/flow").await["flow"].clone();
-    // Each of the plan's three rounds hands in nothing and asks for nothing, so that the next is given why it was sent
-    // back.
+    // Each of the plan's three rounds hands in a version of the plan and deals with nothing that ran it, so that the next
+    // is given why it was sent back.
     let rounds: Vec<Value> = (1..=3_u64)
         .map(|number| {
             let given = match number {
@@ -79,7 +79,10 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 "began": resumed + 1500 * (number - 1),
                 "ended": resumed + 1500 * number,
                 "given": given,
-                "back": { "kind": "handedIn", "blocks": [] },
+                "back": {
+                    "kind": "handedIn",
+                    "blocks": [{ "block": "plan", "matters": true, "value": null, "chars": 48 }],
+                },
                 "spent": spent(1),
                 "context": null,
                 "compactions": 0,
@@ -351,7 +354,7 @@ async fn a_part_of_a_works_history_is_read_by_its_own_route() {
 
 // One run is read whole by its own route, whatever its age: the run as the work's page gives it, with the sessions it
 // began and the versions it wrote. The greeted plan's first round is stopped by the run guard, and the round is tried
-// again in a new session of its line, which the run began; its next three rounds hand in nothing, and
+// again in a new session of its line, which the run began; its next three rounds deal with nothing that ran them, and
 // at its limit of returns it has written nothing. Let go on, it hands in the plan and finishes, and its version of the
 // plan is among what it wrote. A run the work has not, or a work there is none of, is refused. Fails where the route
 // gives the run otherwise than the page does, or leaves out a session it began or what it wrote.
@@ -364,7 +367,7 @@ async fn a_run_is_read_whole_by_its_own_route() {
     let first = rounds.iter_mut().find(|r| r.cell == "plan" && r.round == 1).unwrap();
     first.fails = Some("The run guard stopped the round.".to_string());
     first.failure = Some(decide::run::Failure::Guarded);
-    // The round after the stopped one hands in nothing, as the three before the limit do.
+    // The round after the stopped one deals with nothing, as the three before the limit do.
     let mut fourth = rounds
         .iter()
         .find(|r| r.cell == "plan" && r.round == 3)
@@ -375,7 +378,7 @@ async fn a_run_is_read_whole_by_its_own_route() {
     let running = running_scripted(Box::new(store), dir, script);
     let router = &running.router;
     greeted(router).await;
-    // The stopped round, and the three that hand in nothing, a second and a half each.
+    // The stopped round, and the three that deal with nothing, a second and a half each.
     pass(3000).await;
     let run_of = |page: &Value| {
         let mut run = (page["steps"].as_array().unwrap().iter())
@@ -505,7 +508,12 @@ async fn a_version_a_round_and_a_call_are_given_with_their_content() {
     );
     assert_eq!(
         get_json(router, "/api/v1/works/2/runs/1/rounds/1").await,
-        json!({ "run": 1, "number": 1, "results": [], "handed": [] })
+        json!({
+            "run": 1,
+            "number": 1,
+            "results": [],
+            "handed": [{ "block": "plan", "content": "The plan as plan wrote it in its run 1, round 1." }],
+        })
     );
     assert_eq!(
         get_json(router, "/api/v1/works/2/halts/2").await,

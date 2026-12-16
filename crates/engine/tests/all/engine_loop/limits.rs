@@ -133,6 +133,36 @@ fn a_cell_whose_last_three_returns_each_left_the_same_version_undealt_with_waits
     assert_eq!(let_go, ["write"]);
 }
 
+// A return that deals with nothing, asks for nothing and writes nothing new is taken, whatever its cell was entered for:
+// the cell is entered again for the same, and the third such return in a row leaves the work waiting at the cell for the
+// owner, with no round sent back for it.
+#[test]
+fn a_cell_that_returns_nothing_new_and_deals_with_nothing_is_entered_again_and_waits_for_the_owner_after_its_third() {
+    let (mut w, mut run, _) = W::requested();
+    for returns in 1..=2 {
+        let effects = w.returns(run, Came::asks(vec![]));
+        let (again, cell, number, given) = round(&effects);
+        assert_eq!((cell.as_str(), number), ("write", 1), "after {returns} returns");
+        assert!(
+            !matches!(given, Given::SentBack(_)),
+            "after {returns} returns: {given:?}"
+        );
+        assert_eq!(w.work.records.finished.len(), returns);
+        assert_ne!(again, run);
+        run = again;
+    }
+    assert_eq!(w.returns(run, Came::asks(vec![])), vec![]);
+    assert_eq!(w.work.records.finished.len(), 3);
+    let waits = decide::Decision::Wait {
+        at: "write".into(),
+        on: vec![decide::Waited::Left {
+            blocks: vec!["request".into()],
+            runs: 3,
+        }],
+    };
+    assert_eq!(w.decision(), waits);
+}
+
 #[test]
 fn the_line_a_return_came_with_is_kept_with_it_and_stands_in_place_of_the_flows_limit_of_calls() {
     let (mut w, write, _) = W::requested();

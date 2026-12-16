@@ -41,6 +41,7 @@ A cell's consecutive runs that only ask for calls, with no verified progress or 
 - rejected: an agent proposed no limit of calls where the history is too short to draw a line; the owner rejected it, because the loop of a new project would then have no limit.
 - replaced: Counting every run that only asked for calls and cleared no owner wait as no progress was on main; the architect changed it for the owner, because investigation, fetching records and reporting a blocker counted as idle and stopped two works (data: `research/calls-limit-stops-read.md`).
 - rejected: the owner proposed no stop of the architect by its count of calls, only a warning; the architect rejected it for the owner, because an architect looping for real would have no stop, and the engine would treat one cell apart.
+- rejected: an agent proposed counting every run that only asks for calls, new requests too; the architect rejected it for the owner, because it would stop about 15 rows a week that ended in work, and the one loop found only after it ended (data: `research/calls-rows-counted-whole-replayed.md`).
 
 ### decision dependencies-reach-the-walk-as-a-datum
 The walk learns whether the items a work depends on have merged or been cancelled only from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.

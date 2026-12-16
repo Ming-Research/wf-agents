@@ -558,3 +558,43 @@ fn the_walk_and_the_independent_reading_agree_where_a_cell_leaves_what_runs_it_a
         "only {reaching} of 30 histories reached the limit of leaves"
     );
 }
+
+// The same where the block the cell leaves is one it takes as a queue of one entry: a run is told of the earliest version
+// new to the cell, not the latest, so a return that leaves it leaves that same earliest version while newer ones are
+// written, and the cell is held after three such returns. Fails where the walk and the reading disagree on that wait,
+// and where too few histories reach it with more versions of the queue new to the cell than its bound.
+#[test]
+fn the_walk_and_the_independent_reading_agree_where_a_cell_leaves_a_block_it_takes_as_a_queue_and_reach_the_limit_of_leaves()
+ {
+    let mut reaching = 0;
+    for seed in 0..30 {
+        let mut rng = Rng::new(seed);
+        let mut keep = cell("keep", &["happened", "waits"], &[]);
+        keep.told_at_most
+            .insert("waits".into(), std::num::NonZeroU32::new(1).expect("one"));
+        let mut w = World::unending(vec![keep]);
+        for _ in 0..4 {
+            w.person_writes("waits");
+        }
+        w.person_writes("happened");
+        let mut trace = Vec::new();
+        let mut reached = false;
+        for _ in 0..16 {
+            let done = step_of_the_keeper(&mut w, &mut rng);
+            trace.push(done);
+            agree(&mut w, &trace);
+            let held = matches!(w.decide(), Decision::Wait { ref on, .. }
+                if on.iter().any(|waited| matches!(waited, Waited::Left { .. })));
+            let place = w.tick();
+            let queued = Reading::new(&w.flow, &w.records)
+                .new_to(&"keep".into(), &"waits".into(), place)
+                .len();
+            reached |= held && queued > 1;
+        }
+        reaching += usize::from(reached);
+    }
+    assert!(
+        reaching >= 10,
+        "only {reaching} of 30 histories reached the limit of leaves with more versions of the queue new than its bound"
+    );
+}

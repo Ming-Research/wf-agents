@@ -105,9 +105,9 @@ fn a_return_that_does_not_meet_what_is_required_is_sent_back_to_the_same_run_wit
 }
 
 #[test]
-fn a_return_that_deals_with_nothing_and_asks_for_nothing_is_sent_back() {
+fn a_return_that_deals_with_nothing_asks_for_nothing_and_writes_a_new_version_is_sent_back() {
     let (mut w, write, _) = W::requested();
-    let effects = w.returns(write, Came::asks(vec![]));
+    let effects = w.returns(write, Came::works(vec![], vec![handed("text", None)]));
     assert_eq!(
         effects,
         vec![round_effect(
