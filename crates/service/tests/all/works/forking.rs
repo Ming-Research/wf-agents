@@ -515,7 +515,10 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
         n: 3,
         reply,
     });
-    assert_eq!(answer.await, Ok(Ok(())), "the loop recorded the beginning");
+    assert!(
+        answer.await.expect("the loop answered").is_ok(),
+        "the loop recorded the beginning"
+    );
     trial.restart();
     assert_eq!(
         work::unended_forks(&trial.work(work)).len(),
@@ -538,6 +541,184 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
     trial.service.recover_forks().await.expect("nothing is left to recover");
     assert_eq!(trial.work(work).forked.len(), 1, "once");
     assert_eq!(trial.forks.script.lock().expect("the forks").lefts.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fork_recovers_the_prices_acknowledged_at_its_start() {
+    async fn begin(
+        trial: &mut Trial,
+        inbox: &mut tokio::sync::mpsc::UnboundedReceiver<Message>,
+        request: &service::Fork,
+        n: usize,
+    ) -> driver::prices::ForkPrices {
+        let (answer, ()) = tokio::join!(request.began.begins(request.run, request.round, n), async {
+            trial.take(inbox.recv().await.expect("the carrier asks to begin"));
+        });
+        answer.expect("the beginning was kept")
+    }
+
+    let mut trial = Trial::warm_scripted(service::Script::read("").expect("the default script"));
+    let (_, work) = trial.add("Recover the prices at the fork's start", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    let run = trial.first_round_back(work).await;
+    let shape = driver::prices::Shape {
+        written: 2.0,
+        output: Some(5.0),
+        read_most: 0.1,
+    };
+    let price =
+        |view: &driver::prices::ForkPrices| view.learned_for("claude", [super::MODEL], &shape).into_values().next();
+    let mut checkpoints = Vec::new();
+    let (to, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+    let ask = |trial: &Trial, run| {
+        service::fork_of(
+            trial.service.driver(),
+            (work, run, Some(1)),
+            ("Which reports apply?".to_string(), "found".to_string()),
+            (
+                service::ForkBegins::new(work, to.clone()),
+                tokio::sync::watch::channel(false).1,
+            ),
+        )
+        .expect("the work")
+        .expect("the fork can be requested")
+    };
+    let finish = |trial: &mut Trial, run| {
+        trial.happened(
+            work,
+            Event::Forked {
+                run,
+                round: 1,
+                took: Took::NOTHING,
+            },
+        );
+    };
+    let report = |trial: &mut Trial, line: &str, uncached_tokens, cached_tokens, usd_micros| {
+        trial.happened(
+            work,
+            Event::Pinged {
+                line: line.to_string(),
+                session: 0,
+                failed: None,
+                spent: work::Spent {
+                    took: Took {
+                        usd_micros,
+                        uncached_tokens,
+                        cache_written_tokens: Some(0),
+                        cached_tokens,
+                        ..Took::NOTHING
+                    },
+                    ..work::Spent::NOTHING
+                },
+            },
+        );
+    };
+    let reviewer_opened = |trial: &Trial| {
+        trial
+            .service
+            .driver()
+            .tally(work)
+            .expect("the tally")
+            .began_on(&trial.work(work), "reviewer", 0)
+            .is_some()
+    };
+
+    finish(&mut trial, run); // An older end that had no recorded start.
+    let request = ask(&trial, run);
+    assert!(price(&trial.service.driver().fork_prices(work, run, 1)).is_none());
+    let completed = begin(&mut trial, &mut inbox, &request, 1).await;
+    assert!(price(&completed).is_none(), "no reports at the first start");
+    checkpoints.push((trial.work(work), price(&completed)));
+    let request = ask(&trial, run);
+    report(&mut trial, "engineer", 16, 0, 64);
+    report(&mut trial, "engineer", 0, 16, 16);
+    report(&mut trial, "reviewer", 0, 16, 32);
+    let waiting = trial.work(work);
+    assert!(
+        !reviewer_opened(&trial),
+        "the reviewer's ping is waiting for its session"
+    );
+    let first = begin(&mut trial, &mut inbox, &request, 2).await;
+    let original = price(&first).expect("the reports received while the request waited give a fit");
+    assert_eq!(
+        (original.input, original.read),
+        (4.0, 1.0),
+        "only the engineer's reports"
+    );
+    checkpoints.push((trial.work(work), Some(original)));
+    // One end closes the earliest start of this round (file 1), even though file 2 has also begun.
+    finish(&mut trial, run);
+    let later_request = ask(&trial, run);
+
+    let other = loop {
+        let event = trial.step().await.expect("the reviewer's round runs");
+        if let Event::Ran { run: other, .. } = event
+            && reviewer_opened(&trial)
+        {
+            break other;
+        }
+    };
+    assert_ne!(other, run);
+    while trial.work(work).records.returned.iter().all(|end| end.run != other) {
+        trial.step().await.expect("the reviewer comes back");
+    }
+    let other_request = ask(&trial, other);
+    begin(&mut trial, &mut inbox, &other_request, 1).await;
+    finish(&mut trial, other);
+    let other_request = ask(&trial, other);
+    let other_open = begin(&mut trial, &mut inbox, &other_request, 2).await;
+    let second = begin(&mut trial, &mut inbox, &later_request, 4).await;
+    let with_reviewer = price(&second).expect("the reviewer now contributes");
+    assert_eq!(with_reviewer.input, 4.0);
+    assert!(
+        (with_reviewer.read - 1.2).abs() < 1e-12,
+        "the deferred ping joined the fit"
+    );
+    checkpoints.push((trial.work(work), Some(with_reviewer)));
+    let final_request = ask(&trial, run);
+    report(&mut trial, "engineer", 16, 0, 32);
+    let third = begin(&mut trial, &mut inbox, &final_request, 6).await;
+    let after_report = price(&third).expect("the late report still gives a fit");
+    // The fresh-only reports give input = (1/4 + 1/2) / ((1/4)^2 + (1/2)^2).
+    assert!((after_report.input - 2.4).abs() < 1e-12);
+    assert!((after_report.read - 1.2).abs() < 1e-12);
+    checkpoints.push((trial.work(work), Some(after_report)));
+
+    let outline = flow::Outline::of(&super::trial_flow());
+    let as_named = |_: &str, model: &str| model.to_string();
+    let mut at_starts = driver::history::Tally::default();
+    let mut at_reports = driver::history::Tally::of_outline(&outline, &waiting, &as_named);
+    for (i, (prefix, expected)) in checkpoints.iter().enumerate() {
+        at_starts.catch_up_outline(&outline, prefix, &as_named);
+        assert_eq!(price(&at_starts.fork_prices("claude")), *expected, "start {i}");
+        if i > 0 {
+            at_reports.catch_up_outline(&outline, prefix, &as_named);
+            assert_eq!(
+                price(&at_reports.fork_prices("claude")),
+                *expected,
+                "start {i} with the deferred ping indexed separately"
+            );
+        }
+    }
+
+    trial.restart();
+    trial.service.recover_forks().await.expect("the forks are recovered");
+    let recovered = trial.forks.script.lock().expect("the forks");
+    let got: Vec<_> = recovered
+        .lefts
+        .iter()
+        .map(|fork| (fork.run, fork.round, fork.n, fork.next_file, price(&fork.prices)))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (run, 1, 2, Some(4), Some(original)),
+            (other, 1, 2, None, price(&other_open)),
+            (run, 1, 4, Some(6), Some(with_reviewer)),
+            (run, 1, 6, None, Some(after_report)),
+        ]
+    );
+    assert!(work::unended_forks(&trial.work(work)).is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -628,18 +809,20 @@ async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
             failed: None,
         });
     }
-    kept.fork_began.push(work::ForkBegan {
-        at: Seq(7),
-        run,
-        round: 1,
-        n: 1,
-    });
+    for (at, round, n) in [(7, 1, 1), (17, 2, 2), (18, 1, 3)] {
+        kept.fork_began.push(work::ForkBegan {
+            at: Seq(at),
+            run,
+            round,
+            n,
+        });
+    }
     kept.records.push_abandoned(decide::Abandoned {
-        at: Seq(17),
+        at: Seq(19),
         run,
         guarded: false,
     });
-    kept.records.push_cancels(Seq(18));
+    kept.records.push_cancels(Seq(20));
     let (_, number) = store
         .add(
             &store::First {
@@ -661,22 +844,147 @@ async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
     trial.restart();
     trial.service.recover_forks().await.expect("the fork is recovered");
     let recovered = trial.forks.script.lock().expect("the forks");
-    let [left] = recovered.lefts.as_slice() else {
-        panic!("one fork was sent for recovery")
+    let [early, another_round, late] = recovered.lefts.as_slice() else {
+        panic!("three forks were sent for recovery")
     };
-    assert_eq!((left.work, left.run, left.round), (number, run, 1));
-    assert_eq!(left.program.as_deref(), Some("claude"));
     let shape = driver::prices::Shape {
         written: 1.25,
         output: Some(5.0),
         read_most: 0.1,
     };
-    let prices = left.prices.learned_for("claude", ["sonnet", "opus"], &shape);
-    for (model, input, read) in [("sonnet", 3.0, 0.3), ("opus", 6.0, 0.6)] {
-        let price = &prices[&("claude".to_string(), model.to_string())];
-        assert!((price.input - input).abs() < 1e-12);
-        assert!((price.read - read).abs() < 1e-12);
+    assert_eq!(
+        (early.next_file, another_round.next_file, late.next_file),
+        (Some(3), None, None)
+    );
+    let both = &[("sonnet", 3.0, 0.3), ("opus", 6.0, 0.6)];
+    for (left, round, n, expected) in [
+        (early, 1, 1, &[("sonnet", 3.0, 0.3)][..]),
+        (another_round, 2, 2, &both[..]),
+        (late, 1, 3, &both[..]),
+    ] {
+        assert_eq!((left.work, left.run, left.round, left.n), (number, run, round, n));
+        assert_eq!(left.program.as_deref(), Some("claude"));
+        let prices = left.prices.learned_for("claude", ["sonnet", "opus"], &shape);
+        assert_eq!(
+            prices.len(),
+            expected.len(),
+            "prices at the start of fork {n}: {prices:?}"
+        );
+        for &(model, input, read) in expected {
+            let price = &prices[&("claude".to_string(), model.to_string())];
+            assert!((price.input - input).abs() < 1e-12);
+            assert!((price.read - read).abs() < 1e-12);
+        }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_keeps_both_fork_charges_when_a_later_rounds_line_is_unreadable() {
+    use decide::{CellId, Seq};
+    use store::{KeptFlow, Storage, Store};
+
+    let mut trial = Trial::warm();
+    let flow = repo_flows::deliver();
+    let outline = flow::Outline::of(&flow);
+    let version = "historical";
+    let mut store = Store::open(&trial.path).expect("the store");
+    store
+        .keep_flow(&KeptFlow {
+            version: version.to_string(),
+            name: flow.name.clone(),
+            files: Default::default(),
+            outline: outline.to_json(),
+        })
+        .expect("the historical flow is kept");
+    let mut kept = work::Work::default();
+    kept.added_on(version.to_string());
+    kept.moments.push(work::Moment {
+        from: Seq(1),
+        at: START,
+        launch: None,
+    });
+    let run = RunId(1);
+    let later = RunId(8);
+    for (run, at, cell) in [
+        (run, 1, outline.cells[0].id.clone()),
+        (later, 8, CellId::from("missing")),
+    ] {
+        kept.records.push_started(decide::Started {
+            run,
+            at: Seq(at),
+            cell,
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+        kept.records.push_rounds(decide::Round { run, at: Seq(at + 1) });
+        kept.given.insert((run, 1), work::Given::Task);
+        kept.ran.push(work::Ran {
+            at: Seq(at + 2),
+            run,
+            round: 1,
+            attempt: 1,
+            on: super::ran_on(None),
+        });
+        kept.records.push_returned(decide::Returned {
+            run,
+            at: Seq(at + 3),
+            ended: decide::Ending::CameBack,
+            calls_line: None,
+        });
+        kept.spent.insert((run, 1), work::Spent::NOTHING);
+        kept.records.push_abandoned(decide::Abandoned {
+            at: Seq(at + 4),
+            run,
+            guarded: false,
+        });
+    }
+    for (at, n) in [(6, 1), (7, 3)] {
+        kept.fork_began.push(work::ForkBegan {
+            at: Seq(at),
+            run,
+            round: 1,
+            n,
+        });
+    }
+    kept.records.push_cancels(Seq(13));
+    let (_, number) = store
+        .add(
+            &store::First {
+                title: "Recover forks despite a later unreadable round".to_string(),
+                level: None,
+                project: None,
+                depends_on: Vec::new(),
+                tags: Vec::new(),
+                continues: None,
+            },
+            &flow.name,
+            START,
+            &kept,
+            Default::default(),
+        )
+        .expect("the work is kept");
+    drop(store);
+
+    trial.restart();
+    let tally = trial.service.driver().tally(number).expect("the work is held");
+    assert_eq!(
+        tally.first_unreadable().map(|(run, round, _)| (run, round)),
+        Some((later, 1))
+    );
+    let handle = trial.service.handle();
+    // The stop is taken after startup recovery. A failure in recovery ends the launch before it answers the stop.
+    let (result, stopped) = tokio::join!(
+        trial.service.run(trial.inbox),
+        handle.stop(true, store::OnRestart::Held),
+    );
+    let durable = Store::open(&trial.path)
+        .expect("the store")
+        .load(number)
+        .expect("the work");
+    assert_eq!(durable.forked.len(), 2, "each charge should be kept: {result:?}");
+    assert_eq!(result, Ok(store::EndHow::Stopped));
+    stopped.expect("the service answered the stop");
+    assert!(work::unended_forks(&durable).is_empty());
 }
 
 // Reads: a fork whose carrier broke after it said it began, so that its task ended without saying what it took, is
@@ -805,7 +1113,7 @@ async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_on
             n,
             reply,
         });
-        assert_eq!(answer.await, Ok(Ok(())));
+        assert!(answer.await.expect("the loop answered").is_ok());
     }
     trial.restart();
     trial.service.recover_forks().await.expect("recovered");

@@ -46,6 +46,15 @@ A program that reports no cost has its calls priced at its table's API prices, s
 - rejected: an agent proposed counting a subscription account's spend in OpenAI's credits; the owner rejected it, because a second unit needs its own budget, System view and price settings, and the spends of the two kinds of account cannot be added.
 - rejected: an agent proposed counting no spend for a subscription account and showing only its usage windows; the owner rejected it, because its works would have no spend limit, and a work's budget and the System view's dollars would not hold for it.
 
+### decision fork-prices-use-compensated-report-sums
+Fork estimates fit prices from compensated sums of eligible reports per work, program and model, keeping the unknown flag when the reports give no fit.
+- replaced: Replaying the reports in round-key order followed by pings was on main; the architect changed it for the owner, because each missing price read a growing history, and the recorded comparison supported accepting differences at numerical boundaries (data: `research/fork-price-sums.md`).
+
+### decision a-fork-uses-the-price-reports-at-its-recorded-start
+Completion, retry and recovery use the price reports available when the engine first recorded the fork's start.
+- replaced: Using the reports at request time for completion and at restart for recovery was on main; the architect changed it for the owner, because later reports can change the charge and the recorded beginning supplies one cutoff (data: `research/fork-price-sums.md`).
+- rejected: an agent proposed keeping the request's position when recording the start; the architect rejected it for the owner, because the recorded start gives both paths the same cutoff without adding a field or interpreting older starts that lack it.
+
 ### decision an-act-round-that-waits-for-no-ci-run-is-stopped-at-the-line-of-its-cells-history
 An engine act's round waiting for no CI run is stopped, failing, at its cell's line plus one per earlier failure of its run, its wait for its lot left out; the check and a short history have none.
 - replaced: Stopping every try of a run at the same line was on main; the owner changed it, because a cell that really gets slower is stopped on every try and a stopped round is no history, so its line never rose and the work waited for the owner.

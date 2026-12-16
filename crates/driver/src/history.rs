@@ -28,7 +28,8 @@ use crate::timed::Suites;
 use crate::versions::RoundLine;
 
 mod forks;
-pub use forks::{FORK_LATER_LIMIT, ForkOrigin, LaterRounds, LaterRoundsPage};
+use forks::PriceChange;
+pub use forks::{FORK_LATER_LIMIT, ForkOrigin, ForkRecovery, LaterRounds, LaterRoundsPage};
 
 /// How many values a history needs at least before it gives a line: 19, of which a value of the same kind is the largest
 /// one time in twenty, so that a line from fewer would stand on too little. It is the same for every installation, and
@@ -1053,13 +1054,25 @@ impl Tally {
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) {
+        self.catch_up_with_fork_starts(by, work, of_version, (indexes_forks, &mut []), now, model_of);
+    }
+
+    pub(crate) fn catch_up_with_fork_starts(
+        &mut self,
+        by: (Option<&str>, usize),
+        work: &Work,
+        of_version: OfVersion<'_>,
+        (indexes_forks, snapshots): (bool, &mut [ForkRecovery]),
+        now: &dyn Fn(&CellId) -> Option<CellId>,
+        model_of: ModelOf<'_>,
+    ) {
         let by = (by.0.map(str::to_string), by.1);
         if self.by.as_ref() != Some(&by) || self.indexes_forks != indexes_forks || !self.goes_on(work) {
             *self = Tally::default();
         }
-        if !self.read(work, of_version, indexes_forks, now, model_of) {
+        if !self.read(work, of_version, (indexes_forks, snapshots), now, model_of) {
             *self = Tally::default();
-            let anew = self.read(work, of_version, indexes_forks, now, model_of);
+            let anew = self.read(work, of_version, (indexes_forks, snapshots), now, model_of);
             debug_assert!(
                 anew,
                 "a tally read from the first entry has nothing read before to be out of order with"
@@ -1339,7 +1352,7 @@ impl Tally {
         &mut self,
         work: &Work,
         (from, line_was): OfVersion<'_>,
-        indexes_forks: bool,
+        (indexes_forks, snapshots): (bool, &mut [ForkRecovery]),
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) -> bool {
@@ -1648,6 +1661,7 @@ impl Tally {
                 kept.latest = kept.latest.max(f.run);
             }
         }
+        let mut price_changes = Vec::new();
         let first = m.ran.len;
         for (j, t) in ran.iter().enumerate() {
             self.tries.insert((t.run, t.round), first + j);
@@ -1665,16 +1679,20 @@ impl Tally {
             });
             if let Some((position, began, line, session)) = historical {
                 let key = (line, session);
-                let contexts = self.contexts.entry(key.clone()).or_default();
-                let first_known = contexts.began_on.is_none();
-                if contexts.began_on.is_none_or(|(earliest, _)| position < earliest) {
-                    contexts.began_on = Some((position, first_try));
-                }
                 if indexes_forks {
                     self.fork_try(&key, (t.run, t.round), began, t.at, first + j, first_try);
-                    if first_known {
-                        self.fork_pending_pings(work, &key, model_of);
+                    if first_try == first + j {
+                        price_changes.push((
+                            t.at,
+                            PriceChange::OpeningTry {
+                                session: key,
+                                round_position: position,
+                                first_try,
+                            },
+                        ));
                     }
+                } else {
+                    self.associate_try(work, key, position, first_try, model_of);
                 }
             }
         }
@@ -1690,7 +1708,7 @@ impl Tally {
         for ping in pinged {
             if ping.failed.is_none() {
                 if indexes_forks {
-                    self.fork_ping_report(work, ping, model_of);
+                    price_changes.push((ping.at, PriceChange::Ping(ping)));
                 }
                 let called = &mut self
                     .contexts
@@ -1740,12 +1758,13 @@ impl Tally {
             self.use_done(work, d.halt, d.at);
         }
         for (i, run, number) in complete {
-            if indexes_forks {
-                self.fork_round_report(work, (run, number), model_of);
+            if indexes_forks && let Some(at) = self.returned_at(run, number).max(self.began_at(run, number)) {
+                price_changes.push((at, PriceChange::Returned((run, number))));
             }
             self.work_out(work, (i, run, number), now, model_of);
             self.use_ended(work, (run, number));
         }
+        self.fold_fork_prices(work, price_changes, snapshots, model_of);
         // The rows of runs that only ask for calls ended by the runs that finished since: read from the cells of those
         // runs alone.
         if !finished.is_empty() || (!r.call_progress.is_empty() && !done.is_empty()) {
@@ -4904,10 +4923,139 @@ mod tests {
     }
 
     #[test]
+    fn fork_rounding_boundaries_match_across_record_batches_and_reconstruction() {
+        let outline = outline_with_agent();
+        let shape = crate::prices::Shape {
+            written: 2.0,
+            output: Some(5.0),
+            read_most: 0.1,
+        };
+        let rates = |tally: &Tally| {
+            tally
+                .fork_prices("claude")
+                .learned_for("claude", ["sonnet"], &shape)
+                .into_values()
+                .next()
+        };
+        for (rows, _, expected) in crate::prices::tests::fork_rounding_cases() {
+            let [first, later_round, ping] = rows;
+            let spent = |took| Spent { took, ..Spent::NOTHING };
+            let mut grown = Grown::default();
+            let round = |grown: &mut Grown, run, took| {
+                grown.start(run, outline.cells[0].id.as_str());
+                grown.round(run, "sonnet", Some(Measures::default()));
+                grown.back(run, Some(spent(took)), Some(back_of(true)));
+            };
+            round(&mut grown, 1, first);
+            let mut together = Tally::of_outline(&outline, &grown.work, &as_named);
+            let mut separate = together.clone();
+            grown.ping("engineer", 0, spent(ping));
+            separate.catch_up_outline(&outline, &grown.work, &as_named);
+            round(&mut grown, 2, later_round);
+            separate.catch_up_outline(&outline, &grown.work, &as_named);
+            together.catch_up_outline(&outline, &grown.work, &as_named);
+            let rebuilt = Tally::of_outline(&outline, &grown.work, &as_named);
+            let fitted = rates(&separate);
+            assert_eq!(rates(&together), fitted, "combined appends for {rows:?}");
+            assert_eq!(rates(&rebuilt), fitted, "reconstruction for {rows:?}");
+            assert_eq!(fitted.map(|p| p.input.round() as u64), expected, "charge for {rows:?}");
+        }
+    }
+
+    #[test]
+    fn fork_prices_use_only_reported_cost_for_the_program_and_normalized_model() {
+        let outline = outline_with_agent();
+        let cell = outline.cells[0].id.as_str();
+        let mut grown = Grown::default();
+        let report = |usd_micros, uncached_tokens, cached_tokens| work::Took {
+            usd_micros,
+            uncached_tokens,
+            cache_written_tokens: Some(0),
+            cached_tokens,
+            ..work::Took::NOTHING
+        };
+        let spent = |took| Spent { took, ..Spent::NOTHING };
+        let round = |grown: &mut Grown, run, program: &str, model, took, priced| {
+            grown.start(run, cell);
+            grown.round(
+                run,
+                model,
+                Some(Measures {
+                    priced,
+                    ..Measures::default()
+                }),
+            );
+            let last = grown.work.ran.len() - 1;
+            grown.work.ran[last].on.program = program.to_string();
+            grown.back(run, Some(spent(took)), Some(back_of(true)));
+        };
+        let named = |_: &str, model: &str| model.split_once('/').map_or(model, |(name, _)| name).to_string();
+        round(&mut grown, 2, "claude", "sonnet/fast", report(64, 16, 0), false);
+        let mut incremental = Tally::of_outline(&outline, &grown.work, &named);
+        grown.ping("engineer", 0, spent(report(16, 0, 16)));
+        incremental.catch_up_outline(&outline, &grown.work, &named);
+        let early = incremental.fork_prices("claude");
+        // A lower-numbered run reports later and uses another spelling of the same model.
+        round(&mut grown, 1, "claude", "sonnet/slow", report(128, 32, 0), false);
+        round(&mut grown, 3, "claude", "sonnet", report(64, 0, 16), true);
+        round(&mut grown, 4, "claude", "haiku", report(96, 16, 0), false);
+        round(&mut grown, 5, "claude", "haiku", report(48, 0, 16), false);
+        round(&mut grown, 6, "other", "sonnet", report(128, 16, 0), false);
+        round(&mut grown, 7, "other", "sonnet", report(32, 0, 16), false);
+        for took in [
+            report(0, 0, 16),
+            work::Took {
+                unpriced: true,
+                ..report(64, 0, 16)
+            },
+            work::Took {
+                cache_written_tokens: None,
+                ..report(64, 0, 16)
+            },
+        ] {
+            grown.ping("engineer", 0, spent(took));
+        }
+        let at = grown.next();
+        grown.work.pinged.push(work::Pinged {
+            at,
+            line: "engineer".to_string(),
+            session: 0,
+            spent: spent(report(64, 0, 16)),
+            failed: Some("no result".to_string()),
+        });
+        incremental.catch_up_outline(&outline, &grown.work, &named);
+        let rebuilt = Tally::of_outline(&outline, &grown.work, &named);
+        let shape = crate::prices::Shape {
+            written: 2.0,
+            output: Some(5.0),
+            read_most: 0.1,
+        };
+        let rates = |view: &crate::prices::ForkPrices, program, model| {
+            view.learned_for(program, [model], &shape)
+                .values()
+                .next()
+                .map(|rates| (rates.input, rates.read))
+        };
+        assert_eq!(rates(&early, "claude", "sonnet"), Some((4.0, 1.0)));
+        for (program, model, input, read) in [
+            ("claude", "sonnet", 4.0, 1.0),
+            ("claude", "haiku", 6.0, 3.0),
+            ("other", "sonnet", 8.0, 2.0),
+        ] {
+            let got = rates(&incremental.fork_prices(program), program, model);
+            assert_eq!(got, rates(&rebuilt.fork_prices(program), program, model));
+            let (actual_input, actual_read) = got.expect("the model has a fit");
+            assert!((actual_input - input).abs() < 1e-12 && (actual_read - read).abs() < 1e-12);
+        }
+        assert!(rates(&incremental.fork_prices("other"), "other", "haiku").is_none());
+    }
+
+    #[test]
     fn a_fork_prices_a_deferred_ping_when_the_tally_reads_the_sessions_opening_try() {
         let mut outline = outline_with_agent();
         let mut incoming = outline.cells[0].clone();
         incoming.id = CellId::from("R2");
+        outline.cells[0].line = Some("old".to_string());
         outline.cells.push(incoming);
         let report = |usd_micros, uncached_tokens, cached_tokens| Spent {
             took: work::Took {
@@ -4919,54 +5067,104 @@ mod tests {
             },
             ..Spent::NOTHING
         };
-        let mut grown = Grown::default();
-        grown.start(1, outline.cells[0].id.as_str());
-        grown.round(1, "opus", None);
-        grown.back(1, Some(Spent::NOTHING), Some(back_of(true)));
-        grown.ping("engineer", 0, report(30_000, 0, 100_000));
-        let moved = grown.place;
-        outline.cells[0].line = Some("other".to_string());
-        let line_of = |id: &CellId| outline.cell(id)?.line.clone();
-        let line_was = |id: &CellId, at: decide::Seq| {
-            if at.0 <= moved {
-                RoundLine::of(Some("old".to_string()))
-            } else {
-                RoundLine::of(line_of(id))
-            }
-        };
-        let catch_up = |tally: &mut Tally, work: &Work| {
-            tally.catch_up_on(
-                (Some("moved"), 0),
-                work,
-                (&from_of_block, &line_was),
-                true,
-                &|id: &CellId| Some(id.clone()),
-                &as_named,
-            )
-        };
-        let mut incremental = Tally::default();
-        catch_up(&mut incremental, &grown.work);
-        grown.start(2, outline.cells[1].id.as_str());
-        grown.round(2, "sonnet", Some(Measures::default()));
-        grown.back(2, Some(report(3_000, 1_000, 0)), Some(back_of(true)));
-        catch_up(&mut incremental, &grown.work);
-        let mut rebuilt = Tally::default();
-        catch_up(&mut rebuilt, &grown.work);
         let shape = crate::prices::Shape {
             written: 1.25,
             output: Some(5.0),
             read_most: 0.1,
         };
-        for tally in [rebuilt, incremental] {
-            let on = tally.began_on(&grown.work, "engineer", 0).expect("the opening try");
-            assert_eq!(on.model, "sonnet");
-            let prices = tally
-                .fork_prices("claude")
-                .learned_for("claude", ["sonnet", "opus"], &shape);
-            assert_eq!(prices.len(), 1);
-            let price = &prices[&("claude".to_string(), "sonnet".to_string())];
-            assert!((price.input - 3.0).abs() < 1e-12);
-            assert!((price.read - 0.3).abs() < 1e-12);
+        let prices =
+            |view: &crate::prices::ForkPrices| view.learned_for("claude", ["sonnet"], &shape).into_values().next();
+        let reads = |history, backlog| {
+            let mut grown = Grown::default();
+            for run in 1..=history {
+                grown.start(run, outline.cells[0].id.as_str());
+                grown.round(run, "sonnet", Some(Measures::default()));
+                grown.back(run, Some(report(64, 16, 0)), Some(back_of(true)));
+            }
+            for _ in 0..backlog {
+                grown.ping("engineer", 0, report(16, 0, 16));
+            }
+            let mut tally = Tally::of_outline(&outline, &grown.work, &as_named);
+            let held = tally.fork_prices("claude");
+
+            let early = grown.next();
+            grown.work.fork_began.push(work::ForkBegan {
+                at: early,
+                run: RunId(1),
+                round: 1,
+                n: 1,
+            });
+            let run = history + 1;
+            grown.start(run, outline.cells[1].id.as_str());
+            grown.round(run, "sonnet", Some(Measures::default()));
+            let catch_up = |tally: &mut Tally, work: &Work| {
+                let before = decide::entries_read();
+                let ((), reads) = crate::fork_reads::count(|| tally.catch_up_outline(&outline, work, &as_named));
+                (decide::entries_read() - before, reads.price_summaries)
+            };
+            let association = catch_up(&mut tally, &grown.work);
+            let associated = prices(&tally.fork_prices("claude")).expect("the deferred pings give a read rate");
+            assert_eq!((associated.input, associated.read), (4.0, 1.0));
+
+            grown.back(run, Some(report(32, 16, 0)), Some(back_of(true)));
+            let round = catch_up(&mut tally, &grown.work);
+            let with_round = prices(&tally.fork_prices("claude")).expect("the reports still give a fit");
+            let expected_input = (history as f64 + 2.0) / (history as f64 / 4.0 + 1.0);
+            assert!((with_round.input - expected_input).abs() < 1e-12);
+            assert_eq!(with_round.read, 1.0);
+
+            grown.ping("engineer", 0, report(32, 0, 16));
+            let ping = catch_up(&mut tally, &grown.work);
+            let current = prices(&tally.fork_prices("claude")).expect("the reports still give a fit");
+            let expected_read = (backlog as f64 + 0.5) / (backlog as f64 + 0.25);
+            assert!((current.input - expected_input).abs() < 1e-12);
+            assert!((current.read - expected_read).abs() < 1e-12);
+            assert!(prices(&held).is_none(), "the held view predates the association");
+
+            let late = grown.next();
+            grown.work.fork_began.push(work::ForkBegan {
+                at: late,
+                run: RunId(1),
+                round: 1,
+                n: 2,
+            });
+            let mut snapshots = ForkRecovery::of_work(store::WorkNumber(1), &grown.work);
+            let mut rebuilt = Tally::default();
+            let line = |id: &CellId, _: decide::Seq| match outline.cell(id) {
+                Some(cell) => RoundLine::in_outline(cell, &outline),
+                None => RoundLine::Unreadable,
+            };
+            rebuilt.catch_up_with_fork_starts(
+                (None, grown.work.readings.len()),
+                &grown.work,
+                (&from_of_block, &line),
+                (true, &mut snapshots),
+                &|id: &CellId| Some(id.clone()),
+                &as_named,
+            );
+            assert!(
+                prices(&snapshots[0].prices).is_none(),
+                "the opening try is still in the future"
+            );
+            assert_eq!(prices(&snapshots[1].prices), Some(current));
+            assert_eq!(prices(&rebuilt.fork_prices("claude")), Some(current));
+            [association, round, ping]
+        };
+        let short = reads(4, 4);
+        for (history, backlog) in [(128, 4), (4, 128)] {
+            let long = reads(history, backlog);
+            for (((small, small_summaries), (large, large_summaries)), (action, summaries)) in short
+                .into_iter()
+                .zip(long)
+                .zip([("association", 2), ("round", 1), ("ping", 1)])
+            {
+                assert_eq!((small_summaries, large_summaries), (summaries, summaries), "{action}");
+                // Only index probes can increase as the history grows.
+                assert!(
+                    large <= small + 12,
+                    "{action} grew from {small} reads to {large} with {history} rounds and {backlog} pings"
+                );
+            }
         }
     }
 

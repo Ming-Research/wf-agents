@@ -1089,7 +1089,7 @@ async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_sto
         reply,
     };
     service.take(begins).expect("the loop takes it");
-    assert_eq!(answer.try_recv().expect("the loop answered at once"), Ok(()));
+    assert!(answer.try_recv().expect("the loop answered at once").is_ok());
     drop(service);
     let (service, inbox) = opened_on(&dir, &rigs).expect("the loop opens");
     *rigs.saves.lock().unwrap() = Some(0);
@@ -1099,6 +1099,68 @@ async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_sto
     assert_eq!(ends.len(), 1, "{ends:?}");
     assert_eq!((ends[0].0, ends[0].1.as_str()), (2, "Fault"), "{ends:?}");
     assert!(ends[0].2.contains("the disk is full"), "{ends:?}");
+}
+
+// A save refused once leaves both starts available for the next launch. In particular, the second charge must
+// not be saved ahead of the first, since the next launch pairs an end with the earliest outstanding start.
+#[tokio::test(start_paused = true)]
+async fn a_refused_recovery_save_stops_before_recording_the_next_fork() {
+    let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    let run = loop {
+        let kept = service.driver().work(work).expect("the work");
+        if let Some(round) = kept.work.records.rounds.first() {
+            break round.run;
+        }
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        service.take(message).expect("the loop takes it");
+    };
+    for n in [1, 3] {
+        let (reply, mut answer) = oneshot::channel();
+        service
+            .take(Message::ForkBegins {
+                work,
+                run,
+                round: 1,
+                n,
+                reply,
+            })
+            .expect("the loop takes it");
+        assert!(answer.try_recv().expect("the loop answered at once").is_ok());
+    }
+    drop(service);
+
+    let (service, inbox) = opened_on(&dir, &rigs).expect("the loop opens");
+    rigs.diverge.store(true, Ordering::SeqCst);
+    let handle = service.handle();
+    // Put an ordinary stop behind recovery in case recovery incorrectly lets the loop run.
+    let (ended, _) = tokio::join!(service.run(inbox), handle.stop(true, store::OnRestart::Held));
+    let load = || {
+        Store::open(dir.path().join("store.sqlite"))
+            .expect("the store")
+            .load(work)
+            .expect("the work")
+    };
+    let kept = load();
+    assert_eq!(kept.forked.len(), 0, "a later charge was saved past the refused save");
+    let open: Vec<_> = work::unended_forks(&kept).iter().map(|start| start.n).collect();
+    assert_eq!(open, [1, 3]);
+    let fault = service::Fault::Answer {
+        work,
+        failed: Failed::Unsaved(divergence()),
+    };
+    assert_eq!(ended, Err(fault.clone()));
+    assert_eq!(launch_ends(&dir), [(2, "Fault".to_string(), fault.to_string())]);
+
+    let (mut service, _inbox) = opened_on(&dir, &rigs).expect("the next launch opens");
+    service.recover_forks().await.expect("both forks are recovered");
+    let kept = load();
+    assert_eq!(kept.forked.len(), 2);
+    assert!(work::unended_forks(&kept).is_empty());
 }
 
 // A record of an account the store cannot keep stops the engine as any record it cannot keep does: the owner's act is
@@ -1181,7 +1243,7 @@ async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork
     assert!(answer.is_ok() && taken.is_ok());
     assert_eq!(kept_begun(&service), 0, "no fork began, and none is kept as begun");
     // The fork asked next, at the same number, begins and is ended by its own entry, and none is left unended.
-    assert_eq!(begins(&mut service, 1), Ok(()));
+    assert!(begins(&mut service, 1).is_ok());
     let ends = Event::Forked {
         run,
         round: 1,

@@ -983,7 +983,10 @@ fn fork_request(real: &Real, work: WorkNumber, run: RunId, question: &str) -> se
         real.service.driver(),
         (work, run, Some(1)),
         (question.to_string(), "code".to_string()),
-        (service::ForkBegins::to_none(work), tokio::sync::watch::channel(false).1),
+        (
+            service::ForkBegins::to_none(work, real.service.driver().fork_prices(work, run, 1)),
+            tokio::sync::watch::channel(false).1,
+        ),
     )
     .expect("the work")
     .expect("the fork request")
