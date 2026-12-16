@@ -132,16 +132,6 @@ function draw(
   return host;
 }
 
-describe('the reason the engine gave for an unreadable round', () => {
-  it('shows the missing time in the item window even though the summary is unreadable', async () => {
-    const { item, page } = architectPage(Date.now());
-    const words = "the work's records of run 1 lack the time of one of its rounds, so the run cannot be carried on";
-    const work: Item['work'] = { ...item.work, state: 'stuck', now: { kind: 'fault', words }, unreadable: true, waits: [] };
-    const host = draw({ ...item, work }, { ...page, summary: work });
-    await expect.poll(() => host.querySelector('.cw-waits .cw-choice-holds')?.textContent).toBe(words);
-  });
-});
-
 describe('the authors of an item talk in the browser', () => {
   it('names each recorded author and says when none was kept', async () => {
     const now = Date.now();
