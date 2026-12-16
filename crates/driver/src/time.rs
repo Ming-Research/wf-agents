@@ -1759,7 +1759,7 @@ fn waited(
     let slot = takes_slot(kept, cell);
     let turn = room.turn.filter(|_| takes_turn(kept, cell));
     let round_turn = if turn.is_some() && matches!(decision, Decision::GoOn { .. }) {
-        match engine::held_for_decision(kept.flow, work_at(kept, place, scratch), room, &decision) {
+        match engine::held::held_for_decision(kept.flow, work_at(kept, place, scratch), room, &decision) {
             Some(Holder::Turn(turn)) => Some(turn),
             _ => None,
         }
