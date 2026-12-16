@@ -17,7 +17,8 @@ use store::{
 use work::{Time, Work};
 
 use crate::routes::{
-    START, get_json, levels, running_carried, running_kept, running_on, trial_flow, trial_has, trial_script,
+    START, get_json, levels, projects, running_carried, running_flow, running_kept, running_on, trial_flow, trial_has,
+    trial_script,
 };
 
 /// A store that gives the first work as the store keeps it, but for the rounds' given texts, which it says were never
@@ -469,6 +470,61 @@ async fn items_of(unreadable: bool) -> Value {
     let (store, dir) = store_of(unreadable);
     let running = running_on(store, dir);
     get_json(&running.router, "/api/v1/items").await
+}
+
+// The engine holds a work at fault when a round's recorded flow version lacks its cell. The owner's item and the
+// attention route must both say what could not be read. The store still holds the round, its time and its return.
+#[tokio::test(start_paused = true)]
+async fn a_round_whose_flow_version_lacks_its_cell_is_reported_on_the_item_and_in_attention() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let mut source = trial_flow();
+    let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
+    let mut outline = flow::Outline::of(&flow);
+    outline.cells.retain(|cell| cell.id.as_str() != "plan");
+    let version = work::version_of(&flow.files);
+    let files = flow
+        .files
+        .into_iter()
+        .map(|(path, text)| {
+            let digest = version.files[&path].clone();
+            (path, (digest, text))
+        })
+        .collect();
+    Store::open(&path)
+        .unwrap()
+        .keep_flow(&KeptFlow {
+            version: version.version,
+            name: flow.name,
+            files,
+            outline: outline.to_json(),
+        })
+        .unwrap();
+    kept(&path);
+
+    // The new version has the same cells. Reading the old round still uses its saved outline.
+    source.flow.push('\n');
+    let store = Store::open(path).unwrap();
+    let carriers = Scripted::new(trial_script()).carriers(&projects());
+    let running = running_flow(Box::new(store), dir, carriers, &source);
+    let items = get_json(&running.router, "/api/v1/items").await;
+    let attention = get_json(&running.router, "/api/v1/attention").await;
+    let item_now = &items["items"][1]["work"]["now"];
+    let line = attention["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["of"]["work"] == 2 && line["kind"] == "fault");
+    let words = item_now["words"].as_str().unwrap_or_default();
+    assert_eq!(
+        (
+            item_now["kind"].as_str(),
+            words.contains("the cell one of its rounds began on"),
+            line.map(|line| &line["now"]),
+        ),
+        (Some("fault"), true, Some(item_now)),
+        "item: {item_now}; attention: {attention}"
+    );
 }
 
 // Where the first work's rounds cannot be read, the items are still given: it says its state is broken, unreadable, with
