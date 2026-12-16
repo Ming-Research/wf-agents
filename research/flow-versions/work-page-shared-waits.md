@@ -122,3 +122,41 @@ The old [history reader](../../crates/driver/src/outage.rs) joins every service'
 one list in `Outside::join`. [Saving an ended work](../../crates/driver/src/lib.rs) copies that list in
 `keep_times`. Borrowing the index for just the work's span avoids both copies for covered time. This is a
 property to check by counting the entries visited with and without an older prefix. No speed was measured.
+
+## From a change to the open work page
+
+These are code paths to exercise in CI. The earlier browser probe replayed one response and tested no subscription.
+
+- [The service](../../crates/service/src/lib.rs) can send a change for its own state, but the message the
+  [web route](../../crates/web/src/works.rs) gives the page has no engine flag.
+  [The items reader](../../client/src/works/source.ts) and [System](../../client/src/system/SystemView.tsx)
+  look for a change of items or a list of works that grew. [The work screen](../../client/src/works/WorkView.tsx)
+  gets the open panel's item from that reader. An answer with no new work moment needs the items indication.
+  A test that asks for a fresh response itself misses this part of the path.
+- [The work line](../../client/src/console/ItemWindow.tsx) reads `stateParts`. In the
+  [catalogue](../../client/src/works/words.ts), a slot and the agents' service both name the engine.
+  [The track](../../client/src/console/track.tsx) joins adjacent equal marks. One `u` block can therefore
+  cover both a failure and a retry after a successful check. Its title has to describe the whole block.
+  The line can name the current phase and the work going first. No elapsed time in a slot wait has to be
+  visible on the bar yet at the instant the service answers.
+
+## Which work needs the owner
+
+[The driver](../../crates/driver/src/lib.rs) keeps a pinned account's check separately. The current
+owner reader takes the default account's `cannot_run` even where the work line selects a pin's own wait.
+Use the same applicable account for both. A check that finds the command line working ends the request
+for owner action even if the other rounds must still wait for the first reply.
+[Checking a delivered wait](../../crates/driver/src/watched/check.rs) also calls the owner reader, but
+[`named_waits`](../../crates/driver/src/watched.rs) excludes `Ends::Outside`. A shared cause produces no
+such reference. Test that exclusion separately from the work's actual owner count.
+
+## Ordering a release when the clock goes back
+
+[The service clock](../../crates/service/src/clock.rs) reads wall time. A hold at 10:02 followed by a release
+at 10:01 would look open by insertion order and held at 10:03 by wall time. Both
+[work moments](../../crates/work/src/lib.rs) and [turn changes](../../crates/driver/src/turn.rs) already
+bound a new time by the preceding boundary. Apply the same rule to the shared changes, also respecting the
+recorded time of a work event that caused the change. Keep insertion order at the resulting equal time.
+In this example the release wins at 10:02 and the hold has no elapsed duration. Reopening must recover the
+same ordering. Where [historical account selection](../../crates/driver/src/accounts.rs) cannot determine
+which account applied, a wait that depends on that choice remains unknown.
