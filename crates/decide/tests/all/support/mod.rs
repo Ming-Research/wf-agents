@@ -696,7 +696,23 @@ impl World {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
+    }
+
+    /// A person pauses the work for the owner to decide this.
+    pub fn pause_for_owner(&mut self, why: &str) -> Seq {
+        let at = self.tick();
+        self.records.push_pauses(Pause {
+            paused: true,
+            at,
+            by: Pauser::Person,
+            why: Some(why.to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: true,
+        });
+        at
     }
 
     /// The owner pauses the work with every work going on, as one press of Pause all, in this batch.
@@ -709,6 +725,7 @@ impl World {
             why: None,
             waits_for: Vec::new(),
             batch: Some(batch),
+            waits_on_owner: false,
         });
     }
 
@@ -722,6 +739,7 @@ impl World {
             why: Some(why.to_string()),
             waits_for: Vec::new(),
             batch: Some(batch),
+            waits_on_owner: false,
         });
     }
 
@@ -735,6 +753,7 @@ impl World {
             why: Some(why.to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
     }
 
@@ -755,6 +774,7 @@ impl World {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
     }
 

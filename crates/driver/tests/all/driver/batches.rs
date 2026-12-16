@@ -15,6 +15,7 @@ fn failed_pause() -> Event {
         why: Some("a round of it failed".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     }
 }
 
@@ -25,6 +26,7 @@ fn owners_pause() -> Event {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     }
 }
 

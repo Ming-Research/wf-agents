@@ -578,6 +578,7 @@ fn paused(waits_for: Vec<u64>) -> Work {
         why: Some("It waits.".to_string()),
         waits_for,
         batch: None,
+        waits_on_owner: false,
     });
     work
 }
@@ -1096,4 +1097,29 @@ fn the_rounds_past_their_lines_are_judged_of_the_works_of_the_flow_watched_alone
         1,
         "the part of the work watched alone, and not the architect's"
     );
+}
+
+// A pause a person made for the owner to decide is a wait the architect is told of under a reference of its own,
+// `decide/`, though the engine paused the work never: the reference of an engine pause says `pause/`, which the
+// architect's rules let on, and a wait that stands with no engine pause was dropped for its lack. Fails where the wait
+// is not told, or is told as a pause.
+#[test]
+fn a_pause_for_the_owner_is_a_wait_under_a_reference_of_its_own_with_no_engine_pause_beside_it() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let driver = opened(&dir, Time(1_800_000_000_000));
+    let items = installed(&driver, "plain");
+    let mut work = Work::default();
+    work.records.push_pauses(decide::Pause {
+        paused: true,
+        at: Seq(1),
+        by: Pauser::Person,
+        why: Some("Which account runs the cold build?".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+        waits_on_owner: true,
+    });
+    let work = held(&items, 2, Vec::new(), work, None);
+    let waits = current_waits(&work, decide::Room::FREE).expect("the work is decided");
+    let references: Vec<String> = waits.iter().map(|(key, _)| key.reference(item(2))).collect();
+    assert_eq!(references, ["#2/decide/1"]);
 }

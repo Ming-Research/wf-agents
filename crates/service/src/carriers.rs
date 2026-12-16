@@ -1598,6 +1598,7 @@ impl RoundReply {
             why: Some(why),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         // default: where the loop has ended, the process is stopping: the round is handed out again when it starts
         // again.
@@ -1623,6 +1624,7 @@ impl RoundReply {
             why: Some(pause),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         // default: where the loop has ended, the process is stopping: the round is handed out again when it starts
         // again.

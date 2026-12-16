@@ -181,6 +181,7 @@ async fn a_paused_measurement_with_no_dispatched_run_leaves_its_machine_open() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     let tools = Tools::new(
         hub.host.clone(),

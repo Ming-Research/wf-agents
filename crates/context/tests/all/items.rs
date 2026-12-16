@@ -64,6 +64,7 @@ fn spoken() -> (Sim, Given) {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     sim.wrote("talks", &told(1, "#7"), None, Outsider::Outside);
     sim.wrote("talks", &told(2, "#7"), None, Outsider::Outside);

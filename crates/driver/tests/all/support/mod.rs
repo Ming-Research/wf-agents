@@ -1165,6 +1165,7 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
         follow: false,
         under: Vec::new(),
         root: false,
+        waits_on_owner: false,
     }
 }
 

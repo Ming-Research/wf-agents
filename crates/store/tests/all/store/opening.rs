@@ -240,6 +240,7 @@ fn kept_before() -> Work {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     d.wrote("request", Outsider::Person, None);
     d.on(Event::Resumed);
@@ -737,7 +738,7 @@ fn a_file_before_a_try_kept_whether_its_program_compacted_before_its_first_call_
     assert!(!loaded.measured[0].measures.compacted_first);
 }
 
-// A file made before Pause all was a pause of each work is migrated: each pause it kept is carried as it was and names no batch, and the table of the
+// A file made before Pause all was a pause of each work is migrated: each pause it kept is carried as it was, names no batch and waits on no one, and the table of the
 // batches is added, empty. Fails where the migration changes a pause, puts one in a batch, or leaves the table out.
 // Milliseconds.
 #[test]
@@ -760,6 +761,8 @@ fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pau
         .map(|row| {
             let mut row = row.clone();
             row.push("Null".to_string());
+            // A pause kept before it was kept whether it waits on the owner waits on no one.
+            row.push("Integer(0)".to_string());
             row
         })
         .collect();
@@ -1736,12 +1739,14 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
         told_apart.sort();
         assert_eq!(after[table], told_apart, "the rows of {table}");
     }
-    // Each pause's row is carried whole, and names no batch: the column a later version added to it holds none.
+    // Each pause's row is carried whole, names no batch and waits on no one: the columns later versions added to it hold none.
     assert!(!before["pauses"].is_empty(), "the work was paused");
     let mut in_no_batch: Vec<Vec<String>> = (before["pauses"].iter())
         .map(|row| {
             let mut row = row.clone();
             row.push("Null".to_string());
+            // A pause kept before it was kept whether it waits on the owner waits on no one.
+            row.push("Integer(0)".to_string());
             row
         })
         .collect();

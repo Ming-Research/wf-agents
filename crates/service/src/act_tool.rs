@@ -37,6 +37,7 @@ pub const ACTS: [(&str, &[&str]); 16] = [
             "continues",
             "until",
             "waits_for",
+            "waits_on_owner",
         ],
     ),
     (
@@ -58,7 +59,7 @@ pub const ACTS: [(&str, &[&str]); 16] = [
         ],
     ),
     ("new_session", &["line"]),
-    ("pause", &["until", "waits_for"]),
+    ("pause", &["until", "waits_for", "waits_on_owner"]),
     ("resume", &[]),
     ("go_on", &[]),
     ("cancel", &[]),
@@ -315,6 +316,16 @@ impl Reader<'_> {
                         value: None,
                     })
                     .collect();
+                // default: a key left out is a pause that waits on no one in particular; a value of another kind is said
+                // as a fault, and no act is made of it.
+                let waits_on_owner = self.flag("waits_on_owner", faults).unwrap_or(false);
+                // What the owner is to decide is the pause's reason, so it is asked for, as the pause of an item is: the
+                // batch's own reason says nothing of it.
+                let why = if waits_on_owner {
+                    self.required_text(name, "until", faults)
+                } else {
+                    self.optional_text("until", faults)
+                };
                 let adding = Adding {
                     // default: a title that is missing is said as a fault, and no act is made of it.
                     title: title.unwrap_or_default(),
@@ -326,8 +337,9 @@ impl Reader<'_> {
                     tags: self.texts("tags", faults),
                     continues: self.continues(faults).flatten(),
                     writes,
-                    why: self.optional_text("until", faults),
+                    why,
                     waits_for: self.items("waits_for", faults),
+                    waits_on_owner,
                     // The items the architect adds are followed for the owner, as the architect's rules say.
                     follow: true,
                 };
@@ -405,8 +417,16 @@ impl Reader<'_> {
                 };
                 let why = self.required_text(name, "until", faults);
                 let waits_for = self.items("waits_for", faults);
+                // default: a key left out is a pause that waits on no one in particular; a value of another kind is said
+                // as a fault, and no act is made of it.
+                let waits_on_owner = self.flag("waits_on_owner", faults).unwrap_or(false);
                 if let Some(why) = why {
-                    acts.push(BatchAct::Pause { item, why, waits_for });
+                    acts.push(BatchAct::Pause {
+                        item,
+                        why,
+                        waits_for,
+                        waits_on_owner,
+                    });
                 }
             }
             "resume" | "go_on" | "cancel" | "reopen" | "follow" => {
@@ -867,6 +887,7 @@ impl Words<'_> {
             OutOfReach::RootFlow(flow) => self.said("root_flow", &[("flow", flow)]),
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
+            OutOfReach::HeldForOwner(item) => at_item("held_for_owner", item),
             OutOfReach::NotAtLimit(item) => at_item("not_at_limit", item),
             OutOfReach::LimitRemovedInBatch { item, cell, acts } => {
                 let mut positions: Vec<usize> = acts

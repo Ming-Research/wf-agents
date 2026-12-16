@@ -16,6 +16,7 @@ fn pause() -> Event {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     }
 }
 
@@ -26,6 +27,7 @@ fn engine_pauses() -> Event {
         why: Some("A round failed.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     }
 }
 
@@ -123,6 +125,7 @@ fn letting_on_an_ended_work_whose_letting_go_failed_tries_again_even_with_the_ow
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
         let effects = w.on(Event::Resumed);
         assert_eq!(effects.len(), 1, "letting go is tried again: {effects:?}");

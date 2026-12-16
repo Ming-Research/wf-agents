@@ -34,6 +34,7 @@ fn a_work_taken_at_a_time_set_back_stays_one_that_is_read_from_a_time_on() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     assert!(matches!(h.try_on(back, a, pause), Outcome::Done(_)));
     assert!(matches!(

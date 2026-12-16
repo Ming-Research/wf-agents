@@ -124,6 +124,7 @@ fn work_paused_writing(flow: &Compiled, writes: &[u64], paused: Option<(u64, u64
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         held(&mut work, pause, by_owner, Gate::Agents);
         write_before(&mut work, let_on);

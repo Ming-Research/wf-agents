@@ -1009,6 +1009,10 @@ pub struct Pause {
     /// work, and for a letting on.
     #[serde(default)]
     pub batch: Option<u64>,
+    /// Whether the pause waits on the owner: a person made it for the owner to decide, and `why` says what. The owner
+    /// lifts it, and an architect's act cannot. Always false for the engine's pause and for a letting on.
+    #[serde(default)]
+    pub waits_on_owner: bool,
 }
 
 /// Who pauses a work: a person, or the engine itself, as when a round failed or the work spent more than it may. Which

@@ -372,6 +372,10 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.not_to_release", &waits.refused_why.not_to_release),
         ("refused_why.not_paused", &waits.refused_why.not_paused),
         (
+            "refused_why.no_reason_for_the_owner",
+            &waits.refused_why.no_reason_for_the_owner,
+        ),
+        (
             "refused_why.has_ended_cancelled",
             &waits.refused_why.has_ended_cancelled,
         ),
@@ -512,6 +516,11 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("owner.new_version", &waits.owner.new_version),
         ("owner.paused", &waits.owner.paused),
         ("owner.no_reason", &waits.owner.no_reason),
+        ("owner.owner_pause", &waits.owner.owner_pause),
+        ("owner.by_owner", &waits.owner.by_owner),
+        ("owner.by_session", &waits.owner.by_session),
+        ("owner.by_architect", &waits.owner.by_architect),
+        ("owner.by_unknown", &waits.owner.by_unknown),
         ("owner.held", &waits.owner.held),
         ("owner.agents", &waits.owner.agents),
         ("owner.mend", &waits.owner.mend),
@@ -1390,6 +1399,8 @@ pub struct NewItem {
     pub why: Option<String>,
     /// The items its work's pause waits for, to merge or be cancelled, where whoever adds it says.
     pub waits_for: Vec<ItemNumber>,
+    /// Whether its work's pause waits on the owner, its reason saying what they are to decide.
+    pub waits_on_owner: bool,
     /// Whether the owner follows it from the start.
     pub follow: bool,
     /// The items it stands under: each comes to depend on it as it is added, in the same step. An item is added under
@@ -2163,6 +2174,7 @@ impl Driver {
                 why: new.why,
                 waits_for,
                 batch: None,
+                waits_on_owner: new.waits_on_owner,
             },
             true,
         )];
@@ -3248,6 +3260,7 @@ impl Driver {
                     why: Some(why.clone()),
                     waits_for: Vec::new(),
                     batch: None,
+                    waits_on_owner: false,
                 };
                 if let Err(fault) = self.step_one(now, number, (Source::Carrier, paused), false, &mut todos) {
                     return Err(self.stop(fault, true));
@@ -7816,6 +7829,7 @@ fn pause_in(
         why: Some(why),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     match step(store, held, policy, now, paused, (room, gate), None) {
         Ok((effects, _)) => Ok(effects.into_iter().map(|effect| held.todo(effect)).collect()),
@@ -7899,6 +7913,7 @@ fn paused_by_a_miss(
         why: Some(why),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     })
 }
 
@@ -8215,6 +8230,7 @@ mod tests {
                 follow: false,
                 under: vec![home],
                 root: false,
+                waits_on_owner: false,
             };
             let (item, work, _, _) = driver.add(now, new, &work::Actor::Owner).expect("the item is added");
             if i < pinned {
@@ -8339,6 +8355,7 @@ mod tests {
             follow: false,
             under: vec![home],
             root: false,
+            waits_on_owner: false,
         };
         let (_, work, _, _) = driver.add(*now, new, &work::Actor::Owner).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
@@ -8555,6 +8572,7 @@ mod tests {
                 follow: false,
                 under: vec![home],
                 root: false,
+                waits_on_owner: false,
             };
             let (item, work, _, _) = driver.add(*now, new, &work::Actor::Owner).expect("the item is added");
             (item, work)
@@ -9557,6 +9575,7 @@ mod tests {
             why: Some("To see it kept.".to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         let taken = Taken {
             at,

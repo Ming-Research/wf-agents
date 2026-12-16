@@ -118,6 +118,7 @@ fn a_pause_written_in_a_batch_and_let_on_leaves_the_failures_in_passing_counted(
         why: Some("The engine paused every work.".to_string()),
         waits_for: Vec::new(),
         batch: Some(1),
+        waits_on_owner: false,
     });
     w.on(Event::Resumed);
     assert_eq!(w.on(failed_as(write, Failure::Passing)), vec![]);
@@ -366,6 +367,7 @@ fn a_notes_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_f
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     // A note to the writer is answered while the work is paused.
     let (effects, _) = w.person_writes("opinions");
@@ -376,6 +378,7 @@ fn a_notes_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_f
         why: Some("over its budget".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     let (call, ..) = wait_of(&w.on(failed_as(note, Failure::Passing)));
     assert_eq!(

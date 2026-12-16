@@ -29,6 +29,7 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
         why: Some("Wait for the review.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     d.take(person);
     let paused = d.work.moments.last().expect("the pause has a moment").from;
@@ -47,6 +48,7 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
         why: Some("A round failed.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     let engine = d.work.moments.last().expect("the engine's pause has a moment").from;
     d.work.acted.insert(paused, Acted::by(session("assistant")));
@@ -93,6 +95,35 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
         store.save(work, &other),
         Err(store::Fault::Diverged { table: "acted", .. })
     ));
+}
+
+// A pause that waits on the owner is read back as one, and a pause that does not is read back as none, each with its
+// reason: the work saved is the work loaded. Fails where whether a pause waits on the owner is left unkept, which a
+// work read back would then hold as a pause of no one's to decide.
+#[test]
+fn a_pause_that_waits_on_the_owner_is_read_back_as_one_and_one_that_does_not_as_none() {
+    let db = Db::new();
+    let mut store = db.open();
+    let work = first_work(&mut store);
+    let mut d = Driver::new();
+    for waits_on_owner in [true, false] {
+        d.take(Event::Paused {
+            by: Pauser::Person,
+            why: Some("Release it after the review?".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner,
+        });
+        d.take(Event::Resumed);
+    }
+    store.save(work, &d.work).expect("the work is saved");
+
+    let loaded = db.open().load(work).expect("the work loads");
+    let pauses: Vec<(bool, bool)> = (loaded.records.pauses.iter())
+        .map(|pause| (pause.paused, pause.waits_on_owner))
+        .collect();
+    assert_eq!(pauses, [(true, true), (false, false), (true, false), (false, false)]);
+    assert_eq!(loaded, d.work);
 }
 
 // Each change of an item is kept with who made it, one maker for the changes made together, and the item is read with
@@ -228,6 +259,10 @@ fn a_file_before_who_did_each_thing_was_kept_reads_every_old_act_as_not_known_an
         loaded.records.pauses[0].by,
         Pauser::Person,
         "an old `Owner` is a person's pause"
+    );
+    assert!(
+        !loaded.records.pauses[0].waits_on_owner,
+        "an old pause waits on no one in the way a pause for the owner does"
     );
     assert_eq!(
         loaded.acted_for(loaded.records.pauses[0].at),

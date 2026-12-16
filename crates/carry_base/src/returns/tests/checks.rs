@@ -316,6 +316,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
         written("request"),
     ] {

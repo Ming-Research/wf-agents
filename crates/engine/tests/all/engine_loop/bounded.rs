@@ -156,6 +156,7 @@ fn pauses(w: &mut W) -> Reads {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     w.counted(r, "the owner's pause", paused);
     w.counted(r, "the owner's letting on", Event::Resumed);

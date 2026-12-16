@@ -91,6 +91,7 @@ fn an_add_reads_each_key_into_the_item_it_adds_and_a_later_act_names_that_item_b
                 why: Some("It waits for the design.".to_string()),
                 waits_for: vec![item(4)],
                 follow: true,
+                ..Adding::default()
             }),
             BatchAct::Add(Adding {
                 title: "Say goodbye".to_string(),
@@ -104,6 +105,59 @@ fn an_add_reads_each_key_into_the_item_it_adds_and_a_later_act_names_that_item_b
             BatchAct::Resume { item: Named::Added(0) },
         ]
     );
+}
+
+// A pause or an add says it waits on the owner with `waits_on_owner`, its `until` saying what they are to decide, and
+// it does not otherwise. Fails where the key is refused as one the act does not take, or is read for an act it is not of.
+#[test]
+fn a_pause_and_an_add_say_they_wait_on_the_owner_with_the_key_and_no_other_act_takes_it() {
+    let input = request(concat!(
+        r##"{"pause": "#2", "until": "Which account runs it?", "waits_on_owner": true}, "##,
+        r##"{"add": "Ask", "flow": "study", "under": ["#3"], "until": "Which model?", "waits_on_owner": true}"##,
+    ));
+    assert_eq!(
+        acts(&input),
+        [
+            BatchAct::Pause {
+                item: item(2),
+                why: "Which account runs it?".to_string(),
+                waits_for: Vec::new(),
+                waits_on_owner: true,
+            },
+            BatchAct::Add(Adding {
+                title: "Ask".to_string(),
+                level: "1".to_string(),
+                flow: "study".to_string(),
+                under: vec![item(3)],
+                why: Some("Which model?".to_string()),
+                waits_on_owner: true,
+                follow: true,
+                ..Adding::default()
+            }),
+        ]
+    );
+    let said = refused(&request(r##"{"resume": "#2", "waits_on_owner": true}"##));
+    assert!(said.contains("`waits_on_owner`"), "{said}");
+}
+
+// An add that waits on the owner says in `until` what they are to decide, as the pause of an item does: without it the
+// batch's own reason would stand as what the owner is to decide. Fails where the add is read with no `until`, and where
+// an add that does not wait on the owner is made to say one.
+#[test]
+fn an_add_that_waits_on_the_owner_must_say_what_they_are_to_decide_and_one_that_does_not_need_not() {
+    let said = refused(&request(
+        r##"{"add": "Ask", "flow": "study", "under": ["#3"], "waits_on_owner": true}"##,
+    ));
+    assert!(said.contains("`until`"), "{said}");
+    let plain = acts(&request(r##"{"add": "Ask", "flow": "study", "under": ["#3"]}"##));
+    assert!(matches!(
+        plain.as_slice(),
+        [BatchAct::Add(Adding {
+            why: None,
+            waits_on_owner: false,
+            ..
+        })]
+    ));
 }
 
 // Observations taken into an item the same batch adds name it by the add's `as`, as the place of the add among the
@@ -185,6 +239,7 @@ fn a_pause_resume_go_on_cancel_reopen_and_follow_each_read_into_their_own_act() 
                 item: item(2),
                 why: "It waits for the design.".to_string(),
                 waits_for: vec![item(3), item(4)],
+                waits_on_owner: false,
             },
             BatchAct::Resume { item: item(5) },
             BatchAct::GoOn { item: item(9) },

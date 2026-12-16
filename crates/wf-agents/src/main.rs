@@ -285,13 +285,18 @@ fn main() -> ExitCode {
             choices,
             why,
             waits_for,
+            waits_on_owner,
             at,
         } => {
             let written = talk::Written {
                 texts: &texts,
                 files: &files,
                 choices: &choices,
-                paused: talk::Paused { why, waits_for },
+                paused: talk::Paused {
+                    why,
+                    waits_for,
+                    waits_on_owner,
+                },
             };
             match talk::new_item(title, level, project, flow, depends_on, tags, written) {
                 Ok(item) => talk::ask(
@@ -496,9 +501,20 @@ fn main() -> ExitCode {
             all,
             why,
             waits_for,
+            waits_on_owner,
             at,
         } => match (work, all) {
-            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Pause { why, waits_for })),
+            (Some(work), false) => talk::ask(
+                at.port,
+                Asked::Act(
+                    work,
+                    Act::Pause {
+                        why,
+                        waits_for,
+                        waits_on_owner,
+                    },
+                ),
+            ),
             _ => talk::ask(at.port, Asked::PauseAll),
         },
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
@@ -1369,6 +1385,22 @@ mod tests {
         let registered = programs();
         assert_eq!(registered.names().collect::<Vec<_>>(), [claude::NAME, codex::NAME]);
         assert_eq!(registered.earlier().name(), claude::NAME);
+    }
+
+    // A pause that waits on the owner says what they are to decide in its reason, and the reason is the only text the
+    // owner reads: the command has no flag without `--why`, and pauses one work only. Fails where `--waits-on-owner`
+    // is read with no reason, or for every work at once.
+    #[test]
+    fn a_pause_that_waits_on_the_owner_is_read_only_with_a_reason_and_for_one_work() {
+        use clap::Parser;
+        let said = |args: &[&str]| Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        assert!(said(&["pause", "7", "--why", "Release it?", "--waits-on-owner"]).is_ok());
+        assert!(said(&["pause", "7", "--waits-on-owner"]).is_err());
+        assert!(said(&["pause", "--all", "--waits-on-owner"]).is_err());
+        let add = ["add", "--title", "T", "--project", "p", "--flow", "f"];
+        let with = |more: &[&'static str]| said(&[&add[..], more].concat());
+        assert!(with(&["--why", "Release it?", "--waits-on-owner"]).is_ok());
+        assert!(with(&["--waits-on-owner"]).is_err());
     }
 
     #[test]

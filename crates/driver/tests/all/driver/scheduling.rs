@@ -691,6 +691,7 @@ fn pause_all_pauses_each_work_going_on_and_start_all_lets_on_all_but_those_let_o
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     assert_eq!(rounds(&h.hands_in(theirs, &[("text", None)])), []);
@@ -754,6 +755,7 @@ fn a_batch_of_the_owner_holds_across_a_stop_and_the_store_keeps_it() {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     h.reopen();
@@ -854,6 +856,7 @@ fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     let paused = Time(h.clock);

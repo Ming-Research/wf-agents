@@ -933,6 +933,7 @@ fn an_items_course_holds_its_record_and_the_engines_own_pauses_in_order() {
         why: Some("It spent more than it may.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     happened(&mut driver, START + 2 * S, work, paused);
     let input = format!(r#"[{{"item": {}, "part": "course", "from": 0}}]"#, item.0);
@@ -1017,6 +1018,7 @@ fn an_items_course_gives_a_page_of_its_lines_and_the_view_that_gives_the_page_be
         why: Some("It spent more than it may.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     happened(&mut driver, START + 2 * S, work, paused);
     let two = looking(|bounds| bounds.course = 2);

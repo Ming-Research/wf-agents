@@ -459,7 +459,9 @@ CREATE TABLE pause_batches (
 -- kept says `Owner`, which means the same as `Person`: a person, who is in `acted`), and why where it was paused with a
 -- reason: the engine always gives one, a person where they will. `batch` is the batch the pause was written in, where
 -- it was one of the pauses of a press of Pause all or of the engine's pause as it started; none for a pause of the work
--- alone and for a letting on.
+-- alone and for a letting on. `waits_on_owner` is 1 where a person paused the work for the owner to decide, `why`
+-- saying what: the owner, or the overseer for them, lets it on, and it is counted among what waits on the owner. The
+-- engine's pause and a letting on have 0, and so has a row kept before it was kept.
 CREATE TABLE pauses (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -467,6 +469,7 @@ CREATE TABLE pauses (
     pauser TEXT NOT NULL,
     why TEXT,
     batch INTEGER REFERENCES pause_batches (n),
+    waits_on_owner INTEGER NOT NULL DEFAULT 0 CHECK (waits_on_owner IN (0, 1)),
     PRIMARY KEY (work, at)
 );
 

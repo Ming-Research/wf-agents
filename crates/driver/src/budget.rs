@@ -139,6 +139,7 @@ mod tests {
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             });
         }
         work
@@ -245,6 +246,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         work.records.push_rounds(Round { run, at: Seq(1) });
         work.records.push_pauses(pause(true, 2, Pauser::Engine));

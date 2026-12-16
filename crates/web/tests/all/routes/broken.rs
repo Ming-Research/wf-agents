@@ -400,6 +400,7 @@ fn kept(path: &Path) {
             follow: false,
             under: Vec::new(),
             root: false,
+            waits_on_owner: false,
         };
         crate::routes::add_under_home(&mut driver, at(0), new).unwrap();
     }
@@ -416,6 +417,7 @@ fn kept(path: &Path) {
         why: Some("The round failed.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     driver.happened(at(1500), first, paused).unwrap();
     let handed = engine::Handed {

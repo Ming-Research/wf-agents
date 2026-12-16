@@ -288,6 +288,7 @@ fn one_more_run(records: &mut Records, k: u64) {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
     }
 }

@@ -205,6 +205,8 @@ pub(crate) enum WaitKey {
     RunLimit(HaltId),
     CellLimit(String, usize),
     Paused(Seq),
+    /// A pause a person made for the owner to decide.
+    Decides(Seq),
     Write(BlockId, Option<Seq>),
 }
 
@@ -216,6 +218,7 @@ impl WaitKey {
             Self::RunLimit(halt) => format!("run-limit/{}", halt.0),
             Self::CellLimit(cell, passed) => format!("cell-limit/{cell}/{passed}"),
             Self::Paused(at) => format!("pause/{}", at.0),
+            Self::Decides(at) => format!("decide/{}", at.0),
             Self::Write(block, at) => match at {
                 Some(at) => format!("write/{block}/{}", at.0),
                 None => format!("write/{block}"),
@@ -1938,6 +1941,7 @@ pub(crate) fn current_state(held: &Held, room: decide::Room) -> Option<(bool, Ve
                     }
                     Ends::GoOn { halt } => WaitKey::RunLimit(*halt),
                     Ends::LetGo { cell } => WaitKey::CellLimit(cell.to_string(), records.let_go.len()),
+                    Ends::Resume if wait.key == owner::DECIDES => WaitKey::Decides(decide::owner_hold(records)?.at),
                     Ends::Resume => WaitKey::Paused(decide::engine_hold(records)?.at),
                     Ends::Write { block, .. } => {
                         let at = decide::latest_version(records, block, None);

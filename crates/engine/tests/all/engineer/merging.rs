@@ -206,6 +206,7 @@ fn checked_under_a_pause() -> W {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
     assert_eq!(w.decision(), Decision::Paused { cell: "M2".into() });
@@ -328,6 +329,7 @@ fn the_owners_yes_over_a_review_s_no_lets_the_work_merge_and_the_point_ruled_on_
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     w.hands_in("T3", &[("design_ok", Some("no")), ("design_review", None)], Vec::new());
     w.on(wrote("design_ok", Outsider::Person, Some("yes")));
@@ -460,6 +462,7 @@ fn the_owners_yes_over_the_testing_s_no_runs_neither_the_implementation_nor_the_
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     w.hands_in("T4", &[("testing", None), ("testing_ok", Some("no"))], Vec::new());
     w.on(wrote("testing_ok", Outsider::Person, Some("yes")));

@@ -246,6 +246,7 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
         Pause {
             paused: false,
@@ -254,6 +255,7 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     ]);
     assert!(matches!(

@@ -1570,6 +1570,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
         let (place, name) = (work.tick(), work.name());
         assert!(work.records.hold_from(Seq(100)), "the records are in order and sound");

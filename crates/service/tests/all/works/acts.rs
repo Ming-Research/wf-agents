@@ -41,7 +41,8 @@ async fn a_write_of_a_block_people_do_not_write_is_refused() {
             WorkNumber(9),
             Act::Pause {
                 why: None,
-                waits_for: Vec::new()
+                waits_for: Vec::new(),
+                waits_on_owner: false,
             }
         ),
         Err(Refusal::Failed(Failed::NoSuchWork(WorkNumber(9))))
@@ -70,6 +71,7 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
         follow: false,
         under: Vec::new(),
         root: false,
+        waits_on_owner: false,
     };
     let (reply, mut answer) = oneshot::channel();
     trial.take(Message::Add {
@@ -270,6 +272,7 @@ async fn a_pause_of_a_cancelled_work_and_its_letting_on_are_refused_and_keep_not
     let pause = Act::Pause {
         why: None,
         waits_for: Vec::new(),
+        waits_on_owner: false,
     };
     assert_eq!(
         trial.act(work, pause),

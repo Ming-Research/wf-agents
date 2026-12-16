@@ -136,6 +136,7 @@ fn a_pause_written_in_a_batch_is_read_back_with_its_batch_and_one_by_hand_with_n
         why: why.map(str::to_string),
         waits_for: Vec::new(),
         batch,
+        waits_on_owner: false,
     };
     d.on(paused(None, None));
     d.on(Event::Resumed);

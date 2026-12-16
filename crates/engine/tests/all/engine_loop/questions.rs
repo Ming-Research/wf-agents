@@ -452,6 +452,7 @@ fn an_answer_given_to_a_paused_work_is_kept_and_runs_its_cell_only_once_the_work
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     let version = w.version("which");
     let effects = w.answers("which", version, 2);

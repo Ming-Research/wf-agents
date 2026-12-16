@@ -71,7 +71,9 @@ wf-agents runs coding agents through a defined flow.
   `no-longer-continues`);
   `wf-agents pause --all` pauses each work that is going on, together as one batch, and `wf-agents resume --all` lets on the works that stand paused in a batch; `wf-agents pause <work>` and `add`
   take `--why <sentence>` and `--waits-for <item>`, which say why the work is paused and which items it waits for to
-  merge or be cancelled, and `wf-agents wait` says when each has. Whoever plans the work waits
+  merge or be cancelled, and `wf-agents wait` says when each has; with `--waits-on-owner` (which needs `--why`, the
+  words of what the owner is to decide) the pause counts among what waits on the owner, and only the owner or the
+  overseer lets the work on. Whoever plans the work waits
   with `wf-agents wait` for what needs them, each answer ending with the mark to give the next: each thing the mark has
   not seen at once, once as it comes and again only where what is to be done about it changed, and never again for the
   time that passes; a call with no mark gives everything that stands (`wait --for 0` does not wait), and one with the

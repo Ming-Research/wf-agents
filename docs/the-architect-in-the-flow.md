@@ -230,7 +230,7 @@ Unlike what happened, the owner's words and what the overseer or another archite
 | `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
 | `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
-| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a question's version, a limit) is handed once, and one that stands again once its work's cell has run, or while a pause holds its sent-back round, is the same wait and is not handed again, but at a handoff (the switch turned on, a flow installed) | those new to K1, the earliest twenty |
+| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a pause a person made for the owner to decide, a question's version, a limit) is handed once, and one that stands again once its work's cell has run, or while a pause holds its sent-back round, is the same wait and is not handed again, but at a handoff (the switch turned on, a flow installed) | those new to K1, the earliest twenty |
 | `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
@@ -395,7 +395,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
 | `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The host is read once for the request that asks, off the loop, before its views are worked out: the open pull requests and the branches (one `git ls-remote --heads`) side by side | 16 KB |
 | `main` | Main's head and verdict. The tests, checks and workflows currently failing, with an ID for each failure. The range of merges between the last passing head and the first failing one, and the works waiting for main. Each nightly workflow's latest run and result, including failed jobs, or whether it is turned off on GitHub or not yet due | 16 KB |
-| `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
+| `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, works paused for the owner to decide, protected changes, cells at their limits, works held after a restart | 16 KB |
 | `accounts` | The accounts the agents' programs run under, of every program and every project: for each one, its name and the program it was added for, whether it is the one in use, whether the engine may move to it at a usage limit, whether it is at a usage limit and until when, and each window of its usage (how much is used, when it resets, whether calls are refused in it); a program that says no usage is said so, not shown as empty. Read by the Settings page's own function. No credential, and not what kind of credential an account has. The head says which is in use and whether the engine may move at a limit | 16 KB |
 
 The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
@@ -467,7 +467,9 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   among what waits on the owner. `resume` leaves a limit as it is and `go_on` lifts no pause, so that each act has one
   meaning. These are let-ons, not answers: the batch's reason says what the architect saw of the work's progress, and
   the engine tells K1 in `owner_waits` of each work that waits at a limit or an engine pause, or in `happened` while
-  the switch is off. The engine
+  the switch is off. A pause that waits on the owner (`pause` or `add` with `waits_on_owner`, its `until` saying what
+  the owner is to decide) is none of these: it counts among what waits on the owner, only the owner or the overseer
+  lets it on, and a `resume` of it in a batch is refused, whatever the switch says. The engine
   puts no count on let-ons: the architect may let the same work on each time the engine stops it, and the reasons it
   gives are what the owner reads afterwards to judge whether the spend was worth it.
   A provider safety refusal pauses the work on the first refusal, as any failed round that trying again cannot mend

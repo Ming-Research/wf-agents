@@ -55,6 +55,7 @@ impl Driver {
             why: Some(why),
             waits_for: Vec::new(),
             batch: Some(batch),
+            waits_on_owner: false,
         };
         self.step_one_by(now, number, (Source::Together, paused), false, acted, todos)
     }

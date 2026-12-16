@@ -1612,6 +1612,7 @@ impl Real {
             follow: false,
             under: vec![home],
             root: false,
+            waits_on_owner: false,
         };
         let (reply, mut answer) = oneshot::channel();
         self.service

@@ -70,6 +70,7 @@ fn engine_paused(driver: &mut driver::Driver, at: u64, work: WorkNumber, why: &s
         why: Some(why.to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     happened(driver, at, work, paused);
 }

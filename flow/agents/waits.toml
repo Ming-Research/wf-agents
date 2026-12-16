@@ -101,6 +101,7 @@ no_such_message = "the work's item has no such message in its conversation"
 says_nothing = "a message of the item's talk says nothing"
 read_too_far = "the message says the talk was read up to message {after}, and the talk holds {latest}"
 not_paused = "the work is not paused, so letting it on changes nothing"
+no_reason_for_the_owner = "a pause that waits on the owner is a person's and says in its reason what the owner is to decide"
 has_ended_cancelled = "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again"
 has_ended_merged = "the work has merged, so what is asked of it changes nothing: no pause holds it back, and no cell reads a block written to it"
 run_lacks = "the work's records of run {run} lack {lack}, so the run cannot be carried on"
@@ -261,7 +262,9 @@ queue_state_young = "not judged, as its earlier hours are too few"
 # calls made; `ruling`, a block the owner may write, `{block}`, keeping
 # the cell's `requires` key `{key}` from holding; `new_version`, where the work waits at its last cell, which nothing
 # new runs, a block the owner may write, `{block}`, of which a new version would run it; `paused`, the engine's pause,
-# `{reason}` its reason, a whole sentence, and `no_reason` where it gave none; `held`, the works the engine paused
+# `{reason}` its reason, a whole sentence, and `no_reason` where it gave none; `owner_pause`, a pause a person made for
+# the owner to decide, `{by}` who made it, as `by_owner`, `by_session` (`{name}`), `by_architect` (`{project}`) or
+# `by_unknown` says it, and `{reason}` what the owner is to decide, a whole sentence; `held`, the works the engine paused
 # together as it started again, `{works}` how many still are, which is also the body of the browser's notification of
 # that wait; `agents`, the agents' command line that cannot run,
 # `{why}` what its check or its round found, after a colon, and `mend`, what the owner does about it, which is done
@@ -278,6 +281,11 @@ ruling = "`{block}` keeps `{key}` from holding."
 new_version = "Nothing new runs `{cell}`, and a new version of `{block}` would."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
+owner_pause = "{by} paused the work until you decide. {reason}"
+by_owner = "You"
+by_session = "The session {name}"
+by_architect = "The architect of {project}"
+by_unknown = "Someone who was not kept"
 held = "The engine paused the works that were going on as it started again. Still paused: {works}."
 agents = "The agents' command line cannot run. The cause: {why}"
 mend = "Choose an account on the Settings view, add its token again, or install the command line. The engine lets the work go on once its check finds that the command line runs."

@@ -14,8 +14,9 @@ words = '''
   tools run: `{"why": "...", "acts": [...]}`. Name an item as "#721", or by the `as` an earlier `add` gave it. Each act
   is an object that names one act:
   - `{"add": "title", "as": "a", "level": "2", "flow": "engineer", "under": ["#721"], "write": {"background": "..."},
-    "tags": [...], "continues": {"branch": "..."} or {"pull": n}, "until": "...", "waits_for": [...]}`: adds the item,
-    paused; `until` says what its pause waits for.
+    "tags": [...], "continues": {"branch": "..."} or {"pull": n}, "until": "...", "waits_for": [...],
+    "waits_on_owner": true}`: adds the item, paused; `until` says what its pause waits for, and with `waits_on_owner`,
+    what the owner is to decide.
   - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
     `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
     `merged_outside` (the pull request that merged it). For an item that repairs your project's main, set
@@ -26,8 +27,10 @@ words = '''
     Set or clear the item's hold before its work's first merge check starts. Clear only holds your project's architect set.
     The owner answers the merge hold question.
   - With `answering` on, `{"new_session": "#n", "line": "..."}` starts the line's next round in a new session.
-  - `{"pause": "#n", "until": "...", "waits_for": [...]}`, `{"resume": "#n"}` (also lifts the engine's pause, while the
-    owner has switched on that you answer), `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
+  - `{"pause": "#n", "until": "...", "waits_for": [...], "waits_on_owner": true}`: with `waits_on_owner`, `until` says
+    what the owner is to decide, the pause counts among what waits on the owner, and your `resume` of it is refused.
+    `{"resume": "#n"}` (also lifts the engine's pause, while the owner has switched on that you answer),
+    `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
   - `{"go_on": "#n"}`: lets the work go on past the limit it waits at, a cell's or its run's, while the owner has
     switched on that you answer.
   - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer": "#n", "question": "...",
@@ -68,7 +71,7 @@ words = '''
 # names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
 # levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
-# `main_of_other`, `held_by_engine`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
+# `main_of_other`, `held_by_engine`, `held_for_owner`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
 # at its limit before the batch, `{acts}` the earlier request acts counted from one), `go_on_off`, `not_merged`
 # (`{pull}` the pull request),
 # `answering_off` and `owners_only` (`{question}`),
@@ -124,6 +127,7 @@ root_flow = "no item is added on the flow {flow}, whose items stand at a root"
 main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
 main_failure_not_current = "that failure is no longer confirmed on your project's main. Read `look main` for a current failure ID"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
+held_for_owner = "{item} is paused for the owner to decide: only the owner lets it on, so tell them in its talk, or ask the overseer to let it on with `tell`"
 not_at_limit = "{item} waits at no limit that you let it go on past"
 limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
 limit_removed_many = "{item} would no longer wait at its limit at {cell} after acts {acts} in this batch"
@@ -216,6 +220,7 @@ repairs_main = { type = "string" }
 merged_outside = { type = "integer" }
 until = { type = "string" }
 waits_for = { type = "array", items = { type = "string" } }
+waits_on_owner = { type = "boolean" }
 question = { type = "string" }
 version = { type = "integer" }
 option = { type = "integer" }

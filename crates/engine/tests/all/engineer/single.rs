@@ -805,6 +805,7 @@ fn a_version_of_a_block_the_installed_flow_no_longer_has_is_passed_over_and_the_
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
     }
     let plan = [

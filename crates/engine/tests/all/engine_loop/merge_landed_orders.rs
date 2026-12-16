@@ -91,6 +91,7 @@ fn a_landing_learned_while_the_run_rests_paused_by_a_person_ends_the_work_as_mer
         why: None,
         waits_for: vec![],
         batch: None,
+        waits_on_owner: false,
     });
     w.on(settled(true));
     let effects = w.on(failed(merge, decide::run::Failure::Other));
@@ -227,6 +228,7 @@ fn event_of(w: &W, step: Step) -> Option<Event> {
             why: None,
             waits_for: vec![],
             batch: None,
+            waits_on_owner: false,
         }),
         Step::MainMoves => Some(wrote("main", Outsider::Outside, true, None)),
         Step::Cancel => (!in_merge && !w.work.merge_may_have_landed()).then_some(Event::Cancelled { why: None }),

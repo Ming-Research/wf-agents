@@ -2368,6 +2368,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         engine::handle_held(&flow, &mut work, Time(0).into(), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
@@ -2473,6 +2474,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         // Each step: its time, and what happens then, with the gate of the agents' slots; `None` is the round's failure.
         let steps: Vec<(u64, Option<Event>, Gate)> = vec![
@@ -2590,6 +2592,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
         let from = 1_000 * built.place;
         for k in 1..=days * 6 {

@@ -91,6 +91,8 @@ pub struct Written<'a> {
 pub struct Paused {
     pub why: Option<String>,
     pub waits_for: Vec<u64>,
+    /// The pause waits on the owner, `why` saying what they are to decide.
+    pub waits_on_owner: bool,
 }
 
 /// The new item, with what is written for it: each text, then each file's content, then each choice, in the order
@@ -150,6 +152,7 @@ pub fn new_item(
         follow: true,
         under: Vec::new(),
         root: false,
+        waits_on_owner: paused.waits_on_owner,
     })
 }
 

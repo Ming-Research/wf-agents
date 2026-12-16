@@ -1256,6 +1256,26 @@ pub fn engine_hold_before(records: &Records, before: Option<Seq>) -> Option<&Pau
     Some(records.pauses.at(held))
 }
 
+/// The pause that waits on the owner and holds the work, beneath any pause made after it: of the pauses since the work
+/// was last let on, the latest that waits on the owner ([`Pause::waits_on_owner`]). None where none does since. As with
+/// the engine's hold, a letting on lifts every pause that stands, so a pause made over this one does not lift it.
+pub fn owner_hold(records: &Records) -> Option<&Pause> {
+    owner_hold_before(records, None)
+}
+
+/// The pause that waits on the owner and holds the work ([`owner_hold`]), on the records as they stood before the place
+/// `before`, or as they stand where none is given: read back from the latest pause before it, as far as the last
+/// letting on, through the index kept of the records.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
+pub fn owner_hold_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
+    let held = records.with_index(|index, _, _| {
+        let read = pauses_read(records, index, before);
+        let mut since = (read.iter().rev().copied()).take_while(|&i| records.pauses.at(i).paused);
+        since.find(|&i| records.pauses.at(i).waits_on_owner)
+    })?;
+    Some(records.pauses.at(held))
+}
+
 /// The positions of the pauses and lettings on before the place `before`, or of them all where none is given, in the
 /// order of their places, as the index kept of the records holds them: those before the place found by halving them.
 fn pauses_read<'i>(records: &Records, index: &'i Index, before: Option<Seq>) -> Part<'i, usize> {

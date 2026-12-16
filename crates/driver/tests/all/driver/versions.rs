@@ -927,6 +927,7 @@ fn a_save_the_store_did_not_take_leaves_a_moved_work_read_through_its_moves() {
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     let got = h
         .dm()
@@ -989,6 +990,7 @@ fn a_work_that_ended_on_an_earlier_version_before_it_was_let_go_of_is_asked_to_b
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     let got = h.refused(|d, now| d.happened(now, work, owner).map(drop));
     assert_eq!(refusal(got), engine::Refused::HasEnded(End::Cancelled));
@@ -997,6 +999,7 @@ fn a_work_that_ended_on_an_earlier_version_before_it_was_let_go_of_is_asked_to_b
         why: Some("The engine says.".to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     assert_eq!(h.on(work, engine), Vec::<Todo>::new());
     assert!(h.on(work, Event::Released).is_empty());

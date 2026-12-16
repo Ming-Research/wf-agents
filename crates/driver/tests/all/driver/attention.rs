@@ -154,6 +154,7 @@ fn the_engine_pausing_a_work_for_its_reason_is_a_line_and_the_owner_pausing_one_
                 why,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             },
         );
         // Its round under way, the work goes on until the round ends.
@@ -303,6 +304,7 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_a_line_and_again_when_that_item_
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     // Its round under way, the item goes on until the round ends.
@@ -1091,6 +1093,7 @@ fn a_work_the_engine_paused_while_it_waits_for_a_tool_rests_for_a_person_from_th
             why: Some("it spent more than it may".to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     assert!(matches!(h.decision(w), Decision::Wait { .. }), "{:?}", h.decision(w));
@@ -1162,6 +1165,7 @@ fn the_owners_pause_that_waited_for_items_is_a_line_once_each_has_ended_and_neve
             why: Some("after a and b".to_string()),
             waits_for: vec![a.0, b.0],
             batch: None,
+            waits_on_owner: false,
         },
     );
     let first = since(&h, None);
@@ -1208,6 +1212,7 @@ fn the_owners_pause_that_waited_for_an_item_is_a_line_once_it_is_merged_outside_
             why: Some("after a".to_string()),
             waits_for: vec![a.0],
             batch: None,
+            waits_on_owner: false,
         },
     );
     let first = since(&h, None);
@@ -1243,6 +1248,7 @@ fn a_pause_that_is_over_is_given_again_to_the_same_mark_after_a_restart() {
                     why: None,
                     waits_for: vec![a.0],
                     batch: None,
+                    waits_on_owner: false,
                 },
             );
             work
@@ -1287,6 +1293,7 @@ fn a_pause_for_items_that_ended_already_is_a_line_at_once_and_one_that_waits_for
             why: None,
             waits_for: vec![a.0],
             batch: None,
+            waits_on_owner: false,
         },
     );
     let paused = Time(h.clock);
@@ -1297,6 +1304,7 @@ fn a_pause_for_items_that_ended_already_is_a_line_at_once_and_one_that_waits_for
             why: Some("for a reason alone".to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     let answer = since(&h, Some(&mark));
@@ -1584,6 +1592,7 @@ fn a_red_main_stands_when_the_work_waiting_for_it_is_paused_and_then_cancelled()
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     assert!(is_red(&h), "the work that waits for main is paused");

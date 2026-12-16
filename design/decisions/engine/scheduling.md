@@ -14,6 +14,11 @@ Pause all and the usual pause at start each use one batch, but Pause all and a n
 - replaced: The engine's pause of every work going on at every start, whatever the stop before it, was on main; the owner changed it, because an owner who restarts the engine on the page and chooses there that the works go on has seen the state.
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
+### decision a-pause-may-say-it-waits-on-the-owner
+A person's pause may say it waits on the owner, its reason saying what to decide: it counts among what waits on the owner, and an architect's act cannot let the work on.
+- rejected: an agent proposed letting the architect lift such a pause as it lifts the engine's, while the owner's switch is on; the architect rejected it for the owner, because it could then let on at once the work it paused for the owner, which only rules text would hold back.
+- rejected: an agent proposed an item on the flow `outside` for each decision a pause waits for, with no engine change; the architect rejected it for the owner, because each decision needs one more item, which the overseer must hand over before it counts, and the pause shows no wait on the owner.
+
 ### decision a-paused-work-holds-an-answer-and-answers-words
 A paused work runs a cell that has run for the owner's words to it; words to a cell that has not run, and answers to questions, wait until it is let on, and the cell then runs once for all.
 - replaced: An answer to a question running its cell while the work was paused, as the owner's words do, was on main; the owner changed it, because each answer ran a paid round of a work that could do nothing, and the cell asked again.

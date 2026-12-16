@@ -279,6 +279,7 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
             follow: false,
             under: Vec::new(),
             root: false,
+            waits_on_owner: false,
         };
         let (_, work, _, _) = add_under_home(&mut driver, work::Time(START), new).unwrap();
         driver

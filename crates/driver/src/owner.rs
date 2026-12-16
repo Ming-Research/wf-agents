@@ -5,9 +5,11 @@
 //! A work waits on the owner for: a question put to them that holds it, at its cell or at a precondition that only
 //! their answers make hold, as the check before the merge does; a cell at its limit, or its run; a
 //! precondition the owner makes hold by writing a block, as a review's verdict for them to rule on; a pause the engine
-//! made; and the agents' command line where it cannot run, which only the owner mends. Who can make a precondition
-//! hold is what the flow declares of each block, as the deciding code reads it ([`Maker::Owner`]). Nothing else is the
-//! owner's to end: a fault, a stalled work, the owner's own pause, a slot, a source outside the work, the project's
+//! made; a pause a person made for the owner to decide, which says what in its reason ([`decide::Pause::waits_on_owner`]),
+//! and which only the owner, or the overseer for them, lifts; and the agents' command line where it cannot run, which
+//! only the owner mends. Who can make a precondition hold is what the flow declares of each block, as the deciding code
+//! reads it ([`Maker::Owner`]). Nothing else is the owner's to end: a fault, a stalled work, a pause a person made that
+//! does not wait on the owner, such as the owner's own, a slot, a source outside the work, the project's
 //! turn, the wait every work shares for any other cause, which the engine lifts by itself, and the owner's own pause of
 //! every work, which is the owner's and is said and lifted where it is set.
 //!
@@ -30,6 +32,8 @@ use crate::Kept;
 
 /// The key of the engine's pause.
 pub const PAUSE: &str = "pause";
+/// The key of a pause a person made for the owner to decide.
+pub const DECIDES: &str = "owner-decides";
 /// The key of a cell, or its run, at its limit.
 pub const LIMIT: &str = "limit";
 /// The key of the agents' command line that cannot run.
@@ -118,6 +122,9 @@ pub(crate) fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
             Err(AnswerRefusal::OwnersOnly) => Reach::Leave,
             Err(AnswerRefusal::SwitchOff) => Reach::Untouched,
         },
+        // A pause that waits on the owner is theirs alone to lift, and lifting it lifts every pause that holds the work,
+        // the engine's too.
+        Ends::Resume if decide::owner_hold(&kept.work.records).is_some() => Reach::Untouched,
         Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume if answers => Reach::ClearOrLeave,
         Ends::Write { block, .. } if kept.flow.blocks.get(block).is_some_and(flow::Block::architect_writes) => {
             Reach::ClearOrLeave
@@ -239,6 +246,24 @@ pub fn waits(
             None => words.no_reason.clone(),
         };
         push(&mut waits, PAUSE.to_string(), why, Ends::Resume);
+    }
+    // A pause a person made for the owner holds the work for them, whoever paused it again over it: its reason says what
+    // the owner is to decide, and who made it is said as the record keeps it.
+    if pause_holds
+        && ended.is_none()
+        && let Some(pause) = decide::owner_hold_before(records, before)
+    {
+        let by = match kept.work.acted_for(pause.at).map(|acted| &acted.by) {
+            Some(Actor::Owner) => words.by_owner.clone(),
+            Some(Actor::Session(name)) => fill(&words.by_session, &[("name", name.as_str())]),
+            Some(Actor::Architect { project, .. }) => fill(&words.by_architect, &[("project", project.as_str())]),
+            None => words.by_unknown.clone(),
+        };
+        // default: the engine keeps no pause that waits on the owner without its reason (`Refused::NoReasonForTheOwner`),
+        // so a record that has none says what it has, which is nothing beside who paused it.
+        let reason = sentence(pause.why.as_deref().unwrap_or_default());
+        let why = fill(&words.owner_pause, &[("by", &by), ("reason", &reason)]);
+        push(&mut waits, DECIDES.to_string(), why, Ends::Resume);
     }
     if ended.is_some() {
         return waits;
@@ -729,6 +754,7 @@ mod tests {
             why: why.map(str::to_string),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
     }
 
@@ -740,6 +766,7 @@ mod tests {
             why: Some(why.to_string()),
             waits_for: Vec::new(),
             batch: Some(1),
+            waits_on_owner: false,
         });
     }
 
@@ -1018,6 +1045,7 @@ mod tests {
                 why: Some("Wait for the greeting.".to_string()),
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             });
             if let Some(by) = by {
                 work.moments.push(work::Moment {
@@ -1043,6 +1071,113 @@ mod tests {
             of(&over(None), &held),
             Vec::<Waiting>::new(),
             "a pause whose maker is not kept is the owner's"
+        );
+    }
+
+    /// The work, paused for the owner to decide this by the maker, `None` for one the record does not keep.
+    fn paused_for_owner(why: &str, by: Option<Actor>) -> Work {
+        let mut work = Work::default();
+        work.records.push_pauses(Pause {
+            paused: true,
+            at: Seq(30),
+            by: Pauser::Person,
+            why: Some(why.to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: true,
+        });
+        if let Some(by) = by {
+            work.moments.push(work::Moment {
+                from: Seq(30),
+                at: work::Time(30),
+                launch: None,
+            });
+            work.acted.insert(Seq(30), work::Acted::by(by));
+        }
+        work
+    }
+
+    // A pause a person made for the owner to decide is the owner's, said with who made it as the record keeps it and
+    // what they are to decide, and ended by letting the work on. Fails where such a pause waits on no one, as every
+    // person's pause did, where the maker is said as the owner, or where what to decide is left out.
+    #[test]
+    fn a_pause_a_person_made_for_the_owner_to_decide_is_the_owners_with_who_made_it_and_what_to_decide() {
+        let held = Decision::Paused { cell: "write".into() };
+        let architect = Actor::Architect {
+            project: "trial".to_string(),
+            work: 1,
+            run: RunId(1),
+            call: HaltId(1),
+        };
+        for (by, said) in [
+            (Some(architect), "The architect of trial"),
+            (Some(Actor::Session("overseer".to_string())), "The session overseer"),
+            (None, "Someone who was not kept"),
+        ] {
+            let work = paused_for_owner("Which account runs the cold build?", by);
+            let waits = of(&work, &held);
+            assert_eq!(keys(&waits), [DECIDES]);
+            assert_eq!(
+                waits[0].why,
+                format!("{said} paused the work until you decide. Which account runs the cold build?")
+            );
+            assert_eq!(waits[0].ends, Ends::Resume);
+        }
+    }
+
+    // Beneath a later pause of the engine's or a person's it still holds, and beside the engine's pause it is a wait of
+    // its own, so that each says its own reason; once the work is let on neither stands. The owner's own pause, with no
+    // such mark, is the owner's word and waits on no one.
+    #[test]
+    fn a_pause_for_the_owner_stands_beside_the_engines_and_beneath_later_pauses_until_the_work_is_let_on() {
+        let held = Decision::Paused { cell: "write".into() };
+        let push = |work: &mut Work, at: u64, paused: bool, by: Pauser, why: Option<&str>| {
+            work.records.push_pauses(Pause {
+                paused,
+                at: Seq(at),
+                by,
+                why: why.map(str::to_string),
+                waits_for: Vec::new(),
+                batch: None,
+                waits_on_owner: false,
+            });
+        };
+        let mut work = paused_for_owner("Which account runs the cold build?", None);
+        push(&mut work, 31, true, Pauser::Person, Some("Later."));
+        assert_eq!(keys(&of(&work, &held)), [DECIDES]);
+        push(&mut work, 32, true, Pauser::Engine, Some("It spent more than it may."));
+        assert_eq!(keys(&of(&work, &held)), [PAUSE, DECIDES]);
+        push(&mut work, 33, false, Pauser::Person, None);
+        assert_eq!(of(&work, &held), Vec::<Waiting>::new());
+        let mut owners_own = Work::default();
+        paused(&mut owners_own, Pauser::Person, Some("Not yet."));
+        assert_eq!(of(&owners_own, &held), Vec::<Waiting>::new());
+    }
+
+    // The architect owes nothing of a pause for the owner and can end none: its act of letting on lifts every pause
+    // that holds the work, so the engine's pause beside it is the owner's alone too. Fails where the switch makes either
+    // the architect's.
+    #[test]
+    fn what_an_architect_can_do_to_a_pause_for_the_owner_and_the_engines_beside_it_is_nothing() {
+        let waiting = |engine: bool| {
+            let mut work = paused_for_owner("Which account runs the cold build?", None);
+            if engine {
+                paused(&mut work, Pauser::Engine, Some("It spent more than it may."));
+            }
+            work
+        };
+        for answers in [false, true] {
+            assert_eq!(
+                reach_on(waiting(true), Some("one"), false, answers, &[], &Ends::Resume),
+                (Reach::Untouched, false)
+            );
+        }
+        // The engine's pause alone is the architect's to clear while the switch is on.
+        let mut engine_alone = Work::default();
+        paused(&mut engine_alone, Pauser::Engine, Some("It spent more than it may."));
+        assert_eq!(
+            reach_on(engine_alone, Some("one"), false, true, &[], &Ends::Resume),
+            (Reach::ClearOrLeave, true)
         );
     }
 
@@ -1183,9 +1318,21 @@ mod tests {
     /// What an act of the architect can do to a wait that ends this way, of a work of a project (or of none) on the
     /// flow of `flow()` with the owner-only questions and the root as given, the switch as given.
     fn reach_of(project: Option<&str>, root: bool, answers: bool, only: &[&str], ends: &Ends) -> (Reach, bool) {
+        reach_on(Work::default(), project, root, answers, only, ends)
+    }
+
+    /// [`reach_of`] of this work, as its records stand.
+    fn reach_on(
+        work: Work,
+        project: Option<&str>,
+        root: bool,
+        answers: bool,
+        only: &[&str],
+        ends: &Ends,
+    ) -> (Reach, bool) {
         let mut flow = flow();
         flow.owner_only_questions = only.iter().map(|name| name.to_string()).collect();
-        let (head, work) = (head(), Work::default());
+        let head = head();
         let mut item = item();
         item.project = project.map(str::to_string);
         let installed = crate::On::installed_flow(&flow);

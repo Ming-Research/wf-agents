@@ -583,6 +583,7 @@ fn what_was_gathered_waits_out_a_pause_and_runs_k1_once_the_work_is_let_on() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     assert_eq!(w.on(paused), []);
     w.clock = came + GATHERS_FOR + 1_000;

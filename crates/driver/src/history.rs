@@ -4811,6 +4811,7 @@ mod tests {
                 why: paused.then(|| "it waits".to_string()),
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             });
         }
 
@@ -4826,6 +4827,7 @@ mod tests {
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             });
         }
 

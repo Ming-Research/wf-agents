@@ -299,6 +299,7 @@ fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_e
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         });
         let mut works = vec![&first.work, &second.work];
         // Of a file that keeps merges outside the engine, a third's message stands before the merge that ended it, so

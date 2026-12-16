@@ -137,6 +137,8 @@ fn every_list() -> Work {
             why: paused.then(|| "wait".to_string()),
             waits_for: if paused { vec![7] } else { Vec::new() },
             batch: None,
+            // The pause that waits on the owner is kept as one, and a letting on is not.
+            waits_on_owner: paused,
         });
         w.acted.insert(
             place,

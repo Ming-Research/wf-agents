@@ -2655,6 +2655,7 @@ fn a_judge_s_point_the_owner_ruled_on_is_held_as_no_change_to_its_maker() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     sim.hands_in(&round, &[("ok", "", Some("no")), ("talk", "Greet warmly.", None)]);
     sim.wrote("ok", "", Some("yes"), Outsider::Person);

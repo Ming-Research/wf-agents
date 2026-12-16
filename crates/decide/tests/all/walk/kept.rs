@@ -726,6 +726,7 @@ fn written_and_paused(versions: u64) -> Records {
                 why: None,
                 waits_for: Vec::new(),
                 batch: (paused && n % 2 == 1).then_some(n),
+                waits_on_owner: false,
             });
         }
     }

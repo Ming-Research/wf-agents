@@ -53,6 +53,9 @@ pub enum Event {
         waits_for: Vec<u64>,
         /// The batch the pause is one of, where it is a pause of every work going on ([`decide::Pause::batch`]).
         batch: Option<u64>,
+        /// Whether the pause waits on the owner ([`decide::Pause::waits_on_owner`]). A person's pause only, and one that
+        /// says why: any other is refused ([`Refused::NoReasonForTheOwner`]).
+        waits_on_owner: bool,
     },
     /// The work's item came to be followed: by the command line as it was added (`added`), or because someone asked,
     /// who may say why. One already followed adds nothing. A work that has ended takes it too.
@@ -502,6 +505,9 @@ pub enum Refused {
     NotToRelease,
     /// No pause holds the work, so letting it on changes nothing.
     NotPaused,
+    /// A pause that waits on the owner is a person's and says what the owner is to decide, in its reason: this one is
+    /// the engine's, or says nothing.
+    NoReasonForTheOwner,
     /// The work has ended, so a pause of it holds nothing back, a letting on of it lets nothing on, and (where it
     /// merged) a block a person writes to it is read by no cell, ever: what is asked changes nothing.
     HasEnded(decide::End),

@@ -689,6 +689,7 @@ fn add_trial_work(driver: &mut driver::Driver, project: &str, at: u64) -> store:
         follow: false,
         under: Vec::new(),
         root: false,
+        waits_on_owner: false,
     };
     let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
     work
@@ -1130,6 +1131,7 @@ fn asking_for(
         follow: false,
         under: Vec::new(),
         root: false,
+        waits_on_owner: false,
     };
     let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
     happened(driver, at, work, engine::Event::Resumed);
@@ -1403,6 +1405,7 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
         follow: false,
         under: Vec::new(),
         root: false,
+        waits_on_owner: false,
     };
     let (_, held, _, _) = crate::routes::add_under_home(&mut driver, work::Time(START + 55 * S), new).unwrap();
     let todos = driver

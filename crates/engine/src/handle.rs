@@ -559,6 +559,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             });
         }
         // A call for a person to answer is one no agent can make: the engine has no one to give it to. The carrier that
@@ -702,6 +703,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         )),
                         waits_for: Vec::new(),
                         batch: None,
+                        waits_on_owner: false,
                     });
                 }
             }
@@ -788,7 +790,12 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             why,
             waits_for,
             batch,
+            waits_on_owner,
         } => {
+            // A pause that waits on the owner says what the owner is to decide, as its reason, and is a person's.
+            if waits_on_owner && (by != Pauser::Person || why.as_deref().is_none_or(|why| why.trim().is_empty())) {
+                return Err(Refused::NoReasonForTheOwner);
+            }
             // The engine's pause of a work that has ended, as one a carrier asks for as a round of a cancelled work
             // ends, would hold back nothing and say what is not so: it adds nothing.
             if by == Pauser::Engine && end(work).is_some() {
@@ -806,6 +813,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 why,
                 waits_for,
                 batch,
+                waits_on_owner,
             });
         }
         Event::Followed { added, why } => {
@@ -912,6 +920,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             });
         }
         Event::Done { halt, result } => {
@@ -1182,6 +1191,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 why: Some(flow::agents::fill(let_go, &[("why", &flow::agents::sentence(&why))])),
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             });
         }
         Event::Released => {

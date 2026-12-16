@@ -135,6 +135,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
         follow: false,
         under: Vec::new(),
         root: false,
+        waits_on_owner: false,
     };
     let (number, work) = add_to(&mut service, item);
 

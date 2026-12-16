@@ -2810,6 +2810,10 @@ pub enum Act {
         why: Option<String>,
         #[serde(default)]
         waits_for: Vec<u64>,
+        /// Whether the pause waits on the owner, `why` saying what they are to decide: the command line sets it, the
+        /// owner's page does not.
+        #[serde(default)]
+        waits_on_owner: bool,
     },
     /// Lets the work on again, saying why where a reason is given: the owner's page gives none.
     Resume {
@@ -3001,6 +3005,9 @@ pub struct NewItem {
     /// The items its work's pause waits for to merge or be cancelled, where whoever adds it says.
     #[serde(default)]
     pub waits_for: Vec<u64>,
+    /// Whether its work's pause waits on the owner, `why` saying what they are to decide, where whoever adds it says.
+    #[serde(default)]
+    pub waits_on_owner: bool,
     /// Whether the owner follows it from the start: the command line sets it, so that what the architect adds is in the
     /// items the owner follows; the owner's page does not.
     #[serde(default)]
@@ -6102,9 +6109,14 @@ impl Act {
             },
             Act::LetGo { cell } => service::Act::LetGo { cell: CellId(cell) },
             Act::GoOn { halt } => service::Act::GoOn { halt: HaltId(halt) },
-            Act::Pause { why, waits_for } => service::Act::Pause {
+            Act::Pause {
+                why,
+                waits_for,
+                waits_on_owner,
+            } => service::Act::Pause {
                 why,
                 waits_for: waits_for.into_iter().map(ItemNumber).collect(),
+                waits_on_owner,
             },
             Act::Resume { why } => service::Act::Resume { why },
             Act::Cancel { why } => service::Act::Cancel { why },
@@ -6168,6 +6180,7 @@ impl NewItem {
                 .collect(),
             why: self.why,
             waits_for: self.waits_for.into_iter().map(ItemNumber).collect(),
+            waits_on_owner: self.waits_on_owner,
             follow: self.follow,
             under: self.under.into_iter().map(ItemNumber).collect(),
             root: self.root,
@@ -8532,6 +8545,7 @@ pub(crate) mod tests {
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             });
         }
 
@@ -10845,6 +10859,7 @@ pub(crate) mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         engine::handle_held(&flow, &mut work, Time(0).into(), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
@@ -11534,6 +11549,7 @@ pub(crate) mod tests {
             follow: false,
             under: vec![home],
             root: false,
+            waits_on_owner: false,
         };
         let (_, number, _, _) = driver.add(Time(1000), new, by).expect("the item is added");
         let levels = Levels::new(

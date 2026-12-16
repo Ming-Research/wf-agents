@@ -1863,6 +1863,7 @@ mod tests {
                 why: Some("it spent more than it may".to_string()),
                 waits_for: Vec::new(),
                 batch,
+                waits_on_owner: false,
             });
         }
         work
@@ -2092,6 +2093,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         engine::handle(&flow, &mut work, Time(5000).into(), paused).expect("the owner pauses it");
         let again = read(&work, &mut decided);
@@ -2869,6 +2871,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         held(&mut work, 500, paused, engine::Gate::Open);
         let wrote = Event::Wrote {
@@ -3640,6 +3643,7 @@ mod tests {
                     why: Some("It broke.".to_string()),
                     waits_for: Vec::new(),
                     batch: None,
+                    waits_on_owner: false,
                 });
             }
             let tally = tally_of(&work);

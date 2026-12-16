@@ -74,6 +74,7 @@ pub fn new_item(title: &str, depends_on: &[u64]) -> NewItem {
         follow: false,
         under: Vec::new(),
         root: false,
+        waits_on_owner: false,
     }
 }
 

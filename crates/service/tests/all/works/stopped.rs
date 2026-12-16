@@ -608,6 +608,7 @@ async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and
     let pause = Act::Pause {
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
+        waits_on_owner: false,
     };
     let (answer, taken) = act_on(&mut service, work, pause);
     let refused = Refusal::Failed(Failed::Unsaved(divergence()));

@@ -968,6 +968,7 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         };
         writes(&flow, &mut work, "deps", Outsider::Outside, Some("waiting"));
         assert_eq!(

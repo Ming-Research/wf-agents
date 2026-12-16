@@ -76,6 +76,7 @@ fn after_every_call_the_store_holds_what_the_driver_shows() {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     let todos = h.returns(wa, Came::asks(vec![tool("b")]));

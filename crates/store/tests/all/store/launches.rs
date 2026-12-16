@@ -185,6 +185,7 @@ fn a_moment_keeps_the_launch_that_took_it_and_loads_back_with_it() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     let id = {
         let saving = d.saving.as_mut().expect("the work is saved");
@@ -306,6 +307,7 @@ fn a_moment_naming_a_launch_the_store_does_not_hold_is_refused_and_the_work_stay
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     let before = d.work.clone();
     // A launch the store does not hold.

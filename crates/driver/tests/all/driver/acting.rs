@@ -775,6 +775,7 @@ fn a_refused_batch_makes_nothing_and_says_every_refusal() {
             item: Named::Item(other),
             why: "Wait.".to_string(),
             waits_for: Vec::new(),
+            waits_on_owner: false,
         },
     ];
     let batched = h.act_batch(keeper, call, "Tidy the items.", acts);
@@ -885,6 +886,7 @@ fn on_the_root_only_a_talk_and_its_dependencies_are_taken() {
             item: on_root,
             why: "Wait.".to_string(),
             waits_for: Vec::new(),
+            waits_on_owner: false,
         },
         BatchAct::Resume { item: on_root },
         BatchAct::Change {
@@ -1145,6 +1147,7 @@ fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the
             why: Some("A round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     h.checking = true;
@@ -1152,6 +1155,7 @@ fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the
         item: Named::Item(own),
         why: "Wait for the goodbye.".to_string(),
         waits_for: Vec::new(),
+        waits_on_owner: false,
     };
     let resume = || BatchAct::Resume { item: Named::Item(own) };
     // The root's call for a batch, made with the checks off.
@@ -1182,6 +1186,61 @@ fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the
     assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
     let held = decide::engine_hold(&h.d().work(work).expect("the work").work.records).expect("the engine's hold");
     assert_eq!(held.why.as_deref(), Some("A round failed."));
+}
+
+// A work paused for the owner to decide is let on by the owner alone, with the owner's switch on or off: a letting on
+// lifts every pause that holds the work, so it lifts the one made for the owner too. A pause for the owner and a letting
+// on in one batch, and a letting on in a batch after, are each refused; the owner's own letting on lifts it. Fails where
+// the switch lets the architect lift it, as it lifts the engine's, or only the latest pause is read.
+#[test]
+fn a_work_paused_for_the_owner_to_decide_is_let_on_by_the_owner_alone_whatever_the_switch_says() {
+    let mut h = harness();
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (own, work) = under(&mut h, "Greet the user", root);
+    h.let_on(work);
+    h.checking = true;
+    let pause = |for_owner: bool| BatchAct::Pause {
+        item: Named::Item(own),
+        why: "The owner decides which account runs it.".to_string(),
+        waits_for: Vec::new(),
+        waits_on_owner: for_owner,
+    };
+    let resume = || BatchAct::Resume { item: Named::Item(own) };
+    let call_for_a_batch = |h: &mut H| {
+        h.checking = false;
+        let call = asks(h, keeper);
+        h.checking = true;
+        call
+    };
+    h.set_architect_answers(true);
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Wait.", vec![pause(true), resume()]);
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::HeldForOwner(own))]);
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Wait.", vec![pause(true)]);
+    assert!(batched.made(), "{batched:?}");
+    let held = decide::owner_hold(&h.d().work(work).expect("the work").work.records).expect("a pause for the owner");
+    assert_eq!(held.why.as_deref(), Some("The owner decides which account runs it."));
+    for answers in [true, false] {
+        h.set_architect_answers(answers);
+        let call = call_for_a_batch(&mut h);
+        let batched = h.act_batch(keeper, call, "Go on.", vec![resume()]);
+        assert_eq!(
+            refusals(&batched),
+            [out(0, OutOfReach::HeldForOwner(own))],
+            "answering {answers}"
+        );
+    }
+    // A pause the architect makes over it does not lift it, and the owner's letting on does.
+    h.set_architect_answers(true);
+    let call = call_for_a_batch(&mut h);
+    let batched = h.act_batch(keeper, call, "Wait.", vec![pause(false)]);
+    assert!(batched.made(), "{batched:?}");
+    assert!(decide::owner_hold(&h.d().work(work).expect("the work").work.records).is_some());
+    h.let_on(work);
+    assert!(decide::owner_hold(&h.d().work(work).expect("the work").work.records).is_none());
+    assert!(!decide::paused(&h.d().work(work).expect("the work").work.records));
 }
 
 // An item of another project that no item of its own project depends on, as that project's root, would be drawn under
@@ -3060,6 +3119,7 @@ fn with_the_switch_on_a_let_on_and_a_pause_in_one_batch_take_the_engines_hold_of
             why: Some("A round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     h.checking = true;
@@ -3077,6 +3137,7 @@ fn with_the_switch_on_a_let_on_and_a_pause_in_one_batch_take_the_engines_hold_of
             item: Named::Item(own),
             why: "Wait for the overseer to mend the engine.".to_string(),
             waits_for: Vec::new(),
+            waits_on_owner: false,
         },
     ];
     let batched = h.act_batch(keeper, call, "The engine failed the round.", acts);
@@ -3165,6 +3226,7 @@ fn resume_lifts_the_engines_pause_and_leaves_a_limit_the_work_waits_at() {
             why: Some("A round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     h.set_architect_answers(true);
@@ -3207,6 +3269,7 @@ fn go_on_and_a_pause_in_one_batch_take_a_limit_off_what_waits_on_the_owner() {
             item: Named::Item(own),
             why: "Wait for the overseer to mend the engine.".to_string(),
             waits_for: Vec::new(),
+            waits_on_owner: false,
         },
     ];
     let batched = h.act_batch(keeper, call, "The engine failed.", acts);
@@ -3232,6 +3295,7 @@ fn resume_go_on_and_a_pause_in_one_batch_take_both_holds_off_what_waits_on_the_o
             why: Some("A round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     h.set_architect_answers(true);
@@ -3248,6 +3312,7 @@ fn resume_go_on_and_a_pause_in_one_batch_take_both_holds_off_what_waits_on_the_o
             item: Named::Item(own),
             why: "Wait for the overseer to mend the engine.".to_string(),
             waits_for: Vec::new(),
+            waits_on_owner: false,
         },
     ];
     let batched = h.act_batch(keeper, call, "The engine failed.", acts);

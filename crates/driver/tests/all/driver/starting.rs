@@ -194,6 +194,7 @@ fn opened_with_no_work_going_on_it_pauses_nothing() {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     let (_, merged) = h.add_let_on(new_item("merged", &[], "plain"));

@@ -201,6 +201,7 @@ fn pauses(h: &mut H, work: WorkNumber) {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
 }

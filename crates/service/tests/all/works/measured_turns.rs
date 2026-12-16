@@ -149,6 +149,7 @@ async fn a_paused_measurement_clears_its_live_wait_and_cannot_report_a_previous_
     let pause = || Act::Pause {
         why: None,
         waits_for: Vec::new(),
+        waits_on_owner: false,
     };
     let started = status.borrow().pause;
     send(&mut trial, wait(10), Some(started));

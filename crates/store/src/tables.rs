@@ -727,7 +727,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
+            "SELECT at, paused, pauser, why, batch, waits_on_owner FROM pauses WHERE work = ?1 ORDER BY at",
             End::at("pauses"),
         ),
         &values,
@@ -738,6 +738,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<u64>>(4)?,
+                row.get::<_, bool>(5)?,
             ))
         },
     )?;
@@ -751,7 +752,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         &values,
         |row| Ok((Seq(row.get(0)?), row.get::<_, u64>(1)?)),
     )?;
-    for (at, paused, pauser, why, batch) in pauses {
+    for (at, paused, pauser, why, batch, waits_on_owner) in pauses {
         r.push_pauses(Pause {
             paused,
             at,
@@ -762,6 +763,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 .map(|(_, item)| *item)
                 .collect(),
             batch,
+            waits_on_owner,
         });
     }
     let cancels = rows(
@@ -2026,8 +2028,8 @@ pub(crate) fn save(
         let pauser = name("pauses", &e.by)?;
         execute(
             db,
-            "INSERT INTO pauses (work, at, paused, pauser, why, batch) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![w, e.at.0, e.paused, pauser, e.why, e.batch],
+            "INSERT INTO pauses (work, at, paused, pauser, why, batch, waits_on_owner) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![w, e.at.0, e.paused, pauser, e.why, e.batch, e.waits_on_owner],
         )?;
         for item in &e.waits_for {
             execute(

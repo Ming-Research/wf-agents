@@ -1184,6 +1184,7 @@ fn an_engine_pause_of_one_work_runs_the_architect_without_gathering() {
             why: Some("The round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     assert!(
@@ -1201,6 +1202,7 @@ fn engine_pause(why: &str) -> Event {
         why: Some(why.to_string()),
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     }
 }
 
@@ -1514,6 +1516,7 @@ fn a_question_that_stands_again_after_a_person_paused_the_work_is_not_told_again
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     );
     h.returns(work, Came::asks(vec![]));

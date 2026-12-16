@@ -17,6 +17,7 @@ fn ran_and_paused() -> (W, Seq, Seq) {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         }),
         vec![]
     );
@@ -107,6 +108,7 @@ fn a_note_written_to_a_cell_while_its_first_round_is_under_way_during_a_pause_ru
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     let (effects, opinions) = w.person_writes("opinions");
     assert_eq!(effects, vec![]);
@@ -140,6 +142,7 @@ fn a_run_for_what_a_person_wrote_that_started_before_the_pause_has_its_next_roun
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     // Entered again for the result, the writer still has the note to answer: the pause lets that run be.
     let effects = w.done(call);
@@ -160,6 +163,7 @@ fn a_cell_entered_for_its_results_and_no_note_is_held_while_a_later_cell_has_wha
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     // The writer ran for the request; its run given the tool's result waits for the work to be let on, whatever a
     // person writes for a cell after it.

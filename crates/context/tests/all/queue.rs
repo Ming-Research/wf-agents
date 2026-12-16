@@ -54,6 +54,7 @@ fn spoken(most: u32, items: &[u64]) -> (Sim, Given) {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     });
     for item in items {
         sim.wrote("talks", &told(*item), None, Outsider::Outside);

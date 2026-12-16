@@ -459,10 +459,11 @@ pub enum Act {
     /// Lets the run that reached its limit go on, as the engine's own result of this halt: [`GO_ON`].
     GoOn { halt: HaltId },
     /// Pauses the work as the owner does, saying why where they will, and the items the pause waits for to merge or be
-    /// cancelled.
+    /// cancelled. With `waits_on_owner` the pause waits on the owner, and `why` says what they are to decide.
     Pause {
         why: Option<String>,
         waits_for: Vec<ItemNumber>,
+        waits_on_owner: bool,
     },
     /// Lets the work on again, saying why where a reason is given: kept with who let it on. The owner's own letting on
     /// from the page gives none.
@@ -1916,7 +1917,11 @@ impl Service {
                     result: GO_ON.to_string(),
                 }
             }
-            Act::Pause { why, waits_for } => {
+            Act::Pause {
+                why,
+                waits_for,
+                waits_on_owner,
+            } => {
                 let own = (self.driver.work(work)).map(|kept| kept.item.number);
                 let waits_for = (self.driver.pause_waits(own, waits_for)).map_err(Refusal::Failed)?;
                 Event::Paused {
@@ -1924,6 +1929,7 @@ impl Service {
                     why,
                     waits_for,
                     batch: None,
+                    waits_on_owner,
                 }
             }
             Act::Resume { why } => {
@@ -4364,6 +4370,7 @@ mod tests {
                 follow: false,
                 under: vec![home],
                 root: false,
+                waits_on_owner: false,
             };
             let (reply, mut answer) = oneshot::channel();
             service

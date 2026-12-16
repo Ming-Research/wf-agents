@@ -96,6 +96,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "main_of_other",
             "main_failure_not_current",
             "held_by_engine",
+            "held_for_owner",
             "not_at_limit",
             "limit_removed",
             "limit_removed_many",
@@ -621,6 +622,7 @@ pub struct RefusedWhy {
     pub no_such_line: String,
     pub not_to_release: String,
     pub not_paused: String,
+    pub no_reason_for_the_owner: String,
     pub has_ended_cancelled: String,
     pub has_ended_merged: String,
     pub no_such_question: String,
@@ -919,6 +921,15 @@ pub struct OwnerWords {
     pub new_version: String,
     pub paused: String,
     pub no_reason: String,
+    /// A pause a person made for the owner to decide: `{by}` who made it, as one of the next four says, and `{reason}`
+    /// what the owner is to decide, a whole sentence.
+    pub owner_pause: String,
+    /// Who made a pause that waits on the owner: the owner, a session by `{name}`, the architect of `{project}`, or
+    /// someone the record does not keep.
+    pub by_owner: String,
+    pub by_session: String,
+    pub by_architect: String,
+    pub by_unknown: String,
     /// The works the engine paused together as it started again, `{works}` how many still are.
     pub held: String,
     pub agents: String,

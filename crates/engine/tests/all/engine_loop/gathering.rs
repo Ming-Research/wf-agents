@@ -93,6 +93,7 @@ fn a_pause_over_the_gathering_s_time_holds_the_finding_and_letting_on_runs_the_c
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     assert!(w.on(paused).is_empty());
 

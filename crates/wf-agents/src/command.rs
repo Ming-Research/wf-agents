@@ -118,6 +118,10 @@ pub(super) enum Command {
         /// An item its pause waits for to merge or be cancelled, by number; given once for each.
         #[arg(long = "waits-for", value_name = "ITEM")]
         waits_for: Vec<u64>,
+        /// The pause waits on the owner, and --why says what they are to decide: the owner's count of what waits on
+        /// them has it, and only the owner or the overseer lets the work on.
+        #[arg(long = "waits-on-owner", requires = "why")]
+        waits_on_owner: bool,
         #[command(flatten)]
         at: At,
     },
@@ -569,6 +573,10 @@ pub(super) enum Command {
         /// An item the pause waits for to merge or be cancelled, by number; given once for each.
         #[arg(long = "waits-for", value_name = "ITEM", conflicts_with = "all")]
         waits_for: Vec<u64>,
+        /// The pause waits on the owner, and --why says what they are to decide: the owner's count of what waits on
+        /// them has it, and only the owner or the overseer lets the work on.
+        #[arg(long = "waits-on-owner", requires = "why", conflicts_with = "all")]
+        waits_on_owner: bool,
         #[command(flatten)]
         at: At,
     },

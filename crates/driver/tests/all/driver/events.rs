@@ -256,6 +256,7 @@ fn a_pause_holds_back_only_what_would_begin_a_round() {
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             }
         ),
         vec![]
@@ -282,6 +283,7 @@ fn a_pause_holds_back_only_what_would_begin_a_round() {
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             }
         ),
         vec![]
@@ -340,6 +342,7 @@ fn a_round_sent_back_for_leaving_the_work_stalled_is_held_by_the_pause() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     assert_eq!(h.on(w, paused), vec![]);
     // The writer hands in no text: the merge would never run.

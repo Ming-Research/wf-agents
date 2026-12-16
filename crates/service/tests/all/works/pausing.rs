@@ -28,6 +28,7 @@ async fn a_pause_lets_the_round_under_way_end_and_its_calls_be_made_and_holds_th
             Act::Pause {
                 why: None,
                 waits_for: Vec::new(),
+                waits_on_owner: false,
             },
         )
         .unwrap();
@@ -58,6 +59,7 @@ async fn a_paused_work_begins_no_run() {
             Act::Pause {
                 why: None,
                 waits_for: Vec::new(),
+                waits_on_owner: false,
             },
         )
         .unwrap();
@@ -96,6 +98,7 @@ async fn a_letting_on_keeps_its_reason_and_the_architect_who_let_the_work_on() {
             Act::Pause {
                 why: None,
                 waits_for: Vec::new(),
+                waits_on_owner: false,
             },
         )
         .expect("the owner pauses it");
@@ -131,4 +134,38 @@ async fn a_letting_on_keeps_its_reason_and_the_architect_who_let_the_work_on() {
     let read = trial.work(work);
     assert_eq!(read.acted_for(architects), Some(&kept), "as the store keeps it");
     assert_eq!(read.acted_for(owners), Some(&Acted::by(Actor::Owner)));
+}
+
+// A pause a person makes for the owner to decide is kept as one, with the reason that says what, and one that says
+// nothing of what is to be decided is refused with the work as it was. Fails where the mark is dropped on the way to the
+// records, or a pause for the owner with no reason is taken.
+#[tokio::test(start_paused = true)]
+async fn a_pause_that_waits_on_the_owner_is_kept_as_one_with_its_reason_and_one_with_none_is_refused() {
+    let mut trial = Trial::open();
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    let pauses = trial.work(work).records.pauses.len();
+    let refused = trial.act(
+        work,
+        Act::Pause {
+            why: None,
+            waits_for: Vec::new(),
+            waits_on_owner: true,
+        },
+    );
+    assert!(refused.is_err(), "a pause for the owner says what they are to decide");
+    assert_eq!(trial.work(work).records.pauses.len(), pauses);
+    trial
+        .act(
+            work,
+            Act::Pause {
+                why: Some("Which model runs the check?".to_string()),
+                waits_for: Vec::new(),
+                waits_on_owner: true,
+            },
+        )
+        .unwrap();
+    let kept = trial.work(work);
+    let held = decide::owner_hold(&kept.records).expect("the pause waits on the owner");
+    assert_eq!(held.why.as_deref(), Some("Which model runs the check?"));
 }

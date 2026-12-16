@@ -153,6 +153,45 @@ async fn an_item_is_added_paused_with_its_reason_and_the_items_its_pause_waits_f
     );
 }
 
+// A pause that waits on the owner says in its reason what the owner is to decide: the work's waits on the owner hold one
+// that says who paused it and what to decide, and the owner's letting on takes it away. One with no reason is refused
+// and keeps nothing, as the page has no way to say what the owner is to decide.
+#[tokio::test(start_paused = true)]
+async fn a_pause_that_waits_on_the_owner_is_one_of_the_works_waits_until_the_owner_lets_the_work_on() {
+    let running = running();
+    let router = &running.router;
+    add_item(router, &item("Greet")).await;
+    let waits = |page: &Value| page["summary"]["waits"].clone();
+    // The work was added paused with no reason: it waits on the owner for nothing.
+    assert_eq!(waits(&get_json(router, "/api/v1/works/2").await), json!([]));
+    let no_reason = json!({ "kind": "pause", "waitsOnOwner": true });
+    let (status, _) = post(router, "/api/v1/works/2/acts", &no_reason).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        waits(&get_json(router, "/api/v1/works/2").await),
+        json!([]),
+        "a refused pause keeps nothing"
+    );
+    let pause = json!({ "kind": "pause", "why": "Release it after the review?", "waitsOnOwner": true });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &pause).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    assert_eq!(
+        waits(&get_json(router, "/api/v1/works/2").await),
+        json!([{
+            "key": "owner-decides",
+            "why": "You paused the work until you decide. Release it after the review?",
+            "ends": { "kind": "resume" },
+        }])
+    );
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    assert_eq!(waits(&get_json(router, "/api/v1/works/2").await), json!([]));
+}
+
 // A pause waits for an item until that item has merged or been cancelled. An item cancelled and then reopened has not
 // been cancelled, so the pause waits for it again: the work says it is open, and it is no candidate.
 #[tokio::test(start_paused = true)]

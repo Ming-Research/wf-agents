@@ -796,6 +796,7 @@ fn a_usage_limit_stands_across_a_restart_and_holds_the_rounds_of_its_account() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
+        waits_on_owner: false,
     };
     h.on(a, paused);
     let todos = h.restart();

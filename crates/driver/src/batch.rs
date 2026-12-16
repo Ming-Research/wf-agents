@@ -110,6 +110,8 @@ pub struct Adding {
     pub why: Option<String>,
     /// The items its pause waits for, to merge or be cancelled.
     pub waits_for: Vec<Named>,
+    /// Whether its pause waits on the owner, its words saying what they are to decide.
+    pub waits_on_owner: bool,
     /// Whether the owner follows it from the start.
     pub follow: bool,
 }
@@ -160,6 +162,8 @@ pub enum BatchAct {
         item: Named,
         why: String,
         waits_for: Vec<Named>,
+        /// Whether the pause waits on the owner, `why` saying what they are to decide.
+        waits_on_owner: bool,
     },
     /// Lifts the engine's pause of the item's work, as the owner does, while the owner has switched on that the
     /// architects answer; before that only the owner does.
@@ -267,6 +271,9 @@ pub enum OutOfReach {
     /// The item's work was paused by the engine, and not let on since, whatever pause was made over the engine's, and
     /// the owner has not switched on that the architects answer: the owner alone lets it on, or reopens it.
     HeldByEngine(ItemNumber),
+    /// The item's work is paused with a pause that waits on the owner, whatever else holds it: only the owner, or the
+    /// overseer for them, lets it on, and the owner's switch does not change that. A let-on lifts every pause.
+    HeldForOwner(ItemNumber),
     /// The item's work is not at a limit that is the owner's to let it go on past.
     NotAtLimit(ItemNumber),
     /// The item's work waited at a limit when the batch began. The acts at these places, counted from zero,
@@ -1384,7 +1391,12 @@ impl OnCopies<'_> {
                 };
                 self.happened(at, item, wrote, &with_why, copies)
             }
-            BatchAct::Pause { item, why, waits_for } => {
+            BatchAct::Pause {
+                item,
+                why,
+                waits_for,
+                waits_on_owner,
+            } => {
                 let item = self.reached(copies, adds, item)?;
                 let mut waits: Vec<u64> = Vec::with_capacity(waits_for.len());
                 for on in waits_for {
@@ -1402,6 +1414,7 @@ impl OnCopies<'_> {
                     why: Some(why),
                     waits_for: waits,
                     batch: None,
+                    waits_on_owner,
                 };
                 self.happened(at, item, paused, &acted, copies)
             }
@@ -1698,6 +1711,10 @@ impl OnCopies<'_> {
     /// whatever pause was made over the engine's, unless the owner has switched on that the architects answer: such a
     /// work is the owner's to let on or reopen ([`decide::engine_hold`]), and then the architect's too.
     fn not_held(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
+        // A pause that waits on the owner is theirs to lift, and letting a work on lifts every pause that holds it.
+        if (self.held_of(copies, item)).is_some_and(|held| decide::owner_hold(&held.work.records).is_some()) {
+            return Err(BatchRefused::OutOfReach(OutOfReach::HeldForOwner(item)));
+        }
         let held = (self.held_of(copies, item)).is_some_and(|held| decide::engine_hold(&held.work.records).is_some());
         match held && !self.driver.architect_answers() {
             true => Err(BatchRefused::OutOfReach(OutOfReach::HeldByEngine(item))),
@@ -2094,6 +2111,7 @@ impl OnCopies<'_> {
             why: Some(adding.why.unwrap_or_else(|| self.why.to_string())),
             waits_for: waits,
             batch: None,
+            waits_on_owner: adding.waits_on_owner,
         };
         let mut first = vec![(pause, true)];
         if adding.follow {

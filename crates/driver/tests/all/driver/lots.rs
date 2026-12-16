@@ -240,6 +240,7 @@ fn pauses(h: &mut H, work: WorkNumber) -> Vec<Todo> {
             why: None,
             waits_for: Vec::new(),
             batch: None,
+            waits_on_owner: false,
         },
     )
 }

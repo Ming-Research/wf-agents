@@ -149,6 +149,7 @@ pub(super) fn every_kind() -> Records {
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             },
             Pause {
                 paused: false,
@@ -157,6 +158,7 @@ pub(super) fn every_kind() -> Records {
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
+                waits_on_owner: false,
             },
         ]
         .into(),

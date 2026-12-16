@@ -600,6 +600,7 @@ fn history(d: &mut Driver) {
         why: Some("After the base.".to_string()),
         waits_for: vec![12, 14],
         batch: None,
+        waits_on_owner: false,
     });
     d.end(Came::asks(vec![tool("f")]));
     // The host could not carry the call out for now: it is held until a wait of the engine's, and asked for again.
