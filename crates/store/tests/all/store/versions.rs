@@ -713,8 +713,19 @@ fn a_file_before_what_the_owner_follows_was_kept_is_migrated_with_a_work_followe
     };
     // The first work has read the first of its replies; the second has none that says something; the third has a first
     // reply that says nothing and a second that does.
-    let (partly_read, silent, silent_first) = (made(), made(), made());
-    let (old, _) = super::opening::kept_in_flows("202611281200", &[&partly_read, &silent, &silent_first], &[flow]);
+    let (partly_read, silent, mut silent_first) = (made(), made(), made());
+    // The latest outline has a different prefix and a suffix. Only the whitespace between them is the answer.
+    let later = KeptFlow {
+        outline: r#"{"name":"judged","cells":[{"id":"write","words":{"block":"text","writes":[["reply","Reply 「{reply}」"]]}}]}"#.to_string(),
+        ..kept("c", &[("flow.toml", "c")])
+    };
+    silent_first.onto(
+        Time(START + 1_000_000).into(),
+        Some("c".to_string()),
+        Reading::default(),
+    );
+    let (old, _) =
+        super::opening::kept_in_flows("202611281200", &[&partly_read, &silent, &silent_first], &[flow, later]);
     let file = Connection::open(&old.path).expect("the database opens");
     let replies: Vec<i64> = {
         let mut query = file
@@ -747,12 +758,15 @@ fn a_file_before_what_the_owner_follows_was_kept_is_migrated_with_a_work_followe
         [replies[0] + 1, replies[0]],
     )
     .expect("the read is kept");
-    for (work, said_nothing) in [(2, &replies[..]), (3, &replies[..1])] {
+    for (work, said_nothing, content) in [
+        (2, &replies[..], "An agent:\n\n"),
+        (3, &replies[..1], "Reply 「\t\u{3000}」"),
+    ] {
         for at in said_nothing {
             let changed = file
                 .execute(
-                    "UPDATE contents SET content = 'An agent:\n\n' WHERE work = ?1 AND block = 'text' AND version = ?2",
-                    [work, *at],
+                    "UPDATE contents SET content = ?3 WHERE work = ?1 AND block = 'text' AND version = ?2",
+                    rusqlite::params![work, *at, content],
                 )
                 .expect("the answer is made to say nothing");
             assert_eq!(changed, 1, "the work {work} has no content of the reply at {at}");

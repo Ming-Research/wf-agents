@@ -4,7 +4,6 @@
 
 mod actors;
 mod asked_at_finish;
-mod bridge_and_refusals;
 mod cache_written;
 mod changes;
 mod declarations;
@@ -27,6 +26,7 @@ mod only_added;
 mod opening;
 mod overseer_messages;
 mod parts;
+mod refusals;
 mod remarks;
 mod results_kept;
 mod round_trip;

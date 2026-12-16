@@ -8,17 +8,12 @@
 //! meet. A database that holds the name of a migration the program does not have was made by another program and is
 //! not opened, and neither is one that has tables and no record of what was done to them.
 //!
-//! A migration is SQL alone. The four that also carry rows across by a step of the store ([`STEPS`]) are the ones of
-//! the days before the names; a need that SQL cannot meet is a question of design, not a line there.
-//!
-//! The bridge from the numbering the migrations had before the names ([`bridge`]) is for the database the installation
-//! already had, and for the copies of it taken before. It goes, together with [`STEPS`], [`LEGACY_LAST`], and the table
-//! `schema_version` that the tests' first schema (`tests/all/store/schema-1.sql`) makes, when no database or copy that
-//! holds a version number is to be opened any more.
+//! New migrations consist of SQL alone. Four older migrations also use the store's Rust code to carry records into
+//! their new tables before their names are recorded.
 
 use std::collections::BTreeSet;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 use crate::{Fault, SCHEMA, mains, tables};
 
@@ -26,56 +21,35 @@ mod built {
     include!(concat!(env!("OUT_DIR"), "/migrations.rs"));
 }
 
-/// A step of the store after a migration's SQL.
-pub type Step = fn(&Connection) -> Result<(), Fault>;
-
-/// A migration: its name, the SQL that brings a database one migration further, and the step of the store that runs
-/// after it, where it has one.
+/// A migration's name and SQL.
 #[derive(Clone, Copy)]
 pub struct Migration {
     pub name: &'static str,
     pub sql: &'static str,
-    pub then: Option<Step>,
 }
 
-/// The last migration made before the migrations had names for the store to go by: a database with the version `v` of
-/// the old numbering has done the first `v - 1` migrations up to this one, in the order of their names.
-pub const LEGACY_LAST: &str = "202611301400-keep-what-the-engine-read-of-the-nightly-workflows.sql";
-
-/// How many migrations there are up to [`LEGACY_LAST`], the last version of the old numbering being one more.
-const LEGACY_COUNT: usize = 49;
-
-/// The steps of the store that go with the migrations of the old numbering, by the name of the migration, which a test
-/// holds to the names the build lists. No migration is added to it.
-const STEPS: &[(&str, Step)] = &[
-    (
-        "202611151600-say-whether-a-version-holds-anything.sql",
-        tables::fill_empty,
-    ),
-    ("202611261700-keep-the-main-dependency-of-each-item.sql", mains::mark),
-    (
-        "202611281200-keep-what-the-owner-follows-and-clears-in-place-of-what-the-owner-read.sql",
-        tables::follow_what_has_unread_replies,
-    ),
-    (
-        "202611281510-place-each-message-of-a-talk-in-the-order-of-its-items-work.sql",
-        tables::place_the_talks_messages,
-    ),
-];
-
-/// The table of the migrations done, as the schema makes it: the same, for a database that has the version numbering
-/// and not this table yet.
-const RECORD: &str = "CREATE TABLE migrations (name TEXT PRIMARY KEY)";
+impl Migration {
+    fn apply(&self, db: &Connection) -> Result<(), Fault> {
+        db.execute_batch(self.sql)?;
+        match self.name {
+            "202611151600-say-whether-a-version-holds-anything.sql" => tables::fill_empty(db),
+            "202611261700-keep-the-main-dependency-of-each-item.sql" => mains::mark(db),
+            "202611281200-keep-what-the-owner-follows-and-clears-in-place-of-what-the-owner-read.sql" => {
+                tables::follow_what_has_unread_replies(db)
+            }
+            "202611281510-place-each-message-of-a-talk-in-the-order-of-its-items-work.sql" => {
+                tables::place_the_talks_messages(db)
+            }
+            _ => Ok(()),
+        }
+    }
+}
 
 /// Every migration there is, in the byte order of the names.
 pub fn known() -> Vec<Migration> {
     built::MIGRATION_FILES
         .iter()
-        .map(|&(name, sql)| Migration {
-            name,
-            sql,
-            then: STEPS.iter().find(|(step, _)| *step == name).map(|&(_, then)| then),
-        })
+        .map(|&(name, sql)| Migration { name, sql })
         .collect()
 }
 
@@ -85,104 +59,65 @@ pub fn names() -> Vec<&'static str> {
 }
 
 /// What a database says of what was done to it.
-enum Record {
+pub(crate) enum Record {
     /// It has nothing at all.
     Empty,
     /// It has tables and the table of the migrations done, with these names.
     Names(BTreeSet<String>),
-    /// It has the version of the old numbering and no table of the migrations done.
-    Version(u32),
-    /// It has tables and neither.
+    /// It has objects and no table of the migrations done.
     Unrecorded,
 }
 
-fn has_table(db: &Connection, name: &str) -> Result<bool, Fault> {
-    Ok(db.query_row(
-        "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-        [name],
-        |row| row.get(0),
-    )?)
-}
-
-fn record(db: &Connection) -> Result<Record, Fault> {
+pub(crate) fn record(db: &Connection) -> rusqlite::Result<Record> {
     let objects: u64 = db.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))?;
     if objects == 0 {
         return Ok(Record::Empty);
     }
-    if has_table(db, "migrations")? {
-        let mut query = db.prepare("SELECT name FROM migrations")?;
-        let names = query.query_map([], |row| row.get::<_, String>(0))?;
-        return Ok(Record::Names(names.collect::<Result<_, _>>()?));
+    let has_record: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'migrations')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_record {
+        return Ok(Record::Unrecorded);
     }
-    if has_table(db, "schema_version")? {
-        let version: Option<u32> = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .optional()?;
-        // A version table with no row says nothing of what was done: it is a database with no record, refused as one.
-        return Ok(match version {
-            Some(version) => Record::Version(version),
-            None => Record::Unrecorded,
-        });
-    }
-    Ok(Record::Unrecorded)
+    let mut query = db.prepare("SELECT name FROM migrations")?;
+    let names = query.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(Record::Names(names.collect::<Result<_, _>>()?))
 }
 
 /// How many migrations the database says were done to it; none where it says nothing of them.
 pub(crate) fn done_count(db: &Connection) -> Result<Option<usize>, Fault> {
     Ok(match record(db)? {
         Record::Names(done) => Some(done.len()),
-        Record::Version(version) => Some((version as usize).saturating_sub(1)),
         Record::Empty | Record::Unrecorded => None,
     })
 }
 
-/// How many migrations a database made earlier has done, where opening it is to change it and not to refuse it; none
-/// for a new or a current one, and for one that is refused.
-pub(crate) fn to_do(db: &Connection, known: &[Migration]) -> Result<Option<usize>, Fault> {
-    Ok(match record(db)? {
+/// Checks that a database can be opened. Gives the number of migrations done if it needs migrating, or none if it is
+/// empty or current.
+pub(crate) fn to_do(recorded: &Record, known: &[Migration]) -> Result<Option<usize>, Fault> {
+    match recorded {
         Record::Names(done) => {
-            let unknown = done.iter().any(|name| !known.iter().any(|m| m.name == name.as_str()));
-            (!unknown && !known.iter().all(|m| done.contains(m.name))).then_some(done.len())
+            check_known(done, known)?;
+            Ok((!known.iter().all(|m| done.contains(m.name))).then_some(done.len()))
         }
-        Record::Version(version) => match (version as usize).checked_sub(1) {
-            Some(done) if done <= legacy(known).len() => Some(done),
-            _ => None,
-        },
-        Record::Empty | Record::Unrecorded => None,
-    })
+        Record::Empty => Ok(None),
+        Record::Unrecorded => Err(Fault::NoMigrationRecord),
+    }
 }
 
-/// The migrations of the old numbering, in the order of their names.
-fn legacy(known: &[Migration]) -> Vec<&'static str> {
-    let mut names: Vec<&'static str> = known
+fn check_known(done: &BTreeSet<String>, known: &[Migration]) -> Result<(), Fault> {
+    let unknown: Vec<String> = done
         .iter()
-        .map(|m| m.name)
-        .filter(|name| *name <= LEGACY_LAST)
+        .filter(|name| !known.iter().any(|m| m.name == name.as_str()))
+        .cloned()
         .collect();
-    names.sort_unstable();
-    names
-}
-
-/// Records the migrations of a database that has the version of the old numbering: the first `version - 1` of the old
-/// ones are done, and the table of the version gives way to the table of the migrations done.
-fn bridge(db: &Connection, known: &[Migration], version: u32) -> Result<BTreeSet<String>, Fault> {
-    let old = legacy(known);
-    if old.len() != LEGACY_COUNT {
-        return Err(Fault::Database(format!(
-            "the program has {} migrations up to {LEGACY_LAST}, and the old numbering has {LEGACY_COUNT}",
-            old.len()
-        )));
+    if unknown.is_empty() {
+        Ok(())
+    } else {
+        Err(Fault::UnknownMigrations(unknown))
     }
-    let done = match (version as usize).checked_sub(1) {
-        Some(done) if done <= old.len() => done,
-        _ => return Err(Fault::SchemaVersion(version)),
-    };
-    db.execute_batch(RECORD)?;
-    for name in &old[..done] {
-        db.execute("INSERT INTO migrations (name) VALUES (?1)", [name])?;
-    }
-    db.execute_batch("DROP TABLE schema_version")?;
-    Ok(old[..done].iter().map(|name| name.to_string()).collect())
 }
 
 /// Brings the database to the schema by the migrations in `known` that it lacks, each in the order of the names, and
@@ -202,24 +137,14 @@ pub fn bring(db: &Connection, known: &[Migration], stop_before: Option<&str>) ->
             return Ok(());
         }
         Record::Names(done) => done,
-        Record::Version(version) => bridge(db, &known, version)?,
         Record::Unrecorded => return Err(Fault::NoMigrationRecord),
     };
-    let unknown: Vec<String> = (done.iter())
-        .filter(|name| !known.iter().any(|m| m.name == name.as_str()))
-        .cloned()
-        .collect();
-    if !unknown.is_empty() {
-        return Err(Fault::UnknownMigrations(unknown));
-    }
+    check_known(&done, &known)?;
     for migration in known.iter().filter(|m| !done.contains(m.name)) {
         if stop_before.is_some_and(|stop| migration.name >= stop) {
             break;
         }
-        db.execute_batch(migration.sql)?;
-        if let Some(then) = migration.then {
-            then(db)?;
-        }
+        migration.apply(db)?;
         db.execute("INSERT INTO migrations (name) VALUES (?1)", [migration.name])?;
     }
     Ok(())
@@ -233,13 +158,7 @@ pub(crate) fn check_current(db: &Connection) -> Result<(), Fault> {
     let Record::Names(done) = record(db)? else {
         return Err(Fault::NoMigrationRecord);
     };
-    let unknown: Vec<String> = (done.iter())
-        .filter(|name| !known.iter().any(|m| m.name == name.as_str()))
-        .cloned()
-        .collect();
-    if !unknown.is_empty() {
-        return Err(Fault::UnknownMigrations(unknown));
-    }
+    check_known(&done, &known)?;
     let lacking: Vec<String> = (known.iter())
         .filter(|m| !done.contains(m.name))
         .map(|m| m.name.to_string())

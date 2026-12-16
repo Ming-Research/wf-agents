@@ -9,16 +9,17 @@ repository.workspace = true
 
 [dependencies]
 decide = { path = "../decide" }
-rusqlite.workspace = true
+nibkeep-sqlite-vfs.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 work = { path = "../work" }
 
 [dev-dependencies]
 # The tests make works by driving the engine's loop.
 engine = { path = "../engine" }
 flow = { path = "../flow" }
-tempfile.workspace = true
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
 

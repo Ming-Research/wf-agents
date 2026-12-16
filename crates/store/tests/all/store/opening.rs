@@ -29,6 +29,52 @@ fn a_new_file_is_made_with_the_schema_a_record_of_every_migration_and_a_write_ah
 }
 
 #[test]
+fn a_read_only_check_preserves_the_wal_beside_an_empty_main_file() {
+    let db = Db::new();
+    let writer = Connection::open(&db.path).expect("the database opens");
+    writer
+        .set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .expect("the WAL is kept on close");
+    writer
+        .execute_batch("PRAGMA journal_mode = wal; CREATE TABLE kept (number INTEGER); INSERT INTO kept VALUES (1);")
+        .expect("a record is committed to the WAL");
+    drop(writer);
+    let log = std::fs::read(db.path.with_extension("db-wal")).expect("SQLite left a WAL");
+    assert!(!log.is_empty());
+
+    // An incomplete restore left the log beside an empty main file. A check must leave the pair as it found it.
+    let target = Db::new();
+    let wal = target.path.with_extension("db-wal");
+    std::fs::write(&target.path, []).expect("an empty main file is made");
+    std::fs::write(&wal, &log).expect("the WAL is put beside it");
+    let scratch = TempDir::new().expect("a directory for the check");
+    assert!(Store::read_accounts(&target.path, scratch.path()).is_err());
+    assert_eq!(std::fs::metadata(&target.path).expect("the main file remains").len(), 0);
+    let left = std::fs::read(&wal).expect("the check leaves the WAL in place");
+    assert!(left == log, "the check leaves the WAL bytes unchanged");
+    assert!(!target.path.with_extension("db-shm").exists());
+    assert_eq!(std::fs::read_dir(scratch.path()).expect("scratch is listed").count(), 0);
+}
+
+#[test]
+fn the_named_migration_record_is_used_when_a_numbered_table_remains() {
+    let db = Db::new();
+    drop(db.open());
+    let file = Connection::open(&db.path).expect("the database opens");
+    file.execute_batch(
+        "CREATE TABLE schema_version (version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES (-1);",
+    )
+    .expect("an obsolete number is kept alongside the current names");
+    drop(file);
+
+    let scratch = TempDir::new().expect("a directory for the check");
+    assert_eq!(Store::read_works(&db.path, scratch.path()), Ok(vec![]));
+    drop(db.open());
+    assert_eq!(done(&db.path), all_migrations());
+    assert!(!before_migration::dir(&db.path).exists());
+}
+
+#[test]
 fn a_file_made_before_is_opened_with_what_it_holds() {
     let mut d = Driver::new();
     history(&mut d);
@@ -67,18 +113,62 @@ fn refused_and_left_as_it_was(db: &Db, fault: Fault) {
     );
 }
 
+fn first_schema_with_old_migration_number(file: &Connection) {
+    first_schema_in(file);
+    file.execute_batch(
+        "DROP TABLE migrations; CREATE TABLE schema_version (version INTEGER PRIMARY KEY); \
+         INSERT INTO schema_version VALUES (1);",
+    )
+    .expect("only the old number records the state of the first schema");
+}
+
 #[test]
-fn a_file_with_a_version_of_the_old_numbering_that_the_program_does_not_have_is_refused() {
-    for version in [0, 51, 999] {
-        let db = Db::new();
-        let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(&format!(
-            "CREATE TABLE schema_version (version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES ({version});"
-        ))
-        .expect("the database is made");
-        drop(file);
-        refused_and_left_as_it_was(&db, Fault::SchemaVersion(version));
-    }
+fn a_file_with_only_the_old_migration_number_is_refused_without_changing_it() {
+    let db = Db::new();
+    let file = Connection::open(&db.path).expect("the database opens");
+    first_schema_with_old_migration_number(&file);
+    drop(file);
+    let scratch = TempDir::new().expect("a directory for the read");
+    let bytes = std::fs::read(&db.path).expect("the database file is read");
+    let read = Store::read_works(&db.path, scratch.path()).err();
+    assert_eq!(std::fs::read(&db.path).expect("the database file is read"), bytes);
+    assert_eq!(std::fs::read_dir(scratch.path()).expect("scratch is listed").count(), 0);
+    let opened = Store::open(&db.path).err();
+    assert_eq!(
+        (read, opened),
+        (Some(Fault::NoMigrationRecord), Some(Fault::NoMigrationRecord))
+    );
+    assert_eq!(std::fs::read(&db.path).expect("the database file is read"), bytes);
+    assert!(!before_migration::dir(&db.path).exists());
+}
+
+#[test]
+fn refusing_a_file_with_only_the_old_migration_number_leaves_its_pending_wal_in_place() {
+    let db = Db::new();
+    let file = Connection::open(&db.path).expect("the database opens");
+    let mode: String = file
+        .pragma_update_and_check(None, "journal_mode", "wal", |row| row.get(0))
+        .expect("the database switches to a write-ahead log");
+    assert_eq!(mode, "wal");
+    file.pragma_update(None, "wal_autocheckpoint", 0)
+        .expect("automatic checkpoints are turned off");
+    file.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .expect("the writer leaves its log when it closes");
+    let bytes = std::fs::read(&db.path).expect("the database file is read");
+    first_schema_with_old_migration_number(&file);
+    drop(file);
+    let wal_path = db.path.with_extension("db-wal");
+    let wal = std::fs::read(&wal_path).expect("the writer left its log");
+    assert!(!wal.is_empty(), "the writer left pending changes");
+    assert!(std::fs::read(&db.path).expect("the database file is read") == bytes);
+
+    assert_eq!(Store::open(&db.path).err(), Some(Fault::NoMigrationRecord));
+    assert!(
+        std::fs::read(&db.path).expect("the database file is read") == bytes,
+        "refusing the database checkpointed its WAL into the main file"
+    );
+    assert!(std::fs::read(&wal_path).expect("the WAL is still there") == wal);
+    assert!(!before_migration::dir(&db.path).exists());
 }
 
 // A file that holds a name the program does not have is refused whether or not it also lacks a migration the program
@@ -120,9 +210,7 @@ fn a_file_with_tables_and_no_record_of_migrations_is_refused() {
     assert_eq!(tables, ["elsewhere".to_string()].into());
 }
 
-/// The first schema of the store, as databases were made with it before a pause said who paused the work and why: it
-/// has the table `schema_version`, which the migrations no longer keep, so that a file made with it is a database of the
-/// old numbering, which opening brings to the record of the migrations by name.
+/// The store's first tables with no migration name recorded yet.
 const SCHEMA_1: &str = include_str!("schema-1.sql");
 
 /// Runs `make` on the file in one transaction, as the store brings a file to its schema (`Store::start`). Outside a
@@ -136,12 +224,10 @@ pub(crate) fn in_one_transaction<T>(file: &Connection, make: impl FnOnce(&Connec
     made
 }
 
-/// Makes the first schema in a file and gives it the version 1, as the program kept it before the migrations had names.
+/// Makes a file ready for the first migration.
 pub(crate) fn first_schema_in(file: &Connection) {
     in_one_transaction(file, |file| {
         file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
     });
 }
 
@@ -226,7 +312,7 @@ pub(crate) fn migration(prefix: &str) -> &'static str {
     found[0]
 }
 
-/// Brings a file that holds the first schema and its version to what it was before the migration `prefix` names.
+/// Brings a file from the first schema to just before the named migration.
 pub(crate) fn migrate_before(file: &Connection, prefix: &str) {
     bring_in_one_transaction(file, Some(migration(prefix)));
 }
@@ -1475,7 +1561,7 @@ fn a_file_before_the_text_of_a_runs_observation_was_kept_in_its_row_is_migrated_
 fn kept_at_17(inverse: bool) -> Work {
     // Whether the version of the pattern's `empty` holds nothing in this work.
     let nothing = |empty: bool| empty != inverse;
-    let content = |empty: bool| if nothing(empty) { " \t\n" } else { "words" }.to_string();
+    let content = |empty: bool| if nothing(empty) { " \t\n\u{3000}" } else { "words" }.to_string();
     let mut d = Driver::new();
     d.on(Event::Wrote {
         block: "request".into(),
@@ -1999,16 +2085,60 @@ fn an_item_kept_before_items_could_continue_anything_is_opened_continuing_nothin
     assert_eq!(items[1].continues, Some(store::Continues::Pull(226)));
 }
 
+// Each opening has at least one earlier migration to undo. Reuse one database, advancing only when the bad row
+// has been taken out. A refusal must say which table could not be read, even when the row is not a dependency,
+// no reply needs its outline or there is no work to join to the talk.
+#[test]
+fn a_bad_change_outline_or_talk_stops_the_migrations_and_leaves_every_table_and_name_as_it_was() {
+    let file = Connection::open_in_memory().expect("a database in memory");
+    file.pragma_update(None, "foreign_keys", "ON")
+        .expect("the keys are enforced");
+    first_schema_in(&file);
+    migrate_before(&file, "202611261400");
+    file.execute_batch(
+        "INSERT INTO items (number, title, added) VALUES (1, 'one', 1), (2, 'two', 2);
+         INSERT INTO works (number, item, flow, added) VALUES (1, 1, 'judged', 1);",
+    )
+    .expect("one item has a work and the other lacks one");
+    let try_open = |table: &'static str| {
+        let before = dump_of(&file);
+        let fault = {
+            let tx = file.unchecked_transaction().expect("the opening begins");
+            store::bring(&tx, &store::known(), None).err()
+        };
+        assert_eq!(dump_of(&file), before, "after a fault in {table}");
+        (table, fault)
+    };
+    file.execute_batch(r#"INSERT INTO item_changes (item, n, at, change) VALUES (1, 1, 2, '{"Title":false}');"#)
+        .expect("the title has the wrong type");
+    let change = try_open("item_changes");
+    file.execute_batch(
+        "DELETE FROM item_changes;
+         INSERT INTO flows (version, name, files, outline) VALUES ('a', 'judged', '{}', '{');
+         INSERT INTO on_flow (work, at, version) VALUES (1, 1, 'a');",
+    )
+    .expect("the work used a flow whose outline is incomplete");
+    let outline = try_open("flows");
+    file.execute_batch("DELETE FROM on_flow; DELETE FROM flows;")
+        .expect("the bad outline is removed");
+    migrate_before(&file, "202611281200");
+    file.execute_batch("INSERT INTO item_talk (item, n, at, who, after, text) VALUES (2, 1, 3, 'Owner', 0, 'Hi');")
+        .expect("a message is kept without a work");
+    let talk = try_open("item_talk");
+    let failures: Vec<_> = [change, outline, talk]
+        .into_iter()
+        .filter(|(table, fault)| !matches!(fault, Some(Fault::Value { table: source, .. }) if source == table))
+        .collect();
+    assert!(failures.is_empty(), "wrong or missing refusals: {failures:?}");
+}
+
 #[test]
 fn a_migration_that_fails_leaves_the_file_as_it_was() {
     let db = Db::new();
     let file = Connection::open(&db.path).expect("the database opens");
     // A file of the first schema whose table of pauses is not the one the migration remakes.
-    file.execute_batch(
-        "CREATE TABLE schema_version (version INTEGER PRIMARY KEY); INSERT INTO schema_version VALUES (1); \
-         CREATE TABLE pauses (x INTEGER);",
-    )
-    .expect("the database is made");
+    file.execute_batch("CREATE TABLE migrations (name TEXT PRIMARY KEY); CREATE TABLE pauses (x INTEGER);")
+        .expect("the database is made");
     drop(file);
     let before = dump(&db.path);
     assert!(matches!(Store::open(&db.path), Err(Fault::Database(_))));
@@ -2017,6 +2147,125 @@ fn a_migration_that_fails_leaves_the_file_as_it_was() {
     let copies = before_migration::copies(&before_migration::dir(&db.path)).expect("the copies are listed");
     assert_eq!(copies.len(), 1);
     assert_eq!(dump(&copies[0]), before);
+}
+
+// Save the files as a stopped process would leave them, then roll back in the source database.
+fn interrupted_copy(source: &Db, tx: rusqlite::Transaction<'_>) -> Db {
+    tx.cache_flush().expect("SQLite writes the uncommitted pages");
+    let interrupted = Db::new();
+    std::fs::copy(&source.path, &interrupted.path).expect("the database is copied");
+    std::fs::copy(
+        source.path.with_extension("db-journal"),
+        interrupted.path.with_extension("db-journal"),
+    )
+    .expect("the rollback journal is copied");
+    tx.rollback().expect("the source transaction rolls back");
+    assert!(
+        std::fs::read(&interrupted.path).expect("the uncommitted database is read")
+            != std::fs::read(&source.path).expect("the committed database is read"),
+        "the interrupted file must contain uncommitted pages"
+    );
+    interrupted
+}
+
+#[test]
+fn opening_recovers_an_interrupted_migration_before_taking_its_backup_and_retrying() {
+    let source = Db::new();
+    let file = Connection::open(&source.path).expect("the database opens");
+    first_schema_in(&file);
+    let stop = "202612160509";
+    migrate_before(&file, stop);
+    let tx = file.unchecked_transaction().expect("the migration starts");
+    store::bring(&tx, &store::known(), None).expect("the migrations run without committing");
+    let interrupted = interrupted_copy(&source, tx);
+
+    interrupted.open();
+    let copies = before_migration::copies(&before_migration::dir(&interrupted.path)).expect("the copies are listed");
+    assert_eq!(copies.len(), 1);
+    assert_eq!(done(&copies[0]), done_before(stop));
+    assert_eq!(done(&interrupted.path), all_migrations());
+}
+
+#[test]
+fn an_interrupted_conversion_is_read_only_on_checks_and_matches_sqlite_recovery_on_refusal() {
+    check_conversion(false);
+}
+
+fn check_conversion(link: bool) {
+    fn files(db: &Db) -> BTreeMap<std::ffi::OsString, Vec<u8>> {
+        std::fs::read_dir(db.path.parent().expect("a directory"))
+            .expect("the directory is read")
+            .map(|entry| {
+                let entry = entry.expect("an entry");
+                (entry.file_name(), std::fs::read(entry.path()).expect("a file"))
+            })
+            .collect()
+    }
+    let source = Db::new();
+    let file = Connection::open(&source.path).expect("the database opens");
+    first_schema_with_old_migration_number(&file);
+    file.execute("INSERT INTO items (title, added) VALUES ('kept', 1)", [])
+        .expect("an item is committed");
+    let committed = dump_of(&file);
+    let tx = file.unchecked_transaction().expect("the write starts");
+    tx.execute_batch(
+        "UPDATE items SET title = 'uncommitted';
+         DROP TABLE schema_version;
+         CREATE TABLE migrations (name TEXT PRIMARY KEY);",
+    )
+    .expect("an item and the record change without committing");
+    let interrupted = interrupted_copy(&source, tx);
+    let before = files(&interrupted);
+    let reference = Db::new();
+    for (name, bytes) in &before {
+        std::fs::write(reference.path.with_file_name(name), bytes).expect("a second untouched copy");
+    }
+
+    let alias = Db::new();
+    let path = if link {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&interrupted.path, &alias.path).expect("a file symlink");
+        &alias.path
+    } else {
+        &interrupted.path
+    };
+    let scratch = TempDir::new().expect("a directory for the reads");
+    let works = Store::read_works(path, scratch.path()).err();
+    assert!(files(&interrupted) == before, "reading works changed the files");
+    assert_eq!(std::fs::read_dir(scratch.path()).expect("scratch is listed").count(), 0);
+    let accounts = Store::read_accounts(path, scratch.path()).err();
+    assert!(files(&interrupted) == before, "reading accounts changed the files");
+    assert_eq!(std::fs::read_dir(scratch.path()).expect("scratch is listed").count(), 0);
+    if link {
+        assert_eq!(
+            std::fs::read_dir(alias.path.parent().expect("a directory"))
+                .expect("the directory is listed")
+                .count(),
+            1
+        );
+        assert!(alias.path.is_symlink());
+    }
+    assert!(
+        matches!(works, Some(Fault::Database(_))) && matches!(accounts, Some(Fault::Database(_))),
+        "works {works:?}, accounts {accounts:?}"
+    );
+
+    // Only the writable opening permits rollback. Compare it with recovery of the same stationary files.
+    assert_eq!(dump(&reference.path), committed);
+    let recovered = files(&reference);
+    assert!(recovered != before, "SQLite did not need to recover the files");
+    assert_eq!(Store::open(path).err(), Some(Fault::NoMigrationRecord));
+    assert!(!before_migration::dir(&interrupted.path).exists());
+    assert!(
+        files(&interrupted) == recovered,
+        "the files differ from plain SQLite recovery"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn checks_through_a_file_symlink_see_the_interrupted_conversion() {
+    check_conversion(true);
 }
 
 /// A file made with the first version of the schema, which holds one item.
@@ -2142,4 +2391,85 @@ fn the_choice_for_the_works_kept_with_a_stop_is_one_of_two_words_in_a_new_file_a
             });
         assert_eq!(db.open().stops(), Ok(kept.to_vec()));
     }
+}
+
+#[test]
+fn a_lone_wal_with_the_committed_record_is_read_without_leaving_shared_memory() {
+    let db = Db::new();
+    let file = Connection::open(&db.path).expect("open");
+    file.execute_batch("PRAGMA journal_mode=wal; PRAGMA wal_autocheckpoint=0;")
+        .expect("a WAL");
+    file.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .expect("keep WAL");
+    first_schema_with_old_migration_number(&file);
+    drop(file);
+    let target = Db::new();
+    let wal = target.path.with_extension("db-wal");
+    std::fs::copy(&db.path, &target.path).expect("copy closed main");
+    std::fs::copy(db.path.with_extension("db-wal"), &wal).expect("copy closed WAL");
+    let main = std::fs::read(&target.path).expect("main");
+    let log = std::fs::read(&wal).expect("log");
+    assert!(!log.is_empty());
+    let scratch = TempDir::new().expect("scratch");
+    assert_eq!(
+        Store::read_accounts(&target.path, scratch.path()).err(),
+        Some(Fault::NoMigrationRecord)
+    );
+    assert_eq!(Store::open(&target.path).err(), Some(Fault::NoMigrationRecord));
+    assert!(std::fs::read(&target.path).expect("main") == main);
+    assert!(std::fs::read(&wal).expect("WAL") == log);
+    assert!(!target.path.with_extension("db-shm").exists());
+    assert!(!before_migration::dir(&target.path).exists());
+}
+
+#[test]
+fn a_work_committed_only_in_a_lone_wal_is_read_without_adding_files() {
+    let db = Db::new();
+    let store = db.open();
+    assert_eq!(store.works(), Ok(vec![]));
+    drop(store);
+    let writer = Connection::open(&db.path).expect("a writer opens the current database");
+    writer
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .expect("the WAL will not be checkpointed");
+    writer
+        .set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .expect("the writer will leave the WAL when it closes");
+    writer
+        .execute_batch(
+            "BEGIN; INSERT INTO items (number, title, added) VALUES (1, 'kept', 1);
+         INSERT INTO works (number, item, flow, added) VALUES (1, 1, 'judged', 1); COMMIT;",
+        )
+        .expect("the work is committed to the WAL");
+    drop(writer);
+    let target = Db::new();
+    let wal = target.path.with_extension("db-wal");
+    std::fs::copy(&db.path, &target.path).expect("copy the closed main file");
+    std::fs::copy(db.path.with_extension("db-wal"), &wal).expect("copy the closed WAL");
+    let main = std::fs::read(&target.path).expect("the main file is read");
+    let log = std::fs::read(&wal).expect("the WAL is read");
+    let scratch = TempDir::new().expect("a directory for the read");
+
+    assert_eq!(
+        Store::read_works(&target.path, scratch.path()),
+        Ok(vec![store::WorkHead {
+            number: WorkNumber(1),
+            item: ItemNumber(1),
+            flow: "judged".to_string(),
+            added: Time(1),
+        }])
+    );
+    assert!(std::fs::read(&target.path).expect("the main file is read") == main);
+    assert!(std::fs::read(&wal).expect("the WAL is read") == log);
+    let listed = std::fs::read_dir(target.path.parent().expect("a database directory"))
+        .expect("the database directory is read")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        listed,
+        [target.path, wal]
+            .map(|path| path.file_name().expect("a file name").to_owned())
+            .into()
+    );
+    assert_eq!(std::fs::read_dir(scratch.path()).expect("scratch is listed").count(), 0);
 }
