@@ -535,26 +535,33 @@ fn a_missing_or_changed_saved_result_fails_the_store_check() {
 #[test]
 fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_done() {
     let mut h = H::new();
+    // These cases have no dependencies on each other, so they can share one paused parent.
+    let (root, _) = h.add(H::root_new(support::PROJECT));
+    let (parent, _) = h.add(H::home_new(support::PROJECT, root));
+    let item = |title, flow| driver::NewItem {
+        under: vec![parent],
+        ..new_item(title, &[], flow)
+    };
     // A work with a round under way.
-    let (_, a) = h.add(new_item("a", &[], "judged"));
+    let (_, a) = h.add(item("a", "judged"));
     h.let_on(a);
     // A work resting at a call.
-    let (_, b) = h.add(new_item("b", &[], "judged"));
+    let (_, b) = h.add(item("b", "judged"));
     h.let_on(b);
     let todos = h.returns(b, Came::asks(vec![tool("search")]));
     assert_eq!(todos.len(), 1);
     // A cancelled work whose round is still to be stopped.
-    let (_, c) = h.add(new_item("c", &[], "short"));
+    let (_, c) = h.add(item("c", "short"));
     h.let_on(c);
     h.on(c, Event::Cancelled { why: None });
     // A work whose cell waits for a tool's result, though a person wrote what runs it since.
-    let (_, d) = h.add(new_item("d", &[], "plain"));
+    let (_, d) = h.add(item("d", "plain"));
     h.let_on(d);
     h.returns(d, Came::asks(vec![tool("search")]));
     h.on(d, wrote("request", Outsider::Person, None));
     // A work never let on, and a merged one.
-    let (_, e) = h.add(new_item("e", &[], "short"));
-    let (_, f) = h.add(new_item("f", &[], "plain"));
+    let (_, e) = h.add(item("e", "short"));
+    let (_, f) = h.add(item("f", "plain"));
     h.let_on(f);
     h.through(f);
     let before = h.state();
