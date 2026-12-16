@@ -67,6 +67,8 @@ class Local(http.server.BaseHTTPRequestHandler):
         text = json.dumps(messages)
         names = [t.get("name") for t in request.get("tools", [])]
         last = messages[-1]["content"]
+        if mode == "stream" and numbers(last):
+            text_seen.extend(b["text"] for b in last if b["type"] == "text" and numbers(b))
         recorded.append(("FIRST-ANSWER" in text, "LATER-ANSWER" in text,
                          "WORKSPACE-VALUE" in text, "UNRELATED-VALUE" in text, names, numbers(last)))
         print(mode, "request", len(recorded), recorded[-1][:-1], span(numbers(last)), flush=True)
@@ -143,6 +145,7 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(("127
     original = next((root / "profile").rglob(session + ".jsonl"))
     baseline = original.read_bytes(), snapshot(source)
     args = ["--resume", session, "--fork-session", "--resume-session-at", stop,
+            "--include-partial-messages", "--no-session-persistence",
             "--permission-mode", "dontAsk", "--replay-user-messages"]
     question = f"question @{other}"
     ok = True
@@ -153,7 +156,7 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(("127
         if mode == "native":
             path = directory / "sample.md"
             path.write_text(line_text(1, 2100))
-            responses = [tool("Read", file_path=str(path)), tool("Read", file_path=str(path), offset=2001),
+            responses = [tool("Read", file_path=str(path), limit=2000), tool("Read", file_path=str(path), offset=2001),
                          tool("Read", file_path=str(other)), dict(type="text", text="done")]
             events, code = run(directory, args + ["--tools", "Read"], question)
             results = [b for e in events if e["type"] == "user"
@@ -163,16 +166,20 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(("127
             details = [numbers(b) for b in results] == expected and results[-1].get("is_error")
         else:
             schema = dict(type="object", properties=dict(tools=dict(type="object"), outcome=dict(type="object")))
-            responses = [output(tools={"read": [{"path": "sample.md"}]}),
-                         output(tools={"read": [{"path": "sample.md", "from": 41}]}),
+            text_seen = []
+            chunks = [line_text(1, 2000) + "cut, next 2001", line_text(2001, 2100) + "end"]
+            responses = [output(outcome={}), output(tools={"read": [{"path": "sample.md"}]}),
+                         output(tools={"read": [{"path": "sample.md", "from": 2001}]}),
                          output(outcome={"outputs": {"found": "final"}})]
+            wanted = [item["input"] for item in responses]
             events, code = run(directory, args + ["--tools", "", "--json-schema", json.dumps(schema)],
-                               question, [line_text(1, 40) + "cut, next 41", line_text(41, 50) + "end"])
+                               "A question follows.", [question, *chunks])
             receipts = [numbers(e["message"]) for e in events if e["type"] == "user" and numbers(e["message"])]
             outputs = [e.get("structured_output") for e in events if e["type"] == "result"]
             print("stream receipts", list(map(span, receipts)))
-            expected = [list(range(1, 41)), list(range(41, 51))]
-            details = (receipts == expected and len(outputs) == 3 and outputs[-1] == {"outcome": {"outputs": {"found": "final"}}}
+            print("stream text matches", text_seen == chunks)
+            expected = [[], list(range(1, 2001)), list(range(2001, 2101))]
+            details = (receipts == expected[1:] and outputs == wanted and text_seen == chunks
                        and all(set(r[4]) <= {"StructuredOutput"} for r in recorded))
         same = baseline == (original.read_bytes(), snapshot(source))
         isolated = bool(recorded) and all(r[:4] == (True, False, False, False) for r in recorded)

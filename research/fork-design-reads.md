@@ -58,3 +58,18 @@ alone must never make an unrelated file available. For a reader in the engine, d
 tools, ask for ranges by structured return and send text back on the same input stream. Require
 the CLI to acknowledge each reply, the next request to include exactly those lines, and the
 program to return the final answer. Neither test establishes production isolation or billing.
+
+[First run](https://github.com/Ming-Research/wf-agents/actions/runs/49804123838).
+Both programs exited 0. The job exited 1. The native call without a limit returned all 2,100
+rows, so the request starting at 2,001 repeated the last 100. That disproves the probe's
+assumption of an automatic cut at 2,000. The native results and the next requests agreed.
+The unrelated read returned an error. In the stream case the CLI advertised only
+`StructuredOutput`, acknowledged lines 1–40 and 41–50 and sent them in the next two requests.
+The three results contained two requests and the final answer in order. Both forks kept the
+first answer, excluded the later answer and both outside markers, and left the source unchanged.
+
+Now give both paths the same 2,100 lines and explicitly limit the first native request to
+2,000. Keep the same expected native ranges. Also check the stream with the ordinary opening
+before its question, using replies that carry the same two ranges. Compare the text sent with
+the next model request byte for byte. Try both with session persistence off for the fork.
+Reject that setting if either loses the round, changes its source or cannot finish.
