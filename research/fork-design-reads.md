@@ -35,3 +35,26 @@ Separately, give the same fork point a hypothetical partial reply for a file fro
 the next line identified. Reject the continuation wording if no request resumes at that line.
 This probe gives the name. It cannot show independent file selection. Neither probe gives file
 contents or enables a tool. Both test the words alone.
+
+The two probes in W1441 used the same revised task. The first returned five paths in
+`tools.read`, the two principles files and the engine decisions on planning, items and host.
+These are five of the six that call 14 named. It left out the engine decisions on observations.
+The second got a hypothetical notice ending in `lines 1–40 · cut · next 41` for the host file.
+It returned that path with `from` set to 41. Both pass the wording criteria. The difference in
+selection is a reason to record the actual requests even when a fork names its next step.
+
+## Checking the transport
+
+Use a disposable hosted job with the CLI version recorded in W722's `measured.before` (2.1.334).
+As in [the earlier fork trial](fork-before-compaction.md), the endpoint is a local stand-in.
+Here it also supplies fixed model responses. The conversation and files are synthetic. Start
+both forks in separate directories at the first answer of a session that went on to a second.
+Reject either if the model request loses that answer, gains the second, includes a marker from
+the original workspace or another file, or changes the source session or workspace.
+
+For native Read, compare the lines in the tool result with those the next model request carries.
+Try a file longer than the first read, a continuation and an unrelated file. A private directory
+alone must never make an unrelated file available. For a reader in the engine, disable native
+tools, ask for ranges by structured return and send text back on the same input stream. Require
+the CLI to acknowledge each reply, the next request to include exactly those lines, and the
+program to return the final answer. Neither test establishes production isolation or billing.
