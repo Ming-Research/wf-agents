@@ -190,7 +190,7 @@ pub trait Rounds: Send + Sync {
     }
 }
 
-/// A fork of a round's session. Its origin, results and reports are taken from the work when the question is asked.
+/// A fork of a round's session. Its origin and results are taken from the work when the question is asked.
 /// It also holds the round's historical read-only rule and the accounts the fork could use when asked.
 #[derive(Clone, Debug)]
 pub struct Fork {
@@ -199,7 +199,6 @@ pub struct Fork {
     pub item: Item,
     pub origin: Option<driver::history::ForkOrigin>,
     pub results: Vec<ForkResultFile>,
-    pub prices: driver::prices::ForkPrices,
     pub run: RunId,
     pub round: usize,
     pub question: String,
@@ -247,6 +246,7 @@ pub struct ForkBegins {
     work: WorkNumber,
     /// The loop's channel; none where no loop records what a fork says, as where a carrier is tested alone.
     to: Option<mpsc::UnboundedSender<Message>>,
+    fixture_prices: driver::prices::ForkPrices,
     /// Whether the loop recorded that the fork began, which every copy of this says: a fork it recorded is ended by
     /// an entry of what it took, whatever it took ([`ForkBegins::recorded`]).
     recorded: Arc<AtomicBool>,
@@ -258,26 +258,28 @@ impl ForkBegins {
         ForkBegins {
             work,
             to: Some(to),
+            fixture_prices: driver::prices::ForkPrices::default(),
             recorded: Arc::default(),
         }
     }
 
     /// The way that says it to none, which agrees to every fork at once: for whoever tests a carrier with no loop to
     /// record the forks it asks.
-    pub fn to_none(work: WorkNumber) -> Self {
+    pub fn to_none(work: WorkNumber, prices: driver::prices::ForkPrices) -> Self {
         ForkBegins {
             work,
             to: None,
+            fixture_prices: prices,
             recorded: Arc::default(),
         }
     }
 
     /// Says that the fork of the round of this number of the run, the fork of this number of that round, begins, and
-    /// waits until the loop has recorded it. The loop refuses it, saying why, while the engine is to stop; so does
-    /// this where the loop has ended.
-    pub async fn begins(&self, run: RunId, round: usize, n: usize) -> Result<(), ForkFailed> {
+    /// waits for the loop to record it and give the price view at that point. The loop refuses it while the engine
+    /// is to stop, and a closed channel also refuses it.
+    pub async fn begins(&self, run: RunId, round: usize, n: usize) -> Result<driver::prices::ForkPrices, ForkFailed> {
         let Some(to) = &self.to else {
-            return Ok(());
+            return Ok(self.fixture_prices.clone());
         };
         let (reply, answer) = oneshot::channel();
         let message = Message::ForkBegins {
@@ -289,9 +291,9 @@ impl ForkBegins {
         };
         let ended = || ForkFailed::before_start("The engine has ended: no fork begins.", ForkPreparation::EngineEnded);
         to.send(message).map_err(|_| ended())?;
-        answer.await.map_err(|_| ended())??;
+        let prices = answer.await.map_err(|_| ended())??;
         self.recorded.store(true, Ordering::Relaxed);
-        Ok(())
+        Ok(prices)
     }
 
     /// Whether the loop has recorded that the fork began.
@@ -311,6 +313,8 @@ pub struct ForkLeft {
     pub run: RunId,
     pub round: usize,
     pub n: usize,
+    /// The first file of the next outstanding fork of this round, if any.
+    pub next_file: Option<usize>,
 }
 
 /// Why a fork could not be asked or gave no answer, what its program took where it ran, and how many processes it

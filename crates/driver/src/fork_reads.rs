@@ -1,4 +1,4 @@
-//! Counts the account and limit work inside normal fork preparation for the service tests.
+//! Counts the records and price summaries that fork preparation and pricing read.
 
 #[cfg(any(debug_assertions, test))]
 use std::cell::Cell;
@@ -17,6 +17,7 @@ pub struct Reads {
     pub earliest_searches: usize,
     pub tree_probes: usize,
     pub tree_probe_bound: usize,
+    pub price_summaries: usize,
 }
 
 #[cfg(any(debug_assertions, test))]

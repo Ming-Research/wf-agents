@@ -1758,6 +1758,9 @@ impl Inner {
         };
         let mut took = None;
         for n in left.n.. {
+            if left.next_file.is_some_and(|end| n >= end) {
+                break;
+            }
             let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
             if !at("message.md").exists() {
                 break;
@@ -2586,8 +2589,9 @@ impl Inner {
                 ))
             })?;
         }
+        let mut prices = None;
         let mut asked = self
-            .forked(fork, &made, begins.as_deref(), (&place.dir, &credential), true)
+            .forked(fork, &made, begins.as_deref(), (&place.dir, &credential), &mut prices)
             .await;
         // Its session's account at a usage limit the engine did not know of: once more under the one in use, which it
         // says, what the first cost and left counted with what the second does.
@@ -2604,7 +2608,7 @@ impl Inner {
             account = Some(fallback);
             asked = match credential {
                 Ok(credential) => {
-                    self.forked(fork, &made, begins.as_deref(), (&place.dir, &credential), false)
+                    self.forked(fork, &made, begins.as_deref(), (&place.dir, &credential), &mut prices)
                         .await
                 }
                 Err(why) => Err(ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable).into()),
@@ -2670,7 +2674,7 @@ impl Inner {
         made: &SessionLine,
         begins: Option<&str>,
         (dir, credential): (&Path, &Credential),
-        first: bool,
+        prices: &mut Option<driver::prices::ForkPrices>,
     ) -> Result<Forking, Unforked> {
         let using = self.using(&made.on.program)?;
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
@@ -2683,9 +2687,10 @@ impl Inner {
         // The first start of the fork is recorded before its program runs: a fork the engine ends before it records what
         // it took is found as the engine starts again, by this record and the files it names. The loop refuses it while
         // the engine is to stop. Another start of the same fork, under another account, is of the same record.
-        if first {
-            fork.began.begins(fork.run, fork.round, n).await?;
-        }
+        let prices = match prices {
+            Some(prices) => prices,
+            None => prices.insert(fork.began.begins(fork.run, fork.round, n).await?),
+        };
         let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
         if let Some(parent) = base.parent() {
             tokio::fs::create_dir_all(parent)
@@ -2774,7 +2779,7 @@ impl Inner {
         let mut cut = crate::held::Stop::told_by(fork.cut.clone());
         let ran = process::streamed(command, Some(start.stdin), None, &mut cut, Some(got_enough), &mut each).await;
         calls_in(&mut stream, &mut lines, &mut unread);
-        stream.learned = self.fork_prices(using.program.as_ref(), &fork.prices, &stream);
+        stream.learned = self.fork_prices(using.program.as_ref(), prices, &stream);
         for file in [&compacted, &words.waiting, &calls_at] {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
             let _ = tokio::fs::remove_file(file).await;
@@ -5401,14 +5406,13 @@ mod tests {
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             origin: None,
             results: Vec::new(),
-            prices: Default::default(),
             run: RunId(7),
             round: 1,
             question: "Which words can be read two ways?".to_string(),
             into: "found".to_string(),
             ended: false,
             accounts: Default::default(),
-            began: service::ForkBegins::to_none(WorkNumber(3)),
+            began: service::ForkBegins::to_none(WorkNumber(3), Default::default()),
             cut: tokio::sync::watch::channel(false).1,
         };
         let fork = with_fork_accounts(
@@ -5451,6 +5455,10 @@ mod tests {
     }
 
     fn fork_with_records(agents: &Agents, fork: &Fork, work: &Work) -> Fork {
+        fork_inputs(agents, fork, work).0
+    }
+
+    fn fork_inputs(agents: &Agents, fork: &Fork, work: &Work) -> (Fork, driver::prices::ForkPrices) {
         static OUTLINE: std::sync::OnceLock<flow::Outline> = std::sync::OnceLock::new();
         let outline = OUTLINE.get_or_init(|| flow::Outline::of(&engineer().0));
         let model_of =
@@ -5462,12 +5470,13 @@ mod tests {
             .and_then(|source| source.last.as_ref())
             .map(|last| tally.fork_prices(&last.on.program))
             .unwrap_or_default();
-        Fork {
+        let fork = Fork {
             origin,
             results: service::ForkResultFile::of_round(&tally, work, fork.run, fork.round),
-            prices,
+            began: service::ForkBegins::to_none(fork.work, prices.clone()),
             ..fork.clone()
-        }
+        };
+        (fork, prices)
     }
 
     fn default_fork_accounts() -> Vec<store::AccountRecord> {
@@ -5489,7 +5498,7 @@ mod tests {
         fork
     }
 
-    fn fork_left_from(fork: &Fork, n: usize) -> ForkLeft {
+    fn fork_left_from(fork: &Fork, n: usize, prices: driver::prices::ForkPrices) -> ForkLeft {
         ForkLeft {
             work: fork.work,
             program: fork
@@ -5497,10 +5506,11 @@ mod tests {
                 .as_ref()
                 .and_then(|origin| origin.last.as_ref())
                 .map(|last| last.on.program.clone()),
-            prices: fork.prices.clone(),
+            prices,
             run: fork.run,
             round: fork.round,
             n,
+            next_file: None,
         }
     }
 
@@ -6406,6 +6416,30 @@ mod tests {
     const FIRST_CALL: &str = r#"{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":9000,"output_tokens":10}},"parent_tool_use_id":null}"#;
     const SECOND_CALL: &str = r#"{"type":"assistant","message":{"id":"m2","model":"claude-sonnet-5-5","usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100,"output_tokens":20}},"parent_tool_use_id":null}"#;
 
+    #[test]
+    fn fork_prices_only_look_up_distinct_models_of_unreported_calls() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let (_, prices) = fork_inputs(&agents, &fork, &with_reports(fork_records()));
+        let program = agents.inner.using("claude").expect("Claude is configured").program;
+        let fit = |lines: &[&str]| {
+            let mut stream = cli::Stream::of(&program);
+            for line in lines {
+                stream.line(line.as_bytes());
+            }
+            let before = decide::entries_read();
+            let learned = agents.inner.fork_prices(program.as_ref(), &prices, &stream);
+            (decide::entries_read() - before, learned.len())
+        };
+        assert_eq!(fit(&[FIRST_CALL, FORK_STREAM[3], SECOND_CALL, FORK_STREAM[5]]), (0, 0));
+        assert_eq!(fit(&[FIRST_CALL, SECOND_CALL]), (1, 1));
+        let other = SECOND_CALL
+            .replace("claude-sonnet-5-5", "claude-opus-5-5")
+            .replace("\"m2\"", "\"m3\"");
+        assert_eq!(fit(&[FIRST_CALL, SECOND_CALL, &other]), (2, 1));
+    }
+
     #[tokio::test]
     async fn a_completed_fork_and_its_recovered_stream_count_the_same_usage() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -6415,7 +6449,10 @@ mod tests {
         write_program(&data, &[FORK_STREAM[0], FORK_STREAM[3], SECOND_CALL, &question]);
         let forked = agents.inner.fork(&fork).await.expect("the question was answered");
         assert!(forked.answer.is_some());
-        let recovered = agents.inner.fork_spent(&fork_left_from(&fork, 1)).await;
+        let recovered = agents
+            .inner
+            .fork_spent(&fork_left_from(&fork, 1, Default::default()))
+            .await;
         assert_eq!(
             (
                 recovered.uncached_tokens,
@@ -6427,6 +6464,44 @@ mod tests {
         assert_eq!(recovered.cache_written_tokens, Some(0));
         assert_eq!(recovered.usd_micros, 500_000);
         assert_eq!(forked.took, recovered);
+
+        let (fork, prices) = fork_inputs(&agents, &fork, &with_reports(fork_records()));
+        let base = kept::base(&data, fork.work, fork.run, fork.round);
+        let at = |what: &str| base.with_file_name(format!("{}.fork.2.{what}", name_of(&base)));
+        // Keep both calls in one unfinished span so that their order relative to the hook's write does not affect usage.
+        let printed = format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0]);
+        let hook = format!("{SECOND_CALL}\n");
+        let program = format!(
+            "#!/bin/sh\ncat > /dev/null\nprintf '%s' '{printed}'\nprintf '%s' '{hook}' > '{}'\n",
+            at("calls").display()
+        );
+        std::fs::write(data.join("program.sh"), program).expect("the stand-in supplies a hook call");
+        let failed = agents
+            .inner
+            .fork(&fork)
+            .await
+            .expect_err("the fork has calls and no results");
+        let live = failed.took.expect("the fork's partial spend");
+        assert_eq!(
+            (
+                live.uncached_tokens,
+                live.cache_written_tokens,
+                live.cached_tokens,
+                live.output_tokens
+            ),
+            (120, Some(0), 18_100, 30)
+        );
+        assert_eq!((live.usd_micros, live.unpriced), (6_240, false));
+
+        // Replay the files as they stood before the live carrier took the hook line into the stream.
+        std::fs::write(at("stream.jsonl"), printed).expect("the printed lines");
+        std::fs::write(at("calls"), hook).expect("the hook line");
+        let left = fork_left_from(&fork, 2, prices);
+        assert_eq!(agents.inner.fork_spent(&left).await, live);
+
+        std::fs::remove_file(at("calls")).expect("remove the fixture file");
+        std::fs::create_dir(at("calls")).expect("a directory in place of the hook file");
+        assert_eq!(agents.inner.fork_spent(&left).await, Took::not_known());
     }
 
     // A program's output may hold empty lines. They are no lines of its stream, as replay and recovery read it, so they
@@ -6675,10 +6750,11 @@ mod tests {
         std::fs::write(data.join("hang"), "").expect("written");
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let (cut_by, cut) = tokio::sync::watch::channel(false);
+        let (fork, prices) = fork_inputs(&agents, &fork, &with_reports(fork_records()));
         let fork = Fork {
             began: service::ForkBegins::new(WorkNumber(3), to),
             cut,
-            ..fork_with_records(&agents, &fork, &with_reports(fork_records()))
+            ..fork
         };
         let base = kept::base(&data, WorkNumber(3), RunId(7), 1);
         let name = base.file_name().expect("a name").to_string_lossy().to_string();
@@ -6693,7 +6769,7 @@ mod tests {
             };
             assert!(!kept_stream.exists() || std::fs::read_to_string(&kept_stream).unwrap().is_empty());
             // default: the fork waits for the reply, which is given here.
-            let _ = reply.send(Ok(()));
+            let _ = reply.send(Ok(prices));
             (run, round, n)
         };
         let giving_up = async {
@@ -6738,7 +6814,7 @@ mod tests {
         let name = base.file_name().expect("a name").to_string_lossy().to_string();
         std::fs::create_dir_all(base.parent().expect("a directory")).expect("made");
         let at = |n: usize, what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
-        let left = fork_left_from(&fork, 2);
+        let left = fork_left_from(&fork, 2, Default::default());
         // None of the starts of fork 2 was begun: nothing.
         assert_eq!(agents.inner.fork_spent(&left).await, Took::NOTHING);
         // Its first start was stopped after the first message's call.
@@ -6760,6 +6836,58 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn recovery_keeps_the_streams_of_two_forks_of_one_round_apart() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let base = kept::base(&data, fork.work, fork.run, fork.round);
+        let name = base.file_name().expect("a name").to_string_lossy();
+        std::fs::create_dir_all(base.parent().expect("a directory")).expect("made");
+        let third = SECOND_CALL
+            .replace("\"input_tokens\":20", "\"input_tokens\":30")
+            .replace("9100", "9200")
+            .replace("\"output_tokens\":20", "\"output_tokens\":30");
+        for (n, call) in [(1, FIRST_CALL), (2, SECOND_CALL), (3, third.as_str())] {
+            let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
+            std::fs::write(at("message.md"), "Why?").expect("a message");
+            std::fs::write(at("stream.jsonl"), format!("{}\n{call}\n", FORK_STREAM[0])).expect("a stream");
+        }
+
+        let reports = with_reports(fork_records());
+        let (early, prices) = fork_inputs(&agents, &fork, &reports);
+        let early = ForkLeft {
+            next_file: Some(3),
+            ..fork_left_from(&early, 1, prices)
+        };
+        let mut doubled = reports;
+        for round in [1, 2] {
+            let key = (RunId(8), round);
+            let mut spent = doubled.spent.remove(&key).expect("a report");
+            spent.took.usd_micros *= 2;
+            doubled.spent.insert(key, spent);
+        }
+        let (late, prices) = fork_inputs(&agents, &fork, &doubled);
+        let late = fork_left_from(&late, 3, prices);
+        let first = agents.inner.fork_spent(&early).await;
+        let second = agents.inner.fork_spent(&late).await;
+        let check = |took: Took, cost, fresh, cached, output| {
+            assert_eq!((took.usd_micros, took.unpriced), (cost, false));
+            assert_eq!(
+                (
+                    took.uncached_tokens,
+                    took.cache_written_tokens,
+                    took.cached_tokens,
+                    took.output_tokens
+                ),
+                (fresh, Some(0), cached, output)
+            );
+        };
+        check(first, 6_240, 120, 18_100, 30);
+        check(second, 6_600, 30, 9_200, 30);
+        check(plus(first, second), 12_840, 150, 27_300, 60);
+    }
+
     // A fork the engine ended on, of a round no record of its work says the program of, is not known to have taken what its
     // streams say: the streams are not read as the first registered program reads them. The same streams, read for a work
     // that recorded the round's program, are counted. Fails where the program is taken from anywhere but the record of the
@@ -6776,7 +6904,7 @@ mod tests {
         let at = |what: &str| base.with_file_name(format!("{name}.fork.1.{what}"));
         std::fs::write(at("message.md"), "Why?").unwrap();
         std::fs::write(at("stream.jsonl"), format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0])).unwrap();
-        let left = fork_left_from(&fork, 1);
+        let left = fork_left_from(&fork, 1, Default::default());
         let none = agents
             .inner
             .fork_spent(&ForkLeft {
@@ -6808,7 +6936,10 @@ mod tests {
         let at = |what: &str| base.with_file_name(format!("{name}.fork.1.{what}"));
         std::fs::write(at("message.md"), "Why?").unwrap();
         std::fs::write(at("stream.jsonl"), format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0])).unwrap();
-        let left = |kept: Work| fork_left_from(&fork_with_records(&agents, &fork, &kept), 1);
+        let left = |kept: Work| {
+            let (fork, prices) = fork_inputs(&agents, &fork, &kept);
+            fork_left_from(&fork, 1, prices)
+        };
         let mut reports = with_reports(fork_records());
         let spent = reports.spent.remove(&(RunId(8), 2)).expect("the cache read report");
         let unknown = agents.inner.fork_spent(&left(reports.clone())).await;
@@ -6844,22 +6975,27 @@ mod tests {
         let limit = [
             r#"{"type":"system","subtype":"init","claude_code_version":"9.9.9"}"#,
             r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795129200,"rateLimitType":"seven_day"}}"#,
-            r#"{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","total_cost_usd":0}"#,
+            r#"{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","total_cost_usd":0,"model_usage_since_last_result":{},"usage":{"input_tokens":0,"output_tokens":0}}"#,
         ];
         let printed =
             |stream: &[&str]| -> String { stream.iter().map(|line| format!("printf '%s\\n' '{line}'\n")).collect() };
+        let question = FORK_STREAM[5].replace(
+            r#""total_cost_usd":0.5,"model_usage_since_last_result":{"m":{"costUSD":0.3}},"#,
+            "",
+        );
         let script = format!(
             "#!/bin/sh\ncat > /dev/null\nif [ \"$CLAUDE_CODE_OAUTH_TOKEN\" = 'sk-ant-oat01-home' ]; then\n{0}exit 1\nfi\n{1}",
             printed(&limit),
-            printed(&FORK_STREAM),
+            printed(&[FORK_STREAM[0], FORK_STREAM[3], SECOND_CALL, &question]),
         );
         std::fs::write(data.join("program.sh"), script).expect("written");
         let mut kept = fork_records();
         kept.ran[0].on.account = Some("home".to_string());
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let (fork, prices) = fork_inputs(&agents, &fork, &with_reports(kept));
         let fork = Fork {
             began: service::ForkBegins::new(WorkNumber(3), to),
-            ..fork_with_records(&agents, &fork, &kept)
+            ..fork
         };
         let fork = with_fork_accounts(fork, default_fork_accounts(), None);
         let asked = agents.inner.fork(&fork);
@@ -6873,26 +7009,28 @@ mod tests {
                         panic!("the fork said something else");
                     };
                     // default: the fork waits for the reply, which is given here.
-                    let _ = reply.send(Ok(()));
+                    let _ = reply.send(Ok(prices.clone()));
                     begun.push((run, round, n));
                 }
             }
         };
         let forked = forked.expect("asked again");
-        assert_eq!(forked.instead, Some(Instead::AtLimit("home".to_string())));
         assert_eq!(begun, [(RunId(7), 1, 1)], "said once, at the number of its first start");
         let base = kept::base(&data, WorkNumber(3), RunId(7), 1);
         let name = base.file_name().expect("a name").to_string_lossy().to_string();
         let at = |n: usize, what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
         assert!(at(1, "stream.jsonl").exists() && at(2, "stream.jsonl").exists());
         assert!(!at(3, "message.md").exists(), "two starts");
-        let left = fork_left_from(&fork, 1);
+        let left = fork_left_from(&fork, 1, prices);
         let took = agents.inner.fork_spent(&left).await;
         assert_eq!(
             (took.uncached_tokens, took.cached_tokens, took.output_tokens),
             (120, 18_100, 30),
-            "what the second start's two results say"
+            "the second start's reported first message and unreported question"
         );
+        assert_eq!((took.usd_micros, took.unpriced), (203_090, false));
+        assert_eq!(forked.took, took);
+        assert_eq!(forked.instead, Some(Instead::AtLimit("home".to_string())));
     }
 
     // A fork whose question's result holds no return and no words says why with the sentence of the words beside the
@@ -7275,7 +7413,7 @@ mod tests {
             (number, fixture.run, Some(1)),
             (fixture.question, fixture.into),
             (
-                service::ForkBegins::to_none(number),
+                service::ForkBegins::to_none(number, Default::default()),
                 tokio::sync::watch::channel(false).1,
             ),
         )

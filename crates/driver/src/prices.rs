@@ -20,7 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{CellId, RunId, Seq, SharedMap};
+use decide::{CellId, RunId, SharedMap, count_read};
 use flow::Compiled;
 use work::{Spent, Took, Work};
 
@@ -80,27 +80,27 @@ pub type ModelOf<'a> = &'a dyn Fn(&str, &str) -> String;
 /// programs may name a model alike, and each is priced from its own reports.
 pub type Priced = (String, String);
 
-/// The reports for one program at the time a fork was asked. Feeding rounds in key order followed by pings gives
-/// the same floating point fit, and hence the same charge at a rounding boundary, as the whole-record reader.
+/// The reports for one program as of a fork's recorded start. Copies share the map until a model's summary changes.
 #[derive(Clone, Debug, Default)]
 pub struct ForkPrices(SharedMap<String, ModelReports>);
 
-#[derive(Clone, Debug, Default)]
-struct ModelReports {
-    rounds: SharedMap<(RunId, usize), Took>,
-    pings: SharedMap<Seq, Took>,
+pub(crate) fn count_summary_read() {
+    count_read(1);
+    crate::fork_reads::record(|reads| reads.price_summaries += 1);
 }
 
 impl ForkPrices {
-    pub(crate) fn round(&mut self, model: String, round: (RunId, usize), took: Took) {
-        self.0.get_or_default(model).rounds.insert(round, took);
+    pub(crate) fn report(&mut self, model: String, took: &Took) {
+        count_summary_read();
+        self.0.get_or_default(model).add(took);
     }
 
-    pub(crate) fn ping(&mut self, model: String, at: Seq, took: Took) {
-        self.0.get_or_default(model).pings.insert(at, took);
+    pub(crate) fn merge(&mut self, model: String, pending: ModelReports) {
+        count_summary_read();
+        self.0.get_or_default(model).merge(pending);
     }
 
-    /// Fits prices from the reports of the program the fork uses, when its program needs prices.
+    /// Fits prices only for the named models of the fork's program.
     pub fn learned_for<'a>(
         &self,
         program: &str,
@@ -110,17 +110,84 @@ impl ForkPrices {
         models
             .into_iter()
             .filter_map(|model| {
-                let reports = self.0.get(model)?;
-                let mut fit = Reports::default();
-                let rounds = reports.rounds.iter().map(|(_, took)| took);
-                let pings = reports.pings.iter().map(|(_, took)| took);
-                for took in rounds.chain(pings) {
-                    decide::count_read(1);
-                    fit.add_took(took, shape);
-                }
-                Some(((program.to_string(), model.to_string()), fit.prices()?))
+                count_summary_read();
+                let prices = self.0.get(model)?.fit(shape)?;
+                Some(((program.to_string(), model.to_string()), prices))
             })
             .collect()
+    }
+}
+
+/// Four token counts divided by price, and the ten distinct products of those counts. A pending ping can
+/// contribute before its program is known. The program's multipliers enter only when the prices are fitted.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ModelReports([Compensated; 14]);
+
+impl ModelReports {
+    /// Adds a report with a positive known cost and a known cache write count.
+    pub(crate) fn add(&mut self, took: &Took) {
+        let written = took
+            .cache_written_tokens
+            .expect("an eligible report splits cache writes");
+        let cost = took.usd_micros as f64;
+        let x = took.uncached_tokens.saturating_sub(written) as f64 / cost;
+        let y = written as f64 / cost;
+        let z = took.output_tokens as f64 / cost;
+        let b = took.cached_tokens as f64 / cost;
+        let terms = [
+            x,
+            y,
+            z,
+            b,
+            x * x,
+            x * y,
+            x * z,
+            x * b,
+            y * y,
+            y * z,
+            y * b,
+            z * z,
+            z * b,
+            b * b,
+        ];
+        for (sum, term) in self.0.iter_mut().zip(terms) {
+            sum.add(term);
+        }
+    }
+
+    pub(crate) fn merge(&mut self, pending: Self) {
+        for (sum, other) in self.0.iter_mut().zip(pending.0) {
+            sum.add(other.sum);
+            sum.correction += other.correction;
+        }
+    }
+
+    fn fit(&self, shape: &Shape) -> Option<Prices> {
+        let [x, y, z, b, xx, xy, xz, xb, yy, yz, yb, zz, zb, bb] = self.0.map(|s| s.sum + s.correction);
+        let w = shape.written;
+        let o = shape.output?;
+        Reports {
+            aa: xx + 2.0 * w * xy + 2.0 * o * xz + w * w * yy + 2.0 * w * o * yz + o * o * zz,
+            ab: xb + w * yb + o * zb,
+            bb,
+            a: x + w * y + o * z,
+            b,
+        }
+        .prices()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Compensated {
+    sum: f64,
+    correction: f64,
+}
+
+impl Compensated {
+    fn add(&mut self, term: f64) {
+        let next = self.sum + term;
+        self.correction += (self.sum.max(term) - next) + self.sum.min(term);
+        self.sum = next;
     }
 }
 
@@ -335,7 +402,7 @@ impl Reports {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use work::Took;
 
     use super::*;
@@ -349,47 +416,151 @@ mod tests {
     };
 
     #[test]
-    fn a_forks_round_reports_keep_the_price_at_a_charge_rounding_boundary() {
-        let reports =
-            [(1_000, 0, 2_500), (22, 10, 58), (40, 10, 103)].map(|(uncached_tokens, cached_tokens, usd_micros)| Took {
+    fn a_fork_pricing_one_model_reads_a_bounded_part_of_its_reports() {
+        let mut fork = ForkPrices::default();
+        let add_reports = |fork: &mut ForkPrices, pairs| {
+            for _ in 0..pairs {
+                fork.report("model".to_string(), &spent(p(4.0, 1.0), 16, 0, 0, 0).took);
+                fork.report("model".to_string(), &spent(p(4.0, 1.0), 0, 0, 16, 0).took);
+            }
+        };
+        let read = |fork: &ForkPrices| {
+            let before = decide::entries_read();
+            let prices = fork.learned_for("program", ["model"], &SHAPE);
+            let reads = decide::entries_read() - before;
+            assert_eq!(prices[&("program".to_string(), "model".to_string())], p(4.0, 1.0));
+            reads
+        };
+
+        add_reports(&mut fork, 4);
+        let short = read(&fork);
+        add_reports(&mut fork, 60);
+        let long = read(&fork);
+        // A lookup may probe an index. It must not read each historical report of the model.
+        assert!(long <= short + 6, "pricing grew from {short} reads to {long}");
+
+        let held = fork.clone();
+        let report = spent(p(2.0, 1.0), 16, 0, 0, 0).took;
+        let before = decide::entries_read();
+        fork.report("model".to_string(), &report);
+        assert_eq!(decide::entries_read() - before, 1, "one update reads one summary");
+        let mut pending = ModelReports::default();
+        for _ in 0..128 {
+            pending.add(&report);
+        }
+        let before = decide::entries_read();
+        fork.merge("model".to_string(), pending);
+        assert_eq!(
+            decide::entries_read() - before,
+            1,
+            "a deferred subtotal also reads one summary"
+        );
+        assert_eq!(
+            read(&held),
+            long,
+            "updates leave the earlier view available at the same cost"
+        );
+    }
+
+    /// Inputs and charges from research/fork-price-sums.md, in the original report order.
+    pub(crate) fn fork_rounding_cases() -> [([Took; 3], Option<u64>, Option<u64>); 7] {
+        [
+            ([(1000, 0, 2500), (22, 10, 58), (40, 10, 103)], Some(3), Some(3)),
+            ([(1000, 0, 2500), (4, 10, 13), (14, 10, 38)], Some(2), Some(3)),
+            ([(1000, 0, 2500), (6, 10, 18), (46, 10, 118)], Some(3), Some(2)),
+            ([(1, 2, 3), (1, 1, 3), (4, 2, 12)], Some(3), None),
+            ([(1, 3, 3), (4, 1, 12), (8, 2, 24)], None, Some(3)),
+            (
+                [
+                    (2176307, 5077853, 7254160),
+                    (2176189, 5077971, 7254160),
+                    (2176248, 5077912, 7254160),
+                ],
+                Some(1),
+                None,
+            ),
+            (
+                [
+                    (2868977, 25819793, 28688770),
+                    (2868777, 25819993, 28688770),
+                    (2868877, 25819893, 28688770),
+                ],
+                None,
+                Some(1),
+            ),
+        ]
+        .map(|(rows, previous, compensated)| {
+            let reports = rows.map(|(uncached_tokens, cached_tokens, usd_micros)| Took {
                 uncached_tokens,
                 cached_tokens,
                 usd_micros,
                 cache_written_tokens: Some(0),
                 ..Took::NOTHING
             });
-        let mut fork = ForkPrices::default();
-        let mut arrival_order = Reports::default();
-        for index in [0, 2, 1] {
-            let took = reports[index];
-            fork.round("model".to_string(), (RunId(index as u64 + 1), 1), took);
-            arrival_order.add_took(&took, &SHAPE);
-        }
-        // The cost of one fresh token is the fitted input price rounded to millionths of a dollar.
-        let priced = fork.learned_for("program", ["model"], &SHAPE);
-        let input = priced[&("program".to_string(), "model".to_string())].input;
-        assert_eq!(input.round() as u64, 3);
-        assert_eq!(arrival_order.prices().expect("a fit").input.round() as u64, 2);
-        let mut delayed = ForkPrices::default();
-        delayed.round("model".to_string(), (RunId(1), 1), reports[0]);
-        delayed.ping("model".to_string(), Seq(3), reports[2]);
-        delayed.ping("model".to_string(), Seq(2), reports[1]);
-        assert_eq!(delayed.learned_for("program", ["model"], &SHAPE), priced);
+            (reports, previous, compensated)
+        })
+    }
 
-        // Combining separate running totals for rounds and pings also changes the charge for this history.
-        let mut rounds = Reports::default();
-        rounds.add_took(&reports[0], &SHAPE);
-        let mut pings = Reports::default();
-        pings.add_took(&reports[1], &SHAPE);
-        pings.add_took(&reports[2], &SHAPE);
-        let combined = Reports {
-            aa: rounds.aa + pings.aa,
-            ab: rounds.ab + pings.ab,
-            bb: rounds.bb + pings.bb,
-            a: rounds.a + pings.a,
-            b: rounds.b + pings.b,
+    #[test]
+    fn a_forks_round_reports_keep_the_price_at_a_charge_rounding_boundary() {
+        let charge = |prices: Option<Prices>| prices.map(|p| p.input.round() as u64);
+        for (rows, previous, compensated) in fork_rounding_cases() {
+            let [a, b, c] = rows;
+            let mut legacy = Reports::default();
+            for row in [a, b, c] {
+                legacy.add_took(&row, &SHAPE);
+            }
+            assert_eq!(charge(legacy.prices()), previous, "original order for {rows:?}");
+
+            let price =
+                |fork: &ForkPrices| charge(fork.learned_for("program", ["model"], &SHAPE).values().next().copied());
+            let mut fork = ForkPrices::default();
+            for row in [a, c, b] {
+                fork.report("model".to_string(), &row);
+            }
+            assert_eq!(price(&fork), compensated, "record order for {rows:?}");
+
+            let mut fork = ForkPrices::default();
+            fork.report("model".to_string(), &a);
+            let mut pending = ModelReports::default();
+            for row in [c, b] {
+                pending.add(&row);
+            }
+            fork.merge("model".to_string(), pending);
+            assert_eq!(price(&fork), compensated, "deferred association for {rows:?}");
+        }
+    }
+
+    #[test]
+    fn fork_price_summaries_apply_the_programs_token_multipliers() {
+        let shape = Shape {
+            written: 3.0,
+            output: Some(7.0),
+            ..SHAPE
         };
-        assert_eq!(combined.prices().expect("a fit").input.round() as u64, 2);
+        let mut fork = ForkPrices::default();
+        // At input 4 and read 1, 8 fresh + 4 written + 2 output + 24 read costs 160.
+        for (uncached_tokens, written, output_tokens, cached_tokens, usd_micros) in
+            [(12, 4, 2, 24, 160), (8, 0, 0, 32, 64)]
+        {
+            fork.report(
+                "model".to_string(),
+                &Took {
+                    uncached_tokens,
+                    cache_written_tokens: Some(written),
+                    output_tokens,
+                    cached_tokens,
+                    usd_micros,
+                    ..Took::NOTHING
+                },
+            );
+        }
+        let rates = fork.learned_for("program", ["model"], &shape);
+        let rates = rates.values().next().expect("two independent reports");
+        assert!((rates.input - 4.0).abs() < 1e-12);
+        assert!((rates.read - 1.0).abs() < 1e-12);
+        let unknown = Shape { output: None, ..shape };
+        assert!(fork.learned_for("program", ["model"], &unknown).is_empty());
     }
 
     /// What these prices of a token sent fresh and one read from the cache are, a token that comes back following.

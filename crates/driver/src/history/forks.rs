@@ -8,7 +8,7 @@ use decide::{RunId, Seq, SharedMap, SharedVec, count_read};
 use work::{Back, Given, Ran, SaidSession, Session, Took, Why, Work};
 
 use super::Tally;
-use crate::prices::{ForkPrices, ModelOf};
+use crate::prices::{ForkPrices, ModelOf, ModelReports, count_summary_read};
 
 type Round = (RunId, usize);
 
@@ -119,9 +119,48 @@ pub(super) struct Forks {
     lost: BTreeMap<String, Vec<Seq>>,
     prices: BTreeMap<String, ForkPrices>,
     /// Reported pings whose session's opening try has yet to be read.
-    pending_pings: BTreeMap<(String, u32), Vec<(Seq, Took)>>,
+    pending_pings: BTreeMap<(String, u32), ModelReports>,
     /// The rounds of each run given results that came back without a recorded failure, in round order.
     result_rounds: SharedMap<RunId, SharedVec<usize>>,
+}
+
+pub(super) enum PriceChange<'w> {
+    OpeningTry {
+        session: (String, u32),
+        round_position: usize,
+        first_try: usize,
+    },
+    Returned(Round),
+    Ping(&'w work::Pinged),
+}
+
+/// A fork's recorded start and the price view reconstructed for recovery during driver opening.
+#[derive(Debug)]
+pub struct ForkRecovery {
+    pub work: store::WorkNumber,
+    pub start: work::ForkBegan,
+    pub program: Option<String>,
+    pub prices: ForkPrices,
+    pub next_file: Option<usize>,
+}
+
+impl ForkRecovery {
+    pub(crate) fn of_work(number: store::WorkNumber, work: &Work) -> Vec<Self> {
+        let mut next = BTreeMap::new();
+        let mut recoveries: Vec<_> = work::unended_forks(work)
+            .into_iter()
+            .rev()
+            .map(|start| Self {
+                work: number,
+                start: start.clone(),
+                program: None,
+                prices: ForkPrices::default(),
+                next_file: next.insert((start.run, start.round), start.n),
+            })
+            .collect();
+        recoveries.reverse();
+        recoveries
+    }
 }
 
 /// The recorded start of a round determines its session, even if its first try comes after a new session record.
@@ -214,7 +253,7 @@ impl Tally {
         }
     }
 
-    pub(super) fn fork_round_report(&mut self, work: &Work, round: Round, model_of: ModelOf<'_>) {
+    fn fork_round_report(&mut self, work: &Work, round: Round, model_of: ModelOf<'_>) {
         if let Some(spent) = work.spent.get(&round)
             && priced_report(&spent.took)
             && self.measures(work, round.0, round.1).is_some_and(|m| !m.priced)
@@ -226,40 +265,94 @@ impl Tally {
                 .prices
                 .entry(on.program.clone())
                 .or_default()
-                .round(model, round, spent.took);
+                .report(model, &spent.took);
         }
     }
 
-    pub(super) fn fork_ping_report(&mut self, work: &Work, ping: &work::Pinged, model_of: ModelOf<'_>) {
+    fn fork_ping_report(&mut self, work: &Work, ping: &work::Pinged, model_of: ModelOf<'_>) {
         if !priced_report(&ping.spent.took) {
             return;
         }
         let key = (ping.line.clone(), ping.session);
         if let Some(on) = self.began_on(work, &ping.line, ping.session) {
-            self.forks.prices.entry(on.program.clone()).or_default().ping(
-                model_of(&on.program, &on.model),
-                ping.at,
-                ping.spent.took,
-            );
-        } else {
             self.forks
-                .pending_pings
-                .entry(key)
+                .prices
+                .entry(on.program.clone())
                 .or_default()
-                .push((ping.at, ping.spent.took));
+                .report(model_of(&on.program, &on.model), &ping.spent.took);
+        } else {
+            count_summary_read();
+            self.forks.pending_pings.entry(key).or_default().add(&ping.spent.took);
         }
     }
 
-    pub(super) fn fork_pending_pings(&mut self, work: &Work, key: &(String, u32), model_of: ModelOf<'_>) {
-        if let Some(pending) = self.forks.pending_pings.remove(key) {
-            let on = self
-                .began_on(work, &key.0, key.1)
-                .expect("the opening try was just indexed");
+    pub(super) fn associate_try(
+        &mut self,
+        work: &Work,
+        key: (String, u32),
+        round_position: usize,
+        first_try: usize,
+        model_of: ModelOf<'_>,
+    ) {
+        let context = self.contexts.entry(key.clone()).or_default();
+        if context.began_on.is_some_and(|(earlier, _)| earlier <= round_position) {
+            return;
+        }
+        context.began_on = Some((round_position, first_try));
+        if let Some(pending) = self.forks.pending_pings.remove(&key) {
+            count_summary_read();
+            let on = &work.ran[first_try].on;
             let model = model_of(&on.program, &on.model);
-            let prices = self.forks.prices.entry(on.program.clone()).or_default();
-            for (at, took) in pending {
-                prices.ping(model.clone(), at, took);
+            self.forks
+                .prices
+                .entry(on.program.clone())
+                .or_default()
+                .merge(model, pending);
+        }
+    }
+
+    pub(super) fn fold_fork_prices(
+        &mut self,
+        work: &Work,
+        mut changes: Vec<(Seq, PriceChange<'_>)>,
+        snapshots: &mut [ForkRecovery],
+        model_of: ModelOf<'_>,
+    ) {
+        changes.sort_unstable_by_key(|(at, _)| *at);
+        let mut snapshots = snapshots.iter_mut().peekable();
+        for (at, change) in changes {
+            while let Some(snapshot) = snapshots.next_if(|s| s.start.at <= at) {
+                self.capture_fork_prices(work, snapshot);
             }
+            match change {
+                PriceChange::OpeningTry {
+                    session,
+                    round_position,
+                    first_try,
+                } => {
+                    self.associate_try(work, session, round_position, first_try, model_of);
+                }
+                PriceChange::Returned(round) => self.fork_round_report(work, round, model_of),
+                PriceChange::Ping(ping) => self.fork_ping_report(work, ping, model_of),
+            }
+        }
+        for snapshot in snapshots {
+            self.capture_fork_prices(work, snapshot);
+        }
+    }
+
+    fn capture_fork_prices(&self, work: &Work, snapshot: &mut ForkRecovery) {
+        let start = &snapshot.start;
+        let tried = self.detail.tries.get(&(start.run, start.round)).and_then(|tries| {
+            let before = tries.partition_point(|&i| {
+                count_read(1);
+                work.ran[i].at < start.at
+            });
+            tries.get(before.checked_sub(1)?).map(|&i| &work.ran[i])
+        });
+        if let Some(tried) = tried {
+            snapshot.program = Some(tried.on.program.clone());
+            snapshot.prices = self.fork_prices(&tried.on.program);
         }
     }
 

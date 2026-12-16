@@ -766,7 +766,7 @@ is given are in the data's table above; the page's are in part 2.
   root's work does not grow in memory for as long as it lives; the page reads it from the message of the round it was
   given in. The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
   batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
-- A fork request takes its origin, cache references, tool-result references and pricing reports from the work as it
+- A fork request takes its origin, cache references and tool-result references from the work as it
   stands when the request is made. The work history and the fork use the round's starting version to read its line.
   That version also supplies the line's read-only rule. The driver's tally finds the next attempted round of the
   historical session by a search. The first later attempt and any qualifying ping determine the cache
@@ -774,10 +774,15 @@ is given are in the data's table above; the page's are in part 2.
   results and came back without a recorded failure. The fork reads those rounds of its run and the requested round's
   own inputs. Fork requests share the driver's index. The command line reads later rounds the fork left out in
   pages of twenty, in first-try order. Each continuation keeps the upper bound of the original request and reads
-  the next page from the index. At completion or recovery, the carrier reads historical pricing reports only for models
-  whose calls lack a reported cost. A ping supplies a report for the program and model that opened its recorded
-  session. The carrier reads reports in the original pricing order, so the amount stays reproducible and the read
-  grows with the model's reports.
+  the next page from the index. The driver keeps compensated sums of eligible reports by program and model, in record
+  order. A ping supplies a report for the program and model that opened its recorded session. Pings that precede the
+  opening try join the model's sums when that try is recorded. When the engine records the fork's first start, it
+  gives the carrier a shared view of the sums. Each attempt uses that view to fit only the models with missing
+  costs. Fits may differ at rounding and validity boundaries. The carrier marks costs it cannot determine as unknown.
+  On restart the driver reconstructs the views of outstanding forks with the work's tally. Each recovery reads the
+  files of its start and account retries, ending before the next outstanding start of the same round.
+  The engine confirms each recovered charge is saved before starting the next recovery. If the charge is missing
+  after the step, startup ends at fault and the next launch reads the outstanding starts from the store.
 - A fork takes the credential metadata for the chosen account and its eligible backup from the current account index.
   A fork with a backup compares its session account's latest failure with the last recovery and successful check.
   The carrier compares that failure's reset with the time when the fork starts. Account moves read the latest

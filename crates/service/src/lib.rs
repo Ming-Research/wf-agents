@@ -243,7 +243,7 @@ pub enum Message {
         run: RunId,
         round: usize,
         n: usize,
-        reply: oneshot::Sender<Result<(), ForkFailed>>,
+        reply: oneshot::Sender<Result<driver::prices::ForkPrices, ForkFailed>>,
     },
     /// The owner, a session or the architect of a project acts on a work.
     Act {
@@ -598,6 +598,13 @@ pub enum Fault {
     /// driver has none of, or for another reason that is not the work's. What a work refuses is no fault of the loop:
     /// the engine pauses that work alone.
     Answer { work: WorkNumber, failed: Failed },
+    /// The driver returned from a recovery step with no new charge for the fork.
+    RecoveredForkNotKept {
+        work: WorkNumber,
+        run: RunId,
+        round: usize,
+        n: usize,
+    },
     /// The driver gave something to be done that names what its work does not hold.
     Stray { todo: Todo, missing: Missing },
 }
@@ -959,39 +966,47 @@ impl Service {
     /// Records what each fork took that began and was not recorded as ended ([`work::unended_forks`]): the process of
     /// the engine that began it ended first, and nothing of this process has begun one yet, so every such fork is one
     /// of an earlier process. What it took is what the carrier says its kept stream does; not known where that cannot
-    /// be read.
+    /// be read. Each charge must be durable before the next fork is recovered, since an end closes the earliest
+    /// outstanding start of its round.
     pub async fn recover_forks(&mut self) -> Result<(), Fault> {
-        let mut lefts = Vec::new();
-        for kept in self.driver.works() {
-            let open = work::unended_forks(kept.work);
-            if open.is_empty() {
-                continue;
-            }
-            let tally = self.driver.tally(kept.head.number);
-            for began in open {
-                let program = tally
-                    .and_then(|tally| tally.last_try(kept.work, began.run, began.round))
-                    .map(|last| last.on.program.clone());
-                let prices = tally
-                    .zip(program.as_deref())
-                    .map(|(tally, program)| tally.fork_prices(program));
-                // default: with no recorded program the carrier reports unknown spend.
-                let prices = prices.unwrap_or_default();
-                lefts.push(ForkLeft {
-                    work: kept.head.number,
-                    program,
-                    prices,
-                    run: began.run,
-                    round: began.round,
-                    n: began.n,
-                });
-            }
-        }
-        for left in lefts {
-            let (number, run, round) = (left.work, left.run, left.round);
+        for fork in self.driver.take_fork_recovery() {
+            let (number, run, round, n) = (fork.work, fork.start.run, fork.start.round, fork.start.n);
+            let left = ForkLeft {
+                work: number,
+                program: fork.program,
+                prices: fork.prices,
+                run,
+                round,
+                n,
+                next_file: fork.next_file,
+            };
             let took = self.carriers.agents.fork_left(left).await;
             let now = self.now()?;
-            let todos = self.give_event(now, number, Event::Forked { run, round, took })?;
+            let not_kept = || Fault::RecoveredForkNotKept {
+                work: number,
+                run,
+                round,
+                n,
+            };
+            let first_new = self.driver.work(number).ok_or_else(not_kept)?.work.forked.len();
+            let event = Event::Forked { run, round, took };
+            let given = match self.driver.happened(now, number, event.clone()) {
+                given @ (Ok(_) | Err(Failed::Refused { .. })) => given,
+                Err(failed) => return Err(answer(number, failed)),
+            };
+            // The driver can return success after reloading the work, or a refusal from updating it after the save.
+            // In either case its work reflects the durable records. Check for this charge before handling the reply.
+            let saved = self
+                .driver
+                .work(number)
+                .and_then(|kept| kept.work.forked.get(first_new));
+            if !saved.is_some_and(|fork| (fork.run, fork.round, fork.took) == (run, round, took)) {
+                return Err(match given {
+                    Ok(_) => not_kept(),
+                    Err(failed) => answer(number, failed),
+                });
+            }
+            let todos = self.carried(now, number, &Source::of_carrier(&event), event, given)?;
             self.hand(now, todos)?;
         }
         Ok(())
@@ -1108,7 +1123,7 @@ impl Service {
                         work.fork_began.len()
                     })?;
                 let said = match begun {
-                    true => Ok(()),
+                    true => Ok(self.driver.fork_prices(work, run, round)),
                     false => Err(ForkFailed::before_start(
                         "The engine did not keep that the fork begins.",
                         ForkPreparation::BeginningNotRecorded,
@@ -4119,16 +4134,13 @@ fn prepare_fork(
             ForkPreparation::RoundPermissionsUnavailable,
         );
     };
-    let (accounts, prices) = match origin.last.as_ref() {
-        Some(last) => {
-            let accounts = driver.fork_accounts(
-                &last.on.program,
-                last.on.account.as_deref(),
-                kept.item.account.as_ref().map(|pin| pin.account.as_str()),
-            );
-            (accounts, tally.fork_prices(&last.on.program))
-        }
-        // The carrier reports the missing session before using either value.
+    let accounts = match origin.last.as_ref() {
+        Some(last) => driver.fork_accounts(
+            &last.on.program,
+            last.on.account.as_deref(),
+            kept.item.account.as_ref().map(|pin| pin.account.as_str()),
+        ),
+        // default: the carrier reports the missing session before using the account view.
         None => Default::default(),
     };
     let fork = Fork {
@@ -4137,7 +4149,6 @@ fn prepare_fork(
         item: kept.item.clone(),
         origin: Some(origin),
         results: carriers::ForkResultFile::of_round(tally, kept.work, run, round),
-        prices,
         run,
         round,
         question,
@@ -4150,11 +4161,8 @@ fn prepare_fork(
     Some(Ok((fork, later)))
 }
 
-/// The fault of an answer the driver did not take for a reason that is not the work's: the driver stopped, or the answer
-/// is of a work there is none of, which a carrier does that has broken its contract (`Rounds`, `Tools`) by answering
-/// for nothing. This ends the process, and is meant to, rather than go on beside it; started again, it hands out anew
-/// what is to be done. An answer the work refuses is no fault of the loop: the engine pauses that work alone
-/// ([`Service::carried`]).
+/// The fault of an answer that stops the loop. A refusal or a recoverable save failure normally pauses only its work
+/// ([`Service::carried`]). Startup recovery also needs each charge kept before it can go on.
 fn answer(work: WorkNumber, failed: Failed) -> Fault {
     match failed {
         Failed::Stopped { fault, .. } => Fault::Driver(fault),
@@ -4395,7 +4403,7 @@ mod tests {
             &driver,
             (number, RunId(1), Some(1)),
             ("Why?".to_string(), "found".to_string()),
-            (ForkBegins::to_none(number), watch::channel(false).1),
+            (ForkBegins::to_none(number, Default::default()), watch::channel(false).1),
         )
         .expect("the work exists")
         .expect_err("the version was not kept");
@@ -4717,7 +4725,7 @@ mod tests {
                     &driver,
                     (number, RunId(1), Some(1)),
                     ("Why?".to_string(), "found".to_string()),
-                    (ForkBegins::to_none(number), watch::channel(false).1),
+                    (ForkBegins::to_none(number, Default::default()), watch::channel(false).1),
                 )
                 .expect("the work exists")
                 .expect("the request")
@@ -4807,7 +4815,7 @@ mod tests {
                 &driver,
                 (number, run, Some(round)),
                 ("Why?".to_string(), "found".to_string()),
-                (ForkBegins::to_none(number), watch::channel(false).1),
+                (ForkBegins::to_none(number, Default::default()), watch::channel(false).1),
             )
             .expect("the work exists")
             .expect("the request");
@@ -4856,7 +4864,7 @@ mod tests {
                 &driver,
                 (number, RunId(1), Some(1)),
                 ("Why?".to_string(), "found".to_string()),
-                (ForkBegins::to_none(number), watch::channel(false).1),
+                (ForkBegins::to_none(number, Default::default()), watch::channel(false).1),
             )
             .expect("the work exists");
             if let Some(reads_only) = kept_rule {
@@ -4887,7 +4895,7 @@ mod tests {
                     &driver,
                     (number, run, Some(1)),
                     ("Why?".to_string(), "found".to_string()),
-                    (ForkBegins::to_none(number), watch::channel(false).1),
+                    (ForkBegins::to_none(number, Default::default()), watch::channel(false).1),
                 )
                 .expect("the work exists")
                 .expect("the request");
@@ -4898,9 +4906,13 @@ mod tests {
             };
             let (first, first_reads) = request(RunId(1));
             let (_, last_reads) = request(RunId(length));
-            (first, [first_reads, last_reads])
+            (
+                first,
+                [first_reads, last_reads],
+                driver.fork_prices(number, RunId(1), 1),
+            )
         };
-        let (fork, short) = read(4, false);
+        let (fork, short, prices) = read(4, false);
         for (small, large) in short.into_iter().zip(read(64, false).1) {
             // Only the extra comparisons of a halving search may grow with the matching history.
             assert!(large <= small + 6, "the request grew from {small} reads to {large}");
@@ -4918,7 +4930,7 @@ mod tests {
             output: Some(5.0),
             read_most: 0.1,
         };
-        let learned = fork.prices.learned_for("claude", ["model"], &shape);
+        let learned = prices.learned_for("claude", ["model"], &shape);
         let price = &learned[&("claude".to_string(), "model".to_string())];
         assert!((price.input - 3.0).abs() < 1e-12);
         assert!((price.read - 0.3).abs() < 1e-12);
@@ -4932,7 +4944,7 @@ mod tests {
             &driver,
             (work, round.0, Some(round.1)),
             ("Why?".to_string(), "found".to_string()),
-            (ForkBegins::to_none(work), watch::channel(false).1),
+            (ForkBegins::to_none(work, Default::default()), watch::channel(false).1),
         )
         .expect("the work exists")
         .expect("the fork is prepared");
@@ -4998,7 +5010,7 @@ mod tests {
                 &driver,
                 (number, RunId(1), Some(round)),
                 ("Why?".to_string(), "found".to_string()),
-                (ForkBegins::to_none(number), watch::channel(false).1),
+                (ForkBegins::to_none(number, Default::default()), watch::channel(false).1),
             )
             .expect("the work exists")
             .expect("the request");
