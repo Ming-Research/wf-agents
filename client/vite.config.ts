@@ -50,6 +50,9 @@ export default defineConfig({
       },
       {
         extends: true,
+        // Pre-bundle the chart imports from src/graph/layout.ts. A reload during collection can make Vitest read
+        // the runner from a module it has not initialized.
+        optimizeDeps: { include: ['elkjs/lib/elk-api.js', 'elkjs/lib/elk.bundled.js'] },
         test: {
           name: 'browser',
           include: [BROWSER_TESTS],
