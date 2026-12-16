@@ -359,12 +359,81 @@ fn opening_reissues_reads_before_the_first_round_takes_a_slot() {
 #[test]
 fn a_recorded_round_recovers_all_lost_reads_after_each_restart() {
     let (mut h, work, reads, round) = recorded_round_with_read_results(false);
-    assert_eq!(h.reopen(), reads);
-    assert!(h.answer(work, read_halt(&reads[0])).is_empty());
-    assert_eq!(h.outstanding.as_slice(), std::slice::from_ref(&reads[1]));
-    assert_eq!(h.reopen(), reads, "the first result was lost again");
-    assert!(h.answer(work, read_halt(&reads[0])).is_empty());
-    assert_eq!(h.answer(work, read_halt(&reads[1])), round);
+    let (_, other) = h.add_let_on(new_item("an unrelated call", &[], "reader"));
+    let other_calls = h.returns(other, Came::asks(vec![tool("search")]));
+    assert_eq!(other_calls.len(), 1);
+    let mut opening = reads.clone();
+    opening.extend(other_calls.iter().cloned());
+    let [first, second] = reads.as_slice() else {
+        panic!("the round has results of two reads: {reads:?}");
+    };
+    let (first, second) = (read_halt(first), read_halt(second));
+    let before = h.reader.load(work).expect("the work loads before opening");
+    for halt in [first, second] {
+        assert!(before.records.done_at(halt).is_some());
+        assert!(!before.results.contains_key(&halt));
+    }
+    assert_eq!(h.reopen(), opening);
+
+    // Feed altered copies of the opening batch to the shared checks.
+    for omit in [0, reads.len()] {
+        let mut incomplete = opening.clone();
+        incomplete.remove(omit);
+        h.given_at_opening(&incomplete);
+        assert_check_fails("what is pending is not what was given", || h.check());
+        h.given_at_opening(&opening);
+    }
+    let mut duplicate = opening.clone();
+    duplicate.insert(1, reads[0].clone());
+    assert_check_fails("given twice in one batch", || h.given_at_opening(&duplicate));
+    h.given_at_opening(&opening);
+
+    let mut premature = opening.clone();
+    premature.extend(round.iter().cloned());
+    h.given_at_opening(&premature);
+    assert_check_fails("what is pending is not what was given", || h.check());
+    h.given_at_opening(&opening);
+    h.check();
+
+    let answer = |h: &mut H, halt, result: &str| {
+        h.on(
+            work,
+            Event::Done {
+                halt,
+                result: result.into(),
+            },
+        )
+    };
+    assert!(answer(&mut h, first, "first answer after opening").is_empty());
+    assert_eq!(h.outstanding, opening[1..]);
+    assert_check_fails("given before the store holds", || h.given(&reads[..1]));
+    assert_eq!(h.reopen(), opening, "the first result was lost again");
+    assert!(answer(&mut h, first, "first answer after reopening").is_empty());
+    assert_eq!(answer(&mut h, second, "second answer after reopening"), round);
+    let restored = h.d().work(work).expect("the work is held");
+    assert_eq!(
+        restored.work.result_text(first).as_deref(),
+        Some("first answer after reopening")
+    );
+    assert_eq!(
+        restored.work.result_text(second).as_deref(),
+        Some("second answer after reopening")
+    );
+    let after = h.reader.load(work).expect("the work loads after recovery");
+    assert_eq!(after.records.started, before.records.started);
+    assert_eq!(after.records.rounds, before.records.rounds);
+    assert_eq!(after.records.done, before.records.done);
+    assert_eq!(after.given, before.given);
+    assert_eq!(
+        after.made_again.iter().map(|made| made.halt).collect::<Vec<_>>(),
+        [first, first, second]
+    );
+    for halt in [first, second] {
+        assert!(!after.results.contains_key(&halt), "the result stays in memory");
+    }
+    let mut pending = round.clone();
+    pending.extend(other_calls);
+    assert_eq!(sorted(&h.outstanding), sorted(&pending));
     assert_check_fails("given twice", || h.given(&round));
 }
 
