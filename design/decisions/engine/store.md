@@ -29,6 +29,10 @@ The engine keeps effective changes to a shared wait once per service or account,
 - rejected: an agent proposed keeping each check and reply and replaying the scheduling rules; the architect rejected it for the owner, because the bar needs the resulting boundaries, and replay would retain more data and depend on old rules.
 - rejected: an agent proposed keeping the changes in memory; the architect rejected it for the owner, because a restart would lose the cause and boundaries already shown for works still going on.
 
+### decision shared-wait-times-follow-record-order
+Shared wait changes keep nondecreasing effective times, with changes at the same time applied in insertion order.
+- rejected: an agent proposed also keeping the raw clock reading when it moved back; the architect rejected it for the owner, because it would add data to maintain without changing the wait shown.
+
 ### decision a-run-rests-at-a-halt
 A run rests at a halt until it has its result, whether of a tool, a limit or the engine's wait: names that hold every kind say `halt`, `call` is a tool's alone, and `model_calls` the model's.
 - replaced: `call` as the name of everything a run rests at, in the records, the flow's words and `let-go --call`, was on main; the owner changed it, because one word named a tool, a limit, the engine's wait and the model's calls.

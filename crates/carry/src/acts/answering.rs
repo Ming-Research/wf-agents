@@ -20,15 +20,17 @@ use crate::host::{
 pub(crate) struct Answering<H> {
     host: Arc<H>,
     teller: Teller,
+    round: usize,
     told: AtomicBool,
 }
 
 impl<H> Answering<H> {
     /// The host as the act of the round `teller` tells of reaches it.
-    pub(crate) fn new(host: Arc<H>, teller: Teller) -> Self {
+    pub(crate) fn new(host: Arc<H>, teller: Teller, round: usize) -> Self {
         Answering {
             host,
             teller,
+            round,
             told: AtomicBool::new(false),
         }
     }
@@ -36,7 +38,7 @@ impl<H> Answering<H> {
     /// Tells the round that the host answered it, where it did and the round was not told so already.
     fn tell(&self, answered: bool) {
         if answered && !self.told.swap(true, Ordering::Relaxed) {
-            self.teller.answered();
+            self.teller.answered(self.round);
         }
     }
 }

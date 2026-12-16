@@ -2007,11 +2007,12 @@ impl Teller {
     /// The service the round reaches answered it: the agents' service, with a message that is no error, or the host,
     /// at a request of the act that it answered without an error. It serves the round, which a wait every work shares
     /// for it may be over by.
-    pub fn answered(&self) {
+    pub fn answered(&self, round: usize) {
         // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
         let _ = self.to.send(Message::Answered {
             work: self.work,
             run: self.run,
+            round,
         });
     }
 

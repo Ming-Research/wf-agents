@@ -761,7 +761,7 @@ async fn an_act_tells_its_round_once_the_host_answers_it_while_it_is_still_under
     let answered = async {
         loop {
             match told.recv().await.expect("the round goes on") {
-                service::Message::Answered { work, run } => break (work, run),
+                service::Message::Answered { work, run, round } => break (work, run, round),
                 service::Message::Happened {
                     event: engine::Event::Returned { .. } | engine::Event::Failed { .. },
                     ..
@@ -773,7 +773,7 @@ async fn an_act_tells_its_round_once_the_host_answers_it_while_it_is_still_under
     let answered = tokio::time::timeout(Duration::from_secs(10), answered).await;
     assert_eq!(
         answered.expect("the round is told while the verdict is held"),
-        (WORK, RunId(4))
+        (WORK, RunId(4), 2)
     );
     // Let go, the verdict ends the round, and the round is told nothing more of the host's answers.
     verdict.notify_one();

@@ -23,7 +23,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { CHOICE_KEYS } from '../kept';
-import type { Actor, Changed, HaltRow, Now, StateOf } from '../works-api';
+import type { Actor, Changed, HaltRow, Now, Outage, StateOf } from '../works-api';
 import {
   fixtureHalt,
   fixtureCopies,
@@ -78,6 +78,77 @@ afterEach(async () => {
 });
 
 describe("a work's time bar", () => {
+  it('updates the visible shared wait through the item cursor when the retry is answered', async () => {
+    const page = structuredClone(fixtureWork(41));
+    const outage: Outage = {
+      service: 'agents', failure: 'cannotRun', why: 'The command line failed to start',
+      work: 2, run: 1, round: 1, since: 1000, checked: null, until: { kind: 'checked', at: 31000 },
+      holds: true, mayMove: false, unchecked: false,
+    };
+    const wait = (outage: Outage): Now => ({ kind: 'waits', at: 'plan', on: [{ kind: 'agents', outage }] });
+    const failed = {
+      ...page.summary, state: 'owner' as const, now: wait(outage), paused: null,
+      bar: 'o'.repeat(96), waits: [],
+    };
+    const retry = {
+      ...failed, state: 'waiting' as const, now: wait({ ...outage, first: 2,
+        until: { kind: 'well', at: 31000 }, effective: { failure: 'cannotRun', since: 31000, recovering: true },
+      }), bar: 'o'.repeat(72) + 'u'.repeat(24),
+    };
+    const slot = {
+      ...retry, now: { kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] } satisfies Now,
+      bar: 'o'.repeat(64) + 'u'.repeat(24) + 's'.repeat(8),
+    };
+    const items = fixtureItems();
+    const selected = items.items.find((item) => item.number === page.summary.item);
+    if (selected === undefined) throw new Error('the fixture has no selected item');
+    const listeners = new Set<(changed: Changed) => void>();
+    const cursors: (string | undefined)[] = [];
+    let current = failed as typeof page.summary;
+    let cursor = 'boot.1';
+    const replay: Source = {
+      ...source,
+      loadItems: async (since) => {
+        cursors.push(since);
+        return { ...items, items: [{ ...selected, work: current }], full: since === undefined, cursor, againAfterMs: null };
+      },
+      changes: (changed) => {
+        listeners.add(changed);
+        return () => { listeners.delete(changed); };
+      },
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    unmount = () => flushSync(() => root.unmount());
+    root.render(
+      <div className="page">
+        <div className="view">
+          <SourceContext.Provider value={replay}>
+            <WorkScreen page={page} onActed={() => undefined} />
+          </SourceContext.Provider>
+        </div>
+      </div>,
+    );
+    const line = () => host.querySelectorAll('.cw-item > .status-line > .status-word')[1]?.textContent;
+    const tip = (kind: string) => host.querySelector(`.cw-track .us-${kind}`)?.getAttribute('title');
+    const advance = (to: typeof page.summary, next: string) => {
+      current = to;
+      cursor = next;
+      listeners.forEach((changed) => changed({ works: [], items: true, copies: false, accounts: false, observations: false }));
+    };
+    await expect.poll(line).toContain('Waiting for the owner');
+    await expect.poll(() => cursors.includes('boot.1')).toBe(true);
+    advance(retry, 'boot.2');
+    await expect.poll(line).toContain("Waiting for a reply to W2's retry");
+    expect(tip('unavailable')).toContain("Waiting for the agents' service to respond, including the first retry");
+    const reads = cursors.length;
+    advance(slot, 'boot.3');
+    await expect.poll(line).toContain('Waiting for a slot');
+    expect(tip('slot')).toContain('Waiting for a slot');
+    expect(cursors.slice(reads)).toEqual(['boot.2']);
+  });
+
   it('draws the wait after the last round when its item opens', async () => {
     const page = structuredClone(fixtureWork(41));
     page.summary.bar = 'm'.repeat(96);

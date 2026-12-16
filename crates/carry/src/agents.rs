@@ -1173,7 +1173,7 @@ impl Inner {
                             // The service serves the round: a wait every work shares need not wait for its end.
                             if !told_answered && kept.stream.answered() {
                                 told_answered = true;
-                                teller.answered();
+                                teller.answered(round.number);
                             }
                             // What the service says of the usage of the account the round was handed out with, as it
                             // says it, whichever account is in use now.
@@ -1698,7 +1698,7 @@ impl Inner {
                 teller.said_session(n, id.to_string());
             }
             if stream.answered() {
-                teller.answered();
+                teller.answered(round.number);
             }
         }
         // default: older carriers left a copy of the message here. There is nothing to clean up for a newer try.

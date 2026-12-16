@@ -72,6 +72,7 @@ impl History {
     }
 
     pub fn sequence(&self) -> u64 {
+        // default: stored sequence numbers start at one, so zero means no records.
         self.last.map_or(0, |(_, n)| n)
     }
 
@@ -109,6 +110,7 @@ impl History {
     }
 
     pub fn account(&self, account: &str) -> &[Change] {
+        // default: an account without its own records takes the default scope.
         self.accounts.get(account).map_or(&[], Vec::as_slice)
     }
 
@@ -148,6 +150,7 @@ impl History {
     }
 
     fn previous_cause(series: &[Change], outage: &Outage) -> Failure {
+        // default: the failure that opened the outage supplies the cause if coverage began during a retry.
         series
             .iter()
             .rev()
@@ -175,6 +178,7 @@ impl Driver {
     }
 
     pub(crate) fn read_legacy_shared_waits(&mut self, now: Time) {
+        // default: on the first launch that keeps shared waits, coverage begins at its opening boundary.
         let covered = self
             .shared_waits
             .coverage()
@@ -200,6 +204,7 @@ impl Driver {
             changes.push((WaitScope::Coverage, SharedHold::Open));
         }
         let mut change = |scope, series: &[Change], hold, default| {
+            // default: a scope with no record has its implicit initial state.
             if series.last().map_or(default, |was| was.hold) != hold {
                 changes.push((scope, hold));
             }
@@ -231,9 +236,9 @@ impl Driver {
         if changes.is_empty() {
             return Ok(());
         }
-        let at = at
-            .max(history.last.map_or(at, |(at, _)| at))
-            .max(self.works.operation_time.get());
+        // default: without a previous change, the current time supplies the lower bound.
+        let floor = history.last.map_or(at, |(at, _)| at);
+        let at = at.max(floor).max(self.works.operation_time.get());
         let last = self
             .store
             .keep_shared_waits(self.launched.id, at, &changes)

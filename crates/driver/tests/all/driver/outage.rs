@@ -13,6 +13,7 @@ use decide::run::{Failure, PASSING};
 use driver::accounts::Instead;
 use driver::outage::{LONGEST_CHECK, PROBE, spacing};
 use driver::{Found, Limit, Until, Wake};
+use store::SharedHold;
 
 use super::*;
 
@@ -1080,6 +1081,180 @@ fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_r
         assert_eq!(spans_after, spans, "{failure:?}");
         assert_eq!(over(after), over(stretches), "{failure:?}");
     }
+}
+
+/// Reads the waiting work's cause at the requested times from the same indexed history that the time bar uses.
+fn sampled_waits(h: &H, work: WorkNumber, times: &[Time]) -> Vec<Option<work::Went>> {
+    let driver = h.d();
+    let kept = driver.work(work).unwrap();
+    let history = driver.shared_wait_reading();
+    let mut waits = driver::time::Waits::new(
+        kept,
+        driver.retired_spans(),
+        driver.stop_spans(),
+        history.legacy,
+        Vec::new(),
+        Time(h.clock),
+    )
+    .with_history(history.history);
+    waits.carry_to(Some(Time(h.clock + 1)));
+    waits.wents(times)
+}
+
+// The same retry starts and returns at the same times. Only the time of its first reply changes.
+// No work can start at that reply, so the difference must survive a restart in the shared record itself.
+#[test]
+fn a_reply_during_the_only_running_round_keeps_its_own_release_time_across_restart() {
+    for delay in [2_000, 6_000] {
+        let (mut h, a, b) = two();
+        h.set_slots(1);
+        fails(&mut h, a, Failure::Unavailable, None);
+        fails(&mut h, b, Failure::Unavailable, None);
+        let retry = next_check(&h);
+        let todos = h.tick(retry, Some(Found::Well));
+        assert_eq!(agents_rounds(&todos), [(a, "write".to_string(), 2)]);
+        let answer = Time(retry.0 + delay);
+        let time_before = Time(answer.0 - 1);
+        let (run, _, number, _) = h.round(a);
+        let before = h.d().shared_wait_sequence();
+        // A delayed reply from the failed round cannot release the newer retry.
+        assert!(h.dm().answered(time_before, a, run, number - 1).unwrap().is_empty());
+        assert_eq!(h.d().shared_wait_sequence(), before);
+        h.clock = answer.0 - 1000;
+        let size = h.d().work(b).unwrap().work.moments.len();
+        assert!(h.service_answers(a).is_empty());
+        assert_eq!(h.d().work(b).unwrap().work.moments.len(), size);
+        assert_eq!(h.d().shared_wait_sequence(), before + 1);
+        assert!(h.service_answers(a).is_empty());
+        assert_eq!(
+            h.d().shared_wait_sequence(),
+            before + 1,
+            "the duplicate answer added a record"
+        );
+        let times = [retry, time_before, answer, Time(answer.0 + 1)];
+        let expected = [
+            Some(work::Went::Unavailable),
+            Some(work::Went::Unavailable),
+            Some(work::Went::Slot),
+            Some(work::Went::Slot),
+        ];
+        assert_eq!(sampled_waits(&h, b, &times), expected);
+        h.clock = retry.0 + 20_000;
+        h.hands_in(a, &[("text", None)]);
+        h.restart();
+        assert_eq!(sampled_waits(&h, b, &times), expected);
+    }
+}
+
+// The successful check opens the gate while the sole slot is still taken. When the slot frees, the retry begins a
+// new shared hold. Identical down checks before that keep the start of the latest cause.
+#[test]
+fn a_recovery_wait_begins_when_the_retry_can_start_and_dates_its_current_cause() {
+    let (mut h, a, b) = two();
+    h.set_slots(1);
+    fails(&mut h, a, Failure::Unavailable, None);
+    let first = next_check(&h);
+    h.tick(first, Some(down(Failure::Offline)));
+    let more = next_check(&h);
+    let sequence = h.d().shared_wait_sequence();
+    h.tick(more, Some(down(Failure::Offline)));
+    let agents = |h: &H| h.d().shared_waits().current(driver::Service::Agents, None).unwrap();
+    assert_eq!(
+        agents(&h),
+        driver::shared_waits::Change {
+            at: first,
+            hold: SharedHold::Held(Failure::Offline)
+        }
+    );
+    assert_eq!(h.d().shared_wait_sequence(), sequence);
+    let well = next_check(&h);
+    assert!(h.tick(well, Some(Found::Well)).is_empty());
+    assert_eq!(
+        agents(&h),
+        driver::shared_waits::Change {
+            at: well,
+            hold: SharedHold::Open
+        }
+    );
+    h.hands_in(b, &[("text", None)]);
+    let retry = Time(h.clock);
+    assert_eq!(
+        agents(&h),
+        driver::shared_waits::Change {
+            at: retry,
+            hold: SharedHold::Recovering(Failure::Offline)
+        }
+    );
+    h.service_answers(a);
+    assert_eq!(
+        agents(&h),
+        driver::shared_waits::Change {
+            at: Time(h.clock),
+            hold: SharedHold::Open
+        }
+    );
+}
+
+#[test]
+fn a_reply_seen_after_the_clock_goes_back_releases_the_wait_at_the_retry_boundary() {
+    let (mut h, a, b) = two();
+    h.set_slots(1);
+    fails(&mut h, a, Failure::Unavailable, None);
+    fails(&mut h, b, Failure::Unavailable, None);
+    let retry = next_check(&h);
+    h.tick(retry, Some(Found::Well));
+    let (run, _, round, _) = h.round(a);
+    let before = Time(retry.0 - 1_000);
+    assert!(h.dm().answered(before, a, run, round).unwrap().is_empty());
+    assert_eq!(
+        h.d().shared_waits().current(driver::Service::Agents, None),
+        Some(driver::shared_waits::Change {
+            at: retry,
+            hold: SharedHold::Open
+        })
+    );
+    h.clock = retry.0 + 1_000;
+    let times = [before, retry, Time(h.clock)];
+    let expected = [
+        Some(work::Went::Unavailable),
+        Some(work::Went::Slot),
+        Some(work::Went::Slot),
+    ];
+    assert_eq!(sampled_waits(&h, b, &times), expected);
+    h.hands_in(a, &[("text", None)]);
+    h.restart();
+    assert_eq!(sampled_waits(&h, b, &times), expected);
+}
+
+#[test]
+fn a_shared_failure_rolls_back_when_its_history_cannot_be_saved() {
+    let (mut h, a, _) = two();
+    let (run, ..) = h.round(a);
+    let before = h.state();
+    let spent = h.spent();
+    let at = h.now();
+    h.arm(Plan::Fail {
+        op: Some(Op::SharedWait),
+        n: 1,
+        on: false,
+    });
+    let outcome = h.try_on(
+        at,
+        a,
+        Event::Failed {
+            run,
+            failure: Failure::Unavailable,
+            why: "service unavailable".to_string(),
+            resets: None,
+            hindrance: None,
+            spent,
+        },
+    );
+    assert!(matches!(outcome, Outcome::Stopped { kept: false }));
+    assert_eq!(h.state().file["shared_waits"], before.file["shared_waits"]);
+    h.restart();
+    assert!(h.d().outage().is_none());
+    assert_eq!(h.round(a).2, 1);
 }
 
 // A check that found the account taken well speaks of the outside as it was when it began: a round of the account left

@@ -585,7 +585,7 @@ impl<H: Host> Inner<H> {
         };
         let looking = || Looking::of(&round.flow, &round.kept, read_with.clone(), Some(round.run));
         // The round is told once the host has answered a request of the act.
-        let host = Answering::new(self.host.clone(), teller.clone());
+        let host = Answering::new(self.host.clone(), teller.clone(), round.number);
         match act {
             "start" => {
                 let started = start(project, &host, &branch, &self.repository).await?;

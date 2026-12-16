@@ -901,7 +901,7 @@ async fn the_host_of_a_round_is_asked_for_the_verdict_by_the_whole_check_through
     let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
     let teller = service::RoundReply::new(WorkNumber(1), RunId(1), to).teller();
     let fake = Arc::new(Fake::new("m").judges(Ok(Some(Verdict::default()))));
-    let host = Answering::new(fake.clone(), teller);
+    let host = Answering::new(fake.clone(), teller, 1);
     let place = git::Place {
         branch: "w/1".to_string(),
         dir: std::path::PathBuf::from("/nowhere"),

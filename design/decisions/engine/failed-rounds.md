@@ -22,6 +22,10 @@ While the agents' wait lasts, the engine checks the outside under the account wh
 - rejected: an agent proposed checking only the sign-in, with the program's own command for it; the owner rejected it, because the sign-in is not all that fails: the service may go down, and the network may be lost.
 - rejected: an agent proposed trying a service's error again after half a minute, then twice as long each time, pausing after two tries; the owner rejected it, because an overload should be tried again soon, then less and less often, never more than five minutes apart.
 
+### decision the-first-retry-counts-as-a-service-wait
+The work page names the first retry holding other rounds, and saved time counts those waits with the service or network cause that led to the retry.
+- rejected: an agent proposed a separate saved category for the first retry; the architect rejected it for the owner, because the time bar and totals can show the whole wait with the existing categories and the work line can name the current retry.
+
 ### decision a-never-ending-works-run-the-guard-stops-twice-is-abandoned
 A run whose round the run guard stops twice pauses its work, but in a work whose flow never ends it is abandoned, unconsumed, until two runs of its cell in a row were.
 - replaced: Pausing every work whose round the guard stopped twice was on main; the owner changed it, because it stopped 6 of 19,435 rounds, 4 grown by a large message and 2 just over a line, and a stopped architect stops the project (data: `research/guard-growth-explained-by-message-measured.md`).

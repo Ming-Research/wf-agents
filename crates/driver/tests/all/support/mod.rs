@@ -546,6 +546,7 @@ pub enum Op {
     Works,
     Load,
     Save,
+    SharedWait,
     /// The keeping of a slot notice or of what happened to its follow-up.
     SlotNotice,
     /// The keeping of a batch of pauses.
@@ -880,6 +881,7 @@ impl Storage for Failing {
         at: work::Time,
         changes: &[(store::WaitScope, store::SharedHold)],
     ) -> Result<u64, store::Fault> {
+        self.call(Op::SharedWait)?;
         self.store.keep_shared_waits(launch, at, changes)
     }
 
@@ -1288,6 +1290,7 @@ pub struct H {
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
     /// What held every work at once as the last check found it, which what the driver says changed since is held to.
     pub held_before: std::cell::RefCell<Option<driver::HeldAll>>,
+    shared_wait_before: std::cell::Cell<u64>,
     /// Of each work, the driver's revision ([`Driver::revision`]) at which the check last found what the store holds of it
     /// equal to what the driver holds. A work whose revision is still that one is the same as it was then, and is not
     /// read from the store again; each call that changes a work gives it a revision never given before, and a driver
@@ -1461,6 +1464,7 @@ impl H {
             fork_tool: None,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             held_before: std::cell::RefCell::new(None),
+            shared_wait_before: std::cell::Cell::new(0),
             verified: std::cell::RefCell::new(BTreeMap::new()),
             homes: BTreeMap::new(),
             home_works: BTreeSet::new(),
@@ -2548,21 +2552,43 @@ impl H {
             }
         }
         if self.checking_held {
-            // What the driver keeps of every work at once as the works change is what reading every work whole
-            // gives: the stretches a cause every work shares held a service's rounds, as every work's rounds read
-            // whole give them; and the works of each project whose stretches of the turn reach a time, as a pass over
-            // every work's stretches finds them, at the start of all and at each start and end of a stretch.
-            let rounds: Vec<driver::outage::Rounds> = (d.works())
-                .map(|k| {
-                    // default: a work whose rounds cannot be read is held with none, as the driver holds a work at fault.
-                    driver::outage::Rounds::of(k.head.number, k.on.outline(), k.work, Some(k.item)).unwrap_or_default()
+            // Read the store in insertion order and replay at the boundaries, independently of the driver's index.
+            let history = self.reader.shared_waits().expect("shared wait changes load");
+            let records_at = |scope: &store::WaitScope, time| {
+                history
+                    .iter()
+                    .rev()
+                    .find(|row| &row.scope == scope && row.at <= time)
+                    .map(|row| driver::shared_waits::Change {
+                        at: row.at,
+                        hold: row.hold,
+                    })
+            };
+            let accounts: BTreeSet<&str> = history
+                .iter()
+                .filter_map(|row| match &row.scope {
+                    store::WaitScope::Account(account) => Some(account.as_str()),
+                    _ => None,
                 })
                 .collect();
-            assert_eq!(
-                *d.outside_spans(),
-                *driver::outage::outside_spans(rounds.iter()),
-                "the driver keeps other stretches of a cause every work shares than its works' rounds give"
-            );
+            let times: BTreeSet<Time> = history
+                .iter()
+                .flat_map(|row| [Time(row.at.0.saturating_sub(1)), row.at])
+                .collect();
+            for time in times {
+                let agents = records_at(&store::WaitScope::Agents, time);
+                let host = records_at(&store::WaitScope::Host, time);
+                let index = d.shared_waits();
+                assert_eq!(index.at(driver::Service::Agents, None, time), agents);
+                assert_eq!(index.at(driver::Service::Host, None, time), host);
+                for account in &accounts {
+                    let own = records_at(&store::WaitScope::Account((*account).to_string()), time)
+                        .filter(|change| change.hold != store::SharedHold::Default);
+                    assert_eq!(index.at(driver::Service::Agents, Some(account), time), own.or(agents));
+                }
+            }
+            assert_eq!(history.last().map(|row| row.n), Some(d.shared_wait_sequence()));
+            let from = self.shared_wait_before.replace(d.shared_wait_sequence());
             let turns = d.turn_spans();
             let times: BTreeSet<Time> = (turns.iter())
                 .flat_map(|(_, _, spans)| spans.iter().flat_map(|span| [Some(span.from), span.until]))
@@ -2590,8 +2616,19 @@ impl H {
             }
             // What the driver says changed of what holds every work since it was last asked reaches every change a copy
             // of it before and after shows: a reading of a work's waits again from the times it says misses nothing.
-            let held = driver::HeldAll::of(d);
+            let held = driver::HeldAll {
+                retired: d.retired_spans().to_vec(),
+                stops: d.stop_spans().to_vec(),
+                outside: Vec::new(),
+                turns,
+            };
             let taken = d.take_held_changed();
+            if let Some(first) = history.iter().find(|row| row.n > from) {
+                assert!(
+                    taken.of_project(None).is_some_and(|at| at <= first.at),
+                    "a new shared history record was not included in the change: {first:?}, {taken:?}"
+                );
+            }
             if let Some(before) = self.held_before.replace(Some(held.clone())) {
                 let whole = held.changed_from(&before);
                 assert!(
@@ -3222,9 +3259,9 @@ impl H {
 
     /// The agents' service answers the round under way of the work, which the driver must take.
     pub fn service_answers(&mut self, work: WorkNumber) -> Vec<Todo> {
-        let (run, ..) = self.round(work);
+        let (run, _, round, _) = self.round(work);
         let now = self.now();
-        let todos = (self.dm().answered(now, work, run)).expect("the driver takes the answer");
+        let todos = (self.dm().answered(now, work, run, round)).expect("the driver takes the answer");
         self.given(&todos);
         if self.checking {
             self.check();

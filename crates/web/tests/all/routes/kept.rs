@@ -53,6 +53,24 @@ impl Rounds for Linking {
     }
 }
 
+struct RetryReply {
+    agents: Arc<dyn Rounds>,
+    retry: Arc<std::sync::Mutex<Option<service::Teller>>>,
+}
+
+impl Rounds for RetryReply {
+    fn give(&self, round: Round, reply: RoundReply) {
+        if round.cell.id.as_str() == "plan" && round.number == 2 {
+            *self.retry.lock().unwrap() = Some(reply.teller());
+        }
+        self.agents.give(round, reply);
+    }
+
+    fn stop(&self, round: Round, reply: RoundReply) {
+        self.agents.stop(round, reply);
+    }
+}
+
 /// The trial's acts, whose repository says each work changed one file and as many lines as the test says, as the
 /// test lets it: a look that takes this many milliseconds, waits until it is let end, or fails; and how many looks were
 /// asked of it.
@@ -737,6 +755,78 @@ async fn shared_wait_on_the_work_page(queue: &str, mark: char) {
         "{}",
         wait(&retry)
     );
+}
+
+// The first retry keeps the only slot after the service replies. The committed release must reach an open item
+// through the same notice and cursor read as any other change. Neither work grows at the time of the reply.
+#[tokio::test(start_paused = true)]
+async fn a_service_reply_without_a_new_round_reaches_the_item_cursor() {
+    let mut script = trial_script();
+    script.slots = Some(1);
+    let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
+    rounds[0].fails = Some("the agent's service is unavailable".to_string());
+    rounds[0].failure = Some(Failure::Unavailable);
+    rounds[1].took.ms = Some(60_000);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut carriers = Scripted::new(script).carriers(&projects());
+    let retry = Arc::new(std::sync::Mutex::new(None));
+    carriers.agents = Arc::new(RetryReply {
+        agents: carriers.agents.clone(),
+        retry: retry.clone(),
+    });
+    let (running, _, handle) = running_kept(Box::new(store), dir, carriers, &trial_flow(), levels(), BOUND_MS);
+    let router = &running.router;
+    for title in ["Tries the service first", "Waits for the reply"] {
+        assert_eq!(
+            add_item(router, &item(title, json!([]), "trial")).await.0,
+            StatusCode::OK
+        );
+    }
+    for work in [2, 4] {
+        assert_eq!(
+            post(
+                router,
+                &format!("/api/v1/works/{work}/acts"),
+                &json!({ "kind": "resume" })
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+        pass(300).await;
+    }
+    pass(35_000).await;
+    let before = read(router, None).await;
+    let item = |read: &Value| {
+        read["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["work"]["number"] == 4)
+            .map(|item| item["work"].clone())
+    };
+    let before_work = item(&before).expect("the waiting work is in the full read");
+    assert_eq!(before_work["now"]["on"][0]["outage"]["first"], 2);
+
+    let mut changes = handle.changes();
+    retry
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the retry is still under way")
+        .answered(2);
+    // A read through the service inbox runs after the answer, even where the answer sent no notice.
+    let after = read(router, Some(&cursor(&before))).await;
+    let mut told = false;
+    while let Ok(change) = changes.try_recv() {
+        assert!(change.works.is_empty(), "no work grew on the answer: {change:?}");
+        told |= change.items;
+    }
+    assert!(told, "the service answer sent no notice to the open item");
+    let after_work = item(&after).expect("the waiting work is in the cursor delta");
+    assert_eq!(after_work["now"]["on"], json!([{ "kind": "slot" }]));
+    assert_eq!(get_json(router, "/api/v1/works/2").await["summary"]["now"]["round"], 2);
 }
 
 // A work whose flow never ends changes with time alone as what it spent leaves the last 24 hours: its summary is worked

@@ -1464,6 +1464,7 @@ fn spans_of_rounds<'a>(works: impl Iterator<Item = &'a Rounds> + Clone, end: Opt
     }
     if let Some(end) = end {
         for span in &mut spans {
+            // default: an open legacy span reaches the start of recorded coverage.
             span.until = Some(span.until.map_or(end, |until| until.min(end)));
         }
     }

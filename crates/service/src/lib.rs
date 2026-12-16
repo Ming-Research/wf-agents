@@ -437,6 +437,7 @@ pub enum Message {
     Answered {
         work: WorkNumber,
         run: RunId,
+        round: usize,
     },
     /// What carries out a round or a call of this work says where it stands now, or that it no longer says so.
     Along {
@@ -1302,10 +1303,10 @@ impl Service {
                 engine |= wake.candidate.is_some();
                 self.hand(now, todos)?;
             }
-            Message::Answered { work, run } => {
+            Message::Answered { work, run, round } => {
                 answered = true;
                 let now = self.now()?;
-                let todos = self.driver.answered(now, work, run).map_err(Fault::Driver)?;
+                let todos = self.driver.answered(now, work, run, round).map_err(Fault::Driver)?;
                 self.hand(now, todos)?;
             }
             Message::Usage { account, said } => {

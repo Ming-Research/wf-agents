@@ -124,3 +124,54 @@ pub(crate) fn keep(
     }
     u64::try_from(db.last_insert_rowid()).map_err(|error| invalid(error.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LaunchRecord, Storage, Store};
+
+    #[test]
+    fn shared_wait_changes_at_one_time_keep_insertion_order_and_roll_back_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open(&path).unwrap();
+        let launch = store
+            .keep_launch(&LaunchRecord {
+                at: Time(1),
+                program: "test".to_string(),
+                settings: None,
+                flows: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .keep_shared_waits(launch, Time(1), &[(WaitScope::Coverage, SharedHold::Open)])
+                .unwrap(),
+            1
+        );
+        let changes = [
+            (WaitScope::Agents, SharedHold::Held(Failure::Offline)),
+            (WaitScope::Agents, SharedHold::Open),
+        ];
+        store.open_scope().unwrap();
+        assert_eq!(store.keep_shared_waits(launch, Time(2), &changes).unwrap(), 3);
+        store.roll_back_scope().unwrap();
+        assert_eq!(store.shared_waits().unwrap().len(), 1);
+        store.open_scope().unwrap();
+        store.keep_shared_waits(launch, Time(2), &changes).unwrap();
+        store.commit_scope().unwrap();
+        drop(store);
+        let store = Store::open(&path).unwrap();
+        let rows = store.shared_waits().unwrap();
+        assert_eq!(
+            rows[1..]
+                .iter()
+                .map(|row| (row.n, row.launch, row.at, row.hold))
+                .collect::<Vec<_>>(),
+            [
+                (2, launch, Time(2), SharedHold::Held(Failure::Offline)),
+                (3, launch, Time(2), SharedHold::Open),
+            ]
+        );
+    }
+}

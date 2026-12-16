@@ -496,6 +496,7 @@ export function failureWords(failure: Failure): string {
 export function outageDown(outage: Outage): { failure: Failure; why: string } {
   const found = outage.checked?.found;
   const checked = outage.holds && found?.kind === 'down' ? found : null;
+  // default: older summaries give the cause in the check or failing round, in that order.
   return { failure: outage.effective?.failure ?? checked?.failure ?? outage.failure, why: checked?.why ?? outage.why };
 }
 
@@ -532,6 +533,7 @@ export function heldWords(service: Outage['service'], failure: Failure, mayMove 
 /// in what was found is marked so (`Coded` draws it).
 export function outageWords(outage: Outage): string | null {
   if (!outage.holds) return null;
+  // default: older summaries date the wait from its first failure.
   const since = outage.effective?.since ?? outage.since;
   const recovery = recoveryWait(outage);
   if (recovery !== null) return `${waitingFor(recovery)} since ${clock(since)}. Other rounds can start once the service replies or the retry returns successfully.`;
@@ -584,6 +586,7 @@ export function waitedWords(waited: Waited): string {
     case 'agents': {
       const outage = waited.outage;
       const rounds = outage.service === 'host' ? "the engine's acts" : "the agents' rounds";
+      // default: with no retry going first, the current cause holds those rounds.
       return recoveryWait(outage) ?? `${rounds} to begin again, as ${failureWords(outageDown(outage).failure)}`;
     }
     case 'stopping':
@@ -1327,6 +1330,7 @@ export function stateParts(
 ): Part[] {
   const state = stateOf(s, time);
   const wait = state.which === 'waiting' && s.now.kind === 'waits' && s.now.on.length === 1 ? s.now.on[0] : undefined;
+  // default: other waits and states keep the state line's usual words.
   const parts = state.tone === 'calling' ? callWaitParts(callsWaited(s), time) : [scheduledWaitWords(wait) ?? state.word];
   return pausedUnder(s) ? [...parts, ' · ', pausedWords(s.pausedBy)] : parts;
 }

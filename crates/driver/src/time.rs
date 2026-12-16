@@ -1192,6 +1192,7 @@ impl<'a> Waits<'a> {
                 .collect();
             for (i, &from) in pins.iter().enumerate() {
                 if let Some(account) = self.kept.item.pin_at(from) {
+                    // default: the last pin is applied through the end of the reading.
                     let to = pins.get(i + 1).copied().unwrap_or(until);
                     points.extend(SharedHistory::boundaries(history.account(account), from, to));
                 }
@@ -1722,6 +1723,7 @@ fn waited(
     let slot = takes_slot(kept, cell);
     let turn = room.turn.filter(|_| takes_turn(kept, cell));
     let ready = match &decision {
+        // default: if the owner reader did not need the round's next step, read it here only for a possible wait.
         Decision::GoOn { run, .. } => eligible.unwrap_or_else(|| {
             (stopping || shared.is_some() || turn.is_some() || slot)
                 && engine::next_is_round(kept.flow, work_at(kept, place, scratch), *run)

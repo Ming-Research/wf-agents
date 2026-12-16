@@ -61,6 +61,7 @@ pub fn sends_back(flow: &Compiled, work: &Work, run: RunId) -> bool {
 
 /// Whether a run at rest would begin a round if it had the room and the service it needs.
 pub fn next_is_round(flow: &Compiled, work: &Work, run: RunId) -> bool {
+    // default: there is no next round for a run the work cannot read.
     with_run(flow, work, run, |log, requires| {
         run::next(log, requires, Hold::Rounds) == Step::Held
     })

@@ -1121,6 +1121,7 @@ impl Works {
     /// Holds the work under this number, in place of the one held under it, noted as changed.
     fn insert(&mut self, number: WorkNumber, mut held: Held) -> Option<Held> {
         self.changed.get_mut().insert(number);
+        // default: a work added to the driver has no earlier moments there.
         let before = self.held.get(&number).map_or(0, |was| was.work.moments.len());
         if held.work.moments.len() > before
             && let Some(last) = held.work.moments.last()
@@ -4801,14 +4802,26 @@ impl Driver {
     /// it: the agents' service an agent's round, the host an act. Where the round began after the latest that failed
     /// for a cause outside every work, that service's wait is over, and every work is looked at again; what is to be
     /// done is given. A round no longer under way is passed over.
-    pub fn answered(&mut self, now: Time, work: WorkNumber, run: decide::RunId) -> Result<Vec<Todo>, Fault> {
+    pub fn answered(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        run: decide::RunId,
+        round: usize,
+    ) -> Result<Vec<Todo>, Fault> {
         let scoped = self.open_watch(None, false)?;
-        let done = self.answered_in_scope(now, work, run);
+        let done = self.answered_in_scope(now, work, run, round);
         self.close_watch_of_fault(now, scoped, done)
     }
 
     /// [`Driver::answered`], within the scope of the store its call opened ([`Driver::open_watch`]).
-    fn answered_in_scope(&mut self, now: Time, work: WorkNumber, run: decide::RunId) -> Result<Vec<Todo>, Fault> {
+    fn answered_in_scope(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        run: decide::RunId,
+        round: usize,
+    ) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
@@ -4818,11 +4831,11 @@ impl Driver {
         let records = &held.work.records;
         let began = records.rounds.iter().filter(|r| r.run == run).count();
         let ended = records.returned.iter().filter(|r| r.run == run).count();
-        if began == 0 || ended >= began {
+        if began != round || ended >= round {
             return Ok(Vec::new());
         }
         let waits = self.outages();
-        self.works.answer(work, run, began);
+        self.works.answer(work, run, round);
         if self.outages() == waits {
             return Ok(Vec::new());
         }
