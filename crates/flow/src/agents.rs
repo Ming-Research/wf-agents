@@ -665,6 +665,9 @@ pub struct Waits {
     pub refused_from: RefusedFrom,
     /// Why what happened cannot have happened to a work, said in [`PausedWords::refused`].
     pub refused_why: RefusedWhy,
+    /// What the page and tools say of a driver hold at the decision bound or of unknown cause.
+    #[serde(default)]
+    pub fault: FaultWords,
     /// What the engine handed out for a work that the work lacks, said in [`PausedWords::stray`].
     pub stray_todo: StrayTodo,
     /// Why the work lacks it, said in [`PausedWords::stray`].
@@ -674,6 +677,29 @@ pub struct Waits {
     pub owner: OwnerWords,
     pub stalled: StalledWords,
     pub abandoned: AbandonedWords,
+}
+
+/// Short clauses for two driver holds whose causes have no words suitable for a current state.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct FaultWords {
+    pub decision_bound: String,
+    pub unknown: String,
+}
+
+impl Default for FaultWords {
+    fn default() -> Self {
+        #[derive(Deserialize)]
+        struct Words {
+            fault: FaultWords,
+        }
+        // default: a flow with no fault words of its own uses the repository's words bundled with the engine.
+        static BUNDLED: std::sync::LazyLock<FaultWords> = std::sync::LazyLock::new(|| {
+            toml::from_str::<Words>(include_str!("../../../flow/agents/waits.toml"))
+                .expect("the bundled fault words are in shape")
+                .fault
+        });
+        BUNDLED.clone()
+    }
 }
 
 /// Why the walk abandoned a run, which the page says beside the run's end.

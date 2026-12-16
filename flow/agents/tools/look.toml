@@ -157,7 +157,7 @@ not_own = "Its talk and the remarks on its questions are not given: it is of ano
 # `paused_waits` (`{items}` those not ended) or `paused_over` (`{items}` those it waited for) where it waits for items.
 # A wait says `{cell}` and `{what}`, the things it waits for, each one of the `waited_` texts, joined by `also`.
 now = "Now: {now}."
-now_fault = "its records are not those of a work: {words}"
+now_fault = "it cannot go on: {words}"
 now_broken = "not known, as the engine could not work it out: {words}"
 now_merged = "merged by the engine at {at}"
 now_merged_outside = "ended as merged outside the engine, by {by} at {at}{why}"

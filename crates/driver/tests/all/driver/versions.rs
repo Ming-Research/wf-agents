@@ -944,12 +944,32 @@ fn a_save_the_store_did_not_take_leaves_a_moved_work_read_through_its_moves() {
 #[test]
 fn a_moved_work_whose_pause_the_store_did_not_take_is_held_at_fault_read_through_its_moves() {
     let (mut h, work) = moved_to_the_renumbered_version();
+    let old = h.d().revision(work);
+    assert!(
+        !h.d()
+            .attention()
+            .unwrap()
+            .iter()
+            .any(|line| line.heed == (driver::attention::Heed::Fault { work }))
+    );
     h.arm(Plan::Diverge { n: 1 });
     let now = h.now();
     h.dm()
         .pause_unsaved(now, work, &divergence(), "engine")
         .expect("the driver goes on");
-    assert!(matches!(h.decision(work), Decision::Fault(_)), "{:?}", h.decision(work));
+    let hold = h.d().fault_hold(work).expect("the driver stopped the work");
+    assert_eq!(
+        (hold.since, &hold.cause),
+        (now, &Some(driver::FaultCause::Unsaved(divergence())))
+    );
+    assert_ne!(h.d().revision(work), old);
+    assert!(
+        h.d()
+            .attention()
+            .unwrap()
+            .iter()
+            .any(|line| { line.heed == (driver::attention::Heed::Fault { work }) && line.since == now })
+    );
     assert_eq!(ran_at(&h, work), ["T1", "T3"]);
     // The work held is the work the store keeps, read through its moves.
     let held = h.d().work(work).expect("the work is there");

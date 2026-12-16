@@ -1277,14 +1277,28 @@ impl HeldAlone {
 }
 
 /// How a work stands, for the driver: whether it is still to be written to and looked at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Standing {
     /// It has not ended.
     Going,
     /// It has ended, so.
     Ended(End),
-    /// Its records cannot be those of a work: nothing is decided on them, and the driver writes it nothing.
-    AtFault,
+    /// The walk found a fault in the records, or the driver stopped the work for the cause kept here.
+    AtFault(Option<Arc<FaultHold>>),
+}
+
+/// When the driver stopped a work and the cause it found, where known.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FaultHold {
+    pub since: Time,
+    pub cause: Option<FaultCause>,
+}
+
+/// What the driver could not take when it stopped the work.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FaultCause {
+    Refused(Refused),
+    Unsaved(store::Fault),
 }
 
 /// How what a source outside the works says is written into the block of that source of a work
@@ -1933,7 +1947,7 @@ impl Driver {
                             work.onto(driver.taken_at(now), None, decide::Reading::default());
                             On::NotKept { end }
                         }
-                        Standing::Going | Standing::AtFault => {
+                        Standing::Going | Standing::AtFault(_) => {
                             work.onto(
                                 driver.taken_at(now),
                                 Some(installed.version.clone()),
@@ -1977,7 +1991,7 @@ impl Driver {
                 }
                 let passed = versions::passed(&work, &outlines);
                 let number = head.number;
-                // A work whose records the engine cannot hold is held at fault, and the others go on.
+                // A work that has not ended and whose history the engine cannot read is held at fault.
                 let mut forks = history::ForkRecovery::of_work(number, &work);
                 let (held, refused) = Held::opened(
                     head,
@@ -1986,7 +2000,7 @@ impl Driver {
                     on,
                     passed,
                     work,
-                    (driver.policy.as_ref(), Some(driver.launched.id), &mut forks),
+                    (driver.policy.as_ref(), driver.taken_at(now), &mut forks),
                 );
                 driver.fork_recovery.extend(forks);
                 if moved && held.on.installed() {
@@ -3253,7 +3267,7 @@ impl Driver {
             return Err(self.unscoped(scoped, Failed::NoSuchWork(work)));
         };
         let held = &mut *change.held;
-        let was = held.standing;
+        let was_going = held.standing == Standing::Going;
         let item = held.head.item;
         let mut todos = Vec::new();
         match step(
@@ -3362,7 +3376,7 @@ impl Driver {
             return Err(self.stop(fault, true));
         }
         let held = &self.works[&work];
-        if was != Standing::Going || !matches!(held.standing, Standing::Ended(_)) {
+        if !was_going || !matches!(held.standing, Standing::Ended(_)) {
             return self.filled_after(now, todos);
         }
         // The item has merged or was cancelled: that is written to each work whose item depends on it. What happened
@@ -5588,7 +5602,7 @@ impl Driver {
                     observed: true,
                 })
             }
-            Standing::AtFault => Ok(Paused::default()),
+            Standing::AtFault(_) => Ok(Paused::default()),
         }
     }
 
@@ -5627,19 +5641,29 @@ impl Driver {
         }
     }
 
-    /// Adds, for each work whose records the engine refused as it started and holds at fault, the observation of the
-    /// engine's own project that says what was refused, which the owner's page cannot say of a work that was not
-    /// paused. Gives whether it added any. Each is added once: the engine reads the records again only as it starts.
+    /// Adds an observation of the engine's own project for each work whose history it could not read as it started.
+    /// Gives whether it added any. Each is added once: the engine reads the records again only as it starts.
     pub fn note_unreadable(&mut self, now: Time, engine_project: &str) -> Result<bool, Fault> {
         let unreadable = std::mem::take(&mut self.unreadable);
-        let noted = !unreadable.is_empty();
+        let mut noted = false;
         for (work, refused) in unreadable {
             let Some(held) = self.works.get(&work) else {
                 continue;
             };
-            let said = refused::held_observed(&held.flow.waits, work, &Source::Start, &refused);
+            let waits = &held.flow.waits;
+            let said = if matches!(held.standing, Standing::Ended(_)) {
+                let Some(said) =
+                    refused::observed(waits, work, refused::state_said(waits, false), &Source::Start, &refused)
+                else {
+                    continue;
+                };
+                said
+            } else {
+                refused::held_observed(waits, work, &Source::Start, &refused)
+            };
             let project = held.item.project.clone();
             self.add_observed(now, work, project, said, engine_project)?;
+            noted = true;
         }
         Ok(noted)
     }
@@ -6448,8 +6472,7 @@ impl Driver {
         self.flows.values().map(|installed| &*installed.flow)
     }
 
-    /// The work as it is now, in the room the engine leaves it: what it does next, each cell's state, every version of
-    /// every block.
+    /// The view the work's records give in the room the engine leaves it. A driver stop is read from [`Self::fault_hold`].
     /// This is the form for a reader of one work: what holds every work at once is worked out for it.
     pub fn view(&self, number: WorkNumber) -> Option<View> {
         self.view_at(number, &self.at_once())
@@ -6537,23 +6560,16 @@ impl Driver {
                 blocks: decide::versions(&kept.work.records),
             });
         }
-        let mut view = decide::view_in(&kept.flow.flow, &kept.work.records, self.room_at(number, at_once));
-        // A work held at fault by the driver, though the walk finds its records sound, is one the deciding code goes
-        // round on without end ([`step`]): it shows as that fault.
-        view.decision = self.shown_decision(number, view.decision);
-        Some(view)
+        Some(decide::view_in(
+            &kept.flow.flow,
+            &kept.work.records,
+            self.room_at(number, at_once),
+        ))
     }
 
-    fn shown_decision(&self, number: WorkNumber, decision: Decision) -> Decision {
-        let at_fault = self
-            .works
-            .get(&number)
-            .is_some_and(|held| held.standing == Standing::AtFault);
-        if at_fault && !matches!(decision, Decision::Fault(_)) {
-            Decision::Fault(decide::RecordFault::WithoutEnd)
-        } else {
-            decision
-        }
+    /// The live hold the driver put on the work. Faults the walk finds are in its view.
+    pub fn fault_hold(&self, number: WorkNumber) -> Option<&FaultHold> {
+        self.works.get(&number).filter(|_| self.fault.is_none())?.fault_hold()
     }
 
     /// What holds back the round the work would begin next: its own pause, the turn or a slot;
@@ -6567,7 +6583,7 @@ impl Driver {
     /// once leaves it.
     pub fn held_at(&self, number: WorkNumber, at_once: &AtOnce) -> Option<Holder> {
         let kept = self.work(number)?;
-        if !kept.on.installed() {
+        if !kept.on.installed() || self.fault_hold(number).is_some() {
             return None;
         }
         held(kept.flow, kept.work, self.room_at(number, at_once))
@@ -6593,6 +6609,9 @@ impl Driver {
         held: Option<Holder>,
         at_once: &AtOnce,
     ) -> Vec<owner::Waiting> {
+        if self.fault_hold(number).is_some() {
+            return Vec::new();
+        }
         let Some(kept) = self.work(number) else {
             return Vec::new();
         };
@@ -6845,7 +6864,7 @@ impl Driver {
     /// it, so a slot it held would be held for good; nor does one no flow decides now, which has ended.
     fn taking(&self) -> BTreeSet<WorkNumber> {
         (self.works.values())
-            .filter(|held| held.standing != Standing::AtFault)
+            .filter(|held| !matches!(held.standing, Standing::AtFault(_)))
             .filter(|held| {
                 held.deciding()
                     .is_some_and(|flow| taking_slot(&flow.flow, &held.work.records))
@@ -7413,8 +7432,7 @@ impl Held {
         Ok(held)
     }
 
-    /// The work held as the engine starts: where its records are refused as it is held, it is held at fault, none of its
-    /// rounds being given, and what was refused is given beside it.
+    /// The work held as the engine starts, with any refusal to read its history. An ended work keeps its ending.
     fn opened(
         head: WorkHead,
         item: Item,
@@ -7422,13 +7440,18 @@ impl Held {
         on: On,
         passed: Vec<Arc<flow::Outline>>,
         work: Work,
-        (policy, launch, forks): (Option<&Policy>, Option<LaunchId>, &mut [history::ForkRecovery]),
+        (policy, taken, forks): (Option<&Policy>, Taken, &mut [history::ForkRecovery]),
     ) -> (Held, Option<Refused>) {
-        let mut held = Held::bare(head, item, flow, on, passed, work, launch);
+        let mut held = Held::bare(head, item, flow, on, passed, work, taken.launch);
         match held.update_with_fork_starts(policy, forks) {
             Ok(()) => (held, None),
             Err(refused) => {
-                held.finish_holding_at_fault();
+                if matches!(held.standing, Standing::Ended(_)) {
+                    held.actors_up();
+                    held.revision = next_revision();
+                } else {
+                    held.finish_holding_at_fault(taken.at, Some(FaultCause::Refused(refused.clone())));
+                }
                 (held, Some(refused))
             }
         }
@@ -7483,10 +7506,9 @@ impl Held {
     }
 
     /// The work as the store keeps it, held at fault by the driver: nothing more is decided of it, so it no longer holds
-    /// the turn of its project and wants none, and the works that wait for the turn go on. Its rounds are read as the
-    /// store keeps them, and none where its records do not give them: what cannot be decided of the work is why it is
-    /// held, and holding it fails never.
-    fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
+    /// the turn of its project and wants none, and the works that wait for the turn go on. It keeps the cause where
+    /// known and uses the rounds the store can give. Holding it fails never.
+    fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>, since: Time, cause: Option<FaultCause>) {
         self.stored = kept.results.keys().copied().collect();
         self.alone = HeldAlone::of(&kept);
         self.work = kept;
@@ -7494,18 +7516,18 @@ impl Held {
         self.words = news::Words::default();
         self.card = news::Card::default();
         self.tally_up(policy, &mut []);
-        self.finish_holding_at_fault();
+        self.finish_holding_at_fault(since, cause);
     }
 
-    fn finish_holding_at_fault(&mut self) {
-        self.standing = Standing::AtFault;
+    fn finish_holding_at_fault(&mut self, since: Time, cause: Option<FaultCause>) {
+        self.standing = Standing::AtFault(Some(Arc::new(FaultHold { since, cause })));
         self.stalled = false;
         self.limited = None;
         self.gathered = None;
         self.turned.clear();
         let rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work, Some(&self.item));
-        // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
-        // it has none to wait on, and holding the work must not fail.
+        // default: the hold already has its cause. If the records give no readable rounds, the driver has no rounds
+        // it can wait on.
         self.rounds = rounds.unwrap_or_default();
         self.rounds.read_anew();
         self.turn_up();
@@ -7515,6 +7537,13 @@ impl Held {
         self.actors_up();
         self.part = OnceLock::new();
         self.revision = next_revision();
+    }
+
+    fn fault_hold(&self) -> Option<&FaultHold> {
+        match &self.standing {
+            Standing::AtFault(hold) => hold.as_deref(),
+            Standing::Going | Standing::Ended(_) => None,
+        }
     }
 
     /// Catches the actors of the work up with who did the things it kept since the latest read ([`Held::actors`]).
@@ -7928,10 +7957,10 @@ fn step_following(
         Ok(effects) => effects,
         // The deciding code goes round without end on the work's records: what was done to the work for this is let
         // go, the work is held at fault as the store keeps it, nothing more is decided of it, and the rest go on.
-        Err(engine::Refused::WithoutEnd(_)) => {
+        Err(refused @ Refused::WithoutEnd(_)) => {
             let mut kept = store.load(held.head.number).map_err(StepFailed::Store)?;
             kept.read_through(&held.work.readings);
-            held.hold_at_fault(kept, policy);
+            held.hold_at_fault(kept, policy, now, Some(FaultCause::Refused(refused)));
             return Ok((Vec::new(), true));
         }
         Err(refused) => {
@@ -8065,16 +8094,16 @@ fn pause_in(
         batch: None,
         waits_on_owner: false,
     };
-    match step(store, held, policy, now, paused, (room, gate), None) {
-        Ok((effects, _)) => Ok(effects.into_iter().map(|effect| held.todo(effect)).collect()),
-        Err(StepFailed::Refused(_) | StepFailed::Unsaved(_)) => {
-            let mut kept = store.load(held.head.number)?;
-            kept.read_through(&held.work.readings);
-            held.hold_at_fault(kept, policy);
-            Ok(Vec::new())
-        }
-        Err(StepFailed::Store(fault)) => Err(fault),
-    }
+    let cause = match step(store, held, policy, now, paused, (room, gate), None) {
+        Ok((effects, _)) => return Ok(effects.into_iter().map(|effect| held.todo(effect)).collect()),
+        Err(StepFailed::Refused(refused)) => FaultCause::Refused(refused),
+        Err(StepFailed::Unsaved(fault)) => FaultCause::Unsaved(fault),
+        Err(StepFailed::Store(fault)) => return Err(fault),
+    };
+    let mut kept = store.load(held.head.number)?;
+    kept.read_through(&held.work.readings);
+    held.hold_at_fault(kept, policy, now, Some(cause));
+    Ok(Vec::new())
 }
 
 /// Pauses the work that refused what happened to it, from where it came ([`Source`]) and why it was refused, as
@@ -8332,7 +8361,7 @@ fn standing_by(flow: &Compiled, work: &Work, decision: &Decision) -> (Standing, 
     let gathered = engine::gathered_until_of(flow, work, decision);
     match decision {
         Decision::Ended(end) => (Standing::Ended(*end), false, None, None),
-        Decision::Fault(_) => (Standing::AtFault, false, None, None),
+        Decision::Fault(_) => (Standing::AtFault(None), false, None, None),
         Decision::Stalled { .. } => (Standing::Going, true, None, None),
         Decision::Wait { at, .. } => {
             let limited = (!owner::limit_ends(work, decision).is_empty()).then(|| at.clone());

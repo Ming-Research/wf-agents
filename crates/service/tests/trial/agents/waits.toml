@@ -101,6 +101,10 @@ no_one_skipped = "the words would reach `{cell}`, which does not apply now"
 not_installed = "the work ended on a version of its flow that is not installed, which decides nothing more of it"
 without_end = "what is decided on the work's records leads to deciding again without end, last {decision}"
 
+[fault]
+decision_bound = "the engine reached its limit on repeated decisions for this work"
+unknown = "the cause is unknown"
+
 # What the engine handed out for the work that the work lacks, each said in `{todo}` of `[paused] stray`, in the places
 # each says (`{run}`, `{halt}`, `{line}`).
 [stray_todo]

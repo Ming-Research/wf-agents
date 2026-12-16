@@ -492,7 +492,8 @@ async fn work(
     let page = match page {
         // The summary is the one the items give, so that the page and the list never say two things of a work.
         Ok(Some(Ok(Some(mut page)))) => {
-            if let Some(summary) = cache.summary(page.summary.item).await {
+            if let Some(mut summary) = cache.summary(page.summary.item).await {
+                summary.unreadable |= page.summary.unreadable;
                 page.summary = summary;
             }
             Ok(Some(Ok(Some(page))))

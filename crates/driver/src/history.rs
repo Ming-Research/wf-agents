@@ -2418,7 +2418,7 @@ impl Tally {
     }
 
     /// The first round whose line the version the work was on cannot say ([`RoundLine::Unreadable`]), by its run, its
-    /// number and its cell: a defect of the engine, with which the work is held at fault.
+    /// number and its cell. The driver reports it and holds the work at fault if the work has not ended.
     pub fn first_unreadable(&self) -> Option<(RunId, usize, &CellId)> {
         let (run, number) = self.first_unreadable?;
         Some((run, number, self.cells.get(&run)?))

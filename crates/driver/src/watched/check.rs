@@ -33,6 +33,7 @@ pub enum OwnerWaitStatus {
 }
 
 pub enum UncheckedWait {
+    HeldAtFault,
     NoState,
     NoHistory,
     EarlierFlow,
@@ -102,9 +103,12 @@ impl Driver {
             Some(end) => (Decision::Ended(end), None),
             None if kept.on.installed() => {
                 let room = self.room_at(number, at_once);
-                let decision =
-                    self.shown_decision(number, decide::decide_in(&kept.flow.flow, &kept.work.records, room));
-                let holder = engine::held::held_for_decision(kept.flow, kept.work, room, &decision);
+                let decision = decide::decide_in(&kept.flow.flow, &kept.work.records, room);
+                let holder = source
+                    .fault_hold()
+                    .is_none()
+                    .then(|| engine::held::held_for_decision(kept.flow, kept.work, room, &decision))
+                    .flatten();
                 (decision, holder)
             }
             None => return unavailable(),
@@ -276,6 +280,9 @@ pub(super) fn status(
         && decide::owner_wait_was_withdrawn(&kept.work.records, at)
     {
         return OwnerWaitStatus::Withdrawn(proof());
+    }
+    if held.fault_hold().is_some() {
+        return OwnerWaitStatus::Undetermined(UncheckedWait::HeldAtFault);
     }
     if matches!(decision, Decision::Fault(_)) {
         return OwnerWaitStatus::Undetermined(UncheckedWait::NoState);

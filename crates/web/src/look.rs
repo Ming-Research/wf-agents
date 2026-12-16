@@ -286,6 +286,10 @@ impl Looking {
             Ok(View::Owner { wait: None }) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
             Ok(View::Owner { wait: Some(reference) }) => {
                 let checked = driver.check_owner_wait(work, halt, &reference, &said.shared);
+                let held_at_fault = matches!(
+                    checked.status,
+                    OwnerWaitStatus::Undetermined(UncheckedWait::HeldAtFault)
+                );
                 let current = checked.current.and_then(|(number, decision, holder)| {
                     let kept = driver.work(number)?;
                     let at_once = said.at_once(driver);
@@ -314,7 +318,7 @@ impl Looking {
                         None,
                     ),
                 };
-                if let Some((kept, now)) = current {
+                if !held_at_fault && let Some((kept, now)) = current {
                     let paused_by = pause_actor(kept.work);
                     let state = said.doing_now(kept, &now, paused_by.as_ref(), true);
                     line.push('\n');
@@ -676,21 +680,21 @@ impl Said<'_> {
     }
 
     fn unchecked_wait(&self, reference: &str, reason: UncheckedWait, now: Option<&Now>) -> String {
-        let reason = match reason {
-            UncheckedWait::NoState => "exact_wait_no_state",
-            UncheckedWait::NoHistory => "exact_wait_no_history",
-            UncheckedWait::EarlierFlow => "exact_wait_earlier_flow",
-            UncheckedWait::WriteOrigin => "exact_wait_write_origin",
-            UncheckedWait::WriteCheckLimit => "exact_wait_write_check_limit",
-            UncheckedWait::NoEvidence if matches!(now, Some(Now::Round { .. } | Now::Next { .. })) => {
-                "exact_wait_during_round"
+        let text = |name| self.text(name, &[]);
+        let why = match (reason, now) {
+            (UncheckedWait::HeldAtFault, Some(Now::Fault { words })) => {
+                let clause = self.text("now_fault", &[("words", &self.free(words, true))]);
+                self.text("now", &[("now", &clause)])
             }
-            UncheckedWait::NoEvidence => "exact_wait_no_evidence",
+            (UncheckedWait::HeldAtFault | UncheckedWait::NoState, _) => text("exact_wait_no_state"),
+            (UncheckedWait::NoHistory, _) => text("exact_wait_no_history"),
+            (UncheckedWait::EarlierFlow, _) => text("exact_wait_earlier_flow"),
+            (UncheckedWait::WriteOrigin, _) => text("exact_wait_write_origin"),
+            (UncheckedWait::WriteCheckLimit, _) => text("exact_wait_write_check_limit"),
+            (UncheckedWait::NoEvidence, Some(Now::Round { .. } | Now::Next { .. })) => text("exact_wait_during_round"),
+            (UncheckedWait::NoEvidence, _) => text("exact_wait_no_evidence"),
         };
-        self.text(
-            "exact_wait_unknown",
-            &[("wait", reference), ("why", &self.text(reason, &[]))],
-        )
+        self.text("exact_wait_unknown", &[("wait", reference), ("why", &why)])
     }
 
     /// A time, in milliseconds since 1970, as a moment with how long ago it was.
@@ -1058,6 +1062,13 @@ mod tests {
         assert!(
             said.unchecked_wait(reference, UncheckedWait::NoEvidence, Some(&round))
                 .contains("can hide a wait")
+        );
+        let fault = Now::Fault {
+            words: "the store refused the pause".to_string(),
+        };
+        assert_eq!(
+            said.unchecked_wait(reference, UncheckedWait::HeldAtFault, Some(&fault)),
+            "#2/write/approval cannot be checked yet. Now: it cannot go on: the store refused the pause."
         );
     }
 

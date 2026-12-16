@@ -694,6 +694,25 @@ mod tests {
     use crate::talk::fixtures::{item, long_text, paused_for};
     use crate::talk::said::PARAGRAPH;
 
+    #[test]
+    fn a_driver_fault_in_wait_says_the_cause_of_the_stop() {
+        let line = Line::Fault {
+            of: web::attention::Of {
+                work: 5,
+                item: 40,
+                title: "Greet".to_string(),
+            },
+            since: 0,
+            now: Now::Fault {
+                words: "the store refused the pause".to_string(),
+            },
+        };
+        assert_eq!(
+            heed(&line, 3_600_000),
+            "Item #40 \"Greet\", work W5: for 1h 00m, it cannot go on: the store refused the pause."
+        );
+    }
+
     // A pause that is over says the reason it was made for, so that whoever lets the work on reads it first: its first
     // line, and where more is left out, that and where the whole is; with no reason it says none.
     #[test]
