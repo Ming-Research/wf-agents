@@ -58,6 +58,10 @@ of each part.
    reports that the request did not name is not counted, and the engine says it where it did not pass, as it says each
    unit not built that no named test says.
 
+   When starting a fast check by hand, enter one complete test name per line. The final line break is optional.
+   Find each exact name under `What became of each name` in the test job log. A successful job can still contain a name
+   that did not match a test.
+
    The suite is in two parts. The tests of the groups in `.config/nightly.toml` run every week on main (the workflow
    `nightly.yml`, which the engine starts and which calls the full workflow with every group), and before a merge only
    where the change touches what the group reads (its `paths`); every other test runs before every merge. A group is made of tests that are too

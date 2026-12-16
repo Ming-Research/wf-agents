@@ -1262,9 +1262,11 @@ fn the_names_given_are_written_one_a_line_for_the_command_that_runs_the_rust_tes
     assert!(!temp.join("test-results/test/none.xml").exists());
     assert_eq!(std::fs::read_dir(temp.join("test-results/test")).unwrap().count(), 0);
 
-    // With no line break, the names are split at white space.
-    run("works mod::a_row");
-    assert_eq!(read(&given), "works\nmod::a_row\n");
+    // A single name can have spaces and end without a line break.
+    let said = run("  some describe > its  title  ");
+    assert_eq!(read(&given), "some describe > its  title\n");
+    assert_eq!(read(&out), "named=true\n");
+    assert!(said.contains("Named: some describe > its  title\n"), "{said}");
 
     // A run that names nothing reports no test, and says so.
     run(" \n");

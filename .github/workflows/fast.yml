@@ -53,8 +53,8 @@ on:
         default: 'github'
       tests:
         description: >-
-          The tests to run, each name followed by a line break, so that a name may hold spaces; each runs to its end.
-          Empty for none
+          One complete test name per line. The final line break is optional. Leave empty to run no tests.
+          Check the test job log for each name's result.
         required: false
         default: ''
       checks:
@@ -219,7 +219,7 @@ jobs:
           set -f
           names="$RUNNER_TEMP/names" results="$RUNNER_TEMP/test-results/test"
           mkdir -p "$names" "$results"
-          if [[ $TESTS == *$'\n'* ]]; then mapfile -t given <<< "$TESTS"; else read -ra given <<< "$TESTS"; fi
+          mapfile -t given <<< "$TESTS"
           : > "$names/given"
           for n in "${given[@]}"; do
             n=$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<< "$n")
