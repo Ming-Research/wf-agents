@@ -4403,10 +4403,12 @@ impl Now {
 
     fn from_hold(kept: Kept<'_>, hold: &FaultHold) -> Now {
         let words = match &hold.cause {
-            Some(FaultCause::Refused(engine::Refused::WithoutEnd(_))) => kept.flow.waits.fault.decision_bound.clone(),
+            Some(FaultCause::Refused(engine::Refused::WithoutEnd(_))) => {
+                "the engine reached its limit on repeated decisions for this work".to_string()
+            }
             Some(FaultCause::Refused(refused)) => driver::refused_clause(&kept.flow.waits, refused),
             Some(FaultCause::Unsaved(fault)) => service::store_fault_words(fault),
-            None => kept.flow.waits.fault.unknown.clone(),
+            None => "the cause is unknown".to_string(),
         };
         Now::Fault { words }
     }
