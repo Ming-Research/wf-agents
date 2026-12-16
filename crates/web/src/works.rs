@@ -1400,7 +1400,7 @@ impl BarLot {
     /// The lots the work was in that reach the cells laid out over `over`, from the earliest, each over the cells its time
     /// reaches: a verdict from the start of the run of the check that took it to the verdict, the lot the work is in now
     /// from when its list was written to the end of the bar.
-    fn all(work: &Work, now: Option<&driver::OwnLot>, over: (u64, u64)) -> Result<Vec<BarLot>, Broken> {
+    fn all(work: &Work, tally: &Tally, now: Option<&driver::OwnLot>, over: (u64, u64)) -> Result<Vec<BarLot>, Broken> {
         let (from, until) = over;
         let span = until.saturating_sub(from);
         if span == 0 {
@@ -1409,14 +1409,20 @@ impl BarLot {
         // The cell the time falls in, the time held to the span the cells are laid out over.
         let cell = |time: u64| ((time.clamp(from, until) - from) * BAR_CELLS / span).min(BAR_CELLS - 1);
         let mut lots = Vec::new();
+        let starts = &tally.detail().started;
         for checked in (work.lot_checks.back()).take_while(|checked| {
             // The verdicts back from the latest, as far as one whose time is before the cells.
             work.time_of(checked.at).is_none_or(|time| time.0 >= from)
         }) {
             let judged = time_at(work, checked.at, "the verdict on a lot")?;
-            let began = began_of(work, checked.check.run)?;
+            let run = checked.check.run;
+            let start = starts
+                .get(&run)
+                .and_then(|&i| work.records.started.get(i))
+                .ok_or_else(|| Broken(format!("run {} never started", run.0)))?;
+            let began = time_at(work, start.at, &format!("the start of run {}", run.0))?;
             lots.push(BarLot {
-                from: cell(began),
+                from: cell(began.0),
                 to: cell(judged.0),
                 works: checked.check.works.clone(),
                 result: Some(LotResult::of(checked.check.outcome)),
@@ -1442,11 +1448,6 @@ impl BarLot {
 fn time_at(work: &Work, at: Seq, what: &str) -> Result<Time, Broken> {
     work.time_of(at)
         .ok_or_else(|| Broken(format!("{what}, at {}, has no time", at.0)))
-}
-
-/// When the run began, by the place of the entry that started it.
-fn began_of(work: &Work, run: RunId) -> Result<u64, Broken> {
-    Ok(time_at(work, started_of(work, run)?.at, &format!("the start of run {}", run.0))?.0)
 }
 
 /// What the owner's words said to a line, or about a question, would reach now, as the engine chooses it: the cell,
@@ -3270,17 +3271,12 @@ impl Item {
     pub(crate) fn of(kept: Kept<'_>, driver: &Driver, every: &EveryWork<'_>, levels: &Levels, now: Time) -> Item {
         let number = kept.head.number;
         // What waits on the owner is read from the work's view alone, so a work whose records cannot be read still says it.
-        let work = match viewed_at(driver, number, &every.at_once) {
+        let work = match viewed_at(driver, number, every.at_once) {
             Ok(view) => Summary::of(kept, &view, driver, every, levels, now)
                 // default: a state that cannot be worked out is given as `Broken` with the reason.
                 .unwrap_or_else(|broken| {
-                    let held = driver.held_at(number, &every.at_once);
-                    Summary::broken(
-                        kept,
-                        broken,
-                        levels,
-                        waits_of(driver, kept, &view, held, &every.at_once),
-                    )
+                    let held = driver.held_at(number, every.at_once);
+                    Summary::broken(kept, broken, levels, waits_of(driver, kept, &view, held, every.at_once))
                 }),
             Err(broken) => Summary::broken(kept, broken, levels, Vec::new()),
         };
@@ -3505,7 +3501,7 @@ impl Summary {
     ) -> Result<Summary, Broken> {
         let work = kept.work;
         let number = kept.head.number;
-        let held = driver.held_at(number, &every.at_once);
+        let held = driver.held_at(number, every.at_once);
         // What covers the work's whole life is read from what the driver worked out as its records grew, not from
         // every run.
         let tally = (driver.tally(number))
@@ -3513,7 +3509,7 @@ impl Summary {
         let whole = WholeLife::of(tally, work)?;
         let engine = |cell: &CellId| kept.cell(cell).is_some_and(|cell| !cell.agent);
         // A state that cannot be worked out is said as such, and the rest of the summary is worked out as it is.
-        let now = Now::of_work(kept, view, held, driver, &every.outages);
+        let now = Now::of_work(kept, view, held, driver, every);
         // The cell the work waits at for a tool's call the engine runs.
         let calling = match &now {
             Now::Waits { at, on } => (on.iter())
@@ -3574,7 +3570,7 @@ impl Summary {
         };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
         let pull = own_pull(work);
-        let waits = waits_of(driver, kept, view, held, &every.at_once);
+        let waits = waits_of(driver, kept, view, held, every.at_once);
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         // What is new to the owner, read from what the driver keeps of the work's words and card.
         let words = (driver.words(number))
@@ -3592,7 +3588,8 @@ impl Summary {
         let bar_lots = match drawn.over {
             Some(over) => BarLot::all(
                 work,
-                lot_now(work, &driver.own_lot(number, &every.at_once)).as_ref(),
+                tally,
+                lot_now(work, &driver.own_lot(number, every.at_once)).as_ref(),
                 over,
             )?,
             None => Vec::new(),
@@ -4186,11 +4183,15 @@ pub(crate) struct Others {
 
 impl Others {
     /// What the driver says of them for this work, at once with every other work.
-    pub(crate) fn of(driver: &Driver, work: store::WorkNumber) -> Others {
+    pub(crate) fn of(driver: &Driver, work: store::WorkNumber, at_once: &driver::AtOnce) -> Others {
         Others {
             waited_for: driver.items_waited_for(work),
             paused_for: driver.items_paused_for(work),
-            lot: driver.lot_of(work).into_iter().map(|number| number.0).collect(),
+            lot: driver
+                .lot_of(work, at_once)
+                .into_iter()
+                .map(|number| number.0)
+                .collect(),
         }
     }
 }
@@ -4221,16 +4222,27 @@ impl Now {
         view: &View,
         held: Option<Holder>,
         driver: &Driver,
+        every: &EveryWork<'_>,
+    ) -> Now {
+        Self::from_decision(kept, &view.decision, held, driver, every.at_once, &every.outages)
+    }
+
+    pub(crate) fn from_decision(
+        kept: Kept<'_>,
+        decision: &Decision,
+        held: Option<Holder>,
+        driver: &Driver,
+        at_once: &driver::AtOnce,
         outages: &Outages,
     ) -> Now {
         let number = kept.head.number;
         Now::or_broken(Now::of(
             kept,
-            &view.decision,
+            decision,
             held,
             outages,
             &driver.along_of(number),
-            &Others::of(driver, number),
+            &Others::of(driver, number, at_once),
         ))
     }
 
@@ -4302,14 +4314,12 @@ impl Now {
                 }
             }
             Decision::Busy { cell, run } => {
-                let began: Vec<Seq> = (work.records.rounds.iter())
-                    .filter(|r| r.run == *run)
-                    .map(|r| r.at)
-                    .collect();
-                let last = began
-                    .last()
+                let (round, _) = work.records.rounds_of(*run);
+                let last = work
+                    .records
+                    .round_place(*run, round)
                     .ok_or_else(|| Broken(format!("run {} is busy with no round", run.0)))?;
-                let (round, since) = (began.len(), time(work, *last)?);
+                let since = time(work, last)?;
                 let said = (along.iter())
                     .find(|(under, _)| *under == Under::Round { run: *run, round })
                     .map(|(_, said)| *said);
@@ -4731,8 +4741,29 @@ impl WorkPage {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        let at_once = driver.at_once();
-        let view = viewed_at(driver, number, &at_once)?;
+        Self::read(driver, levels, kept, (now, cut), summary, &driver.at_once()).map(Some)
+    }
+
+    pub(crate) fn of_at(
+        driver: &Driver,
+        levels: &Levels,
+        kept: Kept<'_>,
+        now: Time,
+        at_once: &driver::AtOnce,
+    ) -> Result<WorkPage, Broken> {
+        Self::read(driver, levels, kept, (now, Cut::Latest), None, at_once)
+    }
+
+    fn read(
+        driver: &Driver,
+        levels: &Levels,
+        kept: Kept<'_>,
+        (now, cut): (Time, Cut),
+        summary: Option<Summary>,
+        at_once: &driver::AtOnce,
+    ) -> Result<WorkPage, Broken> {
+        let number = kept.head.number;
+        let view = viewed_at(driver, number, at_once)?;
         let work = kept.work;
         let records = &work.records;
         let words = (driver.words(number))
@@ -4805,7 +4836,7 @@ impl WorkPage {
         // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
         // owner's words.
         let ended = matches!(view.decision, Decision::Ended(_));
-        Ok(Some(WorkPage {
+        Ok(WorkPage {
             summary,
             title: kept.item.title.clone(),
             level: kept.item.level.clone(),
@@ -4821,7 +4852,7 @@ impl WorkPage {
             earlier,
             questions: QuestionPage::all(&kept)?,
             speaking: if ended { Vec::new() } else { Speaking::all(&kept) },
-        }))
+        })
     }
 }
 
@@ -6314,8 +6345,9 @@ fn call_waits_for_machine(held: Option<&HeldCall>, said: Option<&Along>) -> Opti
 
 /// When the halt was made.
 fn made(work: &Work, call: HaltId) -> Result<u64, Broken> {
-    let at = (work.records.halted.iter())
-        .find(|c| c.halt == call)
+    let at = work
+        .records
+        .halted_of(call)
         .map(|c| c.at)
         .ok_or_else(|| Broken(format!("halt {} was not made", call.0)))?;
     time(work, at)
@@ -6426,19 +6458,12 @@ fn failed(work: &Work, tally: &Tally, run: RunId) -> bool {
     )
 }
 
-/// The entry that started the run. The engine starts the runs in the order of their names, so the start is found by
-/// halving, and only records that are not in that order are looked through.
-fn started_of(work: &Work, run: RunId) -> Result<&decide::Started, Broken> {
-    let started = &work.records.started;
-    let first = started.partition_point(|started| started.run < run);
-    let halved = started.get(first).filter(|started| started.run == run);
-    (halved.or_else(|| started.iter().find(|started| started.run == run)))
-        .ok_or_else(|| Broken(format!("run {} never started", run.0)))
-}
-
 /// The cell the run is of, as its first start says.
 fn cell_of(work: &Work, run: RunId) -> Result<String, Broken> {
-    Ok(started_of(work, run)?.cell.to_string())
+    work.records
+        .started_of(run)
+        .map(|start| start.cell.to_string())
+        .ok_or_else(|| Broken(format!("run {} never started", run.0)))
 }
 
 /// What a work waits for from a source outside it, as the run that said so gives it: its cell, and what it wrote in the
@@ -6464,7 +6489,7 @@ fn gathering(kept: &Kept<'_>, at: &CellId, gathered: u32, decision: &Decision) -
 }
 
 fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Waited, Broken> {
-    let finished = (work.records.finished.iter()).find(|f| f.run == run);
+    let finished = work.records.finish_of(run);
     let finished = finished.ok_or_else(|| Broken(format!("run {} never finished", run.0)))?;
     let why = (work.contents.get(&(block.clone(), finished.at)))
         .ok_or_else(|| Broken(format!("run {} wrote no {block}", run.0)))?;
@@ -6479,14 +6504,8 @@ fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Wai
 /// the wait it was last held until, how many times it was held in a row, and why.
 fn held_call(work: &Work, call: HaltId) -> Result<Option<HeldCall>, Broken> {
     let records = &work.records;
-    if !records.is_held(call) {
+    let Some(held) = records.current_holding(call) else {
         return Ok(None);
-    }
-    let Some(held) = records.held.iter().rev().find(|held| held.halt == call) else {
-        return Err(Broken(format!(
-            "the call {} is held, and no hold of it is kept",
-            call.0
-        )));
     };
     let Some(HaltOf::Wait { until, .. }) = work.halts.get(&held.wait) else {
         return Err(Broken(format!(
@@ -6502,14 +6521,10 @@ fn held_call(work: &Work, call: HaltId) -> Result<Option<HeldCall>, Broken> {
     }))
 }
 
-/// What kept the host from running the act's round that the engine's wait is for, the wait being found among every call
-/// of the work and the rounds of its run that came back before it among every return: read for the one wait a page
-/// shows by itself.
+/// What kept the host from running the act's round that the engine's wait is for, read by the halt's run and place.
 fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
-    let called = work.records.halted.iter().find(|called| called.halt == wait)?;
-    let ended = (work.records.returned.iter())
-        .filter(|returned| returned.run == called.run && returned.at < called.at)
-        .count();
+    let called = work.records.halted_of(wait)?;
+    let ended = work.records.returns_before(called.run, called.at);
     obstacle_after(work, called.run, ended)
 }
 
@@ -6964,21 +6979,17 @@ impl Outages {
 /// What every work's summary reads alike, worked out once for a read of many works or of one: what holds every work
 /// at once as the driver gives it ([`driver::AtOnce`]), and as the pages show it and the bar reads it.
 pub(crate) struct EveryWork<'d> {
-    pub(crate) at_once: driver::AtOnce,
+    pub(crate) at_once: &'d driver::AtOnce,
     pub(crate) outages: Outages,
     held: Holding<'d>,
 }
 
 impl<'d> EveryWork<'d> {
-    pub(crate) fn of(driver: &'d Driver) -> EveryWork<'d> {
-        EveryWork::with(driver, driver.at_once())
-    }
-
     /// What every work reads alike, given what holds every work at once as it was just worked out: what holds every work
     /// lent as the driver keeps it, built of nothing.
-    pub(crate) fn with(driver: &'d Driver, at_once: driver::AtOnce) -> EveryWork<'d> {
+    pub(crate) fn with(driver: &'d Driver, at_once: &'d driver::AtOnce) -> EveryWork<'d> {
         EveryWork {
-            outages: Outages::of(&at_once),
+            outages: Outages::of(at_once),
             held: Holding::of(driver),
             at_once,
         }
@@ -11076,6 +11087,7 @@ pub(crate) mod tests {
             obstacle: decide::Obstacle::Limit,
             retry: Some(Retry::In(60)),
         };
+        let mut first = None;
         for (n, (failure, hindrance, expected)) in [
             (Failure::Held, Some(limit), Some(Obstacle::Limit)),
             (Failure::Passing, None, None),
@@ -11104,7 +11116,18 @@ pub(crate) mod tests {
                     _ => None,
                 })
                 .expect("the engine waits before the round is tried again");
-            let alone = halt_of(&work, wait, || wait_obstacle(&work, wait));
+            if n == 0 {
+                first = Some(wait);
+            }
+            assert!(work.records.halted_of(wait).is_some());
+            let alone = halt_of(&work, wait, || {
+                let read = decide::entries_read();
+                let obstacle = wait_obstacle(&work, wait);
+                // One halt, one return at the boundary and one round result.
+                let read = decide::entries_read() - read;
+                assert!(read <= 3, "the obstacle lookup read {read} entries on wait {}", n + 1);
+                obstacle
+            });
             match &alone {
                 Ok(Halt::Wait { failed, obstacle, .. }) => assert_eq!((*failed, *obstacle), (1, expected)),
                 other => panic!("not the engine's wait: {other:?}"),
@@ -11123,6 +11146,11 @@ pub(crate) mod tests {
             };
             engine::handle(&flow, &mut work, Time(at.0 + 1_000_000).into(), over).expect("the wait is over");
         }
+        work.records.change_in_place(|lists| lists.returned.reverse());
+        assert_eq!(
+            wait_obstacle(&work, first.expect("the first wait")),
+            Some(Obstacle::Limit)
+        );
     }
 
     // The bar draws the wait for the turn to check and merge, `q`, where another work of the work's project held the
@@ -11618,7 +11646,7 @@ pub(crate) mod tests {
             let at_once = driver.at_once();
             let kept = driver.work(number).expect("the work is held");
             let view = driver.view_at(number, &at_once).expect("the work has a view");
-            let every = EveryWork::with(&driver, at_once);
+            let every = EveryWork::with(&driver, &at_once);
             let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
             assert_eq!(
                 read.paused_by,
@@ -11652,7 +11680,7 @@ pub(crate) mod tests {
         let kept = driver.work(number).expect("the work is held");
         let copy = Kept { work: &changed, ..kept };
         let view = driver.view_at(number, &at_once).expect("the work has a view");
-        let every = EveryWork::with(&driver, at_once);
+        let every = EveryWork::with(&driver, &at_once);
         let read = Summary::of(copy, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
         assert_eq!(read.paused_by, None, "the summary names no one");
         assert!(
@@ -11686,7 +11714,7 @@ pub(crate) mod tests {
         let at_once = driver.at_once();
         let kept = driver.work(number).expect("the work is held");
         let view = driver.view_at(number, &at_once).expect("the work has a view");
-        let every = EveryWork::with(&driver, at_once);
+        let every = EveryWork::with(&driver, &at_once);
         let before = WHOLE_READS.with(std::cell::Cell::get);
         let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
         assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before);
@@ -11707,7 +11735,7 @@ pub(crate) mod tests {
         let at_once = driver.at_once();
         let kept = driver.work(number).expect("the work is held");
         let view = driver.view_at(number, &at_once).expect("the work has a view");
-        let every = EveryWork::with(&driver, at_once);
+        let every = EveryWork::with(&driver, &at_once);
         let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
         assert!(!matches!(read.now, Now::Broken { .. }), "{:?}", read.now);
         // A work added and not let on has begun no round, which is its state.
@@ -11726,8 +11754,8 @@ pub(crate) mod tests {
         };
         assert!(words.contains("busy with no round"), "{words}");
         // The state is the one reading of it.
-        let held = driver.held_at(number, &every.at_once);
-        assert_eq!(Now::of_work(kept, &turned, held, &driver, &every.outages), broken.now);
+        let held = driver.held_at(number, every.at_once);
+        assert_eq!(Now::of_work(kept, &turned, held, &driver, &every), broken.now);
         // The state a summary gives is the one worked out of what the summary says, a state that cannot be worked out
         // being broken.
         assert_eq!(broken.state, State::Broken);
@@ -12745,11 +12773,12 @@ pub(crate) mod tests {
     #[test]
     fn the_bars_lots_lie_over_the_cells_from_the_runs_start_to_the_verdict() {
         let work = timed_work();
+        let tally = tally_of_work(&work);
         let now = driver::OwnLot {
             works: vec![WorkNumber(5), WorkNumber(6), WorkNumber(8)],
             at: Seq(31),
         };
-        let lots = BarLot::all(&work, Some(&now), (1000, 4000)).expect("the lots are read");
+        let lots = BarLot::all(&work, &tally, Some(&now), (1000, 4000)).expect("the lots are read");
         assert_eq!(
             lots,
             vec![
@@ -12770,19 +12799,18 @@ pub(crate) mod tests {
             ]
         );
         // The cells begin after the verdict's time: no lot of the work lay in them but the one it is in now.
-        let later = BarLot::all(&work, None, (4001, 5000)).expect("the lots are read");
+        let later = BarLot::all(&work, &tally, None, (4001, 5000)).expect("the lots are read");
         assert_eq!(later, Vec::<BarLot>::new());
         // Where the cells begin after the run did, the lot is placed from the first cell.
-        let end = BarLot::all(&work, None, (2000, 4000)).expect("the lots are read");
+        let end = BarLot::all(&work, &tally, None, (2000, 4000)).expect("the lots are read");
         assert_eq!((end[0].from, end[0].to), (0, 48));
     }
 
-    // What the bar reads of the verdicts does not grow with the verdicts before its cells: a work with 20 verdicts and one
-    // with 400, each with the same verdict inside the cells, read the same number of entries. Fails where every verdict
-    // of the work is read, which a summary read at each change of a work would pay for as the work's life grows.
+    // What the bar reads does not grow with the verdicts and starts before its cells, even with an unrelated fault.
     #[test]
     fn the_bars_lots_read_no_verdict_taken_before_its_cells() {
-        let read = |old: u64| {
+        let flow = flow();
+        let read = |old: u64, fault: bool| {
             let mut work = Work::default();
             work.moments.push(work::Moment {
                 from: Seq(0),
@@ -12813,12 +12841,30 @@ pub(crate) mod tests {
                 basis: BTreeMap::new(),
             });
             work.lot_checks.push(verdict(900, 2002, work::LotOutcome::Passed, 0));
+            if fault {
+                work.records.push_rounds(decide::Round {
+                    run: RunId(901),
+                    at: Seq(2003),
+                });
+            }
+            let decision = decide::decide(&flow.flow, &work.records);
+            assert_eq!(
+                matches!(decision, Decision::Fault(decide::RecordFault::UnknownRun(RunId(901)))),
+                fault
+            );
+            let tally = tally_of_work(&work);
             let before = decide::entries_read();
-            let lots = BarLot::all(&work, None, (4000, 6000)).expect("the lots are read");
+            let lots = BarLot::all(&work, &tally, None, (4000, 6000)).expect("the lots are read");
             assert_eq!(lots.len(), 1, "only the verdict inside the cells");
+            assert_eq!((lots[0].from, lots[0].to), (48, 48));
             decide::entries_read() - before
         };
-        assert_eq!(read(20), read(400));
+        assert_eq!(read(20, false), read(400, false));
+        assert_eq!(
+            read(20, true),
+            read(400, true),
+            "an unrelated fault leaves the read bounded"
+        );
     }
 
     // A verdict or a start of a run that the records give no time, or a verdict whose run never started, is a fault of the
@@ -12827,7 +12873,7 @@ pub(crate) mod tests {
     fn a_verdict_the_records_give_no_time_or_whose_run_never_started_is_refused() {
         let mut untimed = Work::default();
         untimed.lot_checks.push(verdict(1, 4, work::LotOutcome::Passed, 0));
-        let Broken(said) = BarLot::all(&untimed, None, (0, 2000)).expect_err("a verdict has a time");
+        let Broken(said) = BarLot::all(&untimed, &Tally::default(), None, (0, 2000)).expect_err("a verdict has a time");
         assert!(said.contains("has no time"), "{said}");
         let mut unstarted = Work::default();
         unstarted.moments.push(work::Moment {
@@ -12836,7 +12882,7 @@ pub(crate) mod tests {
             launch: None,
         });
         unstarted.lot_checks.push(verdict(7, 4, work::LotOutcome::Passed, 0));
-        let Broken(said) = BarLot::all(&unstarted, None, (0, 2000)).expect_err("a run has a start");
+        let Broken(said) = BarLot::all(&unstarted, &Tally::default(), None, (0, 2000)).expect_err("a run has a start");
         assert!(said.contains("run 7 never started"), "{said}");
     }
 

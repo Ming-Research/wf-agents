@@ -541,6 +541,82 @@ impl Records {
         })
     }
 
+    /// The latest release of a cell, by its name in the records' reading of the flow.
+    pub fn last_cell_release(&self, cell: &CellId) -> Option<Seq> {
+        self.with_index(|index, _, _| index.cells.get(cell)?.let_go.all().last().copied())
+    }
+
+    /// The place of the last resume, including one followed by another pause.
+    pub fn resumed_at(&self) -> Option<Seq> {
+        self.with_index(|index, _, _| index.resumed)
+    }
+
+    /// Where the current stretch of pauses began: the first pause after the latest resume.
+    pub fn paused_since(&self) -> Option<Seq> {
+        self.with_index(|index, _, _| {
+            let pauses = index.pauses();
+            let first = pauses.partition_point(|&i| Some(self.pauses[i].at) <= index.resumed);
+            let pause = &self.pauses[*pauses.get(first)?];
+            Some(pause.at)
+        })
+    }
+
+    /// The first version of the block after this place, or its first version where no place is given.
+    pub fn next_block_version(&self, block: &BlockId, after: Option<Seq>) -> Option<Seq> {
+        self.with_index(|index, _, _| {
+            let versions = index.version_places(block, None);
+            versions
+                .get(versions.partition_point(|v| Some(v.at) <= after))
+                .map(|v| v.at)
+        })
+    }
+
+    /// The first version after this place that could change the block's meaning. The index skips versions that say
+    /// nothing under any flow. Whether the version is new input to a cell also depends on the flow and the cell.
+    pub fn next_meaning_candidate(&self, block: &BlockId, after: Option<Seq>) -> Option<Seq> {
+        self.with_index(|index, _, _| {
+            let block = index.blocks.get(block)?;
+            let place = |&i: &usize| block.versions[i].at;
+            let candidates = block.candidates.all();
+            candidates
+                .get(candidates.partition_point(|i| Some(place(i)) <= after))
+                .map(place)
+        })
+    }
+
+    /// The place of the block's last write by a person, as the index kept of the records finds it.
+    pub fn last_person_write(&self, block: &BlockId) -> Option<Seq> {
+        self.with_index(|index, _, _| index.blocks.get(block)?.people.all().last().copied())
+    }
+
+    /// The first and last places after `after` where a person changed the block's recorded value to `value`.
+    pub fn person_value_change_bounds(&self, block: &BlockId, value: &str, after: Option<Seq>) -> Option<(Seq, Seq)> {
+        self.with_index(|index, _, _| {
+            let places = index.blocks.get(block)?.value_changes.get(value)?.people.all();
+            let first = value_change_after(places, after)?;
+            Some((first, *places.last()?))
+        })
+    }
+
+    /// The next place where a person changed the block's recorded value to `value`.
+    pub fn next_person_value_change(&self, block: &BlockId, value: &str, after: Option<Seq>) -> Option<Seq> {
+        self.with_index(|index, _, _| {
+            let changes = index.blocks.get(block)?.value_changes.get(value)?;
+            value_change_after(changes.people.all(), after)
+        })
+    }
+
+    /// The next place where any writer changed the block's recorded value to `value`.
+    pub fn next_value_change(&self, block: &BlockId, value: &str, after: Seq) -> Option<Seq> {
+        self.with_index(|index, _, _| {
+            let changes = index.blocks.get(block)?.value_changes.get(value)?;
+            [changes.people.all(), changes.others.all()]
+                .into_iter()
+                .filter_map(|writes| value_change_after(writes, Some(after)))
+                .min()
+        })
+    }
+
     /// The entry that made the halt, the first where two name it, as the index kept of the records finds it.
     pub fn halted_of(&self, halt: HaltId) -> Option<&Halted> {
         self.with_index(|index, _, _| {
@@ -595,6 +671,18 @@ impl Records {
             Some(at) => at.returns.iter().map(|&i| &self.returned[i]).collect(),
             // A run no round of which ended has no return.
             None => Vec::new(),
+        })
+    }
+
+    /// How many of the run's rounds returned before this record place.
+    pub fn returns_before(&self, run: RunId, before: Seq) -> usize {
+        self.with_index(|index, _, _| {
+            let Some(at) = index.runs.runs.get(&run) else {
+                return 0;
+            };
+            // default: without a separate order by place, the returns are already in that order.
+            let returns = at.returns_by_place.as_ref().unwrap_or(&at.returns);
+            returns.all().partition_point(|&i| self.returned[i].at < before)
         })
     }
 
@@ -672,15 +760,15 @@ impl Records {
     /// Whether the call is held now: it has no result, and the wait its latest holding made has none either, so the
     /// call is not asked again yet. Read through the index kept of the records: the call's latest holding alone.
     pub fn is_held(&self, halt: HaltId) -> bool {
+        self.current_holding(halt).is_some()
+    }
+
+    /// The latest holding of a call that still waits for it, through the kept index.
+    pub fn current_holding(&self, halt: HaltId) -> Option<&Held> {
         self.with_index(|index, _, _| {
-            let Some(at) = index.halts.get(&halt) else {
-                return false;
-            };
-            let Some(&latest) = at.holdings.last() else {
-                return false;
-            };
-            let wait = self.held[latest].wait;
-            at.done.is_none() && (index.halts.get(&wait)).is_none_or(|w| w.done.is_none())
+            let at = index.halts.get(&halt)?;
+            let latest = &self.held[*at.holdings.last()?];
+            (at.done.is_none() && index.halts.get(&latest.wait).is_none_or(|w| w.done.is_none())).then_some(latest)
         })
     }
 
@@ -766,6 +854,10 @@ impl Records {
                 })
         })
     }
+}
+
+fn value_change_after(places: Part<'_, Seq>, after: Option<Seq>) -> Option<Seq> {
+    places.get(places.partition_point(|&at| Some(at) <= after)).copied()
 }
 
 /// The index taken out of the records brought up to them, with how many entries it read: as it is, with no copy made,
@@ -942,6 +1034,9 @@ impl Kept {
                 return None;
             }
             at.returns.push(i);
+            if let Some(by_place) = &mut at.returns_by_place {
+                by_place.push(i);
+            }
             touched.insert(returned.run);
         }
         let mut finishing: Vec<RunId> = Vec::new();
@@ -1068,7 +1163,9 @@ impl Kept {
                 // the first of them.
                 let over = block.versions.last().map(|v| v.write);
                 let writes = versions.iter().map(|(version, _)| version.write);
-                block.candidates.extend(super::candidates_of(r, over, writes, from));
+                block
+                    .candidates
+                    .extend(super::index_changes(r, over, writes, from, &mut block.value_changes));
                 // Where the runs that finished wrote, by the cell of each.
                 for (k, (version, _)) in versions.iter().enumerate() {
                     if let Some(cell) = super::writer(r, &index.runs, version.write) {
@@ -1143,6 +1240,10 @@ impl Kept {
         let pauses_before = index.pauses.len();
         index.pauses.extend(from[PAUSES]..r.pauses.len());
         for k in pauses_before..index.pauses.len() {
+            let pause = r.pauses.at(index.pauses[k]);
+            if !pause.paused {
+                index.resumed = Some(pause.at);
+            }
             if super::own_letting_on(r, index.pauses.all(), k) {
                 index.own_letting_on = Some(index.pauses[k]);
             }

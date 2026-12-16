@@ -22,14 +22,16 @@ mod search;
 mod startable;
 mod text;
 
-use driver::{Driver, Kept};
+use std::cell::OnceCell;
+
+use driver::{AtOnce, Driver, Kept, OwnerWaitStatus, UncheckedWait};
 use flow::agents::{Tool, ViewBounds, fill};
 use serde_json::{Map, Value};
 use service::{AccountProgram, HostRead, Levels};
 use store::{ItemNumber, WorkNumber};
 use work::{Actor, Time};
 
-use crate::works::{Halt, Maker, Now, Obstacle, Pauser, Summary, Waited, actor_of};
+use crate::works::{Halt, Maker, Now, Obstacle, Outages, Pauser, Summary, Waited, actor_of, pause_actor};
 
 /// The least room a view is run in: enough for the view of an item to say, for each of its parts, that it is cut and
 /// how to ask for the rest. A view that would have less is not run, and is named as past the bound of the request.
@@ -178,6 +180,7 @@ impl Looking {
             now,
             project,
             host,
+            shared: OnceCell::new(),
         };
         let asked = match serde_json::from_str::<Value>(input) {
             Ok(Value::Array(views)) => views,
@@ -282,17 +285,35 @@ impl Looking {
             ),
             Ok(View::Owner { wait: None }) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
             Ok(View::Owner { wait: Some(reference) }) => {
-                let live = halt.and_then(|halt| driver.check_owner_wait(work, halt, &reference, said.now));
-                let (line, proof) = match live {
-                    Some(driver::OwnerWaitStatus::Waiting(why)) => (
+                let checked = driver.check_owner_wait(work, halt, &reference, &said.shared);
+                let current = checked.current.and_then(|(number, decision, holder)| {
+                    let kept = driver.work(number)?;
+                    let at_once = said.at_once(driver);
+                    let outages = Outages::of(at_once);
+                    Some((
+                        kept,
+                        Now::from_decision(kept, &decision, holder, driver, at_once, &outages),
+                    ))
+                });
+                let (mut line, proof) = match checked.status {
+                    OwnerWaitStatus::Waiting(why) => (
                         said.text("exact_wait_open", &[("wait", &reference), ("why", &why)]),
                         None,
                     ),
-                    Some(driver::OwnerWaitStatus::Gone(proof)) => {
+                    OwnerWaitStatus::Gone(proof) => {
                         (said.text("exact_wait_gone", &[("wait", &reference)]), Some(proof))
                     }
-                    None => (said.text("exact_wait_unknown", &[]), None),
+                    OwnerWaitStatus::Unrecognized => (said.text("exact_wait_unrecognized", &[]), None),
+                    OwnerWaitStatus::Undetermined(reason) => (
+                        said.unchecked_wait(&reference, reason, current.as_ref().map(|(_, now)| now)),
+                        None,
+                    ),
                 };
+                if let Some((kept, now)) = current {
+                    let state = said.doing_now(kept, &now, pause_actor(kept.work).as_ref(), true);
+                    line.push('\n');
+                    line.push_str(&said.text("now", &[("now", &state)]));
+                }
                 if line.len() > left.min(self.bounds.owner) {
                     return said.text("exact_wait_cut", &[]);
                 }
@@ -607,15 +628,38 @@ pub(crate) struct Said<'a> {
     project: Option<&'a str>,
     /// What the host of that project said, where the loop read it for the request.
     host: Option<&'a HostRead>,
+    shared: OnceCell<AtOnce>,
 }
 
 impl Said<'_> {
+    fn at_once(&self, driver: &Driver) -> &AtOnce {
+        self.shared.get_or_init(|| driver.at_once())
+    }
+
     /// A text of the tool's file, its places filled.
     fn text(&self, name: &str, places: &[(&str, &str)]) -> String {
         // default: the texts the file must hold are required by `TOOL_TEXTS` as it is read, so a missing one is a file
         // the engine refused.
         let text = self.tool.texts.get(name).map(String::as_str).unwrap_or_default();
         fill(text, places)
+    }
+
+    fn unchecked_wait(&self, reference: &str, reason: UncheckedWait, now: Option<&Now>) -> String {
+        let reason = match reason {
+            UncheckedWait::NoState => "exact_wait_no_state",
+            UncheckedWait::NoHistory => "exact_wait_no_history",
+            UncheckedWait::EarlierFlow => "exact_wait_earlier_flow",
+            UncheckedWait::WriteOrigin => "exact_wait_write_origin",
+            UncheckedWait::WriteCheckLimit => "exact_wait_write_check_limit",
+            UncheckedWait::NoEvidence if matches!(now, Some(Now::Round { .. } | Now::Next { .. })) => {
+                "exact_wait_during_round"
+            }
+            UncheckedWait::NoEvidence => "exact_wait_no_evidence",
+        };
+        self.text(
+            "exact_wait_unknown",
+            &[("wait", reference), ("why", &self.text(reason, &[]))],
+        )
     }
 
     /// A time, in milliseconds since 1970, as a moment with how long ago it was.
@@ -747,8 +791,12 @@ impl Said<'_> {
     /// What the work does now, as a clause; texts someone wrote in it shortened where `short` says, as in a line of the
     /// tree.
     fn doing(&self, kept: Kept<'_>, summary: &Summary, short: bool) -> String {
+        self.doing_now(kept, &summary.now, summary.paused_by.as_ref(), short)
+    }
+
+    fn doing_now(&self, kept: Kept<'_>, now: &Now, paused_by: Option<&Actor>, short: bool) -> String {
         let work = kept.work;
-        match &summary.now {
+        match now {
             Now::Fault { words } => self.text("now_fault", &[("words", &self.free(words, short))]),
             Now::Broken { words } => self.text("now_broken", &[("words", &self.free(words, short))]),
             Now::Merged { time } => match work.records.outside_merges.last() {
@@ -789,9 +837,11 @@ impl Said<'_> {
             } => {
                 let by = match by {
                     Pauser::Engine => self.text("engine", &[]),
-                    Pauser::Owner => self.actor(summary.paused_by.as_ref()),
+                    Pauser::Owner => self.actor(paused_by),
                 };
-                let since = (crate::attention::paused_since(&work.records))
+                let since = work
+                    .records
+                    .paused_since()
                     .and_then(|at| work.time_of(at))
                     .map(|time| time.0);
                 let waits = match (waits_for.is_empty(), open.is_empty()) {
@@ -944,6 +994,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_look_says_when_the_write_check_reached_its_limit_even_during_a_round() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+        let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
+        let tool = beside.tools.remove("look").expect("the tool `look` has a file");
+        let said = Said {
+            tool: &tool,
+            bounds: tool.bounds.as_ref().expect("the file gives bounds"),
+            now: Time(0),
+            project: None,
+            host: None,
+            shared: Default::default(),
+        };
+        let reference = "#2/write/approval";
+        let next = Now::Next {
+            cell: "plan".to_string(),
+        };
+        let round = Now::Round {
+            cell: "plan".to_string(),
+            run: 1,
+            round: 1,
+            since: 0,
+            at: None,
+            queued_for: None,
+        };
+        for now in [None, Some(&next), Some(&round)] {
+            assert_eq!(
+                said.unchecked_wait(reference, UncheckedWait::WriteCheckLimit, now),
+                "#2/write/approval cannot be checked yet. The check reached its limit before the engine could examine all candidate writes."
+            );
+        }
+        assert!(
+            said.unchecked_wait(reference, UncheckedWait::NoEvidence, Some(&round))
+                .contains("can hide a wait")
+        );
+    }
+
+    #[test]
     fn a_look_names_each_actor_and_says_where_the_actor_was_not_kept() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
         let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
@@ -954,6 +1041,7 @@ mod tests {
             now: Time(0),
             project: None,
             host: None,
+            shared: Default::default(),
         };
         for (actor, words) in [
             (Some(Actor::Owner), "the owner"),
@@ -1009,6 +1097,7 @@ mod tests {
             now: Time(1_800_000_000_000),
             project: None,
             host: None,
+            shared: Default::default(),
         };
         let gathering = Waited::Gathering {
             until: 1_800_000_600_000,
@@ -1035,6 +1124,7 @@ mod tests {
             now: Time(1_800_000_000_000),
             project: None,
             host: None,
+            shared: Default::default(),
         };
         let left = Waited::Left {
             runs: 3,

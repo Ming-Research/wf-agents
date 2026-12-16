@@ -443,6 +443,7 @@ mod tests {
             now: Time(60_000),
             project: Some("p"),
             host: None,
+            shared: Default::default(),
         };
         let red = Red {
             project: "p".to_string(),
@@ -562,6 +563,7 @@ mod tests {
             now: Time(60_000),
             project: Some("p"),
             host: None,
+            shared: Default::default(),
         };
         let line = Line::Read(Read {
             commits: vec![commit('a', &[]), commit('b', &[12])],
@@ -599,6 +601,7 @@ mod tests {
             now: Time(60_000),
             project: Some("p"),
             host: None,
+            shared: Default::default(),
         };
         let head = "a".repeat(40);
         let known = |tests: &[(&str, bool)], checks: &[(&str, bool)], workflows: &[(&str, bool)]| {

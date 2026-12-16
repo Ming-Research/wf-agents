@@ -2719,7 +2719,7 @@ fn a_go_on_that_applies_the_dependency_write_names_the_earlier_edit() {
 }
 
 /// When revised, the greeting is rewritten before the original writer. Each writer has a review and its own limit.
-fn two_limited_writers() -> Compiled {
+pub(super) fn two_limited_writers() -> Compiled {
     limited_writers(false)
 }
 

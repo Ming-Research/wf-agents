@@ -151,7 +151,7 @@ fn an_empty_entry_of_a_dialogue_says_nothing_whatever_stands_before_it() {
 #[test]
 fn a_persons_confirmation_that_leaves_a_choice_as_it_was_runs_nobody_and_a_changed_choice_runs_its_readers() {
     let (mut w, choice) = chosen();
-    w.person_confirms("choice", "yes");
+    let yes = w.person_confirms("choice", "yes");
     assert_eq!(w.decide(), resting());
     let no = w.person_sets("choice", "no");
     assert_eq!(
@@ -162,6 +162,33 @@ fn a_persons_confirmation_that_leaves_a_choice_as_it_was_runs_nobody_and_a_chang
             &[("choice", Some(no))]
         )
     );
+    let new_input = |at| decide::input_is_new_indexed_at(&w.flow, &w.records, &"use".into(), &"choice".into(), at);
+    assert_eq!(new_input(yes), Some(false));
+    assert_eq!(new_input(no), Some(true));
+    assert_eq!(
+        w.records.next_meaning_candidate(&"choice".into(), Some(choice)),
+        Some(no)
+    );
+    let block = "choice".into();
+    w.person_confirms("choice", "no");
+    assert_eq!(
+        w.records.person_value_change_bounds(&block, "no", Some(choice)),
+        Some((no, no))
+    );
+    assert_eq!(w.records.person_value_change_bounds(&block, "yes", Some(choice)), None);
+    w.person_sets("choice", "yes");
+    let no_again = w.person_sets("choice", "no");
+    assert_eq!(
+        w.records.person_value_change_bounds(&block, "no", Some(choice)),
+        Some((no, no_again))
+    );
+    assert_eq!(
+        w.records.person_value_change_bounds(&block, "no", Some(no)),
+        Some((no_again, no_again))
+    );
+    let outside = w.outside_sets("choice", "yes");
+    assert_eq!(w.records.next_value_change(&block, "yes", no_again), Some(outside));
+    assert_eq!(w.records.next_person_value_change(&block, "yes", Some(no_again)), None);
 }
 
 #[test]

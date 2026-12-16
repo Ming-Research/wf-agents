@@ -1639,15 +1639,14 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
             why: None,
         },
     );
-    // The answer runs the cell that asked, and a work with a round due waits on no one: the check of a wait that stands
-    // is worked out once that round has ended and the work waits on the owner again.
+    // The answer runs the cell that asked, temporarily hiding the other question from the live wait list.
     let (_, asked) = pending_round(&driver, early).expect("the answer runs the cell that asked");
     assert_eq!(asked.as_str(), "plan");
-    finish_round(&mut driver, at, early, engine::Came::hands_in(vec![]));
     let request = serde_json::json!([
         {"owner": 0, "wait": cleared},
         {"owner": 0, "wait": still_waiting},
         {"owner": 0, "wait": queued},
+        {"owner": 0, "wait": "#2/question/not-a-place"},
         {"owner": 0}
     ]);
     let input = request.to_string();
@@ -1665,22 +1664,51 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
     let kept = driver.work(architect).unwrap();
     let halt = kept.work.records.halted.last().unwrap().halt;
     let asking = (architect, Some("trial"));
-    let view = |bound: &web::look::Looking, input: &str| {
-        service::Views::look_call(bound, &driver, Time(at), asking, halt, input, None)
+    let view = |driver: &driver::Driver, bound: &web::look::Looking, input: &str| {
+        service::Views::look_call(bound, driver, Time(at), asking, halt, input, None)
     };
-    let (cut, proof) = view(&looking(|bounds| bounds.owner = 20), &input);
+    let (during, proof) = view(&driver, &looking(|_| {}), &input);
+    assert!(
+        during.contains(&format!("{cleared} no longer waits on the owner.")),
+        "{during}"
+    );
+    assert!(
+        during.contains(&format!("{still_waiting} cannot be checked yet.")),
+        "{during}"
+    );
+    assert!(
+        during.contains("A round due or under way can hide a wait that still stands."),
+        "{during}"
+    );
+    assert!(during.contains("Now: a round of plan is under way"), "{during}");
+    assert_eq!(proof.len(), 1);
+    assert_eq!(proof[0].reference, cleared);
+
+    finish_round(&mut driver, at, early, engine::Came::hands_in(vec![]));
+    let (cut, proof) = view(&driver, &looking(|bounds| bounds.owner = 20), &input);
     assert!(cut.contains("The wait's status did not fit."), "{cut}");
     assert!(proof.is_empty());
-    let (omitted, proof) = view(&looking(|bounds| bounds.total = 150), &input);
+    let (omitted, proof) = view(&driver, &looking(|bounds| bounds.total = 150), &input);
     assert!(!omitted.contains("no longer waits on the owner."), "{omitted}");
+    assert!(omitted.contains("Ask for them in another request."), "{omitted}");
     assert!(proof.is_empty());
-    let (result, proof) = view(&looking(|_| {}), &input);
+    let (result, proof) = view(&driver, &looking(|_| {}), &input);
     assert!(
         result.contains(&format!("{cleared} no longer waits on the owner.")),
         "{result}"
     );
-    assert!(result.contains(&format!("{still_waiting} still waits.")), "{result}");
-    assert!(result.contains("No delivered wait could be checked"), "{result}");
+    let standing = format!(
+        "{still_waiting} still waits. Review {}. The owner decides the wording.",
+        names[1]
+    );
+    assert!(result.lines().any(|line| line == standing), "{result}");
+    assert_eq!(
+        result
+            .matches("That wait reference was not delivered to this run.")
+            .count(),
+        2,
+        "{result}"
+    );
     assert_eq!(proof.len(), 1);
     assert_eq!(proof[0].reference, cleared);
     assert_eq!(proof[0].work, early.0);
@@ -1690,6 +1718,211 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
         architect,
         engine::Event::tool_result(halt, result, proof, false),
     );
+}
+
+// Letting a work on clears its delivered pause even while the work's next round is under way.
+#[test]
+fn look_owner_confirms_a_delivered_pause_was_lifted_while_the_work_runs() {
+    let trial = asking_trial(&[]);
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
+    let (root, architect) = started_architect(&mut driver);
+    let (item, work) = add(&mut driver, ("Resume work", "trial", "Plan the work."), &[root], &[]);
+    engine_paused(&mut driver, START + S, work, "The round failed.");
+    let at = START + HOUR;
+    driver.set_architect_answers(Time(at), true).unwrap();
+    let pause = driver.work(work).unwrap().work.records.pauses.last().unwrap().at;
+    let reference = format!("{item}/pause/{}", pause.0);
+    let input = serde_json::json!([
+        { "owner": 0, "wait": &reference },
+        { "item": item.0, "part": "now" },
+        { "items": item.0 }
+    ])
+    .to_string();
+    finish_round(
+        &mut driver,
+        at,
+        architect,
+        engine::Came::asks(vec![engine::Ask::Tool {
+            name: "look".to_string(),
+            input: input.clone(),
+        }]),
+    );
+    let halt = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
+    let looking = looking(|_| {});
+    let view = |driver: &driver::Driver, now: u64| {
+        service::Views::look_call(
+            &looking,
+            driver,
+            Time(now),
+            (architect, Some("trial")),
+            halt,
+            &input,
+            None,
+        )
+    };
+    let (before, proof) = view(&driver, at);
+    assert!(before.contains(&format!("{reference} still waits.")), "{before}");
+    assert!(proof.is_empty());
+
+    driver.set_slots(Time(at), "trial", 0).unwrap();
+    let_on(&mut driver, at, work, "Continue the work.");
+    let (waiting, proof) = view(&driver, at);
+    let due = "waits at plan for a free slot of its project";
+    assert_eq!(waiting.matches(due).count(), 3, "{waiting}");
+    assert_eq!(proof.len(), 1);
+    assert_eq!(proof[0].reference, reference);
+
+    driver.set_slots(Time(at), "trial", 10).unwrap();
+    let (run, _) = pending_round(&driver, work).expect("the resumed work has a round due");
+    happened(
+        &mut driver,
+        at,
+        work,
+        engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: opus(),
+        },
+    );
+    let (after, proof) = view(&driver, at);
+    assert!(
+        after.contains(&format!("{reference} no longer waits on the owner.")),
+        "{after}"
+    );
+    assert!(after.contains("Now: a round of plan is under way"), "{after}");
+    assert_eq!(proof.len(), 1);
+    assert_eq!(proof[0].reference, reference);
+    assert_eq!(proof[0].work, work.0);
+
+    // An invalid return is sent back. Only after a slot frees up does the same run begin its next round.
+    let returned_at = at + S;
+    driver.set_slots(Time(returned_at), "trial", 0).unwrap();
+    happened(
+        &mut driver,
+        returned_at,
+        work,
+        engine::Event::Returned {
+            run,
+            came: hand_in("unknown_output"),
+            spent: engine::Spent::NOTHING,
+        },
+    );
+    assert_eq!(driver.held(work), Some(decide::Holder::Slot));
+    assert!(pending_round(&driver, work).is_none());
+
+    let started_at = returned_at + S;
+    driver.set_slots(Time(started_at), "trial", 10).unwrap();
+    assert!(driver.pending().iter().any(|todo| todo.work == work
+        && matches!(&todo.effect, engine::Effect::Round { run: pending, number: 2, .. } if *pending == run)));
+    happened(
+        &mut driver,
+        started_at,
+        work,
+        engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: opus(),
+        },
+    );
+    let page = web::works::WorkPage::of(&driver, &crate::routes::levels(), work, Time(started_at))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(page.summary.now, web::works::Now::Round { round: 2, since, .. } if since == started_at));
+    let (current, _) = view(&driver, started_at);
+    let since = engine_log::utc(started_at);
+    assert!(
+        current.contains(&format!(
+            "{reference} no longer waits on the owner.\nNow: a round of plan is under way since {since}"
+        )),
+        "{current}"
+    );
+
+    // The plan can finish after a stop is requested, but the next cell must wait for the engine to start again.
+    let stopped_at = started_at + S;
+    driver
+        .ask_to_stop(Time(stopped_at), false, store::OnRestart::GoOn)
+        .unwrap();
+    happened(
+        &mut driver,
+        stopped_at,
+        work,
+        engine::Event::Returned {
+            run,
+            came: hand_in("plan"),
+            spent: engine::Spent::NOTHING,
+        },
+    );
+    assert!(pending_round(&driver, work).is_none());
+    let (stopped, proof) = view(&driver, stopped_at);
+    let state = "waits at build for the engine to start again";
+    assert!(
+        stopped.contains(&format!("{reference} no longer waits on the owner.\nNow: {state}")),
+        "{stopped}"
+    );
+    assert_eq!(stopped.matches(state).count(), 3, "{stopped}");
+    assert_eq!(proof.len(), 1);
+    assert_eq!(proof[0].reference, reference);
+    assert_eq!(proof[0].work, work.0);
+}
+
+// A cell let on past its limit has cleared that occurrence, even before its next round begins.
+#[test]
+fn look_owner_confirms_the_cell_limit_was_cleared_as_its_cell_runs_again() {
+    let trial = asking_trial(&[]);
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
+    let (root, architect) = started_architect(&mut driver);
+    let (item, work) = add(
+        &mut driver,
+        ("Let the plan go on", "trial", "Plan the work."),
+        &[root],
+        &[],
+    );
+    let_on(&mut driver, START, work, "Start the work.");
+    for _ in 0..3 {
+        finish_round(&mut driver, START, work, engine::Came::works(vec![], vec![]));
+    }
+    let at = START + HOUR;
+    driver.set_architect_answers(Time(at), true).unwrap();
+    let reference = format!("{item}/cell-limit/plan/0");
+    let input = serde_json::json!([{ "owner": 0, "wait": &reference }]).to_string();
+    finish_round(
+        &mut driver,
+        at,
+        architect,
+        engine::Came::asks(vec![engine::Ask::Tool {
+            name: "look".to_string(),
+            input: input.clone(),
+        }]),
+    );
+    let halt = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
+    let looking = looking(|_| {});
+    let view = |driver: &driver::Driver| {
+        service::Views::look_call(
+            &looking,
+            driver,
+            Time(at),
+            (architect, Some("trial")),
+            halt,
+            &input,
+            None,
+        )
+    };
+    let (before, proof) = view(&driver);
+    assert!(before.contains(&format!("{reference} still waits.")), "{before}");
+    assert!(proof.is_empty());
+
+    happened(&mut driver, at, work, engine::Event::LetGo { cell: "plan".into() });
+    let (after, proof) = view(&driver);
+    assert!(
+        after.contains(&format!("{reference} no longer waits on the owner.")),
+        "{after}"
+    );
+    assert!(after.contains("Now: a round of plan is under way"), "{after}");
+    assert_eq!(proof.len(), 1);
+    assert_eq!(proof[0].reference, reference);
+    assert_eq!(proof[0].work, work.0);
 }
 
 // A view's own key holding what the view does not take, a search of no words, a key another view takes, and a key one

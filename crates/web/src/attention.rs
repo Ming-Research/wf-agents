@@ -1502,7 +1502,7 @@ fn ready_since(
     })?;
     let kept = driver.work(WorkNumber(of.work.number));
     let pause = kept.as_ref().and_then(|kept| decide::pause(&kept.work.records));
-    let paused = (kept.as_ref()).and_then(|kept| paused_since(&kept.work.records).and_then(|at| kept.work.time_of(at)));
+    let paused = (kept.as_ref()).and_then(|kept| kept.work.records.paused_since().and_then(|at| kept.work.time_of(at)));
     // default: a work that is not paused waits for none.
     let waits_for = pause.map(|pause| pause.waits_for.clone()).unwrap_or_default();
     Ok((of.depends_on.iter().chain(waits_for.iter()))
@@ -1511,15 +1511,6 @@ fn ready_since(
         .copied()
         .chain(paused)
         .fold(Time(of.added), Time::max))
-}
-
-/// Where the work came to be paused, as it is now, without a break: its first pause after it was last let on.
-pub(crate) fn paused_since(records: &decide::Records) -> Option<decide::Seq> {
-    let let_on = (records.pauses.iter()).filter(|p| !p.paused).map(|p| p.at).max();
-    (records.pauses.iter())
-        .filter(|p| p.paused && let_on.is_none_or(|on| p.at > on))
-        .map(|p| p.at)
-        .min()
 }
 
 /// What the request asks.
@@ -1679,6 +1670,34 @@ async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Wo
 mod tests {
     use super::*;
     use crate::works::{Checked, Ends, Failure, Found, Service, Until};
+
+    #[test]
+    fn the_start_of_a_standing_pause_reads_only_the_indexed_boundary() {
+        let mut records = decide::Records::default();
+        for at in 1..=67 {
+            records.push_pauses(decide::Pause {
+                paused: at > 64 || at % 2 != 0,
+                at: decide::Seq(at),
+                by: decide::Pauser::Person,
+                why: None,
+                waits_for: Vec::new(),
+                batch: None,
+                waits_on_owner: false,
+            });
+        }
+        let check = |records: &decide::Records| {
+            assert_eq!(records.resumed_at(), Some(decide::Seq(64)));
+            let read = decide::entries_read();
+            assert_eq!(records.paused_since(), Some(decide::Seq(65)));
+            assert!(
+                decide::entries_read() - read <= 8,
+                "the standing pause is found by halving"
+            );
+        };
+        check(&records);
+        records.change_in_place(|lists| lists.pauses.reverse());
+        check(&records);
+    }
 
     fn said(going: bool, works: Vec<WorkNumber>, items: bool) -> Changed {
         Changed {

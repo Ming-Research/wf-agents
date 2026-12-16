@@ -76,7 +76,6 @@ use crate::changes::{self, Asked, Crowded, NotMade, Planned};
 use crate::entries::ARCHITECTS;
 use crate::main_line;
 use crate::owner::{self, Ends};
-use crate::versions::{self, On};
 use crate::watched::current_waits;
 use crate::{ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo};
 
@@ -1936,23 +1935,7 @@ impl OnCopies<'_> {
             }
         };
         let mut trial = held.clone();
-        // A work reopened is put on the version installed as it is reopened, from the one it ended on.
-        if matches!(event, Event::Reopened { .. })
-            && !trial.on.installed()
-            && let Some(installed) = driver.flows.get(&trial.head.flow)
-        {
-            let from = match &trial.on {
-                On::Earlier { outline, .. } => Some(outline.clone()),
-                On::Installed { .. } | On::NotKept { .. } => None,
-            };
-            let taken = Taken {
-                at: self.now,
-                launch: trial.launch,
-            };
-            versions::put_on(&mut trial.work, taken, from.as_deref(), installed);
-            trial.passed.extend(from);
-            trial.on = installed.on();
-        }
+        driver.move_for_reopen(&mut trial, &event, self.now);
         // The block of what the work waits for says first what the batch so far leaves its item to wait for, so that
         // the thing that happens is taken as the work will stand once the batch is kept.
         let mut effects = Vec::new();

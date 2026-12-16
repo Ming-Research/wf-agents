@@ -307,8 +307,13 @@ fn the_works_that_have_wanted_the_turn_longest_take_it_as_one_lot() {
     }
     assert_eq!(lists(&h, d), Vec::<String>::new());
     assert_eq!(kept_from(&h, d), Some(a));
-    assert_eq!(h.d().at_once().lot_of(Some(PROJECT)), Some(&[a, b, c][..]));
-    assert_eq!(h.d().lot_of(d), [a, b, c], "the lot the page names to the fourth");
+    let at_once = h.d().at_once();
+    assert_eq!(at_once.lot_of(Some(PROJECT)), Some(&[a, b, c][..]));
+    assert_eq!(
+        h.d().lot_of(d, &at_once),
+        [a, b, c],
+        "the lot the page names to the fourth"
+    );
     // Two of the lot have landed; the third has not, and still holds the turn, so the fourth still waits.
     for work in [a, b] {
         assert_eq!(begun(&checked(&mut h, work, "yes", None)), [(work, "land")]);
@@ -316,7 +321,11 @@ fn the_works_that_have_wanted_the_turn_longest_take_it_as_one_lot() {
     }
     assert_eq!(kept_from(&h, d), Some(c));
     assert_eq!(lists(&h, c), [listed(&[a, b, c])]);
-    assert_eq!(h.d().lot_of(d), [c], "the works of the lot that have not ended");
+    assert_eq!(
+        h.d().lot_of(d, &h.d().at_once()),
+        [c],
+        "the works of the lot that have not ended"
+    );
 }
 
 // With three works let be in a lot and four due to check at once, each work of the lot is in the lot that has the turn,
@@ -338,7 +347,11 @@ fn a_work_is_in_the_lot_its_own_list_names_only_where_that_lot_has_the_turn() {
         None,
         "the fourth waits outside the lot that has the turn"
     );
-    assert_eq!(h.d().lot_of(d), [a, b, c], "the page names the lot it waits for to it");
+    assert_eq!(
+        h.d().lot_of(d, &h.d().at_once()),
+        [a, b, c],
+        "the page names the lot it waits for to it"
+    );
 }
 
 // A work whose check left its lot is in no lot, though the list it holds still names it: the lot that has the turn is
@@ -686,6 +699,13 @@ fn a_check_run_again_on_its_list_while_another_round_of_its_lot_is_under_way_has
         assert_eq!(lists(&h, work), [listed(&[a, b]), listed(&[a, b])], "{work}");
     }
     assert_eq!(kept_from(&h, b), Some(a));
+    let at_once = h.d().at_once();
+    assert_eq!(at_once.lot_of(Some(PROJECT)), Some(&[a, b][..]));
+    assert_eq!(
+        h.d().lot_of(b, &at_once),
+        [a],
+        "only the other work holds back this check"
+    );
     assert_eq!(begun_sorted(&h.stops(a)), [(a, "check"), (b, "check")]);
 }
 

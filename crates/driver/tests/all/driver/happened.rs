@@ -460,8 +460,7 @@ fn a_question_that_stops_a_work_runs_the_architect_without_gathering() {
 
 // Answering one of a work's two questions runs the cell that asked, and the work waits for no one while it runs. The
 // other question stands again once the cell has run: it is the same wait, so the architect is not told of it a second
-// time, and while the cell runs the check of a delivered wait says neither that it waits nor that it is cleared. Fails
-// where the question left is told again, or the check of it answers while the cell's round is not over.
+// time. A check during the round confirms the answer and says the other wait cannot yet be checked.
 #[test]
 fn a_wait_that_stands_again_once_its_cell_has_run_is_not_told_again() {
     let (mut h, top, ours) = with_project_architect();
@@ -486,9 +485,12 @@ fn a_wait_that_stands_again_once_its_cell_has_run_is_not_told_again() {
     };
     let (scope, timing) = (reference("scope"), reference("timing"));
     let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
-    let now = h.now();
-    let status = |h: &H, reference: &str| h.d().check_owner_wait(ours, call, reference, now);
-    assert!(matches!(status(&h, &timing), Some(driver::OwnerWaitStatus::Waiting(_))));
+    let status = |h: &H, reference: &str| {
+        h.d()
+            .check_owner_wait(ours, Some(call), reference, &Default::default())
+            .status
+    };
+    assert!(matches!(status(&h, &timing), driver::OwnerWaitStatus::Waiting(_)));
 
     let version = waits_on_owner(&h, work)
         .into_iter()
@@ -514,19 +516,16 @@ fn a_wait_that_stands_again_once_its_cell_has_run_is_not_told_again() {
         waits_on_owner(&h, work).is_empty(),
         "the work runs a cell and waits for no one"
     );
-    assert!(
-        status(&h, &scope).is_none(),
-        "a work whose cell runs says nothing of its waits"
-    );
-    assert!(
-        status(&h, &timing).is_none(),
-        "a work whose cell runs says nothing of its waits"
-    );
+    assert!(matches!(status(&h, &scope), driver::OwnerWaitStatus::Gone(proof) if proof.reference == scope));
+    assert!(matches!(
+        status(&h, &timing),
+        driver::OwnerWaitStatus::Undetermined(driver::UncheckedWait::NoEvidence)
+    ));
 
     h.hands_in(work, &[]);
     assert_eq!(waits_on_owner(&h, work).len(), 1);
-    assert!(matches!(status(&h, &scope), Some(driver::OwnerWaitStatus::Gone(_))));
-    assert!(matches!(status(&h, &timing), Some(driver::OwnerWaitStatus::Waiting(_))));
+    assert!(matches!(status(&h, &scope), driver::OwnerWaitStatus::Gone(_)));
+    assert!(matches!(status(&h, &timing), driver::OwnerWaitStatus::Waiting(_)));
     assert_eq!(
         entries(&h, ours, "owner_waits"),
         notices,
@@ -1120,6 +1119,11 @@ fn a_run_at_its_return_limit_runs_the_architect_without_gathering() {
         }],
     );
     assert!(acted.made(), "{acted:?}");
+    let reference = format!("{item}/run-limit/{}", limit.0);
+    let checked = h
+        .d()
+        .check_owner_wait(ours, Some(call), &reference, &Default::default());
+    assert!(matches!(checked.status, driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference));
     assert_eq!(waits_on_owner(&h, work), []);
     assert_eq!(h.d().items_waited_for(work), [dependency]);
     assert_eq!(h.dependencies(work).as_deref(), Some("waiting"));
@@ -1187,6 +1191,53 @@ fn consecutive_send_backs_wake_the_architect_without_gathering() {
     h.hands_in(ours, &[]);
     assert_eq!(entries(&h, ours, "owner_waits").len(), 1);
     assert!(h.d().pending().iter().all(|todo| todo.work != ours));
+}
+
+// A reference to the rewrite's limit predates a release of the original writer, which does not release the rewrite.
+#[test]
+fn a_cell_limit_is_cleared_by_its_own_release_after_another_cells_release() {
+    let mut h = H::with(vec![
+        project_architect(true),
+        plain(),
+        super::acting::two_limited_writers(),
+    ]);
+    // The send-back tests compare the store during setup. This test checks the two releases and their records.
+    h.checking = false;
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "Two limited writers", "two_writers"));
+    h.let_on(work);
+    for _ in 0..2 {
+        h.hands_in(work, &[("text", None)]);
+        h.hands_in(work, &[("opinions", None)]);
+    }
+    // The architect finishes handling the first notice. A different cell then reaches its own limit.
+    h.hands_in(ours, &[]);
+    h.on(work, wrote("revise", Outsider::Person, Some("yes")));
+    for _ in 0..2 {
+        h.hands_in(work, &[("revision", None)]);
+        h.hands_in(work, &[("revision_opinions", None)]);
+    }
+    let reference = format!("{item}/cell-limit/rewrite/0");
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let status = |h: &H| {
+        h.d()
+            .check_owner_wait(ours, Some(call), &reference, &Default::default())
+            .status
+    };
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Waiting(_)));
+
+    h.checking = true;
+    h.set_slots(0);
+    h.on(work, wrote("revise", Outsider::Person, Some("no")));
+    h.on(work, Event::LetGo { cell: "write".into() });
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Undetermined(_)));
+
+    h.on(work, wrote("revise", Outsider::Person, Some("yes")));
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Waiting(_)));
+    h.on(work, Event::LetGo { cell: "rewrite".into() });
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference));
 }
 
 // A cell whose last three returns each asked for no call and left the same version of what runs it undealt with, with
@@ -1384,26 +1435,35 @@ fn an_engine_pause_that_holds_a_round_sent_back_tells_the_architect_once() {
 }
 
 // The check of a wait the architect was given says a pause that holds a sent-back round stands, and that it is gone
-// once the work is let on and goes on by itself (when it says nothing of any wait). Fails where it says nothing while
-// the pause stands.
+// once the work is let on and goes on by itself.
 #[test]
 fn the_check_of_a_delivered_wait_says_a_pause_that_holds_a_sent_back_round_stands() {
     let (mut h, _, ours, _, work) = a_pause_holds_a_sent_back_round();
     let reference = references_of_all(&h, ours, "owner_waits").remove(0);
     let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
-    let now = h.now();
+    let status = |h: &H| {
+        h.d()
+            .check_owner_wait(ours, Some(call), &reference, &Default::default())
+            .status
+    };
     assert!(
-        matches!(
-            h.d().check_owner_wait(ours, call, &reference, now),
-            Some(driver::OwnerWaitStatus::Waiting(_))
-        ),
+        matches!(status(&h), driver::OwnerWaitStatus::Waiting(_)),
         "the pause holds the work's next round, so the work waits on the owner"
     );
-    h.let_on(work);
+    let resumed_at = h.d().work(work).unwrap().work.records.resumed_at();
+    h.on(work, engine_pause("A pause over the first."));
+    assert_eq!(h.d().work(work).unwrap().work.records.resumed_at(), resumed_at);
     assert!(
-        h.d().check_owner_wait(ours, call, &reference, now).is_none(),
-        "the work's cell runs, and a work whose cell runs says nothing of its waits"
+        waits_on_owner(&h, work)
+            .iter()
+            .any(|wait| wait.why.contains("A pause over the first."))
     );
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Undetermined(_)));
+
+    h.let_on(work);
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference));
+    h.on(work, engine_pause("A later pause."));
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference));
 }
 
 // A return that names the waits as dealt with while a pause that holds a sent-back round stands, and nothing was done
@@ -1445,6 +1505,18 @@ fn a_return_that_deals_with_a_pause_the_architect_left_to_the_owner_and_said_why
         "Say why the owner lifts it.",
         vec![talk_about(item, WORDS, Some(standing[0].clone()))]
     ));
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let checked = h
+        .d()
+        .check_owner_wait(ours, Some(call), &standing[0], &Default::default());
+    assert!(matches!(checked.status, driver::OwnerWaitStatus::Waiting(_)));
+    h.on(
+        ours,
+        Event::Done {
+            halt: call,
+            result: "The pause still stands.".to_string(),
+        },
+    );
     deals_with_everything(&mut h, ours);
     assert!(was_taken(&h, ours), "sent back for {:?}", sent_back_for(&h, ours));
     assert!(
@@ -1591,8 +1663,342 @@ fn a_write_of_the_words_a_work_waits_for_is_progress_and_clears_the_wait() {
         disposed, standing,
         "the write disposed of the wait the architect was given"
     );
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let checked = h
+        .d()
+        .check_owner_wait(ours, Some(call), &standing[0], &Default::default());
+    assert!(matches!(checked.status, driver::OwnerWaitStatus::Gone(proof) if proof.reference == standing[0]));
+    h.on(
+        ours,
+        Event::Done {
+            halt: call,
+            result: "The wait is cleared.".to_string(),
+        },
+    );
     deals_with_everything(&mut h, ours);
     assert!(was_taken(&h, ours), "sent back for {:?}", sent_back_for(&h, ours));
+}
+
+// The original wait ends when a write makes its condition hold, even after an earlier refusal.
+#[test]
+fn checking_an_approval_after_a_write_requires_the_write_to_satisfy_the_condition() {
+    let (mut h, ours, _, work) = a_work_waits_on_a_block_people_write(short_with_approval());
+    let reference = references_of_all(&h, ours, "owner_waits").remove(0);
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let status = |h: &H| {
+        h.d()
+            .check_owner_wait(ours, Some(call), &reference, &Default::default())
+            .status
+    };
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Waiting(_)));
+    h.on(work, wrote("approval", Outsider::Person, Some("no")));
+    assert!(waits_for_a_write_of(&h, work, "approval"));
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Undetermined(_)));
+
+    h.on(work, wrote("approval", Outsider::Person, Some("no")));
+    assert!(waits_for_a_write_of(&h, work, "approval"));
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Undetermined(_)));
+
+    h.on(work, wrote("approval", Outsider::Person, Some("defer")));
+    assert!(waits_for_a_write_of(&h, work, "approval"));
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Undetermined(_)));
+
+    h.on(work, wrote("approval", Outsider::Person, Some("yes")));
+    assert!(!waits_for_a_write_of(&h, work, "approval"));
+    assert!(
+        matches!(status(&h), driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference),
+        "the later approval satisfies the original condition"
+    );
+
+    h.on(work, wrote("approval", Outsider::Person, Some("yes")));
+    assert!(
+        matches!(status(&h), driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference),
+        "confirming the value again preserves evidence of the write that satisfied the condition"
+    );
+}
+
+#[test]
+fn a_write_between_two_failed_approvals_clears_the_original_wait() {
+    let flow = short_gated(&[
+        ("blocks/approval.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        (
+            "blocks/consent.toml",
+            "values = [\"yes\", \"no\"]\ndefault = \"yes\"\nfrom = \"owner\"\n",
+        ),
+        (
+            "tests/may_draft.toml",
+            "says = \"The owner approved and consented\"\nkind = \"all\"\nreads = [\"approval\", \"consent\"]\nis = \"yes\"\n",
+        ),
+    ]);
+    let (mut h, ours, _, work) = a_work_waits_on_a_block_people_write(flow);
+    let reference = references_of_all(&h, ours, "owner_waits").remove(0);
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let status = |h: &H| {
+        h.d()
+            .check_owner_wait(ours, Some(call), &reference, &Default::default())
+            .status
+    };
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Waiting(why) if why.contains("approval")));
+    h.set_slots(0);
+
+    let approve = |h: &mut H, consent| {
+        h.on(work, wrote("approval", Outsider::Person, Some("no")));
+        h.on(work, wrote("consent", Outsider::Person, Some(consent)));
+        h.on(work, wrote("approval", Outsider::Person, Some("yes")));
+    };
+    approve(&mut h, "no");
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Undetermined(_)));
+    approve(&mut h, "yes");
+    assert_eq!(h.d().held(work), Some(decide::Holder::Slot));
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference));
+    approve(&mut h, "no");
+    assert!(waits_for_a_write_of(&h, work, "consent"));
+    assert!(
+        matches!(status(&h), driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference),
+        "the middle approval satisfied the original condition"
+    );
+}
+
+/// A delivered wait for the last cell's only input, under a separate pause.
+fn a_paused_work_waits_for_its_request() -> (H, WorkNumber, WorkNumber, HaltId, String) {
+    let flow = compiled(
+        r#"name = "request_only"
+        order = ["draft"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+        leaves = 3
+        "#,
+        &[("lines/main.toml", ""), ("blocks/request.toml", "from = \"owner\"\n")],
+        &[(
+            "draft",
+            r#"title = "Draft"
+            kind = "agent"
+            effort = "high"
+            line = "main"
+            task = "Draft a plan from the request."
+            watches = ["request"]
+            [kinds]
+            request = "last_and_latest"
+            "#,
+        )],
+    );
+    let mut h = H::with_slots(vec![project_architect(true), flow, plain()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "A draft waiting for a request", "request_only"));
+    h.let_on(work);
+    assert!(waits_for_a_write_of(&h, work, "request"));
+    let reference = format!("{item}/write/request");
+    assert_eq!(
+        references_of_all(&h, ours, "owner_waits"),
+        std::slice::from_ref(&reference)
+    );
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    assert!(matches!(
+        h.d()
+            .check_owner_wait(ours, Some(call), &reference, &Default::default())
+            .status,
+        driver::OwnerWaitStatus::Waiting(_)
+    ));
+    h.on(work, engine_pause("Wait for the review meeting."));
+    assert!(waits_for_a_write_of(&h, work, "request"));
+    (h, ours, work, call, reference)
+}
+
+// The last cell's only input has arrived. A separate pause can hold the round without holding the write wait open.
+#[test]
+fn a_new_version_clears_the_delivered_write_wait_while_a_pause_holds_the_round() {
+    let (mut h, ours, work, call, reference) = a_paused_work_waits_for_its_request();
+    h.on(work, wrote("request", Outsider::Person, None));
+    assert!(!waits_for_a_write_of(&h, work, "request"));
+    assert!(matches!(h.decision(work), Decision::Paused { cell } if cell.as_str() == "draft"));
+    assert!(!has_a_round(&h, work));
+    let checked = h
+        .d()
+        .check_owner_wait(ours, Some(call), &reference, &Default::default());
+    assert!(matches!(checked.current, Some((number, Decision::Paused { .. }, _)) if number == work));
+    assert!(
+        matches!(checked.status, driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference && proof.work == work.0),
+        "the write has arrived and the draft now waits only for the pause to be lifted"
+    );
+    assert_eq!(rounds(&h.let_on(work)), [(work, "draft".to_string(), 1)]);
+}
+
+// An empty first version leaves the wait standing. The same wait ends once the owner supplies the input.
+#[test]
+fn only_the_write_with_new_input_clears_the_delivered_wait_after_an_empty_version() {
+    let (mut h, ours, work, call, reference) = a_paused_work_waits_for_its_request();
+    let check = |h: &H| {
+        h.d()
+            .check_owner_wait(ours, Some(call), &reference, &Default::default())
+    };
+    let request = BlockId::from("request");
+    h.on(
+        work,
+        Event::Wrote {
+            block: request.clone(),
+            by: Outsider::Person,
+            content: String::new(),
+            matters: true,
+            value: None,
+        },
+    );
+    let records = &h.d().work(work).expect("the paused work is kept").work.records;
+    let at = records
+        .next_block_version(&request, None)
+        .expect("the empty version is recorded");
+    assert!(records.written_at(&request, at).is_some_and(|write| write.empty));
+    assert!(waits_for_a_write_of(&h, work, "request"));
+    assert!(matches!(
+        check(&h).status,
+        driver::OwnerWaitStatus::Undetermined(driver::UncheckedWait::NoEvidence)
+    ));
+
+    h.on(work, wrote("request", Outsider::Person, None));
+    assert!(!waits_for_a_write_of(&h, work, "request"));
+    assert!(matches!(h.decision(work), Decision::Paused { cell } if cell.as_str() == "draft"));
+    assert!(
+        matches!(check(&h).status, driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference && proof.work == work.0),
+        "the second write supplied the input that the original wait was for"
+    );
+}
+
+// The last cell watches the approval, but the first cell's gate keeps it from waiting there for this version.
+#[test]
+fn a_gate_that_always_holds_this_version_identifies_the_delivered_write_wait() {
+    let flow = compiled(
+        r#"name = "short"
+        order = ["draft", "review"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+        leaves = 3
+        "#,
+        &[
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/approval.toml", "from = \"owner\"\nvalues = [\"yes\", \"no\"]\n"),
+            START_BLOCK,
+        ],
+        &[
+            (
+                "draft",
+                r#"title = "Draft"
+                kind = "agent"
+                effort = "high"
+                line = "main"
+                task = "Draft the plan."
+                watches = ["start", "request"]
+                requires = { approval = "yes" }
+                [kinds]
+                start = "last_and_latest"
+                request = "last_and_latest"
+                "#,
+            ),
+            (
+                "review",
+                r#"title = "Review"
+                kind = "agent"
+                effort = "high"
+                line = "main"
+                task = "Review the approved plan."
+                watches = ["approval"]
+                [kinds]
+                approval = "latest"
+                "#,
+            ),
+        ],
+    );
+    let (mut h, ours, _, work) = a_work_waits_on_a_block_people_write(flow);
+    let reference = references_of_all(&h, ours, "owner_waits").remove(0);
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let status = |h: &H| {
+        h.d()
+            .check_owner_wait(ours, Some(call), &reference, &Default::default())
+            .status
+    };
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Waiting(why) if why.contains("approval")));
+    h.on(work, wrote("approval", Outsider::Person, Some("yes")));
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Gone(proof) if proof.reference == reference));
+}
+
+// A newly applicable cell can wait for the opposite value of the same block and reuse the original reference.
+#[test]
+fn an_approval_for_an_earlier_cell_cannot_clear_the_delivered_wait_at_a_later_cell() {
+    let flow = compiled(
+        r#"name = "short"
+        order = ["early", "late"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+        leaves = 3
+        "#,
+        &[
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/approval.toml", "from = \"owner\"\nvalues = [\"yes\", \"no\"]\n"),
+            ("blocks/earlier.toml", "from = \"owner\"\nvalues = [\"yes\", \"no\"]\n"),
+            START_BLOCK,
+        ],
+        &[
+            (
+                "early",
+                r#"title = "Prepare"
+            kind = "agent"
+            effort = "high"
+            line = "main"
+            task = "Prepare the work."
+            watches = ["request"]
+            when = { earlier = "yes" }
+            requires = { approval = "no" }
+            [kinds]
+            request = "last_and_latest"
+            "#,
+            ),
+            (
+                "late",
+                r#"title = "Draft"
+            kind = "agent"
+            effort = "high"
+            line = "main"
+            task = "Draft the plan."
+            watches = ["start", "request"]
+            requires = { approval = "yes" }
+            [kinds]
+            start = "last_and_latest"
+            request = "last_and_latest"
+            "#,
+            ),
+        ],
+    );
+    let (mut h, ours, _, work) = a_work_waits_on_a_block_people_write(flow);
+    let reference = references_of_all(&h, ours, "owner_waits").remove(0);
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let status = |h: &H| {
+        h.d()
+            .check_owner_wait(ours, Some(call), &reference, &Default::default())
+            .status
+    };
+    assert!(matches!(h.decision(work), Decision::Wait { at, .. } if at.as_str() == "late"));
+    assert!(matches!(status(&h), driver::OwnerWaitStatus::Waiting(_)));
+
+    h.on(work, wrote("earlier", Outsider::Person, Some("yes")));
+    assert!(matches!(h.decision(work), Decision::Wait { at, .. } if at.as_str() == "early"));
+    assert!(matches!(
+        status(&h),
+        driver::OwnerWaitStatus::Undetermined(driver::UncheckedWait::WriteOrigin)
+    ));
+    let todos = h.on(work, wrote("approval", Outsider::Person, Some("no")));
+    assert_eq!(rounds(&todos), [(work, "early".to_string(), 1)]);
+    assert!(matches!(
+        status(&h),
+        driver::OwnerWaitStatus::Undetermined(driver::UncheckedWait::WriteOrigin)
+    ));
 }
 
 // A work with two questions has one answered, so that its cell runs; a person pauses the work and the cell's round is
@@ -1709,6 +2115,62 @@ fn stop_with_the_works_going_on(h: &mut H) {
         .expect("the next opening lets the works go on");
 }
 
+// A batch reopens a work that ended after one move. Its next limit names the cell as the installed flow now has it.
+#[test]
+fn a_batch_reopen_reads_the_limits_of_the_flow_it_reopens_on() {
+    let architect = project_architect(true);
+    let mut h = H::with_slots(vec![architect.clone(), short_as(["D1", "M1"], ""), plain()], SLOTS);
+    // The version tests check the store across each setup move. Check it here from the batch reopen onward.
+    h.checking = false;
+    let (top, ours) = start_architect(&mut h);
+    let (item, work) = h.add(under(top, "A plan to revisit", "short"));
+    stop_with_the_works_going_on(&mut h);
+    h.install(vec![
+        architect.clone(),
+        short_as(["D2", "M1"], r#"earlier_ids = [{ ids = { D1 = "D2" } }]"#),
+        plain(),
+    ]);
+    assert_eq!(h.d().work(work).unwrap().work.flows.len(), 2);
+    let (_, release) = h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+    h.released(release);
+    stop_with_the_works_going_on(&mut h);
+    h.install(vec![
+        architect,
+        short_as(
+            ["D3", "M1"],
+            r#"earlier_ids = [{ ids = { D1 = "D2" } }, { ids = { D2 = "D3" } }]"#,
+        ),
+        plain(),
+    ]);
+    assert!(!h.d().work(work).unwrap().on.installed());
+    h.set_architect_answers(true);
+    let call = asks_a_batch(&mut h, ours);
+    h.checking = true;
+    let reopened = h.act_batch(
+        ours,
+        call,
+        "Continue the plan.",
+        vec![BatchAct::Change {
+            item: Named::Item(item),
+            change: Changing::Reopen,
+        }],
+    );
+    assert!(reopened.made(), "{reopened:?}");
+    assert_eq!(h.d().work(work).unwrap().work.flows.len(), 3);
+    h.hands_in(ours, &[]);
+    h.let_on(work);
+    for _ in 0..3 {
+        h.returns(work, Came::works(Vec::new(), Vec::new()));
+    }
+    let reference = format!("{item}/cell-limit/D3/0");
+    assert_eq!(references_of_all(&h, ours, "owner_waits"), vec![reference.clone()]);
+    let call = architect_calls(&mut h, ours, vec![tool("look")])[0];
+    let checked = h
+        .d()
+        .check_owner_wait(ours, Some(call), &reference, &Default::default());
+    assert!(matches!(checked.status, driver::OwnerWaitStatus::Waiting(_)));
+}
+
 #[test]
 fn installing_the_wait_watch_with_answers_on_hands_on_an_old_wait_once() {
     let mut h = H::with_slots(vec![project_architect(false), asking()], SLOTS);
@@ -1739,7 +2201,10 @@ fn installing_the_wait_watch_with_answers_on_hands_on_an_old_wait_once() {
 /// The short flow after its first cell gains an owner's approval as its precondition.
 fn short_with_approval() -> flow::Compiled {
     short_gated(&[
-        ("blocks/approval.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        (
+            "blocks/approval.toml",
+            "values = [\"yes\", \"no\", \"defer\"]\nfrom = \"owner\"\n",
+        ),
         (
             "tests/may_draft.toml",
             "says = \"The owner let the work draft its plan\"\nkind = \"all\"\nreads = [\"approval\"]\nis = \"yes\"\n",

@@ -9,7 +9,8 @@
 //!
 //! It also keeps, of each block, the positions of the versions that can give the block a meaning of its own, and, of
 //! each cell, those of each block's versions that its runs wrote, so that what is new to a cell and the version a cell
-//! last worked from are found without going through the versions of the block one by one.
+//! last worked from are found without going through the versions of the block one by one. For each block it keeps the
+//! places where each value was set, so a check of a wait for that value can find those writes directly.
 //!
 //! The index's first part, [`Runs`], says where the runs are and what became of each, from five lists alone. A question
 //! about the runs and nothing else (whether a round is under way, whether the work began or ended, a cell's latest
@@ -149,6 +150,8 @@ pub(crate) struct Index {
     unanswered: SharedMap<String, ()>,
     /// The pauses and lettings on, by their positions, in the order of their places.
     pauses: SharedVec<usize>,
+    /// The place of the last entry that let the work on, including a batch.
+    resumed: Option<Seq>,
     /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
     own_letting_on: Option<usize>,
     /// The place of the first answer that a merge request the engine sent landed ([`Records::merge_landed`]).
@@ -210,6 +213,7 @@ impl Copies for Index {
             questions,
             unanswered,
             pauses,
+            resumed: _,
             own_letting_on: _,
             landed: _,
             everything,
@@ -297,11 +301,12 @@ impl Copies for BlockAt {
             n: _,
             versions,
             people,
+            value_changes,
             empty,
             candidates,
             spoken: _,
         } = self;
-        versions.copies() + people.copies() + empty.copies() + candidates.copies()
+        versions.copies() + people.copies() + value_changes.copies() + empty.copies() + candidates.copies()
     }
 }
 
@@ -336,6 +341,8 @@ struct RunAt {
     rounds: SharedVec<Seq>,
     /// Its returns, in the order of the list.
     returns: SharedVec<usize>,
+    /// The same returns by record place, kept apart only where the list has them out of order.
+    returns_by_place: Option<SharedVec<usize>>,
 }
 
 /// Where the entries of what one run asked and was given are.
@@ -543,6 +550,8 @@ struct BlockAt {
     versions: SharedVec<VersionAt>,
     /// The places of the versions a person wrote, in order: the latest is the last.
     people: SharedVec<Seq>,
+    /// The places where a write changed the recorded value, grouped by the value written.
+    value_changes: SharedMap<String, ValueChanges>,
     /// The positions among `versions` of those that hold nothing, in order: what a page of the versions that hold
     /// something counts and skips them by ([`Indexed::page_of`]).
     empty: SharedVec<usize>,
@@ -552,6 +561,22 @@ struct BlockAt {
     /// The latest place a person or the outside wrote the block with something in it: of a cell's words, the owner's
     /// latest words, which read every reply of the cell before them ([`Records::bearing_on`]).
     spoken: Option<Seq>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ValueChanges {
+    people: SharedVec<Seq>,
+    others: SharedVec<Seq>,
+}
+
+impl ValueChanges {
+    fn add(&mut self, at: Seq, by: Option<Outsider>) {
+        if by == Some(Outsider::Person) {
+            self.people.push(at);
+        } else {
+            self.others.push(at);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -595,8 +620,19 @@ impl Runs {
         for r in records.rounds.tail_from(0) {
             runs.entry(r.run).or_default().rounds.push(r.at);
         }
-        for (i, r) in records.returned.tail_from(0).iter().enumerate() {
+        let returned = records.returned.tail_from(0);
+        for (i, r) in returned.iter().enumerate() {
             runs.entry(r.run).or_default().returns.push(i);
+        }
+        if !in_order(returned, |r| r.at) {
+            for run in runs.values_mut() {
+                let place = |i: &usize| returned[*i].at;
+                if !run.returns.iter().map(place).is_sorted() {
+                    let mut by_place: Vec<_> = run.returns.iter().copied().collect();
+                    by_place.sort_by_key(place);
+                    run.returns_by_place = Some(by_place.into());
+                }
+            }
         }
         for (i, f) in records.finished.tail_from(0).iter().enumerate() {
             runs.entry(f.run).or_default().finish.get_or_insert(i);
@@ -756,11 +792,13 @@ impl Index {
                     .map(|(k, _)| k)
                     .collect();
                 let versions: Vec<VersionAt> = versions.into_iter().map(|(v, _)| v).collect();
-                let candidates = candidates_of(records, None, versions.iter().map(|v| v.write), 0);
+                let mut value_changes = SharedMap::default();
+                let candidates = index_changes(records, None, versions.iter().map(|v| v.write), 0, &mut value_changes);
                 let at = BlockAt {
                     n,
                     versions: versions.into(),
                     people: people.into(),
+                    value_changes,
                     empty: empty.into(),
                     candidates: candidates.into(),
                     spoken,
@@ -837,6 +875,10 @@ impl Index {
         let mut pauses: Vec<usize> = (0..records.pauses.len()).collect();
         pauses.sort_by_key(|&i| records.pauses.at(i).at);
         index.pauses = pauses.into();
+        index.resumed = index.pauses.all().iter().rev().find_map(|&i| {
+            let pause = records.pauses.at(i);
+            (!pause.paused).then_some(pause.at)
+        });
         index.own_letting_on = (0..index.pauses.len())
             .rev()
             .find(|&k| own_letting_on(records, index.pauses.all(), k))
@@ -1048,6 +1090,7 @@ impl PartialEq for Index {
             && self.questions == other.questions
             && self.unanswered == other.unanswered
             && self.pauses == other.pauses
+            && self.resumed == other.resumed
             && self.own_letting_on == other.own_letting_on
             && self.landed == other.landed
             && self.everything == other.everything
@@ -1063,6 +1106,7 @@ impl PartialEq for BlockAt {
     fn eq(&self, other: &Self) -> bool {
         self.versions == other.versions
             && self.people == other.people
+            && self.value_changes == other.value_changes
             && self.empty == other.empty
             && self.candidates == other.candidates
             && self.spoken == other.spoken
@@ -1141,14 +1185,14 @@ fn may_give(v: &Raw<'_>, over: Option<&Raw<'_>>) -> bool {
     gives_meaning(v.value, over.map(|o| o.value), v.matters, v.by.is_none(), nothing)
 }
 
-/// The positions among a block's versions of those of `added` that can give it a meaning ([`may_give`]): `added` are
-/// the versions that follow the version `over`, where there is one, in the order of their places, from the position
-/// `from` on.
-fn candidates_of(
+/// Indexes writes that change the recorded value and returns the positions that could give the block a meaning ([`may_give`]).
+/// The versions added follow `over`, where there is one, in the order of their places, from position `from` on.
+fn index_changes(
     records: &Records,
     over: Option<WriteAt>,
     added: impl IntoIterator<Item = WriteAt>,
     from: usize,
+    value_changes: &mut SharedMap<String, ValueChanges>,
 ) -> Vec<usize> {
     let mut over = over.map(|write| raw_of(records, write));
     let mut candidates = Vec::new();
@@ -1156,6 +1200,18 @@ fn candidates_of(
         let v = raw_of(records, write);
         if may_give(&v, over.as_ref()) {
             candidates.push(from + k);
+        }
+        if let Some(value) = v.value
+            && over.as_ref().and_then(|before| before.value) != Some(value)
+        {
+            match value_changes.get_mut(value) {
+                Some(changes) => changes.add(v.at, v.outsider),
+                None => {
+                    let mut changes = ValueChanges::default();
+                    changes.add(v.at, v.outsider);
+                    value_changes.insert(value.to_owned(), changes);
+                }
+            }
         }
         over = Some(v);
     }

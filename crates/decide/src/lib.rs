@@ -65,8 +65,9 @@ pub use view::{
 };
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, asked_in_call_row, calls_line,
-    calls_line_before, decide, decide_and_count, decide_before, decide_in, ended, ended_at, ended_at_before,
-    engine_hold, engine_hold_before, guard_abandons, hold, hold_in, judges, keeping, keeping_before, latest_letting_on,
-    latest_pause, latest_pause_before, lettings_on, new_to, owed, owner_hold, owner_hold_before, pause, pause_before,
-    paused, reached, skipped, stopping, streaks, streaks_after, stuck_blocks, told, told_and_count, told_before,
+    calls_line_before, decide, decide_and_count, decide_before, decide_in, decide_indexed_before, ended, ended_at,
+    ended_at_before, engine_hold, engine_hold_before, guard_abandons, hold, hold_in, input_is_new_indexed_at, judges,
+    keeping, keeping_before, keeping_indexed_before, latest_letting_on, latest_pause, latest_pause_before, lettings_on,
+    new_to, owed, owner_hold, owner_hold_before, pause, pause_before, paused, reached, skipped, stopping, streaks,
+    streaks_after, stuck_blocks, told, told_and_count, told_before,
 };

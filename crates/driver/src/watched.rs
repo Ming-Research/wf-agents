@@ -63,11 +63,16 @@
 //! driver marks: it is told as the round ends. A work whose state the page cannot work out, which the page calls
 //! Broken, is the page's alone: the driver has no such state to compare, and tells only that a work is stuck.
 
+mod check;
+pub(crate) use check::WaitNames;
+
+pub use check::{CheckedOwnerWait, OwnerWaitStatus, UncheckedWait};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included};
 
 use decide::run::Unmet;
-use decide::{BlockId, End, HaltId, Outsider, Pauser, RunId, Seq};
+use decide::{BlockId, CellId, End, HaltId, Outsider, Pauser, RunId, Seq};
 use engine::Event;
 use flow::agents::fill;
 use store::{ItemNumber, NewObservation, SlotCandidate, SlotNotice, SlotNoticeChange, Storage, WorkNumber};
@@ -204,18 +209,12 @@ pub struct Question {
     pub split: bool,
 }
 
-/// The checked status of an exact delivered owner wait.
-pub enum OwnerWaitStatus {
-    Waiting(String),
-    Gone(decide::records::WaitDisposition),
-}
-
 /// One occurrence of a wait, as the records identify it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum WaitKey {
     Question(Seq),
     RunLimit(HaltId),
-    CellLimit(String, usize),
+    CellLimit(CellId, usize),
     Paused(Seq),
     /// A pause a person made for the owner to decide.
     Decides(Seq),
@@ -936,8 +935,7 @@ impl Driver {
 
     /// The wait entries the calling run was given and its cell has yet to acknowledge.
     pub(crate) fn delivered_waits(&self, work: WorkNumber, halt: HaltId) -> GivenWaits {
-        let Some(run) = (self.works.get(&work)).and_then(|held| held.work.records.halted_of(halt).map(|call| call.run))
-        else {
+        let Some(run) = self.wait_call_run(work, halt) else {
             return BTreeMap::new();
         };
         let Some((.., waits)) = self.waits_given(work, run) else {
@@ -946,33 +944,18 @@ impl Driver {
         waits
     }
 
+    fn wait_call_run(&self, work: WorkNumber, halt: HaltId) -> Option<RunId> {
+        Some(self.works.get(&work)?.work.records.halted_of(halt)?.run)
+    }
+
     /// The block of waits the flow says the dispositions of are verified (`verifies_dispositions`) that the run of the
     /// work was given new entries of, and the wait each entry tells of, by its reference: the entries from the one its
     /// cell last dealt with to the one the run's basis names. None where the run was given none, or the work is no
     /// project's root.
     fn waits_given(&self, work: WorkNumber, run: RunId) -> Option<(BlockId, Seq, GivenWaits)> {
-        let held = self.works.get(&work).filter(|held| held.on.stands_at_root())?;
-        let records = &held.work.records;
-        let decide::records::CallEvidence::Track {
-            block, from, through, ..
-        } = engine::handle::track_calls(&held.flow, records, run)?
-        else {
-            return None;
-        };
-        let start = records.started_of(run)?;
-        let from = from
-            .max(decide::view::consumed_version(records, &start.cell, &block))
-            // default: where the cell dealt with none of the block and none was given, the slice begins before the
-            // first version, which no place is before.
-            .unwrap_or_default();
-        if from >= through {
-            return Some((block, from, BTreeMap::new()));
-        }
-        let waits = held
-            .work
-            .contents
-            .range((Excluded((block.clone(), from)), Included((block.clone(), through))))
-            .filter_map(|(_, text)| {
+        let (held, block, from, through) = self.wait_slice(work, run)?;
+        let waits = Self::wait_texts(held, &block, from, through)
+            .filter_map(|text| {
                 let reference = text.lines().next()?;
                 let (item, _) = reference.split_once('/')?;
                 let item = ItemNumber::from_written(item)?;
@@ -993,6 +976,39 @@ impl Driver {
             })
             .collect();
         Some((block, from, waits))
+    }
+
+    fn wait_slice(&self, work: WorkNumber, run: RunId) -> Option<(&Held, BlockId, Seq, Seq)> {
+        let held = self.works.get(&work).filter(|held| held.on.stands_at_root())?;
+        let records = &held.work.records;
+        let decide::records::CallEvidence::Track {
+            block, from, through, ..
+        } = engine::handle::track_calls(&held.flow, records, run)?
+        else {
+            return None;
+        };
+        let start = records.started_of(run)?;
+        let from = from
+            .max(decide::view::consumed_version(records, &start.cell, &block))
+            // default: where the cell dealt with none of the block and none was given, the slice begins before the
+            // first version, which no place is before.
+            .unwrap_or_default();
+        Some((held, block, from, through))
+    }
+
+    fn wait_texts<'a>(
+        held: &'a Held,
+        block: &BlockId,
+        from: Seq,
+        through: Seq,
+    ) -> impl Iterator<Item = &'a str> + use<'a> {
+        held.work
+            .contents
+            .range((
+                Excluded((block.clone(), from.min(through))),
+                Included((block.clone(), through)),
+            ))
+            .map(|(_, text)| text.as_ref())
     }
 
     /// Of a return of the work's run that names these as dealt with, each wait it was given that still stands though
@@ -1063,27 +1079,6 @@ impl Driver {
         (waits.iter())
             .find(|(key, _)| key.reference(item) == reference)
             .map(|(_, wait)| owner::reach(held.kept(), self.architect_answers, &wait.ends))
-    }
-
-    /// Checks an exact delivered wait using the live decision, before the tool renders its bounded result.
-    pub fn check_owner_wait(
-        &self,
-        work: WorkNumber,
-        halt: HaltId,
-        reference: &str,
-        now: Time,
-    ) -> Option<OwnerWaitStatus> {
-        let (item, evidence) = self.delivered_waits(work, halt).remove(reference)?;
-        let held = self.held_of(item)?;
-        let (going_on, waits) = current_state(held, self.room(Some(held.head.number), true, now))?;
-        // A work whose cell runs waits for no one, so that a wait absent from its waits is not shown cleared by that.
-        if going_on {
-            return None;
-        }
-        if let Some((_, wait)) = waits.into_iter().find(|(key, _)| key.reference(item) == reference) {
-            return Some(OwnerWaitStatus::Waiting(first_words(&wait.why)));
-        }
-        Some(OwnerWaitStatus::Gone(evidence))
     }
 
     fn watches_waits(&self, work: WorkNumber) -> bool {
@@ -2100,28 +2095,37 @@ pub(crate) fn current_state(held: &Held, room: decide::Room) -> Option<(bool, Ve
     };
     Some((
         going_on,
-        owner::waits(&held.kept(), records, None, &decision, holder, owner::Shared::default())
-            .into_iter()
-            .filter_map(|wait| {
-                let key = match &wait.ends {
-                    Ends::Answer { question, .. } => {
-                        let at = decide::questions::question(records, question, None)?.latest.at;
-                        WaitKey::Question(at)
-                    }
-                    Ends::GoOn { halt } => WaitKey::RunLimit(*halt),
-                    Ends::LetGo { cell } => WaitKey::CellLimit(cell.to_string(), records.let_go.len()),
-                    Ends::Resume if wait.key == owner::DECIDES => WaitKey::Decides(decide::owner_hold(records)?.at),
-                    Ends::Resume => WaitKey::Paused(decide::engine_hold(records)?.at),
-                    Ends::Write { block, .. } => {
-                        let at = decide::latest_version(records, block, None);
-                        WaitKey::Write(block.clone(), at)
-                    }
-                    Ends::Outside { .. } => return None,
-                };
-                Some((key, wait))
-            })
-            .collect(),
+        named_waits(held.kept(), &decision, holder, owner::Shared::default()).collect(),
     ))
+}
+
+fn named_waits<'a>(
+    kept: crate::Kept<'a>,
+    decision: &decide::Decision,
+    holder: Option<decide::Holder>,
+    shared: owner::Shared<'_>,
+) -> impl Iterator<Item = (WaitKey, owner::Waiting)> + use<'a> {
+    let records = &kept.work.records;
+    owner::waits(&kept, records, None, decision, holder, shared)
+        .into_iter()
+        .filter_map(|wait| {
+            let key = match &wait.ends {
+                Ends::Answer { question, .. } => {
+                    let at = decide::questions::question(records, question, None)?.latest.at;
+                    WaitKey::Question(at)
+                }
+                Ends::GoOn { halt } => WaitKey::RunLimit(*halt),
+                Ends::LetGo { cell } => WaitKey::CellLimit(cell.clone(), records.let_go.len()),
+                Ends::Resume if wait.key == owner::DECIDES => WaitKey::Decides(decide::owner_hold(records)?.at),
+                Ends::Resume => WaitKey::Paused(decide::engine_hold(records)?.at),
+                Ends::Write { block, .. } => {
+                    let at = decide::latest_version(records, block, None);
+                    WaitKey::Write(block.clone(), at)
+                }
+                Ends::Outside { .. } => return None,
+            };
+            Some((key, wait))
+        })
 }
 
 /// What a work waits on the owner for, in the words an entry gives it.

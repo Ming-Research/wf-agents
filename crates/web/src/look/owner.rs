@@ -10,12 +10,12 @@ use crate::works::{Ends, EveryWork, InstallationWait, Item, waiting_on_owner};
 
 /// What the view of what waits on the owner gives, in at most `room` bytes.
 pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, room: usize) -> String {
-    let every = EveryWork::of(driver);
+    let every = EveryWork::with(driver, said.at_once(driver));
     let items: Vec<Item> = (driver.works())
         .filter(|kept| kept.item.project.as_deref() == said.project)
         .map(|kept| Item::of(kept, driver, &every, levels, said.now))
         .collect();
-    let installation: Vec<InstallationWait> = (driver.installation_waits(&every.at_once).into_iter())
+    let installation: Vec<InstallationWait> = (driver.installation_waits(every.at_once).into_iter())
         .map(InstallationWait::of)
         .collect();
     let waits = waiting_on_owner(&items, &installation, said.project);

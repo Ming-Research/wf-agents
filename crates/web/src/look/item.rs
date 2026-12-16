@@ -233,9 +233,8 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, befo
         let now = format!("{}\n", said.text("now", &[("now", &now)]));
         vec![head, Part::whole("now", now, Vec::new())]
     };
-    let page = match WorkPage::of(driver, levels, kept.head.number, said.now) {
-        Ok(Some(page)) => page,
-        Ok(None) => return vec![head],
+    let page = match WorkPage::of_at(driver, levels, kept, said.now, said.at_once(driver)) {
+        Ok(page) => page,
         Err(fault) => return broken(head, fault),
     };
     // The latest of the item's record, the one the page and `wf-agents show` read a page at a time.

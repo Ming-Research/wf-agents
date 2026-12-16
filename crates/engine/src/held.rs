@@ -18,26 +18,31 @@ use crate::handle::{answers, choices, log, requires, return_rules, stuck_blocks}
 /// where the work would begin no round. Of the holders, the work's own pause is given first, for only the owner lifts
 /// it and it outlasts the others; then the turn, which another work gives up; then a slot.
 pub fn held(flow: &Compiled, work: &Work, room: Room) -> Option<Holder> {
+    held_for_decision(flow, work, room, &decide_in(&flow.flow, &work.records, room))
+}
+
+/// The holder for a reader that has already decided the work in this room.
+pub fn held_for_decision(flow: &Compiled, work: &Work, room: Room, decision: &Decision) -> Option<Holder> {
     let records = &work.records;
-    match decide_in(&flow.flow, records, room) {
+    match decision {
         Decision::Paused { .. } => Some(Holder::Pause),
         Decision::Wait { on, .. } => match on.as_slice() {
             [decide::Waited::Turn(turn)] => Some(Holder::Turn(*turn)),
             [decide::Waited::Slot] => Some(Holder::Slot),
             _ => None,
         },
-        Decision::GoOn { run, cell } => with_run(flow, work, run, |log, requires| {
+        Decision::GoOn { run, cell } => with_run(flow, work, *run, |log, requires| {
             let held = |hold: Hold| run::next(log, requires, hold) == Step::Held;
             // The pause alone, as if the turn were this work's and a slot were free; then the turn; then everything the
             // room holds back.
-            if held(hold_in(&flow.flow, records, run, Room::FREE)) {
+            if held(hold_in(&flow.flow, records, *run, Room::FREE)) {
                 return Some(Holder::Pause);
             }
             let turn_only = Room { slot: true, ..room };
-            if held(hold_in(&flow.flow, records, run, turn_only)) {
-                return room.turn_at(&flow.flow, &cell).map(Holder::Turn);
+            if held(hold_in(&flow.flow, records, *run, turn_only)) {
+                return room.turn_at(&flow.flow, cell).map(Holder::Turn);
             }
-            held(hold_in(&flow.flow, records, run, room)).then_some(Holder::Slot)
+            held(hold_in(&flow.flow, records, *run, room)).then_some(Holder::Slot)
         })?,
         _ => None,
     }

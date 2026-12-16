@@ -114,7 +114,7 @@ impl<'a> Read<'a> {
             said,
             listed: listed.iter().map(|l| (l.item, l)).collect(),
             kept: driver.works().map(|kept| (kept.item.number.0, kept)).collect(),
-            every: EveryWork::of(driver),
+            every: EveryWork::with(driver, said.at_once(driver)),
             past,
             items: BTreeMap::new(),
         }

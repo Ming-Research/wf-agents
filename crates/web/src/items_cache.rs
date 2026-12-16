@@ -81,7 +81,7 @@ impl Inputs {
                 })
                 .collect(),
             room: driver.room_at(number, at_once),
-            others: Others::of(driver, number),
+            others: Others::of(driver, number, at_once),
         }
     }
 }
@@ -230,7 +230,7 @@ impl ItemsCache {
                 }
             };
             if stale {
-                let every = every.get_or_insert_with(|| EveryWork::with(driver, at_once.clone()));
+                let every = every.get_or_insert_with(|| EveryWork::with(driver, &at_once));
                 let base = Item::of(kept, driver, every, &self.levels, now);
                 // A work whose state or summary cannot be worked out is given as such; saying why here, where the entry
                 // is worked out and not where it is read, says it once for each time it is worked out.

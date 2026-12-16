@@ -71,7 +71,7 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, room: usiz
 /// The works of the project's items that go on, neither ended nor paused, each with what it does now, but those of
 /// items that only deliver, which run no agent and take no slot; then that the files each changed are not known here.
 fn going(driver: &Driver, levels: &Levels, said: &Said<'_>) -> Vec<String> {
-    let every = EveryWork::of(driver);
+    let every = EveryWork::with(driver, said.at_once(driver));
     let mut lines = Vec::new();
     for kept in driver.works() {
         if kept.item.project.as_deref() != said.project || Standing::of(&kept) != Standing::Going {

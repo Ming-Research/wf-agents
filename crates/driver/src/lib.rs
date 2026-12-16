@@ -171,7 +171,7 @@ pub mod versions;
 pub mod warm;
 
 pub mod watched;
-pub use watched::OwnerWaitStatus;
+pub use watched::{CheckedOwnerWait, OwnerWaitStatus, UncheckedWait};
 
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1123,6 +1123,8 @@ struct Held {
     /// The outline of each version kept that the work was on before the one it is on, in the order it was on them:
     /// what a cell of it taken out since is read by.
     passed: Vec<Arc<flow::Outline>>,
+    /// The names used in delivered owner waits, read through the work's moves once.
+    wait_names: watched::WaitNames,
     work: Work,
     /// How the work stands. Worked out again each time the work grows.
     standing: Standing,
@@ -2651,27 +2653,7 @@ impl Driver {
             };
             let (room, gate) = (self.room(Some(work), true, now), self.gate_of(work));
             let held = works.entry(work).or_insert_with(|| self.works[&work].clone());
-            // A work reopened is put on the version installed as it is reopened, from the one it ended on.
-            if matches!(event, Event::Reopened { .. })
-                && !held.on.installed()
-                && let Some(installed) = self.flows.get(&held.head.flow)
-            {
-                let from = match &held.on {
-                    On::Earlier { outline, .. } => Some(outline.clone()),
-                    On::Installed { .. } | On::NotKept { .. } => None,
-                };
-                versions::put_on(
-                    &mut held.work,
-                    Taken {
-                        at: now,
-                        launch: held.launch,
-                    },
-                    from.as_deref(),
-                    installed,
-                );
-                held.passed.extend(from);
-                held.on = installed.on();
-            }
+            self.move_for_reopen(held, &event, now);
             let (number, item, policy) = (work, &held.item, self.policy.as_ref());
             let (tally, on, passed) = (&mut held.tally, &held.on, &held.passed);
             let mut then = |flow: &Compiled, work: &Work| {
@@ -2739,6 +2721,31 @@ impl Driver {
         }
         self.followed_dependencies(now, (&dependencies, &touched), effects)
             .map(|todos| (changed, todos, crowded))
+    }
+
+    /// A work that reopens moves from the version it ended on to the installed version.
+    fn move_for_reopen(&self, held: &mut Held, event: &Event, now: Time) {
+        if matches!(event, Event::Reopened { .. })
+            && !held.on.installed()
+            && let Some(installed) = self.flows.get(&held.head.flow)
+        {
+            let from = match &held.on {
+                On::Earlier { outline, .. } => Some(outline.clone()),
+                On::Installed { .. } | On::NotKept { .. } => None,
+            };
+            versions::put_on(
+                &mut held.work,
+                Taken {
+                    at: now,
+                    launch: held.launch,
+                },
+                from.as_deref(),
+                installed,
+            );
+            held.passed.extend(from);
+            held.on = installed.on();
+            held.wait_names = watched::WaitNames::of(&held.on, &held.passed, &held.work);
+        }
     }
 
     /// What follows, the changes being kept by now whatever becomes of it: each work whose item depends on an item
@@ -6398,14 +6405,20 @@ impl Driver {
         let mut view = decide::view_in(&kept.flow.flow, &kept.work.records, self.room_at(number, at_once));
         // A work held at fault by the driver, though the walk finds its records sound, is one the deciding code goes
         // round on without end ([`step`]): it shows as that fault.
+        view.decision = self.shown_decision(number, view.decision);
+        Some(view)
+    }
+
+    fn shown_decision(&self, number: WorkNumber, decision: Decision) -> Decision {
         let at_fault = self
             .works
             .get(&number)
             .is_some_and(|held| held.standing == Standing::AtFault);
-        if at_fault && !matches!(view.decision, Decision::Fault(_)) {
-            view.decision = Decision::Fault(decide::RecordFault::WithoutEnd);
+        if at_fault && !matches!(decision, Decision::Fault(_)) {
+            Decision::Fault(decide::RecordFault::WithoutEnd)
+        } else {
+            decision
         }
-        Some(view)
     }
 
     /// What holds back the round the work would begin next: its own pause, the turn or a slot;
@@ -6901,22 +6914,22 @@ impl Driver {
     }
 
     /// The works of the lot that has the turn to check and merge in the work's project and have not ended, in the order
-    /// their commits are made: whom the page names as holding the turn. None where no lot has it.
-    pub fn lot_of(&self, work: WorkNumber) -> Vec<WorkNumber> {
+    /// their commits are made: whom the page names as holding the turn, using the lot already read in `at_once`.
+    pub fn lot_of(&self, work: WorkNumber, at_once: &AtOnce) -> Vec<WorkNumber> {
         let Some(held) = self.works.get(&work) else {
             return Vec::new();
         };
-        let Some(lot) = self.lot_in(held.item.project.as_deref()) else {
+        let Some(lot) = at_once.lot_of(held.item.project.as_deref()) else {
             return Vec::new();
         };
         // A work of the lot that other works of it keep from beginning a round waits for those. One whose round of the
         // check is under way waits for none: what keeps it keeps only the run that would begin as that round hands in.
         let under_way = (held.checking)
             .is_some_and(|checking| matches!(checking.check, lot::Check::UnderWay | lot::Check::Stopping));
-        if !under_way && self.kept_from_check(held, Some(&lot), None, None).is_some() {
-            return self.keeping_check(held, &lot);
+        if !under_way && self.kept_from_check(held, Some(lot), None, None).is_some() {
+            return self.keeping_check(held, lot);
         }
-        (lot.into_iter())
+        (lot.iter().copied())
             .filter(|number| (self.works.get(number)).is_some_and(|held| held.standing == Standing::Going))
             .collect()
     }
@@ -7281,12 +7294,14 @@ impl Held {
     ) -> Held {
         let stored = work.results.keys().copied().collect();
         let alone = HeldAlone::of(&work);
+        let wait_names = watched::WaitNames::of(&on, &passed, &work);
         Held {
             head,
             item,
             flow,
             on,
             passed,
+            wait_names,
             work,
             standing: Standing::Going,
             stalled: false,

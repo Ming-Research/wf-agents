@@ -580,6 +580,238 @@ fn held(
     held
 }
 
+#[test]
+fn an_earlier_limit_name_must_identify_one_cell_on_the_installed_flow() {
+    let plain = Arc::new(plain());
+    let old = CellId::from("earlier");
+    let middle = CellId::from("middle");
+    let current = CellId::from("write");
+    let mut now = flow::Outline::of(&plain);
+    let mut before = now.clone();
+    before.cells[0].id = old.clone();
+    let mut between = before.clone();
+    between.cells[0].id = middle.clone();
+    between.earlier_ids.push(flow::Renumbering {
+        ids: [(old.clone(), middle.clone())].into(),
+        taken_out: Vec::new(),
+    });
+    now.earlier_ids.clone_from(&between.earlier_ids);
+    now.earlier_ids.push(flow::Renumbering {
+        ids: [(middle, current.clone())].into(),
+        taken_out: Vec::new(),
+    });
+    let mut work = Work::default();
+    work.added_on("before".to_string());
+    let taken = work::Taken {
+        at: Time(1),
+        launch: None,
+    };
+    work.onto(taken, Some("between".to_string()), flow::reading(&between, 0));
+    work.onto(taken, Some("installed".to_string()), flow::reading(&now, 1));
+    let mut sample = held(
+        &(
+            plain.clone(),
+            crate::On::Installed {
+                version: "installed".to_string(),
+                outline: Arc::new(now.clone()),
+            },
+        ),
+        1,
+        Vec::new(),
+        work,
+        None,
+    );
+    sample.passed.extend([Arc::new(before), Arc::new(between)]);
+    sample.wait_names = WaitNames::of(&sample.on, &sample.passed, &sample.work);
+    let reference = WaitKey::CellLimit(old.clone(), 0);
+    assert_eq!(reference.clone().on(&sample), Some(WaitKey::CellLimit(current, 0)));
+
+    // The same spelling now belongs to a different cell, so the original reference is ambiguous.
+    now.cells[1].id = old;
+    sample.on = crate::On::Installed {
+        version: "installed".to_string(),
+        outline: Arc::new(now),
+    };
+    sample.wait_names = WaitNames::of(&sample.on, &sample.passed, &sample.work);
+    assert_eq!(reference.on(&sample), None);
+}
+
+#[test]
+fn an_unreadable_work_cannot_confirm_a_recognized_wait() {
+    let plain = Arc::new(plain());
+    let on = crate::On::installed_flow(&plain);
+    let sample = held(&(plain, on), 1, Vec::new(), Work::default(), None);
+    let decision = decide::Decision::Fault(decide::RecordFault::WithoutEnd);
+    let status = check::status(
+        &sample,
+        &decision,
+        None,
+        owner::Shared::default(),
+        WaitKey::Paused(Seq(1)),
+        "#1/pause/1",
+    );
+    assert!(matches!(status, OwnerWaitStatus::Undetermined(UncheckedWait::NoState)));
+}
+
+#[test]
+fn a_write_recheck_says_when_the_history_limit_leaves_candidates_unchecked() {
+    let mut flow = plain();
+    let request = BlockId::from("request");
+    let approval = BlockId::from("approval");
+    let consent = BlockId::from("consent");
+    let name = decide::TestName::from("may_write");
+    for block in [&approval, &consent] {
+        let mut declared = flow.blocks[&request].clone();
+        declared.file = format!("blocks/{block}.toml");
+        declared.values = Some(vec!["yes".to_string(), "no".to_string()]);
+        flow.blocks.insert(block.clone(), declared);
+    }
+    flow.tests
+        .insert(name.clone(), "The owner approved and consented".to_string());
+    let mut cells = flow.flow.cells().to_vec();
+    cells[0].requires.push(decide::Condition::Test(name.clone()));
+    let test = decide::Test {
+        kind: decide::TestKind::All,
+        reads: vec![approval.clone(), consent.clone()],
+        is: Some("yes".to_string()),
+        answer: None,
+    };
+    let outsiders = [&request, &approval, &consent]
+        .into_iter()
+        .map(|block| {
+            (
+                block.clone(),
+                decide::Outsiders {
+                    people: true,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    flow.flow = decide::Flow::new(cells, [(name, test)].into(), outsiders).expect("the flow has the approval gate");
+    let flow = Arc::new(flow);
+    let on = crate::On::installed_flow(&flow);
+    let recheck = |attempts| {
+        let mut work = Work::default();
+        let mut at = 0;
+        let mut write = |block: &BlockId, value: Option<&str>| {
+            at += 1;
+            work.records.push_written(decide::Written {
+                block: block.clone(),
+                by: decide::Outsider::Person,
+                matters: true,
+                value: value.map(str::to_string),
+                empty: false,
+                said_to: None,
+                at: Seq(at),
+            });
+        };
+        write(&request, None);
+        for _ in 0..attempts {
+            write(&approval, Some("no"));
+            write(&consent, Some("yes"));
+            write(&consent, Some("no"));
+            write(&approval, Some("yes"));
+        }
+        let sample = held(&(flow.clone(), on.clone()), 1, Vec::new(), work, None);
+        let decision = sample.kept().decision();
+        assert!(matches!(decision, decide::Decision::Wait { .. }));
+        check::status(
+            &sample,
+            &decision,
+            None,
+            owner::Shared::default(),
+            WaitKey::Write(approval.clone(), None),
+            "#1/write/approval",
+        )
+    };
+    assert!(matches!(
+        recheck(32),
+        OwnerWaitStatus::Undetermined(UncheckedWait::NoEvidence)
+    ));
+    assert!(
+        matches!(
+            recheck(33),
+            OwnerWaitStatus::Undetermined(UncheckedWait::WriteCheckLimit)
+        ),
+        "a write at a place left unchecked has its own reason"
+    );
+}
+
+#[test]
+fn a_write_wait_with_unordered_history_does_not_copy_the_work() {
+    let mut flow = plain();
+    let request = BlockId::from("request");
+    let mut cells = flow.flow.cells().to_vec();
+    cells[0].requires.push(decide::Condition::Is {
+        block: request.clone(),
+        value: "yes".to_string(),
+    });
+    cells[0].outputs.push(request.clone());
+    let writer = flow
+        .flow
+        .outsiders(&request)
+        .expect("a person writes the request")
+        .clone();
+    flow.flow = decide::Flow::new(cells, BTreeMap::new(), [(request.clone(), writer)].into())
+        .expect("the flow has the request gate");
+    let flow = Arc::new(flow);
+    let on = crate::On::installed_flow(&flow);
+
+    let mut work = ran_once();
+    work.records.change_in_place(|lists| lists.returned[0].at = Seq(4));
+    work.records.push_finished(decide::Finished {
+        run: RunId(1),
+        at: Seq(3),
+        writes: Vec::new(),
+        dealt_with: None,
+        waits_for: None,
+    });
+    let mut by_cell = work.clone();
+    by_cell.records.change_in_place(|lists| {
+        lists.finished[0].writes.push(decide::Write {
+            block: request.clone(),
+            meaning_unchanged: false,
+            value: Some("yes".to_string()),
+            empty: false,
+        });
+    });
+    work.records.push_written(decide::Written {
+        block: request.clone(),
+        by: decide::Outsider::Person,
+        matters: true,
+        value: Some("yes".to_string()),
+        empty: false,
+        said_to: None,
+        at: Seq(5),
+    });
+    let check = |work| {
+        let sample = held(&(flow.clone(), on.clone()), 1, Vec::new(), work, None);
+        assert!(!sample.work.records.orderly());
+        let decision = sample.kept().decision();
+        assert!(!matches!(decision, decide::Decision::Fault(_)));
+        let built = decide::indexes_built();
+        let status = check::status(
+            &sample,
+            &decision,
+            None,
+            owner::Shared::default(),
+            WaitKey::Write(request.clone(), None),
+            "#1/write/request",
+        );
+        assert_eq!(decide::indexes_built(), built, "no index built from a copy of the work");
+        status
+    };
+    assert!(matches!(
+        check(work),
+        OwnerWaitStatus::Undetermined(UncheckedWait::NoHistory)
+    ));
+    assert!(matches!(
+        check(by_cell),
+        OwnerWaitStatus::Undetermined(UncheckedWait::NoEvidence)
+    ));
+}
+
 /// A work's records with the pause of a person that holds it, waiting for these items.
 fn paused(waits_for: Vec<u64>) -> Work {
     let mut work = Work::default();

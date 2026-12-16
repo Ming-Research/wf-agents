@@ -404,9 +404,14 @@ pub fn decide_before(flow: &Flow, records: &Records, room: Room, before: Option<
     let Some(place) = before else {
         return decide_in(flow, records, room);
     };
-    let read = read_then(records, before, |ix| decide_on(&Walk::new(flow, ix), room));
+    let read = decide_indexed_before(flow, records, room, place);
     // default: records the index cannot read before a place are read as a copy of them, as the doc says.
     read.unwrap_or_else(|| decide_in(flow, &records.before(place), room))
+}
+
+/// Decides as [`decide_before`] does when the index can read the records at `before`.
+pub fn decide_indexed_before(flow: &Flow, records: &Records, room: Room, before: Seq) -> Option<Decision> {
+    read_then(records, Some(before), |ix| decide_on(&Walk::new(flow, ix), room))
 }
 
 /// What the work does next ([`decide_in`]), with how many entries of the records were read to decide it: those the
@@ -1082,9 +1087,20 @@ pub fn keeping_before(
     let Some(place) = before else {
         return keeping(flow, records, cell, key);
     };
-    let read = read_then(records, before, |ix| keeping_on(&Walk::new(flow, ix), cell, key));
+    let read = keeping_indexed_before(flow, records, cell, key, place);
     // default: records the index cannot read before a place are read as a copy of them, as the doc says.
     read.unwrap_or_else(|| keeping(flow, &records.before(place), cell, key))
+}
+
+/// Finds what keeps the condition from holding as [`keeping_before`] does when the index can read `before`.
+pub fn keeping_indexed_before(
+    flow: &Flow,
+    records: &Records,
+    cell: &CellId,
+    key: &Condition,
+    before: Seq,
+) -> Option<Vec<BlockId>> {
+    read_then(records, Some(before), |ix| keeping_on(&Walk::new(flow, ix), cell, key))
 }
 
 /// What keeps the cell from running by the condition, on a walk of the records.
@@ -1160,6 +1176,34 @@ pub fn new_to(flow: &Flow, records: &Records, cell: &CellId) -> Vec<BlockId> {
                 Cause::NoRecord | Cause::Results { .. } => None,
             })
             .collect()
+    })
+}
+
+/// Whether the version written at `at` was new input to the cell as soon as it was written, even if something held
+/// the cell's round back. Finds the version and reads the cell's inputs through the index. None where the index cannot
+/// read the records at the write.
+pub fn input_is_new_indexed_at(
+    flow: &Flow,
+    records: &Records,
+    cell: &CellId,
+    block: &BlockId,
+    at: Seq,
+) -> Option<bool> {
+    read_then(records, Some(Seq(at.0 + 1)), |ix| {
+        let walk = Walk::new(flow, ix);
+        if !flow
+            .place(cell)
+            .is_some_and(|i| flow.cells()[i].runs_on.contains(block) && walk.applies(i))
+        {
+            return false;
+        }
+        walk.ix().block(block).is_some_and(|versions| {
+            let last = versions.count() - 1;
+            let version = walk.ix().raw(versions, last);
+            version.at == at
+                && Some(at) > walk.consumed(cell, block)
+                && walk.changes_for(cell, block, versions, last, &version)
+        })
     })
 }
 
@@ -1801,10 +1845,15 @@ impl<'a> Walk<'a> {
             (self.ix().candidates_between(b, 0, b.count()).rev())
                 .map(move |k| (k, self.ix().raw(b, k)))
                 .take_while(move |(_, v)| Some(v.at) > was)
-                .filter(move |(k, v)| !self.own(cell, v) && !self.ruled(block, v) && self.changes(block, b, *k))
+                .filter(move |(k, v)| self.changes_for(cell, block, b, *k, v))
                 .map(|(_, v)| v)
         });
         (was, new)
+    }
+
+    /// A version can be new to the cell where it changes the block, the cell did not write it and no ruling covers it.
+    fn changes_for(&self, cell: &CellId, block: &BlockId, versions: Versions<'a>, k: usize, version: &Raw<'a>) -> bool {
+        !self.own(cell, version) && !self.ruled(block, version) && self.changes(block, versions, k)
     }
 
     /// The versions of the block that are new to the cell, the earliest first ([`Walk::new_versions`]).
