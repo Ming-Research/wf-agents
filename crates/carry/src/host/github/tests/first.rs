@@ -219,6 +219,43 @@ async fn first_checks_that_pass_leave_the_verdict_the_full_workflows_give_alone(
     super::lots::assert_manifest_inputs(&hub, std::slice::from_ref(&head));
 }
 
+#[tokio::test]
+async fn a_passing_first_check_says_why_its_timed_steps_have_no_machine() {
+    let hub = Hub::new().with(lint_first);
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("test")],
+        Some(("test-results", fast::junit_green())),
+    );
+    hub.github().of_workflow(
+        "fast.yml",
+        &head,
+        vec![passed("lint")],
+        Some((
+            "test-results",
+            vec![(
+                "lint/lint.seconds.csv".to_string(),
+                b"command,step,unit,seconds\nlint,clippy,,1\n".to_vec(),
+            )],
+        )),
+    );
+    let verdict = hub.verdict_of(&head, hub.round()).await.expect("judged");
+    assert!(verdict.failed.is_none() && verdict.held.is_none(), "{verdict:?}");
+    assert_eq!(
+        verdict
+            .notes
+            .iter()
+            .filter(|note| note.contains(
+                "Steps of job \"lint\" with an unknown machine are excluded from timing comparisons because no machine.csv was uploaded"
+            ))
+            .count(),
+        1,
+        "{verdict:?}"
+    );
+}
+
 /// The lint run first, in a declaration given anew.
 fn lint_first_in(given: &mut Given) {
     let ci = given.ci.as_mut().expect("a declaration");

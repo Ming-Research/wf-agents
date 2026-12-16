@@ -816,6 +816,132 @@ fn workspace_lint_uploads_step_seconds_under_its_own_job_even_on_failure() {
     );
 }
 
+#[test]
+fn fast_jobs_upload_their_machine_beside_their_timed_steps() {
+    let text = workflow("fast.yml");
+    let jobs = block(&text, "jobs");
+    let mut uploads = Vec::new();
+    for (name, invokes) in [
+        ("lint", "- &record_timing_machine"),
+        ("rust-workspace-lint", "- *record_timing_machine"),
+        ("test", "- *record_timing_machine"),
+    ] {
+        let job = under(&jobs, name);
+        let record = job.iter().position(|line| line.trim() == invokes).expect(name);
+        if name == "lint" {
+            assert_eq!(job[record + 2].trim(), "if: ${{ !cancelled() }}");
+        }
+        let upload = job
+            .iter()
+            .position(|line| line.trim().starts_with("- uses: actions/upload-artifact@"))
+            .expect(name);
+        assert!(record < upload, "{name}");
+        if name == "lint" {
+            let next = job[record + 1..upload]
+                .iter()
+                .position(|line| line.starts_with("      - "))
+                .map_or(upload, |at| record + 1 + at);
+            assert!(job[record..next].contains(&"        continue-on-error: true"), "{name}");
+        }
+        assert!(job[upload + 1..].contains(&"        if: ${{ !cancelled() }}"), "{name}");
+        let path = job[upload..]
+            .iter()
+            .find_map(|line| line.trim().strip_prefix("path: ${{ runner.temp }}/"))
+            .expect(name);
+        let configured = job
+            .iter()
+            .find_map(|line| line.trim().strip_prefix("TIMING_ARTIFACT_DIRECTORY: "))
+            .expect(name);
+        assert_eq!(configured, path, "{name}");
+        uploads.push((name, path));
+    }
+    let script = fast_script("cpu,architecture,vcpus,image,version");
+    if std::env::var_os("CI").is_none() && std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    assert_eq!(std::env::var("GITHUB_ACTIONS").as_deref(), Ok("true"));
+    assert_eq!(std::env::var("RUNNER_ENVIRONMENT").as_deref(), Ok("github-hosted"));
+    assert_eq!(std::env::var("RUNNER_OS").as_deref(), Ok("Linux"));
+    let ended = Command::new("lscpu").env("LC_ALL", "C").output().expect("lscpu starts");
+    assert!(ended.status.success(), "{ended:?}");
+    let facts = String::from_utf8(ended.stdout).expect("lscpu reports text");
+    let field = |name: &str| {
+        facts
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find_map(|(key, value)| (key.trim() == name).then(|| value.trim()))
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| panic!("lscpu has no {name}: {facts}"))
+    };
+    let cpu = field("Model name");
+    let arch = match field("Architecture") {
+        "x86_64" => "X64",
+        "aarch64" => "ARM64",
+        other => panic!("unrecognised runner architecture {other}"),
+    };
+    let online = |item: &str| {
+        let number = |text: &str| text.parse::<u32>().expect("a CPU number");
+        item.split_once('-')
+            .map_or(1, |(first, last)| number(last) - number(first) + 1)
+    };
+    let vcpus = field("On-line CPU(s) list")
+        .split(',')
+        .map(online)
+        .sum::<u32>()
+        .to_string();
+    let image = std::env::var("ImageOS").expect("the runner image name");
+    let version = std::env::var("ImageVersion").expect("the complete runner image version");
+    assert!(!image.is_empty() && !version.is_empty());
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let checkout = dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let runner_temp = dir.path().join("runner");
+    for (name, upload) in uploads {
+        let results = runner_temp.join(upload).join(name);
+        std::fs::create_dir_all(&results).unwrap();
+        std::fs::write(
+            results.join("build.seconds.csv"),
+            "command,step,unit,seconds\nrust,cargo,,1\n",
+        )
+        .unwrap();
+        let env = [
+            ("GITHUB_WORKSPACE", checkout.to_str().unwrap()),
+            ("RUNNER_TEMP", runner_temp.to_str().unwrap()),
+            ("GITHUB_JOB", name),
+            ("TIMING_ARTIFACT_DIRECTORY", upload),
+        ];
+        let machine = results.join("machine.csv");
+        let expected = |version: &str| {
+            let cells = [cpu, arch, &vcpus, &image, version].map(|s| format!("\"{}\"", s.replace('"', "\"\"")));
+            format!("cpu,architecture,vcpus,image,version\n{}\n", cells.join(","))
+        };
+        run_script(&script, &checkout, &env);
+        assert_eq!(read(&machine), expected(&version), "{name}");
+        if name == "lint" {
+            for changed in ["20261129.29.1", "20261129.29.2", ""] {
+                let mut env = env.to_vec();
+                env.push(("ImageVersion", changed));
+                run_script(&script, &checkout, &env);
+                assert_eq!(read(&machine), expected(changed));
+            }
+        }
+        if name == "test" {
+            std::fs::remove_file(&machine).unwrap();
+            std::fs::create_dir(&machine).unwrap();
+            let junit = results.join("test.xml");
+            std::fs::write(&junit, "<testsuites/>").unwrap();
+            let (ok, said) = try_script(&script, &checkout, &env);
+            assert!(
+                !ok && said.contains("machine.csv") && said.contains("Is a directory"),
+                "{said}"
+            );
+            assert_eq!(read(&junit), "<testsuites/>");
+            assert!(results.join("build.seconds.csv").is_file());
+        }
+    }
+}
+
 // The shared action keeps the results of the steps it reached and the exit status of the step that stopped it.
 #[test]
 fn workspace_lint_checks_the_whole_workspace_and_reports_the_steps_it_ran() {

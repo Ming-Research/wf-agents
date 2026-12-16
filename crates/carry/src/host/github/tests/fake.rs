@@ -14,8 +14,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::api::{
-    Api, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull, RateLimit, Run, Runners,
-    State, WINDOW, Window,
+    Api, Artifact, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull, RateLimit, Run,
+    Runners, State, WINDOW, Window,
 };
 use crate::host::Failed;
 
@@ -1587,7 +1587,7 @@ impl Api for Fake {
         }
     }
 
-    async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<File>>, Failed> {
+    async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<Artifact>>, Failed> {
         self.kept().calls.push("artifact");
         let kept = self.kept();
         if let Some(why) = &kept.refuses_artifact {
@@ -1600,7 +1600,12 @@ impl Api for Fake {
                 .find(|s| s.past.id == run)
                 .and_then(|s| s.artifact.clone()),
         };
-        Ok(artifact.filter(|(n, _)| n == name).map(|(_, files)| files))
+        Ok(artifact.filter(|(n, _)| n == name).map(|(name, files)| {
+            vec![Artifact {
+                name: Some(name),
+                files,
+            }]
+        }))
     }
 
     async fn log(&self, job: u64) -> Result<String, Failed> {

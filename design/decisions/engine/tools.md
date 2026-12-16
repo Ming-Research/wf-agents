@@ -89,6 +89,10 @@ A project gives its steps' budgets in files ending `.budgets.csv` beside its fil
 - rejected: an agent proposed a fifth column, the budget, in the files of seconds, the four-column header no longer read; the architect rejected it for the owner, because a project still writing four columns, this repository included, would have every run's results unread until its scripts changed.
 - rejected: an agent proposed the declaration say where the project's own table of budgets is and how it is read; the architect rejected it for the owner, because the engine would read a format of the project's own, or the declaration would describe one, and one thing would be said in two places.
 
+### decision a-hosted-job-reports-its-machine-beside-its-step-times
+A hosted fast job reports the machine for its step times in one `machine.csv` beside its timing files.
+- rejected: an agent proposed writing the machine fields on every timing row; the architect rejected it for the owner, because that repeats the data and makes workflows wait for an engine that reads the new columns.
+
 ### decision a-project-declares-one-input-for-the-lot-manifest
 A project may declare one common input that carries the lot manifest to the fast and all full workflows checking a lot's commit, including when the lot contains one work.
 - rejected: an agent proposed opting in one workflow at a time; the architect rejected it for the owner, because a new workflow or a change of search method could leave a check without the manifest.

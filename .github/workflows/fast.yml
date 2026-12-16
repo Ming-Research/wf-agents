@@ -28,7 +28,8 @@ name: fast
 # said.
 # Beside the JUnit, each command writes the single-thread seconds of each step it took into a file ending
 # `.seconds.csv` in the directory of its job (`test/rust.seconds.csv`, `test/page.seconds.csv`). Each lint job uploads
-# its own file as `test-results-<job>`; the engine reads them with the test artifact.
+# its own file as `test-results-<job>`; the engine reads them with the test artifact. Each job with timings writes
+# `machine.csv` next to them so the engine can compare steps on matching runner environments.
 # A test program that did not compile is in the JUnit too, as a testsuite with no testcase and an error, and the tests of
 # the other programs still run. The files are in a directory of the artifact named by the job, `test`, so that the
 # engine reads each as the job's: a failed job whose own tests say why is not given the end of its log.
@@ -87,6 +88,7 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
+      TIMING_ARTIFACT_DIRECTORY: lint-results
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -109,6 +111,36 @@ jobs:
         run: |
           rustc --version
           python3 -I ci/fast_lint.py --results "$RUNNER_TEMP/lint-results/lint" ${LINT_BASE:+--base "$LINT_BASE"}
+      - &record_timing_machine
+        name: Record the machine for timed steps
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          directory="$RUNNER_TEMP/$TIMING_ARTIFACT_DIRECTORY/$GITHUB_JOB"
+          shopt -s nullglob
+          timings=("$directory"/*.seconds.csv)
+          if (( ${#timings[@]} == 0 )); then exit 0; fi
+
+          # Linux reports each online processor in cpuinfo.
+          cpu= vcpus=0
+          if [[ -r /proc/cpuinfo ]]; then
+            while IFS=: read -r field value; do
+              case "$field" in
+                processor[[:blank:]]*) ((++vcpus)) ;;
+                "model name"[[:blank:]]*) if [[ -z $cpu ]]; then read -r cpu <<< "$value"; fi ;;
+              esac
+            done < /proc/cpuinfo
+          fi
+          if (( vcpus == 0 )); then vcpus=; fi
+          {
+            printf '%s\n' 'cpu,architecture,vcpus,image,version'
+            separator=
+            for field in "$cpu" "${RUNNER_ARCH:-}" "$vcpus" "${ImageOS:-}" "${ImageVersion:-}"; do
+              printf '%s"%s"' "$separator" "${field//\"/\"\"}"
+              separator=,
+            done
+            printf '\n'
+          } > "$directory/machine.csv"
       # The seconds each step of the lint took, which the engine reads with the tests' results, in an artifact of its own:
       # an artifact is written by one job, and the job of the tests writes `test-results`.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,6 +156,7 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
+      TIMING_ARTIFACT_DIRECTORY: workspace-lint-results
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,6 +179,7 @@ jobs:
       - uses: ./.github/actions/rust-workspace-lint
         with:
           results: ${{ runner.temp }}/workspace-lint-results/rust-workspace-lint
+      - *record_timing_machine
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -159,6 +193,7 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
+      TIMING_ARTIFACT_DIRECTORY: test-results
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -245,6 +280,7 @@ jobs:
           fi
           python3 -I ci/fast_page_tests.py --tests "$RUNNER_TEMP/names/others" \
             --results "$RUNNER_TEMP/test-results/test" --root client "${also[@]}"
+      - *record_timing_machine
       # What became of the tests, for the engine to read, whatever became of the steps before.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

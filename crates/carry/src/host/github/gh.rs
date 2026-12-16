@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use super::Credential;
 use super::api::{
-    Api, COMMITS, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, OPEN_PULLS, One, Outcome, Past,
-    Pull, RateLimit, Run, Runner, Runners, State, WINDOW, Window,
+    Api, Artifact, COMMITS, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, OPEN_PULLS, One, Outcome,
+    Past, Pull, RateLimit, Run, Runner, Runners, State, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -587,7 +587,7 @@ impl Api for Gh {
         })
     }
 
-    async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<File>>, Failed> {
+    async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<Artifact>>, Failed> {
         // A stop or a failed jobs lookup can drop the download at any await. Drop its files with it.
         let dir = tempfile::Builder::new()
             .prefix("wf-agents-artifact-")
@@ -612,15 +612,18 @@ impl Api for Gh {
             &dir_text,
         ];
         let ran = self.run(&args).await;
-        let files = match ran {
+        let artifacts = match ran {
             Ok(()) => artifact_files(dir.path(), name).map_err(Failed::from),
             Err(why) if why.why.contains("no artifact") || why.why.contains("no valid artifact") => Ok(Vec::new()),
             // The credential gave no token, and said of what kind its failure is.
             Err(why) if why.kind.is_some() => Err(why),
             Err(why) => Err(told_by_the_command(why.why)),
         };
-        let files = files?;
-        Ok((!files.is_empty()).then_some(files))
+        let artifacts = artifacts?;
+        Ok(artifacts
+            .iter()
+            .any(|artifact| !artifact.files.is_empty())
+            .then_some(artifacts))
     }
 
     async fn log(&self, job: u64) -> Result<String, Failed> {
@@ -1269,29 +1272,34 @@ pub(super) fn epoch(stamp: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
-/// The files of the artifacts `gh run download` put in a directory, each as its path under its artifact, so that it reads as
-/// it does in an artifact downloaded alone. Where the download is of several artifacts, `gh` puts each in a directory of
-/// its own named by the artifact, `name` or `name-<job>`; where it is of one, it puts its files in the directory
-/// itself, and what is in it is that artifact's.
-fn artifact_files(dir: &Path, name: &str) -> Result<Vec<File>, String> {
+/// Keep each artifact's directory under the download root, with its files named by their paths within that artifact.
+/// Older gh versions can put a single match directly under the root, where its files still belong to one artifact.
+fn artifact_files(dir: &Path, name: &str) -> Result<Vec<Artifact>, String> {
     let mine = format!("{name}-");
     let mut artifacts = Vec::new();
     for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
         let named = entry.file_name().to_string_lossy().into_owned();
         if entry.path().is_dir() && (named == name || named.starts_with(&mine)) {
-            artifacts.push(entry.path());
+            artifacts.push((named, entry.path()));
         }
     }
     if artifacts.is_empty() {
-        return files_under(dir, "");
+        return Ok(vec![Artifact {
+            name: None,
+            files: files_under(dir, "")?,
+        }]);
     }
     artifacts.sort();
-    let mut out = Vec::new();
-    for artifact in artifacts {
-        out.extend(files_under(&artifact, "")?);
-    }
-    Ok(out)
+    artifacts
+        .into_iter()
+        .map(|(name, path)| {
+            Ok(Artifact {
+                name: Some(name),
+                files: files_under(&path, "")?,
+            })
+        })
+        .collect()
 }
 
 /// Every file under a directory, each as its path under it with `/` between its parts, after `prefix`, and its bytes.

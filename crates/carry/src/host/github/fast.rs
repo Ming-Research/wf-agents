@@ -61,7 +61,7 @@ use flow::agents::{
 use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer, WorkNumber};
 use uuid::Uuid;
 
-use super::api::{Api, Check, File, Outcome, Run, Runners, WINDOW};
+use super::api::{Api, Artifact, Check, File, Outcome, Run, Runners, WINDOW};
 use super::lot::LotInput;
 use super::machines::{HoldOf, Idle, Placed, Why};
 use super::metrics::{self, Table};
@@ -525,6 +525,8 @@ struct Ran<T = results::Run> {
     /// What each step of the commands the jobs ran took, as their files of seconds report it, with its budget where a
     /// file of budgets gives one; none where the run uploaded none or its results could not be read.
     steps: Vec<results::Seconds>,
+    /// Why a job's timed steps have no machine.
+    step_machine_problems: BTreeMap<String, BTreeSet<String>>,
     /// The budgets its files of budgets give that no step of the run matches; none where the run uploaded none or its
     /// results could not be read.
     unmatched: Vec<results::Budget>,
@@ -560,7 +562,7 @@ trait Reader: Sync {
 
     /// What each step of the commands the run's jobs ran took, as the files of seconds of the artifact say, and the
     /// budgets its files of budgets give; none for a reader whose artifact has none.
-    fn seconds(&self, _files: &[File]) -> Result<results::Steps, String> {
+    fn seconds(&self, _artifacts: &[Artifact]) -> Result<results::Steps, String> {
         Ok(results::Steps::default())
     }
 
@@ -578,8 +580,8 @@ impl Reader for Junit {
         results::read(files)
     }
 
-    fn seconds(&self, files: &[File]) -> Result<results::Steps, String> {
-        results::seconds(files)
+    fn seconds(&self, artifacts: &[Artifact]) -> Result<results::Steps, String> {
+        results::seconds(artifacts)
     }
 
     fn unexplained(&self, jobs: &[Check], read: &Result<results::Run, String>) -> Vec<u64> {
@@ -1268,6 +1270,97 @@ pub(super) fn machine_of(job: Option<&Check>, declared: &str, said: Option<&Stri
     }
 }
 
+/// A step belongs to a single job of the run. Hosted jobs report the environment of their steps in machine.csv.
+fn step_machine(
+    name: &str,
+    jobs: &[Check],
+    declared: &str,
+    reported: Result<String, String>,
+) -> Result<String, String> {
+    let mut matching = jobs.iter().filter(|job| job.name == name);
+    let Some(job) = matching.next() else {
+        return Err("the run has no job of that name".to_string());
+    };
+    if matching.next().is_some() {
+        return Err("the run has more than one job of that name".to_string());
+    }
+    if matches!(job.outcome, Outcome::Skipped | Outcome::Queued) {
+        return Err("GitHub says the job did not take a runner".to_string());
+    }
+    if job.labels.iter().any(|label| label == "self-hosted") {
+        return job_machine(job, declared)
+            .ok_or_else(|| format!("the self-hosted job did not ask for the declared runner {declared:?}"));
+    }
+    reported
+}
+
+/// Attach machines only from the directory that holds a step's timing file within its artifact. Two different
+/// identities for one job make its reports unusable, since its steps were timed by one runner.
+pub(super) fn assign_step_machines(
+    artifacts: &mut [results::ArtifactSteps],
+    jobs: &[Check],
+    declared: &str,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut problems: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut known = BTreeMap::new();
+    let mut conflicting = BTreeSet::new();
+    for artifact in artifacts.iter_mut() {
+        let mut machines = BTreeMap::new();
+        for step in &mut artifact.steps {
+            let job = step.job.as_str();
+            let directory = step.directory.as_str();
+            let machine = machines.entry((job, directory)).or_insert_with(|| {
+                let reported = match artifact.machines.remove(directory) {
+                    Some(report) => report,
+                    None => {
+                        let location = if directory.is_empty() {
+                            "the root".to_string()
+                        } else {
+                            format!("directory {directory:?}")
+                        };
+                        let artifact = match &artifact.name {
+                            Some(name) => format!("artifact {name:?}"),
+                            None => "the downloaded artifact".to_string(),
+                        };
+                        Err(format!(
+                            "no machine.csv was uploaded beside the timings in {location} of {artifact}"
+                        ))
+                    }
+                };
+                match step_machine(job, jobs, declared, reported) {
+                    Ok(machine) => {
+                        if let Some(before) = known.insert(job.to_string(), machine.clone())
+                            && before != machine
+                        {
+                            conflicting.insert(job.to_string());
+                        }
+                        Some(machine)
+                    }
+                    Err(why) => {
+                        problems.entry(job.to_string()).or_default().insert(why);
+                        None
+                    }
+                }
+            });
+            step.machine.clone_from(machine);
+        }
+    }
+    if !conflicting.is_empty() {
+        for step in artifacts.iter_mut().flat_map(|artifact| &mut artifact.steps) {
+            if conflicting.contains(&step.job) {
+                step.machine = None;
+            }
+        }
+    }
+    for job in conflicting {
+        problems
+            .entry(job)
+            .or_default()
+            .insert("its machine reports name different machines".to_string());
+    }
+    problems
+}
+
 /// What the check before a merge says of how long the tests that passed took, against the history of the machine each
 /// ran on: the failure, where a machine's tests took longer together than its own history says, one for each such
 /// machine; and a note for each machine too young in merged checks to judge, and for the tests that said no machine.
@@ -1424,7 +1517,7 @@ fn reading(
             command: seconds.command.clone(),
             step: seconds.step.clone(),
             unit: seconds.unit.clone(),
-            machine: machine_of(ran.jobs.iter().find(|job| job.name == seconds.job), declared, None),
+            machine: seconds.machine.clone(),
             millis: seconds.millis,
         })
         .collect();
@@ -3312,6 +3405,7 @@ impl<A: Api> GitHub<A> {
                 let slots = [("checks", checks.as_str()), ("commit", commit), ("url", &urls)];
                 judged.verdict.notes.push(fill(&check.first_checks_not_judged, &slots));
             }
+            judged.verdict.notes.extend(step_machine_notes(words, &first_ran));
             return Ok(Some(judged));
         }
         let (run, checks) = (
@@ -4738,12 +4832,14 @@ impl<A: Api> GitHub<A> {
                 },
             };
             match files {
-                Ok(Some(files)) => {
+                Ok(Some(artifacts)) => {
                     // The seconds of the steps are read whether or not the tests' results are, as a run that only linted
                     // has none of the tests'; a file of seconds that cannot be read fails the reading of the artifact, as a
                     // JUnit file does.
-                    let read = (reader.read(&files)).map_err(|why| artifact(&said.artifact_unreadable, &why));
-                    match reader.seconds(&files) {
+                    let timed = reader.seconds(&artifacts);
+                    let read = (reader.read(&Artifact::into_files(artifacts)))
+                        .map_err(|why| artifact(&said.artifact_unreadable, &why));
+                    match timed {
                         Ok(found) => {
                             steps = found;
                             read
@@ -4778,13 +4874,19 @@ impl<A: Api> GitHub<A> {
                 None => attribution,
             })
         };
+        let step_machine_problems = assign_step_machines(&mut steps.artifacts, &jobs, plan.runner);
         Ok(Some(Ran {
             machine: plan.runner.to_string(),
             why: plan.why,
             run,
             jobs,
             results,
-            steps: steps.steps,
+            steps: steps
+                .artifacts
+                .into_iter()
+                .flat_map(|artifact| artifact.steps)
+                .collect(),
+            step_machine_problems,
             unmatched: steps.unmatched,
             ends,
             runner_check_problem,
@@ -5091,6 +5193,17 @@ fn slow_said(
     Some(parts.join("\n"))
 }
 
+/// What the fast result and the check before a merge say about steps with no machine.
+fn step_machine_notes<'a>(words: &'a ResultWords, ran: &'a [Ran]) -> impl Iterator<Item = String> + 'a {
+    ran.iter()
+        .flat_map(|run| &run.step_machine_problems)
+        .filter_map(|(job, problems)| {
+            let line = words.step_machine_unknown.as_deref()?;
+            let why = problems.iter().map(String::as_str).collect::<Vec<_>>().join(", and ");
+            Some(fill(line, &[("job", &format!("{job:?}")), ("why", &why)]))
+        })
+}
+
 /// The lines [`said`] joins: what it opens with, then the rest.
 fn said_lines(
     words: &ResultWords,
@@ -5219,9 +5332,9 @@ fn said_lines(
     if !said_jobs.is_empty() {
         lines.push(format!("{}\n{}", words.jobs_title, said_jobs.join("\n")));
     }
-    // The steps of the commands the fast workflow ran that the project gives a budget, each with how it came out
-    // against it; a step with none is not said, there being many, and is in the records.
     if matches!(role, Role::Fast) {
+        lines.extend(step_machine_notes(words, ran));
+        // Each step with a budget is said with how it came out against it.
         let budgeted: Vec<String> = (ran.iter().flat_map(|r| &r.steps))
             .filter_map(|step| {
                 let budget = step.budget?;
@@ -6267,6 +6380,7 @@ mod machines {
                 job("tree", &["ubuntu-24.04"]),
             ],
             steps: Vec::new(),
+            step_machine_problems: BTreeMap::new(),
             unmatched: Vec::new(),
             cut: Cut::Never,
             results: Ok(results::Run {
@@ -6473,12 +6587,14 @@ mod budgets {
     fn step(name: &str, unit: &str, (millis, budget): (u64, Option<u64>)) -> results::Seconds {
         results::Seconds {
             job: "test".to_string(),
+            directory: "test".to_string(),
             commit: None,
             command: "rust".to_string(),
             step: name.to_string(),
             unit: unit.to_string(),
             millis,
             budget,
+            machine: None,
         }
     }
 
@@ -6527,6 +6643,7 @@ mod budgets {
             jobs: vec![job],
             results: Ok(results::Run::default()),
             steps,
+            step_machine_problems: BTreeMap::new(),
             unmatched,
             ends: Vec::new(),
             runner_check_problem: None,

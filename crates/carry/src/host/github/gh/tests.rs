@@ -1788,13 +1788,18 @@ async fn the_artifacts_of_a_name_and_of_the_jobs_under_it_are_read_each_by_its_p
         Credential::Given("the-token".to_string()),
         dir.path(),
     );
-    let mut files = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
-    files.sort();
+    let artifacts = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
     assert_eq!(
-        files,
+        artifacts,
         vec![
-            ("lint/lint.seconds.csv".to_string(), b"seconds".to_vec()),
-            ("test/rust.xml".to_string(), b"tests".to_vec()),
+            Artifact {
+                name: Some("test-results".to_string()),
+                files: vec![("test/rust.xml".to_string(), b"tests".to_vec())],
+            },
+            Artifact {
+                name: Some("test-results-lint".to_string()),
+                files: vec![("lint/lint.seconds.csv".to_string(), b"seconds".to_vec())],
+            },
         ]
     );
     let asked = std::fs::read_to_string(asked).unwrap();
@@ -1803,6 +1808,102 @@ async fn the_artifacts_of_a_name_and_of_the_jobs_under_it_are_read_each_by_its_p
         assert!(asked.windows(2).any(|w| w == pair), "{pair:?} not asked: {asked:?}");
     }
     assert!(!asked.contains(&"-n"), "{asked:?}");
+}
+
+#[tokio::test]
+async fn a_machine_report_in_another_artifact_cannot_name_a_jobs_timed_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -D ] && out=\"$2\"; shift; done\n\
+         mkdir -p \"$out/test-results/test\" \"$out/test-results/lint\" \"$out/test-results-lint/lint\" \"$out/test-results-lint/test\"\n\
+         printf 'command,step,unit,seconds\\nrust,cargo,,0.5\\n' > \"$out/test-results/test/rust.seconds.csv\"\n\
+         printf 'command,step,unit,seconds\\nlint,clippy,,1\\n' > \"$out/test-results-lint/lint/lint.seconds.csv\"\n\
+         printf 'command,step,unit,seconds\\npage,build,,1.5\\n' > \"$out/test-results-lint/test/page.seconds.csv\"\n\
+         printf 'cpu,architecture,vcpus,image,version\\nAMD EPYC,X64,4,ubuntu24,20261129.29.1\\n' > \"$out/test-results/lint/machine.csv\"\n\
+         printf 'cpu,architecture,vcpus,image,version\\nIntel Xeon,X64,4,ubuntu24,20261129.29.2\\n' > \"$out/test-results/test/machine.csv\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    );
+    let mut artifacts = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    let mut read = super::super::results::seconds(&artifacts).unwrap();
+    let jobs = ["test", "lint"]
+        .into_iter()
+        .zip(1..)
+        .map(|(name, id)| Check {
+            id,
+            name: name.to_string(),
+            outcome: Outcome::Passed,
+            url: None,
+            took: None,
+            queued: None,
+            labels: vec!["ubuntu-24.04".to_string()],
+            runner: None,
+            created: None,
+            failed_step: None,
+            unsettled: None,
+        })
+        .collect::<Vec<_>>();
+    let reasons = super::super::fast::assign_step_machines(&mut read.artifacts, &jobs, "github");
+    let mut steps: Vec<_> = read
+        .artifacts
+        .iter()
+        .flat_map(|artifact| &artifact.steps)
+        .map(|step| (step.job.as_str(), step.millis, step.machine.as_deref()))
+        .collect();
+    steps.sort_unstable();
+    assert_eq!(
+        steps,
+        [
+            ("lint", 1000, None),
+            ("test", 500, Some("Intel Xeon (X64, 4 vCPUs), ubuntu24 20261129.29.2")),
+            ("test", 1500, None),
+        ]
+    );
+    assert_eq!(reasons.keys().map(String::as_str).collect::<Vec<_>>(), ["lint", "test"]);
+    for (job, notes) in reasons {
+        assert_eq!(
+            notes.into_iter().collect::<Vec<_>>(),
+            [format!(
+                "no machine.csv was uploaded beside the timings in directory {job:?} of artifact \"test-results-lint\""
+            )]
+        );
+    }
+    artifacts.push(Artifact {
+        name: Some("test-results-extra".to_string()),
+        files: vec![
+            (
+                "test/page.seconds.csv".to_string(),
+                b"command,step,unit,seconds\npage,build,,2\n".to_vec(),
+            ),
+            (
+                "test/machine.csv".to_string(),
+                b"cpu,architecture,vcpus,image,version\nIntel Xeon,X64,4,ubuntu24,20261129.29.1\n".to_vec(),
+            ),
+        ],
+    });
+    let mut read = super::super::results::seconds(&artifacts).unwrap();
+    let reasons = super::super::fast::assign_step_machines(&mut read.artifacts, &jobs, "github");
+    let test_steps: Vec<_> = read
+        .artifacts
+        .iter()
+        .flat_map(|artifact| &artifact.steps)
+        .filter(|step| step.job == "test")
+        .map(|step| (step.millis, step.machine.as_deref()))
+        .collect();
+    assert_eq!(test_steps, [(500, None), (1500, None), (2000, None)]);
+    assert!(
+        reasons["test"].contains("its machine reports name different machines"),
+        "{reasons:?}"
+    );
 }
 
 // Where only one artifact matches, `gh run download` may put its files in the directory itself, not in a directory of its
@@ -1824,7 +1925,12 @@ async fn the_files_of_the_one_artifact_that_matches_are_read_by_their_path_under
         Credential::Given("the-token".to_string()),
         dir.path(),
     );
-    let mut files = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    let artifacts = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    let [artifact] = artifacts.as_slice() else {
+        panic!("one artifact: {artifacts:?}");
+    };
+    assert_eq!(artifact.name, None);
+    let mut files = Artifact::into_files(artifacts);
     files.sort();
     assert_eq!(
         files,

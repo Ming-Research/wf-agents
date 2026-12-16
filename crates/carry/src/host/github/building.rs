@@ -126,8 +126,11 @@ impl<A: Api> Building<A> {
         let files = (self.api.artifact(build.run, &name).await)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("run {} uploaded no artifact named {name}, or it has expired", build.run))?;
-        (files.into_iter().find(|(path, _)| path == TAR))
-            .map(|(_, bytes)| bytes)
-            .ok_or_else(|| format!("the artifact {name} of run {} holds no file {TAR}", build.run))
+        (files
+            .into_iter()
+            .flat_map(|artifact| artifact.files)
+            .find(|(path, _)| path == TAR))
+        .map(|(_, bytes)| bytes)
+        .ok_or_else(|| format!("the artifact {name} of run {} holds no file {TAR}", build.run))
     }
 }

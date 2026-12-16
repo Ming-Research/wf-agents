@@ -54,7 +54,7 @@ use store::{
 use work::Time;
 use work::timed::{Base, Reading, Source, Step};
 
-use super::api::{Api, Check, Latest, Outcome, Past};
+use super::api::{Api, Artifact, Check, Latest, Outcome, Past};
 use super::fast::{StepEnd, machine_of, unexplained, work_line};
 use super::schedule::{first_at_or_after, utc_minute};
 use super::workflow::schedules;
@@ -1248,7 +1248,7 @@ impl<A: Api> GitHub<A> {
         // not end, and its red says which commits were not measured.
         let ended_well = run.conclusion.as_deref() == Some("success");
         let files = match self.api.artifact(run.id, &nightly.results).await {
-            Ok(Some(files)) => files,
+            Ok(Some(artifacts)) => Artifact::into_files(artifacts),
             Ok(None) if !ended_well => return Measured::Nothing,
             Ok(None) => return Measured::Fault(format!("it uploaded no artifact {}", nightly.results)),
             Err(failed) => {
@@ -1407,7 +1407,7 @@ impl<A: Api> GitHub<A> {
     async fn listed_in(&self, project: &str, workflow: &str, nightly: &CiNightly, run: &Past) -> Listing {
         let ended_well = run.conclusion.as_deref() == Some("success");
         let files = match self.api.artifact(run.id, &nightly.results).await {
-            Ok(Some(files)) => files,
+            Ok(Some(artifacts)) => Artifact::into_files(artifacts),
             Ok(None) if !ended_well => return Listing::Nothing,
             Ok(None) => return Listing::Fault(format!("it uploaded no artifact {}", nightly.results)),
             Err(failed) => {
@@ -1553,7 +1553,8 @@ impl<A: Api> GitHub<A> {
             }
         };
         let read = match self.api.artifact(run.id, results_name).await {
-            Ok(Some(files)) => results::read(&files).map_err(|why| format!("the artifact {results_name}: {why}")),
+            Ok(Some(artifacts)) => results::read(&Artifact::into_files(artifacts))
+                .map_err(|why| format!("the artifact {results_name}: {why}")),
             Ok(None) => Err(format!("the run uploaded no artifact {results_name}")),
             Err(failed) => {
                 let failed = told(failed);

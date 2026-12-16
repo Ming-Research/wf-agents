@@ -138,6 +138,8 @@ slow_names_title = "Earlier fast requests that asked for the tests you named:"
 slow_name = "- {name}: {requests} request(s) that asked for it ran a median of {with}"
 slow_more = "{left} more tests you named are not listed. Read all of them from the rows of `timed_tests` and `timed_jobs` of the project's fast runs, with `query`."
 slow_untimed = "The results give no test a time, so a test's own seconds are not known: these are the seconds of whole requests."
+# Once for each fast workflow job whose timed steps have no machine.
+step_machine_unknown = "Steps of job {job} with an unknown machine are excluded from timing comparisons because {why}."
 # The steps of the run's commands that have a budget (a file ending `.budgets.csv` beside their files of seconds), said
 # for the fast workflow: `steps_title`, then a line `step` for each: `{step}`, `{command}`, `{unit}` as `step_unit` says
 # it where the step has a unit, `{seconds}` it took, `{budget}` it may take, and `{how}` as `step_within` or

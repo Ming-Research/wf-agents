@@ -445,6 +445,20 @@ The fast `rust-workspace-lint` job reports its steps in `rust-workspace-lint/rus
 in `test-results-rust-workspace-lint`. It includes the steps that ran before the job ended and uses
 `rust-workspace-lint` as its command name so the workspace and change-based lint have separate histories.
 
+Each GitHub-hosted job that reports steps uploads `<job>/machine.csv` in the same artifact, beside its timing files
+(decision `a-hosted-job-reports-its-machine-beside-its-step-times`). The file has the header
+`cpu,architecture,vcpus,image,version` and one CSV row. It names the CPU model, runner architecture, positive count of
+online vCPUs, runner image name and complete image version. The last four fields each hold one token. GitHub's release tag
+can omit a component of the image version. The engine uses the full version from the runner's `ImageVersion` variable.
+If recording the machine fails, GitHub logs the failure and the job still uploads the results of its checks and tests.
+
+For each timing file, the engine uses the machine report in its immediate directory within the same artifact. The first
+directory in the path must match exactly one job of the run. If the reports paired with a job's timings name different
+machines, the engine excludes that job's steps from history comparisons. On self-hosted runners the declared runner label
+gives the machine. The engine keeps timings when the machine is unknown, including in older artifacts that have no report.
+The fast check result names the affected job and gives the reason. The merge check includes the same note for a passing
+first check.
+
 Requests differ in what they change and which tests they name, so a request's total is not what finds the merge that made a step slower (the next section says what it is compared for). Only a step whose
 seconds do not depend on the tests named is written (the run of the tests themselves is each test's own time, in the
 JUnit), and it is compared with the same step of the same project on the same machine, for the compiling and the linking

@@ -3080,6 +3080,177 @@ fn timed_of(events: &[engine::Event]) -> Vec<&work::Reading> {
         .collect()
 }
 
+fn hosted_job(name: &str, id: u64) -> Check {
+    Check {
+        labels: vec!["ubuntu-24.04".to_string()],
+        ..job(name, Outcome::Passed, id)
+    }
+}
+
+fn machine_file(job: &str, row: &str) -> (String, Vec<u8>) {
+    (
+        format!("{job}/machine.csv"),
+        format!("cpu,architecture,vcpus,image,version\n{row}\n").into_bytes(),
+    )
+}
+
+#[tokio::test]
+async fn hosted_machine_reports_require_a_positive_vcpu_count_and_one_row() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let mut files = junit_green();
+    let valid = "AMD EPYC 7763,X64,1,ubuntu24,20261129.29.1";
+    let cases = [
+        (
+            "lint",
+            "AMD EPYC 7763,X64,0,ubuntu24,20261129.29.1",
+            "vcpus is not a positive whole number",
+        ),
+        (
+            "rust-workspace-lint",
+            "AMD EPYC 7763,X64,1,ubuntu24,20261129.29.1\nAMD EPYC 7763,X64,1,ubuntu24,20261129.29.1",
+            "the file has more than one machine row",
+        ),
+    ];
+    files.push(machine_file("test", valid));
+    files.push((
+        "test/rust.seconds.csv".to_string(),
+        b"command,step,unit,seconds\nrust,cargo,,0.5\n".to_vec(),
+    ));
+    for (name, row, _) in cases {
+        files.push(machine_file(name, row));
+        files.push((
+            format!("{name}/lint.seconds.csv"),
+            format!("command,step,unit,seconds\n{name},clippy,,1.5\n").into_bytes(),
+        ));
+    }
+    let (said, events) = run_with(
+        &hub,
+        &head,
+        vec![
+            hosted_job("test", 1),
+            hosted_job("lint", 2),
+            hosted_job("rust-workspace-lint", 3),
+        ],
+        files,
+        &named(&["tools::tests::a"], &["lint"]),
+    )
+    .await;
+    assert!(said.contains("1 of the 1 tests passed"), "{said}");
+    assert!(said.contains("1 of the 1 checks passed"), "{said}");
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    let mut steps: Vec<_> = read
+        .steps
+        .iter()
+        .map(|step| (step.command.as_str(), step.millis, step.machine.as_deref()))
+        .collect();
+    steps.sort_unstable();
+    for (name, _, reason) in cases {
+        assert!(steps.contains(&(name, 1_500, None)), "{steps:?}");
+        let report = format!("{name}/machine.csv: {reason}");
+        assert_eq!(said.matches(&report).count(), 1, "{said}");
+    }
+    assert_eq!(
+        steps,
+        [
+            ("lint", 1_500, None),
+            (
+                "rust",
+                500,
+                Some("AMD EPYC 7763 (X64, 1 vCPUs), ubuntu24 20261129.29.1")
+            ),
+            ("rust-workspace-lint", 1_500, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_hosted_step_uses_only_the_machine_report_in_its_timing_files_directory() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let amd = "AMD EPYC 7763,X64,4,ubuntu24,20261129.29.1";
+    let files = vec![
+        machine_file("lint", amd),
+        (
+            "lint/lint.seconds.csv".to_string(),
+            b"command,step,unit,seconds\nlint,clippy,,1\n".to_vec(),
+        ),
+        (
+            "lint/other/lint.seconds.csv".to_string(),
+            b"command,step,unit,seconds\nlint,checking,,2\n".to_vec(),
+        ),
+        machine_file("lint/with-report", amd),
+        (
+            "lint/with-report/lint.seconds.csv".to_string(),
+            b"command,step,unit,seconds\nlint,linking,,3\n".to_vec(),
+        ),
+        machine_file("test", amd),
+        (
+            "test/rust.seconds.csv".to_string(),
+            b"command,step,unit,seconds\nrust,cargo,,4\n".to_vec(),
+        ),
+        machine_file("test/other", "Intel Xeon Platinum 8370C,X64,4,ubuntu24,20261129.29.1"),
+        (
+            "test/other/rust.seconds.csv".to_string(),
+            b"command,step,unit,seconds\nrust,compiling,,5\n".to_vec(),
+        ),
+    ];
+    let (said, events) = run_with(
+        &hub,
+        &head,
+        vec![hosted_job("lint", 1), hosted_job("test", 2)],
+        files,
+        &named(&[], &["lint"]),
+    )
+    .await;
+    assert!(said.contains("1 of the 1 checks passed"), "{said}");
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    let mut steps: Vec<_> = read
+        .steps
+        .iter()
+        .map(|step| (step.step.as_str(), step.millis, step.machine.as_deref()))
+        .collect();
+    steps.sort_unstable();
+    let machine = Some("AMD EPYC 7763 (X64, 4 vCPUs), ubuntu24 20261129.29.1");
+    assert_eq!(
+        steps,
+        [
+            ("cargo", 4_000, None),
+            ("checking", 2_000, None),
+            ("clippy", 1_000, machine),
+            ("compiling", 5_000, None),
+            ("linking", 3_000, machine),
+        ]
+    );
+    assert_eq!(
+        said.matches("Steps of job \"lint\" with an unknown machine are excluded from timing comparisons because ")
+            .count(),
+        1,
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "no machine.csv was uploaded beside the timings in directory \"lint/other\" of artifact \"test-results\""
+        ),
+        "{said}"
+    );
+    let notes: Vec<_> = said
+        .lines()
+        .filter(|line| line.starts_with("Steps of job \"test\" with an unknown machine are excluded"))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "Steps of job \"test\" with an unknown machine are excluded from timing comparisons because its machine reports name different machines."
+        ],
+        "{said}"
+    );
+}
+
 // What each step of the commands took is kept with the run, from the files of the jobs that ran them, whichever artifact
 // holds the file, each with the machine of its job, and the commit of main the run's commit stood on is kept with it. The
 // result says each step that has a budget, in a file ending `.budgets.csv`, with whether it was over, and no step with
@@ -3144,6 +3315,210 @@ async fn the_seconds_each_step_took_are_kept_with_its_machine_and_the_commit_of_
     assert_eq!(base.commit, main);
     assert!(base.time > 1_000_000_000_000, "{}", base.time);
     assert_eq!(base.work, None, "the commit's message names no work");
+}
+
+// Two hosted jobs in one fast run can report different machines even when the run uploaded no JUnit. Machine data
+// identifies the job that timed the steps and does not stand in for a report of test results.
+#[tokio::test]
+async fn a_fast_runs_steps_take_the_machine_reported_by_each_hosted_job() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let mut files = seconds_files();
+    files.extend([
+        machine_file("lint", "AMD EPYC 7763,X64,4,ubuntu24,20261129.29.1"),
+        machine_file("test", "Intel Xeon Platinum 8370C,X64,4,ubuntu24,20261129.29.2"),
+    ]);
+    let (said, events) = run_with(
+        &hub,
+        &head,
+        vec![hosted_job("test", 1), hosted_job("lint", 2)],
+        files,
+        &named(&["tools::tests::a"], &["lint"]),
+    )
+    .await;
+    assert!(said.contains("it holds no JUnit file"), "{said}");
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    let steps: Vec<_> = read
+        .steps
+        .iter()
+        .map(|step| (step.command.as_str(), step.machine.as_deref()))
+        .collect();
+    let lint = "AMD EPYC 7763 (X64, 4 vCPUs), ubuntu24 20261129.29.1";
+    let test = "Intel Xeon Platinum 8370C (X64, 4 vCPUs), ubuntu24 20261129.29.2";
+    assert_eq!(
+        steps,
+        [
+            ("lint", Some(lint)),
+            ("rust", Some(test)),
+            ("rust", Some(test)),
+            ("rust", Some(test))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_hosted_lint_only_request_keeps_the_machine_of_its_steps() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let mut files = seconds_files();
+    files.retain(|(path, _)| path.starts_with("lint/"));
+    files.push(machine_file("lint", "AMD EPYC 7763,X64,4,ubuntu24,20261129.29.1"));
+    let (said, events) = run_with(&hub, &head, vec![hosted_job("lint", 1)], files, &named(&[], &["lint"])).await;
+    assert!(said.contains("1 of the 1 checks passed"), "{said}");
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    let [step] = read.steps.as_slice() else {
+        panic!("the one lint step was read: {:?}", read.steps);
+    };
+    assert_eq!(
+        (step.machine.as_deref(), step.millis),
+        (Some("AMD EPYC 7763 (X64, 4 vCPUs), ubuntu24 20261129.29.1"), 12_500)
+    );
+}
+
+#[tokio::test]
+async fn a_fast_run_keeps_steps_with_unknown_machines_and_says_why_for_each_job() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let mut files = junit_green();
+    files.extend(seconds_files());
+    files.extend([
+        machine_file("test", "AMD EPYC 7763,X64,4,ubuntu24,20261129.29.1"),
+        machine_file("incomplete", "AMD EPYC 7763,X64,4,ubuntu24,"),
+        machine_file("malformed", "\"AMD EPYC 7763,X64,4,ubuntu24,20261129.29.1"),
+        machine_file("conflicting", "AMD EPYC 7763,X64,4,ubuntu24,20261129.29.1"),
+        machine_file("conflicting", "AMD EPYC 7763,X64,4,ubuntu24,20261129.29.2"),
+        machine_file("orphan", "AMD EPYC 7763,X64,4,ubuntu24,20261129.29.1"),
+        machine_file("ambiguous", "AMD EPYC 7763,X64,4,ubuntu24,20261129.29.1"),
+    ]);
+    for name in ["lint", "incomplete", "malformed", "conflicting", "orphan", "ambiguous"] {
+        files.push((
+            format!("{name}/extra.seconds.csv"),
+            format!("command,step,unit,seconds\n{name},extra,,1.5\n").into_bytes(),
+        ));
+    }
+    let jobs = [
+        "test",
+        "lint",
+        "incomplete",
+        "malformed",
+        "conflicting",
+        "ambiguous",
+        "ambiguous",
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|(name, id)| hosted_job(name, id))
+    .collect();
+    let (said, events) = run_with(&hub, &head, jobs, files, &named(&["tools::tests::a"], &["lint"])).await;
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    assert_eq!(read.steps.len(), 10, "{:?}", read.steps);
+    for step in &read.steps {
+        let expected = (step.command == "rust").then_some("AMD EPYC 7763 (X64, 4 vCPUs), ubuntu24 20261129.29.1");
+        assert_eq!(step.machine.as_deref(), expected, "{step:?}");
+        if step.step == "extra" {
+            assert_eq!(step.millis, 1_500, "{step:?}");
+        }
+    }
+    assert!(
+        said.contains("1 of the 1 tests passed") && said.contains("1 of the 1 checks passed"),
+        "{said}"
+    );
+    for (name, reason) in [
+        ("lint", "no machine.csv was uploaded"),
+        ("incomplete", "version is empty"),
+        ("malformed", "a quoted value has no closing quote"),
+        ("conflicting", "more than one machine.csv"),
+        ("orphan", "the run has no job of that name"),
+        ("ambiguous", "the run has more than one job of that name"),
+    ] {
+        let prefix =
+            format!("Steps of job {name:?} with an unknown machine are excluded from timing comparisons because ");
+        let mut found = said.lines().filter(|line| line.starts_with(&prefix));
+        assert!(found.next().is_some_and(|line| line.contains(reason)), "{said}");
+        assert!(found.next().is_none(), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn hosted_step_history_separates_each_part_of_the_reported_machine() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let mut files = Vec::new();
+    let mut jobs = Vec::new();
+    for (index, row) in [
+        "\"Vendor CPU, model \"\"A\"\"\",X64,4,ubuntu24,20261129.29.1",
+        "Other CPU,X64,4,ubuntu24,20261129.29.1",
+        "\"Vendor CPU, model \"\"A\"\"\",ARM64,4,ubuntu24,20261129.29.1",
+        "\"Vendor CPU, model \"\"A\"\"\",X64,8,ubuntu24,20261129.29.1",
+        "\"Vendor CPU, model \"\"A\"\"\",X64,4,ubuntu22,20261129.29.1",
+        "\"Vendor CPU, model \"\"A\"\"\",X64,4,ubuntu24,20261129.29.2",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("build-{index}");
+        let seconds = if index == 0 { 1 } else { 4 };
+        files.push((
+            format!("{name}/build.seconds.csv"),
+            format!("command,step,unit,seconds\nrust,compiling,carry,{seconds}\n").into_bytes(),
+        ));
+        files.push(machine_file(&name, row));
+        jobs.push(hosted_job(&name, index as u64 + 1));
+    }
+    let (_, events) = run_with(&hub, &head, jobs, files, &named(&[], &["lint"])).await;
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    let steady = read.steps.iter().find(|step| step.millis == 1_000).unwrap();
+    let history = |recent: &work::Reading| {
+        (0..21)
+            .map(|index| {
+                let mut reading = if index < 19 {
+                    let mut usual = read.clone();
+                    usual.steps = vec![steady.clone()];
+                    usual
+                } else {
+                    recent.clone()
+                };
+                reading.base = Some(work::timed::Base {
+                    commit: format!("base-{index}"),
+                    time: index,
+                    work: None,
+                });
+                reading
+            })
+            .collect::<Vec<_>>()
+    };
+    let judged = |history: &[work::Reading]| {
+        driver::timed::steps_slower(history.iter().map(|reading| (Some("project"), reading)), None)
+    };
+    assert_eq!(read.steps.len(), 6, "{:?}", read.steps);
+    assert!(judged(&history(read)).is_empty(), "{:?}", read.steps);
+    let mut recent = read.clone();
+    recent
+        .steps
+        .iter_mut()
+        .find(|step| step.millis == 1_000)
+        .unwrap()
+        .millis = 4_000;
+    let slower = judged(&history(&recent));
+    let [step] = slower.as_slice() else {
+        panic!("one step was slower: {slower:?}");
+    };
+    assert_eq!(
+        step.machine,
+        "Vendor CPU, model \"A\" (X64, 4 vCPUs), ubuntu24 20261129.29.1"
+    );
+    assert_eq!(
+        (&*step.command, &*step.step, &*step.unit, &*step.base),
+        ("rust", "compiling", "carry", "base-19")
+    );
 }
 
 // A file of seconds that cannot be read fails the reading of the artifact, said with its file and its line, and no step

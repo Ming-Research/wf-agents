@@ -232,6 +232,33 @@ fn readings_of_main_and_fast_runs_of_other_commands_share_no_history() {
     );
 }
 
+#[test]
+fn another_project_or_step_name_cannot_supply_a_steps_history() {
+    let readings = series(Source::Fast, 19, 21, 1);
+    let (before, after) = readings.split_at(19);
+    let judged = |project, recent: &[Reading]| {
+        timed::steps_slower(
+            before
+                .iter()
+                .map(|reading| (Some("p"), reading))
+                .chain(recent.iter().map(|reading| (Some(project), reading))),
+            None,
+        )
+    };
+    let same = judged("p", after);
+    let [rise] = same.as_slice() else {
+        panic!("the step rose at c019: {same:?}");
+    };
+    assert_eq!((rise.project.as_deref(), rise.base.as_str()), (Some("p"), "c019"));
+    assert!(judged("q", after).is_empty());
+
+    let mut other_step = after.to_vec();
+    for reading in &mut other_step {
+        reading.steps[0].step = "linking".to_string();
+    }
+    assert!(judged("p", &other_step).is_empty());
+}
+
 // What a run adds to the history can change only the steps it has: a reading of main is judged on its own steps, as a
 // fast run is, so that a step of a unit it has none of is not named by it. Fails where every step of the history is
 // judged each time.

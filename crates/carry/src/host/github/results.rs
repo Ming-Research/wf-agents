@@ -38,6 +38,10 @@
 //!   such a test as it judges a test new to the project, since where a change touches the tests of such a group and
 //!   adds one, it takes the time it takes ([`Night`]).
 
+use std::collections::{BTreeMap, btree_map::Entry};
+
+use super::api::{Artifact, File};
+
 /// How the message of a test's error begins where the fast run stopped it as its budget ran out.
 pub const STOPPED: &str = "stopped: the fast check's time ran out";
 
@@ -174,6 +178,14 @@ pub fn job_of(path: &str) -> &str {
         Some((directory, _)) => directory,
         // default: a name with no `.xml` is kept whole.
         None => path.strip_suffix(".xml").unwrap_or(path),
+    }
+}
+
+/// The parent directory and file name within an artifact. A file at its root has an empty parent.
+fn directory_and_name(path: &str) -> (&str, &str) {
+    match path.rsplit_once('/') {
+        Some(parts) => parts,
+        None => ("", path),
     }
 }
 
@@ -366,12 +378,16 @@ const BUDGET_HEADER: [&str; 4] = ["command", "step", "unit", "budget"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seconds {
     pub job: String,
+    /// The directory of the timing file within its artifact. The artifact root has an empty directory name.
+    pub directory: String,
     pub commit: Option<String>,
     pub command: String,
     pub step: String,
     pub unit: String,
     pub millis: u64,
     pub budget: Option<u64>,
+    /// The machine, once the fast workflow reader has matched the step to its job.
+    pub machine: Option<String>,
 }
 
 /// One row of a file of budgets: the file it is in, the command, the step, the unit, and the budget in milliseconds.
@@ -388,23 +404,42 @@ pub struct Budget {
 /// budgets gives one, and each row of the files of budgets that no step of the run matches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Steps {
-    pub steps: Vec<Seconds>,
+    pub artifacts: Vec<ArtifactSteps>,
     pub unmatched: Vec<Budget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactSteps {
+    pub name: Option<String>,
+    pub steps: Vec<Seconds>,
+    /// What each job directory's machine file says, or why that report could not be used.
+    pub machines: BTreeMap<String, Result<String, String>>,
 }
 
 /// The steps the files of an artifact that hold seconds ([`SECONDS_FILES`]) report, as a fast run's commands do: each
 /// file is CSV with the header `command,step,unit,seconds`, a row for each step. Each file that holds budgets
 /// ([`BUDGET_FILES`]) is CSV with the header `command,step,unit,budget`, the budget in seconds, a row for each step it
-/// budgets; a step takes the budget of the row with its command, step and unit, wherever in the artifact the file is,
+/// budgets; a step takes the budget of the row with its command, step and unit, wherever in the run's artifacts the file is,
 /// and a row no step matches is given beside the steps. Fails, saying the file and the line, at the first file that is
 /// not so, and gives nothing of the others: a file that cannot be read is no steps read as none.
-pub fn seconds(files: &[(String, Vec<u8>)]) -> Result<Steps, String> {
-    let mut steps = read_seconds(files, false)?;
+pub fn seconds(artifacts: &[Artifact]) -> Result<Steps, String> {
+    let mut timed = Vec::new();
+    for artifact in artifacts {
+        let steps = read_seconds(&artifact.files, false)?;
+        if !steps.is_empty() {
+            timed.push(ArtifactSteps {
+                name: artifact.name.clone(),
+                steps,
+                machines: read_machines(&artifact.files),
+            });
+        }
+    }
     let mut unmatched = Vec::new();
-    for budget in read_budgets(files)? {
+    for budget in read_budgets(artifacts.iter().flat_map(|artifact| &artifact.files))? {
         let mut matched = false;
-        for step in steps
+        for step in timed
             .iter_mut()
+            .flat_map(|artifact| &mut artifact.steps)
             .filter(|step| step.command == budget.command && step.step == budget.step && step.unit == budget.unit)
         {
             step.budget = Some(budget.millis);
@@ -414,7 +449,65 @@ pub fn seconds(files: &[(String, Vec<u8>)]) -> Result<Steps, String> {
             unmatched.push(budget);
         }
     }
-    Ok(Steps { steps, unmatched })
+    Ok(Steps {
+        artifacts: timed,
+        unmatched,
+    })
+}
+
+const MACHINE_HEADER: [&str; 5] = ["cpu", "architecture", "vcpus", "image", "version"];
+
+/// An optional machine report, or its error, applies to timing files in the same directory. The seconds and budgets
+/// are read even when a machine report is unusable.
+fn read_machines(files: &[(String, Vec<u8>)]) -> BTreeMap<String, Result<String, String>> {
+    let mut machines = BTreeMap::new();
+    for (path, bytes) in files {
+        let (directory, name) = directory_and_name(path);
+        if directory.is_empty() || name != "machine.csv" {
+            continue;
+        }
+        match machines.entry(directory.to_string()) {
+            Entry::Vacant(place) => {
+                place.insert(read_machine(bytes).map_err(|why| format!("{path}: {why}")));
+            }
+            Entry::Occupied(mut place) => {
+                *place.get_mut() = Err("more than one machine.csv was uploaded".to_string());
+            }
+        }
+    }
+    machines
+}
+
+fn read_machine(bytes: &[u8]) -> Result<String, String> {
+    let text = std::str::from_utf8(bytes).map_err(|why| format!("the file is not UTF-8: {why}"))?;
+    let mut lines = text.lines();
+    let header = lines.next().ok_or("the file has no header")?;
+    if super::metrics::values(header)? != MACHINE_HEADER {
+        return Err(format!("the header must be {}", MACHINE_HEADER.join(",")));
+    }
+    let row = lines.next().ok_or("the file has no machine row")?;
+    if lines.next().is_some() {
+        return Err("the file has more than one machine row".to_string());
+    }
+    let row = <[String; 5]>::try_from(super::metrics::values(row)?)
+        .map_err(|row| format!("the row has {} fields, expected 5", row.len()))?;
+    let [cpu, architecture, vcpus, image, version] = row.each_ref().map(|field| field.trim());
+    for (name, value) in MACHINE_HEADER
+        .into_iter()
+        .zip([cpu, architecture, vcpus, image, version])
+    {
+        if value.is_empty() {
+            return Err(format!("{name} is empty"));
+        }
+        // The last four fields are single tokens so their boundaries in the machine key are unambiguous.
+        if value.chars().any(char::is_control) || (name != "cpu" && value.chars().any(char::is_whitespace)) {
+            return Err(format!("{name} has invalid whitespace or control characters"));
+        }
+    }
+    let vcpus = vcpus
+        .parse::<std::num::NonZeroU32>()
+        .map_err(|_| "vcpus is not a positive whole number")?;
+    Ok(format!("{cpu} ({architecture}, {vcpus} vCPUs), {image} {version}"))
 }
 
 /// The steps the files of a nightly run's artifact that hold seconds report, each file as CSV with the header
@@ -432,6 +525,8 @@ fn read_seconds(files: &[(String, Vec<u8>)], of_commits: bool) -> Result<Vec<Sec
     };
     let mut out = Vec::new();
     for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(SECONDS_FILES)) {
+        let job = job_of(path);
+        let (directory, _) = directory_and_name(path);
         let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
         let mut lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
         let header = match lines.next() {
@@ -469,13 +564,15 @@ fn read_seconds(files: &[(String, Vec<u8>)], of_commits: bool) -> Result<Vec<Sec
                 .map_err(|why| format!("{path}, line {number}: the seconds: {why}"))?
                 .ok_or_else(|| format!("{path}, line {number}: the seconds are empty"))?;
             out.push(Seconds {
-                job: job_of(path).to_string(),
+                job: job.to_string(),
+                directory: directory.to_string(),
                 commit,
                 command,
                 step,
                 unit,
                 millis,
                 budget: None,
+                machine: None,
             });
         }
     }
@@ -485,11 +582,11 @@ fn read_seconds(files: &[(String, Vec<u8>)], of_commits: bool) -> Result<Vec<Sec
 /// The rows of the files of an artifact that hold budgets ([`BUDGET_FILES`]), in the order of the files. Fails, saying
 /// the file and the line, at a file with another header, a row of another width, a budget that is empty or no number
 /// of seconds, or a step that is given a budget twice.
-fn read_budgets(files: &[(String, Vec<u8>)]) -> Result<Vec<Budget>, String> {
+fn read_budgets<'a>(files: impl Iterator<Item = &'a File>) -> Result<Vec<Budget>, String> {
     let mut out: Vec<Budget> = Vec::new();
     // The line of each row of `out` in its file.
     let mut lines_of: Vec<usize> = Vec::new();
-    for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(BUDGET_FILES)) {
+    for (path, bytes) in files.filter(|(p, _)| p.ends_with(BUDGET_FILES)) {
         let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
         let mut lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
         let header = match lines.next() {
@@ -1361,6 +1458,13 @@ AssertionError: expected 1 to be 2 // Object.is equality
         (path.to_string(), text.as_bytes().to_vec())
     }
 
+    fn seconds(files: &[File]) -> Result<Steps, String> {
+        super::seconds(&[Artifact {
+            name: None,
+            files: files.to_vec(),
+        }])
+    }
+
     // The files of seconds, each in the directory of the job that wrote it, give each row as a step of that job: seconds
     // to the millisecond, a unit that holds a comma quoted, and files that are no files of seconds left alone.
     #[test]
@@ -1377,8 +1481,8 @@ AssertionError: expected 1 to be 2 // Object.is equality
             file("test/rust.xml", "<testsuites/>"),
             csv("test/notes.csv", "not,steps"),
         ])
-        .unwrap()
-        .steps;
+        .unwrap();
+        let steps = &steps.artifacts[0].steps;
         let said: Vec<(&str, &str, &str, &str, u64)> = (steps.iter())
             .map(|s| {
                 (
@@ -1418,7 +1522,7 @@ AssertionError: expected 1 to be 2 // Object.is equality
             ),
         ])
         .unwrap();
-        let got: Vec<(&str, &str, &str, Option<u64>)> = (read.steps.iter())
+        let got: Vec<(&str, &str, &str, Option<u64>)> = (read.artifacts[0].steps.iter())
             .map(|s| (s.job.as_str(), s.step.as_str(), s.unit.as_str(), s.budget))
             .collect();
         assert_eq!(
@@ -1488,7 +1592,7 @@ AssertionError: expected 1 to be 2 // Object.is equality
             "command,step,unit,seconds\nrust,cargo,,1\n",
         )])
         .unwrap();
-        assert_eq!((alone.steps[0].budget, alone.unmatched.len()), (None, 0));
+        assert_eq!((alone.artifacts[0].steps[0].budget, alone.unmatched.len()), (None, 0));
     }
 
     // A file of seconds that is not so is refused, with the file and the line, and none of the others is read in part: a

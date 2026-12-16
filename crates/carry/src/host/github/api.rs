@@ -294,6 +294,21 @@ pub struct RateLimit {
 /// A file a run uploaded: its path in the artifact, with `/` between its parts, and its bytes.
 pub type File = (String, Vec<u8>);
 
+/// One downloaded artifact and the files under its root. Older versions of gh can extract a single match directly
+/// into the destination and leave its name unknown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Artifact {
+    pub name: Option<String>,
+    pub files: Vec<File>,
+}
+
+impl Artifact {
+    /// Readers that use only paths within artifacts take the files together, in download order.
+    pub(super) fn into_files(artifacts: Vec<Self>) -> Vec<File> {
+        artifacts.into_iter().flat_map(|artifact| artifact.files).collect()
+    }
+}
+
 /// What the GitHub host asks of GitHub, in the repository it is given. An `Err` is GitHub's refusal or failure, in
 /// words that say which, of the kind the status of GitHub's answer tells: a fault of GitHub's or its limit on requests
 /// passes, any other refusal does not; none where GitHub gave no answer.
@@ -399,8 +414,8 @@ pub trait Api: Send + Sync + 'static {
     /// How many requests the App may still make, as GitHub counts them; asking is no request that counts.
     fn rate_limit(&self) -> impl Future<Output = Result<RateLimit, Failed>> + Send;
 
-    /// The files of the artifact of this name that the run uploaded; none where it uploaded none so named.
-    fn artifact(&self, run: u64, name: &str) -> impl Future<Output = Result<Option<Vec<File>>, Failed>> + Send;
+    /// The artifacts of this name or named for jobs under it, each with its own files; none where none have files.
+    fn artifact(&self, run: u64, name: &str) -> impl Future<Output = Result<Option<Vec<Artifact>>, Failed>> + Send;
 
     /// The log of the job of this id, as GitHub keeps it: plain text, each line after the time it was written.
     fn log(&self, job: u64) -> impl Future<Output = Result<String, Failed>> + Send;

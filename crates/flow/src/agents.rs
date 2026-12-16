@@ -2968,8 +2968,8 @@ pub struct Tool {
     pub given: Option<ResultGiven>,
     /// What it says where the host is the local repository, in place of `words`.
     pub words_local: Option<String>,
-    /// What it says of what a run found, whatever the host.
-    pub result: Option<ResultWords>,
+    /// What it says of what a run found, whatever the host. Boxed because service handles carry tools by value.
+    pub result: Option<Box<ResultWords>>,
     /// What it says of a measurement it ran.
     pub measurement: Option<MeasurementWords>,
     /// What it says of the commit it runs, whatever the host.
@@ -3196,6 +3196,8 @@ pub struct ResultWords {
     pub slow_more: String,
     /// Said where no test the run's results name has a time.
     pub slow_untimed: String,
+    /// A fast run's timed steps have no machine for `{job}`, for the given reason `{why}`. Absent in earlier flows.
+    pub step_machine_unknown: Option<String>,
     /// The steps of the run's commands that have a budget (a file ending `.budgets.csv` beside their files of seconds),
     /// of the fast workflow: the title, and a line for each, `step`: `{step}`, `{command}`, `{unit}` as `step_unit` says
     /// it where the step has a unit, `{seconds}` it took, `{budget}` it may take and `{how}` one of `step_within` and

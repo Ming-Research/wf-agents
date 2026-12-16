@@ -539,7 +539,7 @@ fn every_agent_cell_of_the_engineers_flow_is_given_every_cells_questions_and_wor
 fn result_words() -> agents::ResultWords {
     let mut beside = beside();
     let tool = beside.tools.remove("run_tests").expect("the tool run_tests has a file");
-    tool.result.expect("the file of run_tests says a result")
+    *tool.result.expect("the file of run_tests says a result")
 }
 
 /// A test that failed, as a result of `run_tests` says it, saying `said`.
