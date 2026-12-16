@@ -165,25 +165,34 @@ main > section,
 .chart-group > section + section {
   margin-top: var(--space-16);
 }
-#by-time {
-  padding-top: var(--space-8);
-}
-#by-work {
+.chart-group + .chart-group {
   margin-top: var(--space-12);
-  padding-top: var(--space-12);
-  border-top: var(--space-4) solid var(--ground);
+}
+.group-bar {
+  position: sticky;
+  top: var(--nav-height, var(--bar));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  height: var(--row);
+  margin: 0 calc(-1 * var(--space-16)) var(--space-8);
+  padding-inline: var(--space-16);
+  background: var(--ground);
+  white-space: nowrap;
 }
 .group-name {
   font-size: var(--tiny);
   font-weight: var(--weight-strong);
   letter-spacing: var(--label-spacing);
   text-transform: uppercase;
-  color: var(--muted);
-  border-right: var(--hairline) solid var(--line);
-  padding-right: var(--space-8);
 }
-#time-selection {
-  font-size: var(--tiny);
+#work-selection {
+  display: flex;
+  gap: var(--space-8);
+}
+.group-bar .mono {
+  color: var(--muted);
 }
 #agent-works {
   margin-left: auto;
@@ -197,11 +206,11 @@ main > section,
   touch-action: none;
 }
 .chart-guide .solid {
-  stroke: var(--accent);
+  stroke: var(--system-guide);
   stroke-width: var(--system-pointer);
 }
 .chart-guide .grip-mark {
-  fill: var(--accent);
+  fill: var(--system-guide);
   stroke: var(--card);
   stroke-width: var(--hairline);
 }
@@ -329,17 +338,14 @@ button[aria-expanded='true'] {
 #rank-read {
   font-size: var(--secondary);
 }
-#usage-by-work {
-  scroll-margin-top: var(--bar);
-}
 #merge {
   --agent-runtime: color-mix(in srgb, color-mix(in oklch, var(--flow-line-1) 56%, var(--flow-line-3)) 71%, var(--text));
 }
-#merge,
+#by-work,
 #alarms {
   --axis-room: calc(var(--space-24) + var(--space-16) + var(--space-4));
 }
-#legend {
+#by-work .line-legend {
   position: absolute;
   left: 0;
   top: 0;
@@ -426,6 +432,7 @@ details p {
     font-size: var(--tiny);
   }
   #merge-read .num,
+  #ci-read .num,
   #activity-read .num,
   #rank-read .num {
     font-size: var(--tiny);
@@ -471,7 +478,7 @@ details p {
     font-size: var(--tiny);
     min-height: var(--bar);
   }
-  #legend {
+  #by-work .line-legend {
     position: relative;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -518,8 +525,13 @@ details p {
     margin-right: var(--space-4);
   }
 }
+#issues {
+  --measure: var(--red);
+}
+#issues h2 {
+  color: var(--red-text);
+}
 #alarms {
-  --return-line: color-mix(in srgb, color-mix(in oklch, var(--flow-line-1) 55%, var(--flow-line-5)) 74%, var(--text));
   display: grid;
   grid-template-columns: var(--monitor-left) minmax(0, 1fr) var(--monitor-right);
 }
@@ -584,14 +596,14 @@ details p {
 .line-legend svg {
   height: var(--space-12);
 }
-#merge-axis {
+:is(#merge-axis, #ci-axis) {
   pointer-events: none;
 }
 #issue-axis {
   pointer-events: none;
 }
 #issue-axis .axis,
-#merge-axis .axis {
+:is(#merge-axis, #ci-axis) .axis {
   font-weight: var(--weight-strong);
 }
 @media (max-width: 940px) {
@@ -1063,12 +1075,12 @@ details p {
 :host([data-sliding='edge']) * {
   cursor: ew-resize !important;
 }
-section[id],
-#usage-by-work,
-#show-more,
-#agents,
-#issues {
+#show-more {
   scroll-margin-top: var(--nav-height, var(--bar));
+}
+.chart-group > section,
+#usage-by-work {
+  scroll-margin-top: calc(var(--nav-height, var(--bar)) + var(--row));
 }
 @media (max-width: 890px) {
   .headline {

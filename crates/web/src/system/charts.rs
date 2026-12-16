@@ -39,8 +39,8 @@ struct Page {
 }
 
 // Repeated rows use fixed columns. The browser names them in the chart reader.
-// A charge is time, millionths of a dollar, fresh input, compactions, rounds, unpriced calls.
-type Charge = (u64, u64, u64, u32, usize, usize);
+// A charge is time, millionths of a dollar, fresh input, compactions, rounds, unpriced calls, output tokens.
+type Charge = (u64, u64, u64, u32, usize, usize, u64);
 // A round is end, program, cache reads, fresh input, added context, compactions,
 // reason for a new session and whether the line is known.
 type Round = (u64, String, u64, u64, Option<u64>, u32, Option<&'static str>, bool);
@@ -216,8 +216,15 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
             } else {
                 0
             };
-            data.charges
-                .push((at, spent.usd_micros, fresh(&spent), k, 0, spent.unpriced))
+            data.charges.push((
+                at,
+                spent.usd_micros,
+                fresh(&spent),
+                k,
+                0,
+                spent.unpriced,
+                spent.output_tokens,
+            ))
         }
     }
     for &(start, end) in part.running_from(Some(from)) {
@@ -276,7 +283,8 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
         let key = (RunId(run.run), r.number);
         // default: an engine round did not use a program session.
         let k = work.spent.get(&key).map_or(0, |s| s.compactions);
-        data.charges.push((at, s.usd_micros, fresh(&s), k, 1, s.unpriced));
+        data.charges
+            .push((at, s.usd_micros, fresh(&s), k, 1, s.unpriced, s.output_tokens));
         let Some(tries) = tally.detail().tries.get(&key) else {
             continue;
         };

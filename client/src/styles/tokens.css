@@ -213,6 +213,10 @@
   --orange: #f5840c;
   --running: var(--accent);
   --red: #e5484d;
+  --system-guide: var(--accent);
+  --system-return: #a42372;
+  --system-fast-failure: #c44b08;
+  --system-full-failure: #771e34;
   /* A call under way: the engine runs a tool or an act of its own for a cell, and the cell's mark is filled in it. */
   --yellow: #eab308;
   --green-text: #23795a;
@@ -277,6 +281,10 @@
     --green: #45c08a;
     --orange: #ff9a3c;
     --red: #ff6b70;
+    --system-guide: #ffffff;
+    --system-return: #f28ece;
+    --system-fast-failure: #ff9b56;
+    --system-full-failure: #ffcec0;
     --yellow: #facc15;
     --green-text: #45c08a;
     --orange-text: #ff9a3c;
@@ -316,6 +324,10 @@
   --green: #45c08a;
   --orange: #ff9a3c;
   --red: #ff6b70;
+  --system-guide: #ffffff;
+  --system-return: #f28ece;
+  --system-fast-failure: #ff9b56;
+  --system-full-failure: #ffcec0;
   --yellow: #facc15;
   --green-text: #45c08a;
   --orange-text: #ff9a3c;

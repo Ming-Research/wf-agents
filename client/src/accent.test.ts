@@ -222,7 +222,10 @@ describe('the tokens', () => {
     const meanings = [...(Object.values(MEANINGS).flat() as string[]), 'track-turn', 'mark-handed-in'];
     // What tells things of one kind apart and says how nothing stands: the lines of the flow in a chart of them, and the
     // kinds of the words of code. The accent keeps clear of the meanings alone.
-    const kinds = ['flow-line-1', 'flow-line-2', 'flow-line-3', 'flow-line-4', 'flow-line-5', 'code-keyword', 'code-literal'];
+    const kinds = [
+      'flow-line-1', 'flow-line-2', 'flow-line-3', 'flow-line-4', 'flow-line-5', 'code-keyword', 'code-literal',
+      'system-guide', 'system-return', 'system-fast-failure', 'system-full-failure',
+    ];
     // A mark of the owner's own, which says no state: the star of an item they follow.
     const owners = ['follow-star'];
     const placed = new Set([...accent, ...neutral, ...meanings, ...kinds, ...owners]);
