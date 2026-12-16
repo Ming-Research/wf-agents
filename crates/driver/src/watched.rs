@@ -435,13 +435,8 @@ pub(crate) struct OfWork {
     /// How many observations the work's runs kept from their returns.
     observed: usize,
     depends_on: Vec<ItemNumber>,
-    /// Whether the item stands at a root of the tree, on a flow that says so: the owner lets such an item on, as he
-    /// lets on a project's root, and it is none of the items the architect could start.
-    root: bool,
-    /// Whether a pause of the engine's holds the work, beneath a later pause of a person's where there is one
-    /// ([`decide::engine_hold`]): such a work is let on by the owner, or by the architect where the owner has switched
-    /// on that the architects answer, and it is none of the items the architect could start.
-    engine_held: bool,
+    /// Whether the work's pause qualifies for ordinary architect scheduling ([`crate::Kept::planning_pause`]).
+    planning_pause: bool,
     /// What whether main of the project is red is read from, of the work.
     main: MainKey,
     /// How many rounds of the work ended, as its records say: where more did than before, those that ended since are
@@ -500,8 +495,7 @@ impl OfWork {
             questions,
             observed: held.work.observed.len(),
             depends_on: held.item.depends_on.clone(),
-            root: held.flow.root,
-            engine_held: decide::engine_hold(records).is_some(),
+            planning_pause: held.kept().planning_pause().is_some(),
             main: main_key(held),
             rounds_ended: records.returned.len(),
             past: Vec::new(),
@@ -512,6 +506,18 @@ impl OfWork {
     /// architect could start, as letting it on decides nothing.
     fn at_fault(&self) -> bool {
         self.stuck == Some(true)
+    }
+
+    /// Whether this work counts toward a vacancy notice, given which items have ended.
+    fn could_start(&self, ended: impl Fn(&ItemNumber) -> bool) -> bool {
+        self.planning_pause
+            && self.end.is_none()
+            && !self.at_fault()
+            && self
+                .pause
+                .as_ref()
+                .is_some_and(|(_, _, waits)| waits.iter().all(&ended))
+            && self.depends_on.iter().all(ended)
     }
 
     /// Takes how the work stood before the driver opened as not known, the opening having moved it onto the flow
@@ -1353,17 +1359,13 @@ impl Driver {
                     if !waits.is_empty() && waits.iter().all(ended) {
                         watched.pauses_over.insert((one.item, *at));
                     }
-                    could_start |= !one.root
-                        && !one.engine_held
-                        && !one.at_fault()
-                        && waits.iter().all(ended)
-                        && one.depends_on.iter().all(ended);
                 }
                 Some((Pauser::Engine, at, _)) => {
                     watched.held.insert((one.item, *at));
                 }
                 None => {}
             }
+            could_start |= one.could_start(ended);
             if let Some((cell, let_go)) = &one.limited {
                 watched.at_limit.insert((one.item, cell.clone(), *let_go));
             }
@@ -1792,20 +1794,14 @@ impl Driver {
         (who, why.unwrap_or_default())
     }
 
-    /// The items of the project that could start now, in the order of their numbers: each paused by a person alone, no
-    /// pause of the engine's holding it beneath, its records a work's, every item it depends on and every item its
-    /// pause waits for having merged or been cancelled. The project's architect is none of them.
+    /// The project's vacancy candidates in item order, as [`OfWork::could_start`] counts them.
     fn could_start(&self, project: &str) -> Vec<ItemNumber> {
         // default: a project no work watches has no architect, whose works would be left out.
         let architect = self.watching().remove(project).unwrap_or_default();
         let ended = |item: &ItemNumber| self.item_ended(item);
         let mut could: Vec<ItemNumber> = (self.of_works.iter())
             .filter(|(number, of)| of.project.as_deref() == Some(project) && !architect.contains(*number))
-            .filter(|(_, of)| of.end.is_none() && !of.root && !of.engine_held && !of.at_fault())
-            .filter(|(_, of)| match &of.pause {
-                Some((Pauser::Person, _, waits)) => waits.iter().all(ended) && of.depends_on.iter().all(ended),
-                _ => false,
-            })
+            .filter(|(_, of)| of.could_start(ended))
             .map(|(_, of)| of.item)
             .collect();
         could.sort();

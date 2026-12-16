@@ -74,6 +74,16 @@ pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
 pub(super) fn opened_with(with: impl FnOnce(Store) -> Store) -> (tempfile::TempDir, driver::Driver) {
     let dir = tempfile::tempdir().unwrap();
     let store = with(Store::open(dir.path().join("store.sqlite")).unwrap());
+    (dir, driver_over(store))
+}
+
+/// The same driver with a SQLite store in memory for views that read only through the driver.
+pub(super) fn opened_in_memory() -> driver::Driver {
+    let store = crate::routes::with_account_in_use(Store::in_memory().unwrap(), "claude");
+    driver_over(store)
+}
+
+fn driver_over(store: Store) -> driver::Driver {
     let mut source = flow::read(&trial_dir().join("flow")).unwrap();
     source.flow = source.flow.replacen("order = [", "card = [\"request\"]\norder = [", 1);
     let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
@@ -96,7 +106,7 @@ pub(super) fn opened_with(with: impl FnOnce(Store) -> Store) -> (tempfile::TempD
         driver::Launch::new("test", &["claude"]),
     )
     .unwrap();
-    (dir, driver)
+    driver
 }
 
 /// A root of the project's tree, as the owner adds one, that only delivers.

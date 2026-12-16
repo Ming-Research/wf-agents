@@ -10,6 +10,8 @@ use std::fmt;
 use decide::{Decision, End, Pauser, Writer};
 use driver::{Driver, Kept};
 use serde::{Deserialize, Serialize};
+use store::WorkNumber;
+use work::Time;
 
 use crate::works::{ItemChanged, ProjectSlots};
 
@@ -238,31 +240,45 @@ impl Candidates {
     }
 }
 
-/// An item that could be let on now, as [`Candidates`] finds them, with what the architect's order reads of it
-/// (`flow/agents/rules/architect.md`, section 9): how many items not paused wait for it.
-pub(crate) struct Startable {
+/// An item the architect could let on now, with the pause's reason and the fields used to rank and show it.
+pub(crate) struct Startable<'a> {
     pub(crate) row: Row,
+    pub(crate) added: Time,
+    pub(crate) reason: Option<&'a str>,
     /// How many items that go on, neither ended nor paused, wait for it, by way of any items.
     pub(crate) waited_by: usize,
 }
 
-/// The items of the project that could be let on now, as [`Candidates`] finds them, those the most items not paused
-/// wait for first, then the earliest added; and how many more paused items of the project are none yet, their pause
-/// waiting for items that have neither merged nor been cancelled. Of the items of no project where `project` is none.
-pub(crate) fn startable(driver: &Driver, project: Option<&str>) -> (Vec<Startable>, usize) {
+/// The project's ordinary scheduling candidates, ordered by how many items not paused wait for them, then by
+/// item number. Also counts otherwise eligible candidates whose pause still waits for items to end.
+pub(crate) fn startable<'a>(driver: &'a Driver, project: Option<&str>) -> (Vec<Startable<'a>>, usize) {
     let plan = Plan::of(driver);
     let (ready, waiting) = plan.paused_free();
-    let of = |row: &&Row| row.project.as_deref() == project;
-    let mut found: Vec<Startable> = (ready.into_iter().filter(of))
-        .map(|row| Startable {
-            row: row.clone(),
-            waited_by: (plan.reach(row.item, Way::Down).into_iter())
-                .filter(|n| plan.rows[n].standing == Standing::Going)
-                .count(),
+    let planning_pause = |row: &Row| {
+        if row.project.as_deref() != project {
+            return None;
+        }
+        let kept = driver.work(WorkNumber(row.work))?;
+        let pause = kept.planning_pause()?;
+        Some((kept.item.added, pause.why.as_deref()))
+    };
+    let mut found: Vec<_> = ready
+        .into_iter()
+        .filter_map(|row| {
+            let (added, reason) = planning_pause(row)?;
+            Some(Startable {
+                row: row.clone(),
+                added,
+                reason,
+                waited_by: (plan.reach(row.item, Way::Down).into_iter())
+                    .filter(|n| plan.rows[n].standing == Standing::Going)
+                    .count(),
+            })
         })
         .collect();
     found.sort_by_key(|startable| (std::cmp::Reverse(startable.waited_by), startable.row.item));
-    (found, waiting.into_iter().filter(of).count())
+    let waiting = waiting.into_iter().filter(|row| planning_pause(row).is_some()).count();
+    (found, waiting)
 }
 
 /// What an item waits for and what waits for it, walked to a depth: `up`, the items it depends on, each with those it

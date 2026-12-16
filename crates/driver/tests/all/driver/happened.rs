@@ -1716,18 +1716,56 @@ fn moving_a_work_to_a_flow_that_waits_on_the_owner_tells_the_existing_architect_
 
 // With one slot, taken by a work's round, and an item that could start: the architect is told once the slot comes
 // free, as the round's cell hands on to the merge, which takes none, and then that the work merged. Fails where the
-// slot come free is not told, or told again while it stays free.
+// slot come free is not told, is told again while it stays free, or counts an owner hold under a later pause.
 #[test]
 fn a_slot_come_free_while_an_item_could_start_tells_the_architect() {
     let mut h = harness(1);
     let (top, ours, by) = architect(&mut h);
     let (a, wa) = h.add_by(under(top, "a", "plain"), &by);
     h.on_by(wa, Event::Resumed, &by);
+    let (_, held) = h.add_by(
+        NewItem {
+            why: Some("The owner chooses the account.".to_string()),
+            waits_on_owner: true,
+            ..under(top, "owner decision", "plain")
+        },
+        &by,
+    );
+    h.on_by(
+        held,
+        Event::Paused {
+            by: Pauser::Person,
+            why: Some("Leave it paused for now.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+        &by,
+    );
     let (b, _) = h.add_by(under(top, "b", "plain"), &by);
     assert_eq!(told(&h, ours), Vec::<String>::new(), "the slot is taken");
     h.through(wa);
     let free = format!("A slot of the project came free while 1 of its items could start, the first {b} \"b\".");
     assert_eq!(told(&h, ours), [free, ended(a, "a", "Merge")]);
+}
+
+#[test]
+fn no_vacancy_notice_when_the_owner_alone_can_let_work_on() {
+    let mut h = harness(1);
+    let (top, ours, by) = architect(&mut h);
+    let (running, work) = h.add_by(under(top, "write the draft", "plain"), &by);
+    h.on_by(work, Event::Resumed, &by);
+    h.add_by(
+        NewItem {
+            why: Some("The owner decides whether to publish.".to_string()),
+            waits_on_owner: true,
+            ..under(top, "publish the draft", "plain")
+        },
+        &by,
+    );
+    assert!(told(&h, ours).is_empty(), "the slot is taken");
+    h.through(work);
+    assert_eq!(told(&h, ours), [ended(running, "write the draft", "Merge")]);
 }
 
 // A stop between what a call keeps and the entries it causes keeps neither: the owner's cancel is written, and the

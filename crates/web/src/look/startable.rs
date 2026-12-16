@@ -1,4 +1,4 @@
-//! The view of the asking work's project's items that could be let on now, as the planner's candidates are found
+//! The view of the project's items the architect could let on now
 //! ([`crate::plan::startable`]), in the order of the architect's rules (`flow/agents/rules/architect.md`, section 9) as
 //! far as the engine knows it: those the most items not paused wait for first, then the earliest added. The order the
 //! owner gave is kept in the architect's policy, and which item mends a red main no record says, so the view says it
@@ -22,16 +22,7 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, room: usiz
     let mut lines: Vec<String> = Vec::new();
     for startable in &found {
         let row = &startable.row;
-        let kept = driver.works().find(|kept| kept.item.number.0 == row.item);
-        let (age, why) = match kept {
-            Some(kept) => {
-                let why = decide::pause(&kept.work.records).and_then(|pause| pause.why.clone());
-                (ago(said.now.0.saturating_sub(kept.item.added.0)), why)
-            }
-            // Every row is of an item the driver holds, as the rows were read from it; one it does not hold would be
-            // of an age not known.
-            None => (unknown.clone(), None),
-        };
+        let age = ago(said.now.0.saturating_sub(startable.added.0));
         // default: an item added before items had levels is at a level not known.
         let level = row.level.as_deref().unwrap_or(&unknown);
         lines.push(said.text(
@@ -41,7 +32,7 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, room: usiz
                 ("level", level),
                 ("waiting", &startable.waited_by.to_string()),
                 ("ago", &age),
-                ("why", &said.reason(why.as_deref())),
+                ("why", &said.reason(startable.reason)),
             ],
         ));
     }

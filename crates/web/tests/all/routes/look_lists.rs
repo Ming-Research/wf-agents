@@ -10,7 +10,9 @@ use serde_json::Value;
 use store::{ItemNumber, NewObservation, ObservationChange, Observations, Store, WorkNumber};
 use work::{Acted, Actor, Time};
 
-use crate::routes::look::{add, asked_in, first_view, happened, home, in_memory_dir, look, looking, opened, opus};
+use crate::routes::look::{
+    add, asked_in, first_view, happened, home, in_memory_dir, look, looking, opened, opened_in_memory, opus,
+};
 use crate::routes::{START, project_slots, trial_dir, trial_has_with_words};
 
 const S: u64 = 1000;
@@ -318,6 +320,150 @@ fn the_items_that_could_start_come_in_the_order_of_what_waits_for_them_then_the_
     for not in [b, p, o, root] {
         assert!(!view.contains(&format!("- {not} ")), "{not}: {view}");
     }
+}
+
+// A pause for the owner excludes the work from the architect's list even under a later ordinary pause. An ordinary
+// pause can mention the owner in its reason, and the owner can still see all three works as candidates.
+#[test]
+fn startable_excludes_works_paused_for_the_owner_even_under_an_ordinary_pause() {
+    let mut driver = opened_in_memory();
+    let root = home(&mut driver, "trial");
+    let (direct, direct_work) = add(&mut driver, ("Pick an account", "trial", "Pick one."), &[root], &[]);
+    let (layered, layered_work) = add(&mut driver, ("Pick a model", "trial", "Pick one."), &[root], &[]);
+    let reason = "Wait for the owner to schedule it.";
+    let (ordinary, _) = add_at(
+        &mut driver,
+        START,
+        ("Write the greeting", "trial"),
+        (&[root], &[]),
+        (Some(reason), &[]),
+    );
+    for work in [direct_work, layered_work] {
+        happened(
+            &mut driver,
+            START + S,
+            work,
+            engine::Event::Paused {
+                by: decide::Pauser::Person,
+                why: Some("The owner chooses which one to use.".to_string()),
+                waits_for: Vec::new(),
+                batch: None,
+                waits_on_owner: true,
+            },
+        );
+    }
+    happened(
+        &mut driver,
+        START + 2 * S,
+        layered_work,
+        engine::Event::Paused {
+            by: decide::Pauser::Person,
+            why: Some("Leave this paused for now.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+
+    let candidates = web::plan::Candidates::of(&driver);
+    assert_eq!(candidates.total, 3);
+    let items: BTreeSet<_> = candidates.rows.iter().map(|candidate| candidate.row.item).collect();
+    assert_eq!(items, BTreeSet::from([direct.0, layered.0, ordinary.0]));
+    let looking = looking(|_| {});
+    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"startable": 0}]"#);
+    let view = first_view(&result);
+    let lines = entries(view);
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.starts_with(&format!("- {direct} ")) && !line.starts_with(&format!("- {layered} "))),
+        "{view}"
+    );
+    assert!(view.starts_with("Could be let on now in trial, 1, "), "{view}");
+    let [line] = lines.as_slice() else {
+        panic!("expected one candidate: {view}");
+    };
+    assert!(
+        line.starts_with(&format!("- {ordinary} ")) && line.contains(reason),
+        "{view}"
+    );
+}
+
+// Read the same project at each step. The engine-held draft also supplies the unfinished item both later pauses wait for.
+#[test]
+fn startable_excludes_root_and_engine_holds_and_counts_only_ordinary_waits() {
+    let mut driver = opened_in_memory();
+    let root = home(&mut driver, "trial");
+    let looking = looking(|_| {});
+    let read = |driver: &driver::Driver| look(driver, &looking, START + HOUR, "trial", r#"[{"startable": 0}]"#);
+
+    let root_alone = read(&driver);
+    let (draft, work) = add(&mut driver, ("Write the draft", "trial", "Write it."), &[root], &[]);
+    let_on(&mut driver, START + S, work, "It is ready.");
+    engine_paused(&mut driver, START + 2 * S, work, "The round failed.");
+    let engine_hold = read(&driver);
+    happened(
+        &mut driver,
+        START + 3 * S,
+        work,
+        engine::Event::Paused {
+            by: decide::Pauser::Person,
+            why: Some("Leave it paused for now.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+    let layered_hold = read(&driver);
+
+    let wait_for_draft = |driver: &mut driver::Driver, title, waits_on_owner, at| {
+        let (_, work) = add(driver, (title, "trial", "Read it."), &[root], &[]);
+        happened(
+            driver,
+            at,
+            work,
+            engine::Event::Paused {
+                by: decide::Pauser::Person,
+                why: Some("Wait for the draft.".to_string()),
+                waits_for: vec![draft.0],
+                batch: None,
+                waits_on_owner,
+            },
+        );
+    };
+    wait_for_draft(&mut driver, "Choose a draft", true, START + 4 * S);
+    let owner_wait = read(&driver);
+    wait_for_draft(&mut driver, "Check the draft", false, START + 5 * S);
+    let ordinary_wait = read(&driver);
+
+    let none_ready = "No item of trial could be let on now.";
+    let waiting_line = "Paused items whose pause waits for items to merge or be cancelled:";
+    let one_waiting = format!("{waiting_line} 1.");
+    let mut wrong = Vec::new();
+    for (case, result) in [
+        ("root alone", root_alone),
+        ("engine hold", engine_hold),
+        ("layered hold", layered_hold),
+    ] {
+        let view = first_view(&result);
+        if !view.starts_with(none_ready) {
+            wrong.push(format!("{case}: expected no ready work\n{view}"));
+        }
+    }
+    for (case, result, expected) in [
+        ("only the owner pause waits", owner_wait, None),
+        (
+            "an ordinary pause also waits",
+            ordinary_wait,
+            Some(one_waiting.as_str()),
+        ),
+    ] {
+        let view = first_view(&result);
+        if view.lines().find(|line| line.starts_with(waiting_line)) != expected {
+            wrong.push(format!("{case}: expected {expected:?}\n{view}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 // The items that could be let on now past the view's bound are cut at a line, and say how many lines are left out.

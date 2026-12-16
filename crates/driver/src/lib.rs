@@ -1373,6 +1373,20 @@ impl<'a> Kept<'a> {
             None => decide(&self.flow.flow, &self.work.records),
         }
     }
+
+    /// The personal pause of a work the architect can consider for ordinary scheduling. Root works, batch pauses,
+    /// and works with a standing engine or owner hold go through their own release paths. The caller checks the
+    /// project's scope, the work's standing, and its dependencies.
+    pub fn planning_pause(&self) -> Option<&'a decide::Pause> {
+        let records = &self.work.records;
+        decide::pause(records).filter(|pause| {
+            pause.by == Pauser::Person
+                && pause.batch.is_none()
+                && !self.on.stands_at_root()
+                && decide::engine_hold(records).is_none()
+                && decide::owner_hold(records).is_none()
+        })
+    }
 }
 
 /// An item to be added, with what people write for it first.
