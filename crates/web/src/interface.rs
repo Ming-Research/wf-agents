@@ -104,6 +104,12 @@ pub fn router_over(
     let parts = std::sync::Arc::new(std::sync::Mutex::new(crate::system::Parts::default()));
     // What works spent is read from the same parts the system view keeps, so a tab that reads both brings them up once.
     let spent_from = parts.clone();
+    let chart_parts = parts.clone();
+    let charts = move |handle: State<Handle>,
+                       query: Result<Query<crate::system::charts::Window>, QueryRejection>,
+                       samples: Result<Extension<store::Samples>, ExtensionRejection>| {
+        crate::system::charts::read(handle, chart_parts.clone(), query, samples)
+    };
     let system_now = move |handle: State<Handle>,
                            span: Result<Query<crate::system::Span>, QueryRejection>,
                            samples: Result<Extension<store::Samples>, ExtensionRejection>| {
@@ -158,6 +164,7 @@ pub fn router_over(
         .route("/api/v1/works/{work}/runs/{run}/forks", post(fork))
         .route("/api/v1/attention", get(attention))
         .route("/api/v1/system", get(system_now))
+        .route("/api/v1/system/charts", get(charts))
         .route("/api/v1/system/under-way", get(crate::system::under_way))
         .route("/api/v1/system/works-spent", get(works_spent))
         .route("/api/v1/engine", get(engine))

@@ -147,6 +147,9 @@ describe('the System view, where main holds commits that came in outside the flo
       [...host.querySelectorAll('section.panel-part')]
         .find((part) => part.querySelector('.panel-part-label')?.textContent?.startsWith('Produced'))
         ?.querySelector('table.view-table');
+    const produced = () => host.querySelector<HTMLButtonElement>('.system-jumps button[title="Go to Produced"]');
+    await expect.poll(() => !!produced()).toBe(true);
+    flushSync(() => produced()!.click());
     await expect.poll(() => seen(tile('Commits outside the flow'))).toBe(true);
     expect(seen(tile('Merges not on main'))).toBe(true);
     flushSync(() => (tile('Commits outside the flow') as HTMLElement).click());

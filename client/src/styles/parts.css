@@ -99,14 +99,17 @@ button {
   display: flex;
   flex: none;
   align-items: stretch;
-  gap: var(--space-16);
-  height: var(--bar);
+  flex-wrap: wrap;
+  gap: 0 var(--space-12);
+  min-height: var(--bar);
   padding: 0 var(--space-12);
   border-bottom: var(--hairline) solid var(--line);
   background: var(--ground);
 }
 
 .bar-name {
+  white-space: nowrap;
+  flex: none;
   display: flex;
   align-items: center;
   font-size: var(--size-title);
@@ -114,6 +117,9 @@ button {
 }
 
 .bar-tabs {
+  min-width: 0;
+  min-height: var(--bar);
+  overflow-x: auto;
   display: flex;
   align-items: stretch;
   gap: var(--space-12);
@@ -158,6 +164,10 @@ button {
 }
 
 .bar-end {
+  min-height: var(--bar);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
   display: flex;
   align-items: center;
   gap: var(--space-16);
@@ -195,7 +205,7 @@ button {
 }
 
 .engine {
-  gap: var(--space-12);
+  gap: var(--space-8);
   font-size: var(--size-small);
   white-space: nowrap;
 }

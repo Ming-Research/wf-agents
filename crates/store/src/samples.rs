@@ -170,6 +170,29 @@ fn day_of(weeks: &[u64]) -> String {
 }
 
 impl Samples {
+    /// Minute points for the System charts, in time order. The HTTP reader bounds each page.
+    /// Each row holds time, span, CPU, loop busy and longest times, requests, failures and aborts.
+    pub fn minutes(&self, from: u64, until: u64) -> Result<Vec<[u64; 8]>, Fault> {
+        let db = self.connect()?;
+        let mut query = db.prepare(
+            "SELECT time, span_ms, cpu_ms, loop_busy_ms, loop_longest_ms, \
+            requests, failures, aborted FROM load_samples WHERE time >= ?1 AND time < ?2 ORDER BY time",
+        )?;
+        let rows = query.query_map([from, until], |r| {
+            Ok([
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+            ])
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Opens the store's file for the samples. The file is the store's: one whose migrations done are not the program's
     /// is refused.
     pub fn open(path: impl AsRef<Path>) -> Result<Samples, Fault> {

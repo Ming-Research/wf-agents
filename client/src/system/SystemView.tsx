@@ -1,4 +1,4 @@
-// The System view: how the whole system stands, in parts, each for what the owner does with it. Now says whether the
+// The reports behind the System charts: how the whole system stands, in parts, each for what the owner does with it. Now says whether the
 // owner needs to step in: the engine, the slots of each project, the wait every work shares, the copies of the
 // database, the works by where they stand, and the rounds under way, each with what its calls have come to so far against the lines it is
 // judged by, read again as the engine says it changed. Produced says what got done, Waited what the works stopped for and
@@ -11,10 +11,10 @@
 // the engine's pause and each project's slots in Now, and the rounds under way in their list, not among the numbers of
 // the works.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { CHOICE_KEYS, write } from '../kept';
-import { Coded, PanelPart, ReadFailed, RoundLink, SpanLinks } from '../parts';
+import { Coded, PanelPart, ReadFailed, RoundLink, SpanLinks, Switch } from '../parts';
 import { hashOf, type Period } from '../route';
 import type { Copies, Engine, Item, Items, Spent } from '../works-api';
 import { NowLine } from '../works/marks';
@@ -51,6 +51,8 @@ import {
   SPAN_WORDS,
   SPENT_WORDS,
   SYSTEM_SHARED_WORDS,
+  SYSTEM_CHARTS,
+  SYSTEM_TIMELINE,
   SYSTEM_WORDS,
   systemReadFailedWords,
   STANDING_WORDS,
@@ -76,8 +78,10 @@ import {
   useSystemSource,
 } from './api';
 import { copiesTone, copiesWords, isShown, type ShownCopies } from './copies';
+import { Charts } from './Charts';
+import { Overview } from './Overview';
 import { LoadPart } from './LoadPart';
-import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
+import { ItemName, ProjectName, ShareBar, Tile, Tiles, ViewTable, WorkLink } from './parts';
 import { byWords, cannotWords, commitRows, mergeRows, notByRows, outsideTotals, pullsWords, untoldWords } from './outside';
 import { nightlyRedWords, nightlyReds, nightlyUnknownTone, nightlyUnknownWords } from './redMain';
 import { mainEntries } from './unreadableMain';
@@ -120,6 +124,19 @@ const SPANS: { value: Period; name: string; href: string; title: string }[] = [
 const ROWS = LISTED;
 
 export function SystemView({ period, active = true }: { period: Period; active?: boolean }) {
+  const { loadChartPage } = useSystemSource();
+  const [details, showDetails] = useState(period !== 'week');
+  const openDetails = useCallback(() => showDetails(true), []);
+  if (!loadChartPage) return <SystemDetails period={period} active={active} />;
+  return (
+    <>
+      <Charts read={loadChartPage} openDetails={openDetails} active={active && !details} hidden={details} />
+      {details && <SystemDetails period={period} active={active} back={() => showDetails(false)} />}
+    </>
+  );
+}
+
+function SystemDetails({ period, active, back }: { period: Period; active: boolean; back?: () => void }) {
   const works = useSource();
   const system = useSystemSource();
   const items = useItems();
@@ -147,7 +164,8 @@ export function SystemView({ period, active = true }: { period: Period; active?:
       waiting ? new Promise<System>(() => undefined) : system.loadSystem(weekStarts(period, Date.now(), earliest)),
     [system, period, earliest, waiting],
   );
-  const span = useReading(loadSpan);
+  // A change of period must never label the previous period's figures with the new dates.
+  const span = useReading(loadSpan, false);
   // While All time is shown, what the Now part says is read of the week under way: what stands now does not depend on
   // the span, and a read of the week takes only what the week shows. For the other spans the span's reading serves the
   // Now part, and this reads nothing.
@@ -214,10 +232,25 @@ export function SystemView({ period, active = true }: { period: Period; active?:
     () => new Map((items.value?.items ?? []).map((item) => [item.number, item])),
     [items.value],
   );
+  const [choice, show] = useState('overview');
+  const sections = [
+    { value: 'overview', name: SYSTEM_CHARTS.overview },
+    { value: 'produced', name: SYSTEM_WORDS.partProduced },
+    ...(span.value === null || span.value.waited ? [{ value: 'waited', name: SYSTEM_WORDS.partWaited }] : []),
+    { value: 'spent', name: SYSTEM_WORDS.partSpent },
+    { value: 'wrong', name: SYSTEM_WORDS.partGoneWrong },
+    ...(span.value === null || span.value.load ? [{ value: 'load', name: SYSTEM_WORDS.partLoad }] : []),
+  ];
+  const part = sections.some((option) => option.value === choice) ? choice : 'overview';
   return (
     <>
       <div className="view-line">
         <span className="view-name">{SYSTEM_WORDS.name}</span>
+        {back && <button title={SYSTEM_TIMELINE.backTitle} onClick={back}>{SYSTEM_TIMELINE.back}</button>}
+        <span className="system-jumps">
+          <Switch label={SYSTEM_CHARTS.sections} value={part} onChange={show}
+            choices={sections.map((entry) => ({ ...entry, title: SYSTEM_CHARTS.jump(entry.name) }))} />
+        </span>
         <span className="view-end">
           {all && span.value !== null && (
             <span className="muted small" title={fullTime(span.value.now)}>
@@ -243,28 +276,34 @@ export function SystemView({ period, active = true }: { period: Period; active?:
           ])}
         </ReadFailed>
       )}
-      <main className="view-page">
-        {items.value === null ? (
-          <p className="message muted">{SYSTEM_WORDS.readingSystem}</p>
-        ) : (
-          <NowPart
-            items={items.value}
-            engine={engine.value}
-            copies={copies.value}
-            copiesFailed={copies.failed}
-            system={forNow.value}
-            going={going.value}
-          />
-        )}
+      <main className="system-page">
+        {/* Keep the owner's choice of chart and each open list while another part is shown. */}
+        <div className="view-page" hidden={part !== 'overview'}>
+          {items.value === null ? (
+            <p className="message muted">{SYSTEM_WORDS.readingSystem}</p>
+          ) : (
+            <NowPart
+              items={items.value}
+              engine={engine.value}
+              copies={copies.value}
+              copiesFailed={copies.failed}
+              system={forNow.value}
+              going={going.value}
+            >
+              {span.value ? <Overview s={span.value} items={byNumber} period={period} /> :
+                span.failed === null && <p className="message muted">{SYSTEM_WORDS.readingSpan}</p>}
+            </NowPart>
+          )}
+        </div>
         {span.value === null ? (
-          span.failed === null && <p className="message muted">{SYSTEM_WORDS.readingSpan}</p>
+          span.failed === null && part !== 'overview' && <p className="message muted">{SYSTEM_WORDS.readingSpan}</p>
         ) : (
           <>
-            <Produced s={span.value} items={byNumber} />
-            <WaitedPart s={span.value} />
-            <SpentPart s={span.value} items={byNumber} />
-            <GoneWrong s={span.value} items={byNumber} />
-            <LoadPart s={span.value} />
+            <div className="view-page" hidden={part !== 'produced'}><Produced s={span.value} items={byNumber} /></div>
+            <div className="view-page" hidden={part !== 'waited'}><WaitedPart s={span.value} /></div>
+            <div className="view-page" hidden={part !== 'spent'}><SpentPart s={span.value} items={byNumber} /></div>
+            <div className="view-page" hidden={part !== 'wrong'}><GoneWrong s={span.value} items={byNumber} /></div>
+            <div className="view-page" hidden={part !== 'load'}><LoadPart s={span.value} /></div>
           </>
         )}
       </main>
@@ -276,7 +315,8 @@ export function SystemView({ period, active = true }: { period: Period; active?:
 /// stand, each count unfolding its works; and the rounds under way. While a stop of the engine stands, the engine says
 /// when it is expected to end, and each round under way how much longer it is expected to take, as the span read last
 /// gives them, and what each agent's round's calls have come to so far as the engine last said it.
-export function NowPart({ items, engine, copies, copiesFailed, system, going }: {
+export function NowPart({ items, engine, copies, copiesFailed, system, going, children }: {
+  children?: ReactNode;
   items: Items;
   engine: Engine | null;
   copies: Copies | null;
@@ -314,38 +354,62 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
       : last.kind === 'expected'
         ? NOW_WORDS.endsExpected(last.ms)
         : NOW_WORDS.endsLonger;
+  const copyIssue = copiesFailed !== null || (copies !== null && isShown(copies) && copiesTone(copies) !== 'quiet');
+  const copyRow = (copies === null || isShown(copies)) && (
+    <>
+      <dt>{NOW_WORDS.copies}</dt>
+      <dd>
+        {copiesFailed !== null && <span className="failed">{copiesFailedWords(copiesFailed)}</span>}
+        {copiesFailed !== null && copies !== null && ' '}
+        {copies !== null ? <CopiesFacts copies={copies} /> :
+          copiesFailed === null && <span className="muted">{NOW_WORDS.reading}</span>}
+      </dd>
+    </>
+  );
+  // Only the fact needing attention comes out of the fold. Keep the charts in place as other readings change.
+  const routine = (
+    <dl className="pairs view-pairs">
+      {stopping === null && (
+        <>
+          <dt>{NOW_WORDS.engine}</dt>
+          <dd>
+            {engine === null ? NOW_WORDS.notGiven : NOW_WORDS.engineSaid(
+              engine.going,
+              engine.pausedTogether.byOwner + engine.pausedTogether.byEngine,
+              engine.pausedTogether.byEngine,
+              engine.pausedTogether.since,
+            )}
+          </dd>
+        </>
+      )}
+      {/* Each project's slots, which bound its works alone: how many are taken of how many, and how many are free. */}
+      {engine === null || engine.slots.length === 0 ? (
+        <>
+          <dt title={NOW_WORDS.slotsTitle}>{NOW_WORDS.slots}</dt>
+          <dd>{engine === null ? NOW_WORDS.notGiven : NOW_WORDS.noProjectSlots}</dd>
+        </>
+      ) : (
+        engine.slots.map((s) => (
+          <Fragment key={s.project}>
+            <dt title={NOW_WORDS.slotsOfTitle(s.project)}>{NOW_WORDS.slotsOf(s.project)}</dt>
+            <dd>{NOW_WORDS.slotsTaken(s.taken, s.slots, Math.max(s.slots - s.taken, 0))}</dd>
+          </Fragment>
+        ))
+      )}
+      {shared === null && <><dt>{NOW_WORDS.shared}</dt><dd>{NONE_WORD}</dd></>}
+      {!copyIssue && copyRow}
+    </dl>
+  );
   return (
     <PanelPart label={SYSTEM_WORDS.partNow}>
-      <dl className="pairs view-pairs">
-        <dt>{NOW_WORDS.engine}</dt>
-        <dd>
-          {engine === null
-            ? NOW_WORDS.notGiven
-            : stopping !== null
-              ? NOW_WORDS.stopping(stopping.since, stopping.atOnce, ends)
-              : NOW_WORDS.engineSaid(
-                  engine.going,
-                  engine.pausedTogether.byOwner + engine.pausedTogether.byEngine,
-                  engine.pausedTogether.byEngine,
-                  engine.pausedTogether.since,
-                )}
-        </dd>
-        {/* Each project's slots, which bound its works alone: how many are taken of how many, and how many are free. */}
-        {engine === null || engine.slots.length === 0 ? (
+      <dl className="pairs system-alerts">
+        {stopping !== null && (
           <>
-            <dt title={NOW_WORDS.slotsTitle}>{NOW_WORDS.slots}</dt>
-            <dd>{engine === null ? NOW_WORDS.notGiven : NOW_WORDS.noProjectSlots}</dd>
+            <dt>{NOW_WORDS.engine}</dt>
+            <dd className="warn-text">{NOW_WORDS.stopping(stopping.since, stopping.atOnce, ends)}</dd>
           </>
-        ) : (
-          engine.slots.map((s) => (
-            <Fragment key={s.project}>
-              <dt title={NOW_WORDS.slotsOfTitle(s.project)}>{NOW_WORDS.slotsOf(s.project)}</dt>
-              <dd>{NOW_WORDS.slotsTaken(s.taken, s.slots, Math.max(s.slots - s.taken, 0))}</dd>
-            </Fragment>
-          ))
         )}
-        <dt>{NOW_WORDS.shared}</dt>
-        <dd className={shared === null ? undefined : 'failed'}>{shared === null ? NONE_WORD : <Coded text={shared} />}</dd>
+        {shared !== null && <><dt>{NOW_WORDS.shared}</dt><dd className="failed"><Coded text={shared} /></dd></>}
         {/* A project whose main fails a test or a check on its head, which its works wait on, and no change of theirs mends; and
             one whose head could not be read at the latest look: each project once, with what is true of it. */}
         {/* default: no system read yet has no main to name, and `Reading the system` is said until it is. */}
@@ -389,22 +453,27 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
             </dd>
           </Fragment>
         ))}
-        {/* An engine that keeps no copies, one that runs a script, has none to show: no copies row is drawn for it. */}
-        {(copies === null || isShown(copies)) && (
-          <>
-            <dt>{NOW_WORDS.copies}</dt>
-            <dd>
-              {copies === null ? (
-                <span className={copiesFailed ? 'failed' : 'muted'}>
-                  {copiesFailed ? copiesFailedWords(copiesFailed) : NOW_WORDS.reading}
-                </span>
-              ) : (
-                <CopiesFacts copies={copies} />
-              )}
-            </dd>
-          </>
-        )}
+        {copyIssue && copyRow}
       </dl>
+      {engine === null ? routine : (
+        <details className="system-status">
+          <summary title={SYSTEM_CHARTS.details}>
+            <strong>{SYSTEM_CHARTS.active(engine.going)}</strong>
+            <span className="muted">{SYSTEM_CHARTS.paused(engine.pausedTogether.byOwner + engine.pausedTogether.byEngine)}</span>
+            {engine.slots.length > 0 && <span className="label" title={NOW_WORDS.slotsTitle}>{NOW_WORDS.slots}</span>}
+            {engine.slots.map(({ project, taken, slots }) => (
+              <span key={project} className="system-slots" title={NOW_WORDS.slotsTaken(taken, slots, Math.max(slots - taken, 0))}>
+                {project}
+                <span className="system-track" aria-hidden="true">
+                  <i style={{ width: slots === 0 ? 0 : `${100 * Math.min(taken / slots, 1)}%` }} />
+                </span>
+                <span className="mono">{SYSTEM_CHARTS.occupied(taken, slots)}</span>
+              </span>
+            ))}
+          </summary>
+          {routine}
+        </details>
+      )}
       <Tiles>
         {by.map(({ standing, list }) => {
           // What waits for the owner is counted by the one count, the things that wait, not the works they wait in.
@@ -445,7 +514,8 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going }: 
           ))}
         </ViewTable>
       )}
-      <h4 className="view-sub label">
+      {children}
+      <h4 className="view-sub label system-rounds">
         {NOW_WORDS.roundsUnder} {running.length}
       </h4>
       {running.length === 0 ? (
@@ -963,14 +1033,20 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
             {s.weeks.map((w) => (
               <tr key={w.start}>
                 <td title={fullTime(w.start)}>{clock(w.start).slice(0, 5)}</td>
-                <td className="num">{dollars(w.spent.usdMicros)}</td>
+                <td className="num system-comparison">
+                  <ShareBar value={w.spent.usdMicros} total={s.spent.usdMicros} title={SYSTEM_CHARTS.shareTitle} />
+                  {costWords(w.spent)}
+                </td>
                 <td className="num">{w.spent.rounds}</td>
                 <td className="num" title={w.pinged ? SPENT_WORDS.keepWarmTitle(w.pinged.rounds) : undefined}>
                   {/* default: `pinged` is absent from an engine that keeps no keep-warm pings, so a week without it
                      spent nothing on pings. */}
                   {dollars(w.pinged?.usdMicros ?? 0)}
                 </td>
-                <td className="num">{w.merged}</td>
+                <td className="num system-comparison">
+                  <ShareBar value={w.merged} total={s.whole.counts.merged} title={SYSTEM_CHARTS.mergedShare} />
+                  {w.merged}
+                </td>
                 <td className="num">{w.cancelled}</td>
                 <td className="num">{w.added}</td>
                 <td className="num">{w.sentBack}</td>
@@ -998,7 +1074,10 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
                 <td className="num">{p.spent.rounds}</td>
                 <td className="num">{duration(p.spent.workingMs)}</td>
                 <td className="num">{dollars(p.spent.usdMicros)}</td>
-                <td className="num">{shareOf(p.spent, s.spent)}</td>
+                <td className="num system-comparison">
+                  <ShareBar value={p.spent.usdMicros} total={s.spent.usdMicros} title={SYSTEM_CHARTS.shareTitle} />
+                  {shareOf(p.spent, s.spent)}
+                </td>
               </tr>
             ))}
           </ViewTable>
@@ -1016,7 +1095,10 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
               <td className="num">{c.spent.rounds}</td>
               <td className="num">{duration(c.spent.workingMs)}</td>
               <td className="num">{dollars(c.spent.usdMicros)}</td>
-              <td className="num">{shareOf(c.spent, s.spent)}</td>
+              <td className="num system-comparison">
+                  <ShareBar value={c.spent.usdMicros} total={s.spent.usdMicros} title={SYSTEM_CHARTS.shareTitle} />
+                  {shareOf(c.spent, s.spent)}
+                </td>
             </tr>
           ))}
         </ViewTable>
@@ -1033,7 +1115,10 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
                   {tokens(allTokens(m.spent))}
                 </td>
                 <td className="num">{dollars(m.spent.usdMicros)}</td>
-                <td className="num">{shareOf(m.spent, s.spent)}</td>
+                <td className="num system-comparison">
+                  <ShareBar value={m.spent.usdMicros} total={s.spent.usdMicros} title={SYSTEM_CHARTS.shareTitle} />
+                  {shareOf(m.spent, s.spent)}
+                </td>
               </tr>
             ))}
           </ViewTable>
@@ -1054,7 +1139,10 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
                 <td className="num">{w.spent.rounds}</td>
                 <td className="num">{duration(w.spent.workingMs)}</td>
                 <td className="num">{dollars(w.spent.usdMicros)}</td>
-                <td className="num">{shareOf(w.spent, s.spent)}</td>
+                <td className="num system-comparison">
+                  <ShareBar value={w.spent.usdMicros} total={s.spent.usdMicros} title={SYSTEM_CHARTS.shareTitle} />
+                  {shareOf(w.spent, s.spent)}
+                </td>
               </tr>
             ))}
           </ViewTable>

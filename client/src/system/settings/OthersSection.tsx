@@ -6,6 +6,8 @@
 import { type CSSProperties, useMemo } from 'react';
 
 import { DEFAULT_ACCENT, pickAccent, PRESETS, tones, useAccent } from '../../accent';
+import { ThemeChoice } from '../../ThemeChoice';
+import { APP_WORDS } from '../../words';
 import { Switch } from '../../parts';
 import { SETTINGS_OTHERS_WORDS as words } from '../../works/words';
 import type { ProgramFacts, SettingsPage } from '../api';
@@ -265,6 +267,10 @@ export function Look() {
   return (
     <section className="settings-group" aria-label={words.look}>
       <h4 className="settings-group-name">{words.look}</h4>
+      <div className="settings-field">
+        <div className="settings-field-label">{APP_WORDS.lightOrDark}</div>
+        <div className="settings-field-control"><ThemeChoice /></div>
+      </div>
       <div className="settings-field">
         <div className="settings-field-label">{words.accent}</div>
         <div className="settings-field-control accent-choices">

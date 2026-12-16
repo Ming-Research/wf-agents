@@ -3108,3 +3108,537 @@ export const ITEM_STANDING_WORDS: Record<ItemStanding, string> = { open: 'Open',
 
 /// The tabs of an item's window.
 export const ITEM_TAB_NAMES = { item: 'Item', work: 'Work', step: 'Step', usage: 'Usage' } as const;
+
+export const SYSTEM_CHARTS = {
+  overview: 'Overview',
+  shareTitle: 'Share of the recorded cost for the period',
+  mergedShare: 'Share of all works merged in the period',
+  processorShare: 'Mean CPU use. A full bar is one core or more.',
+  loopShare: 'Share of sampled time the engine loop was busy',
+  sections: 'System sections',
+  jump: (part: string) => `Go to ${part}`,
+  details: 'Show or hide the engine, project slots, shared waits and database copies',
+  active: (going: number) => `${going} active ${going === 1 ? 'work' : 'works'}`,
+  paused: (paused: number) => `${paused} paused together`,
+  occupied: (taken: number, slots: number) => `${taken} / ${slots}`,
+  span: (name: string) => `Results · ${name}`,
+  merged: 'Merged',
+  added: (n: number) => `${n} items added`,
+  elapsed: 'Avg. time to merge',
+  mean: 'From first round',
+  perMerge: 'Cost per merge',
+  included: 'All spending',
+  cost: 'Total cost',
+  incomplete: 'Some costs are unknown',
+  rounds: (n: number) => `${n.toLocaleString('en')} rounds`,
+  cache: 'Input from cache',
+  fresh: (n: number) => `${tokens(n)} uncached`,
+  failed: 'Failed rounds',
+  sentBack: 'Sent back',
+  waitCI: 'Median CI wait',
+  queue: (n: string) => `Job queue ${n}`,
+  waitTitle: 'Median wait for a CI run and median time a job queued for a runner. These cover different sets of calls and jobs.',
+  merges: 'Recent merges',
+  series: 'Measure by merge',
+  time: 'Time',
+  money: 'Cost',
+  ci: 'CI jobs',
+  totalTime: 'Elapsed',
+  working: 'In rounds',
+  costOfWork: 'Lifetime cost',
+  timeTitle: 'From the first round to the merge and the sum of round times. Gaps mean a time was not recorded.',
+  costTitle: 'Each merged work’s own cost over its lifetime, including rounds before the selected period.',
+  history: (n: number, total: number) => `Latest ${n} of ${total} merges in this period, in merge order`,
+  ciProject: 'Choose the project whose merged checks to show',
+  ciTitle: 'Longest recorded job of each merged check, in merge order across all dates. Jobs can run in parallel. Gaps mean no job reported a duration.',
+  ciRange: 'All dates',
+  longest: 'Longest job',
+  noMerges: 'No works merged in this period.',
+  noChecks: 'No timings for merged checks.',
+  noTime: 'Time not recorded',
+  amount: 'Spending',
+  grouped: 'Group spending by',
+  work: 'Work',
+  project: 'Project',
+  costWork: 'Works with the highest recorded cost in this period',
+  costProject: 'Projects with the highest recorded cost in this period',
+  share: (n: number, share: string, partial: boolean) =>
+    `Top ${n} · ${share} of ${partial ? 'known cost' : 'total cost'}`,
+  costNone: 'No spending recorded.',
+  waits: 'Waiting time',
+  compare: 'Compare waits by',
+  median: 'Median',
+  total: 'Total',
+  perStop: 'Per completed wait',
+  cumulative: 'Across works, including pauses',
+  allWaits: 'Time within the period. Waits on different works may overlap. CI counts completed calls and rounds.',
+  typical: 'Median length of waits that ended in the period. Pauses are shown separately.',
+  waitNone: 'No waits recorded.',
+  noStops: 'No waits ended in this period.',
+  unknown: 'Unknown cause',
+  otherWaits: (n: number) => `${n} more in Waited`,
+  pausedTime: (t: string) => `Paused ${t}`,
+  coverage: (n: number) => `${n} works uncounted`,
+  missing: 'Not recorded',
+} as const;
+
+// System chart titles, explanations and labels. The markup here is static.
+export const SYSTEM_TIMELINE = {
+  noProject: 'No project',
+  unknown: 'Unknown',
+  ci: 'CI',
+  loading: 'Reading charts…',
+  retry: 'Try again',
+  error: 'Could not read charts',
+  invalid: 'The engine returned an incomplete interval.',
+  back: 'Charts',
+  details: 'Details',
+  backTitle: 'Return to the selected chart interval',
+  markStyleFill: ' style="fill:',
+  markCircleCx: '<circle cx="',
+  markStrokeLinejoinRoundStrokeLinecapRoundFill: '" stroke-linejoin="round" stroke-linecap="round" fill="',
+  markSpanClass: '<span class="',
+  markAClassWorkHrefWorks: '<a class="work" href="/#/works/',
+  markTargetBlankRelNoopenerTitleOpenW: '" target="_blank" rel="noopener" title="Open W',
+  markInTheConsoleW: ' in the console">W',
+  min: ' min',
+  markSpanTitle: '<span title="',
+  markSpanClassNum: ' <span class="num">',
+  allProjects: 'All projects',
+  all: 'All',
+  ciCost: 'CI & cost',
+  tokensRounds: 'Tokens & rounds',
+  cost: 'Cost',
+  uncachedInput: 'Uncached input',
+  compactions: 'Compactions',
+  mergedPR: ' merged PR',
+  markRectIdOverviewSelectedYHeight: '<defs><clipPath id="overview-clip"><rect id="overview-selected" y="0" height="',
+  markClippathGIdVolume: '"/></clipPath><g id="volume">',
+  markUseHrefVolumeStyleColor: '<use href="#volume" style="color:',
+  markOpacityUseHrefVolumeStyleColor: '" opacity=".6"/><use href="#volume" style="color:',
+  showingTheLatestReading: 'Showing the latest reading',
+  keepThisDurationAndMoveToTheLatest: 'Keep this duration and move to the latest reading',
+  previous: 'Previous',
+  next: 'Next',
+  earliestAvailableWindow: 'Earliest available window',
+  latestAvailableWindow: 'Latest available window',
+  window: ' window',
+  markSvgViewBox: '<svg viewBox="0 0 16 12">',
+  totals: ' totals',
+  peaks: ' peaks',
+  work: 'work',
+  dragToSelectAMergedWork: 'Drag to select a merged work',
+  dragToSelectAPeakInterval: 'Drag to select a peak interval',
+  markGClassChartGuideDataGroup: '<g class="chart-guide" data-group="',
+  markLineClassGhostY1Y2: '<line class="ghost" y1="3" y2="',
+  markLineClassSolidY1Y2: '<g class="fixed"><line class="solid" y1="3" y2="',
+  markPathClassGripMarkDMH5V5: '<path class="grip-mark" d="M-5 1 H5 V5 L0 10 L-5 5 Z"/>',
+  markRectClassGripXYWidthHeight: '<rect class="grip" x="-6" y="0" width="12" height="',
+  markGClassTimeAxisDataLeft: '<g class="time-axis" data-left="',
+  mergedPRs: 'Merged PRs',
+  peakRunning: 'Peak running',
+  peakQueue: 'Peak queue',
+  peakQueued: 'Peak queued',
+  totals2: 'TOTALS',
+  totals3: ' TOTALS',
+  days: ' days',
+  wks: ' wks',
+  markGIdActivityCursorClassHoverlineG: '<g id="activity-cursor" class="hoverline"></g>',
+  mergedPeak: ' merged · peak ',
+  running: ' running · ',
+  queued: ' queued',
+  noRecordedQueue: 'no recorded queue',
+  markRectIdZoneFillTransparentX: '<rect id="zone" fill="transparent" x="',
+  merged: ' merged',
+  running2: ' running',
+  noRecordedQueue2: 'No recorded queue',
+  highestCost: 'Highest cost',
+  deliveryTime: 'Delivery time',
+  firstRoundToMergeExcludingPausesAndEngine: 'First round to merge, excluding pauses and engine stops',
+  agentTime: 'Agent time',
+  timeWithAnAgentRunningBeforeMergeConcurrent: 'Time with an agent running before merge. Concurrent calls count once',
+  queue: 'Queue',
+  totalTimeWaitingForAMergeTurn: 'Total time waiting for a merge turn',
+  fastCI: 'Fast CI',
+  meanTimeOfRecordedRunsWhiskersShowTheir: 'Mean time of recorded runs. Whiskers show their range',
+  fullCI: 'Full CI',
+  durationOfTheLastRecordedFullCheck: 'Duration of the last recorded full check',
+  workCostThroughTheLatestReading: 'Work cost through the latest reading',
+  uncached: 'Uncached',
+  uncachedInputTokens: 'Uncached input tokens',
+  output: 'Output',
+  outputTokens: 'Output tokens',
+  rounds: 'Rounds',
+  recordedAgentRoundsInThisWork: 'Recorded agent rounds in this work',
+  colorMixInSrgb: 'color-mix(in srgb,',
+  markGClassAxisLayerDataScale: '<g class="axis-layer" data-scale="',
+  merges: 'merges',
+  deliveryExcludesPauses: ' · Delivery excludes pauses',
+  withGaps: ' with gaps',
+  independentScales: ' · Independent scales',
+  noEngineMergesInThisInterval: 'No engine merges in this interval',
+  seeUsageByWorkInActivityForCharges: 'See Usage by work in Activity for charges in this interval.',
+  fastCIRange: 'Fast CI range',
+  longTimesOnSquareRootScales: 'Long times on square-root scales',
+  markButtonTypeButtonStyleSeries: '<button type="button" style="--series:',
+  selectToKeepThisScale: '. Select to keep this scale.">',
+  markSvgViewBoxAriaHiddenTrue: '<svg viewBox="0 0 16 12" aria-hidden="true">',
+  noValuesRecorded: 'No values recorded',
+  markGClassSeriesIdLayer: '<g class="series" id="layer',
+  markPathClassCurveD: '<path class="curve" d="',
+  markStrokeLinecapRoundStrokeLinejoinRoundStrokeDasharray:
+    '" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="',
+  markRectClassHitFillTransparentX: '<g id="inspect" class="hoverline"></g><rect class="hit" fill="transparent" x="',
+  timingIncomplete: 'Timing incomplete',
+  elapsed: ' elapsed, ',
+  excluded: ' excluded',
+  excludesSeparateToolCallsAndCIWaits: 'Excludes separate tool calls and CI waits',
+  selectToKeepThisScale2: '. Select to keep this scale.',
+  fast: ' fast ',
+  runs: 'runs',
+  noFastCITime: 'No fast CI time',
+  lifetime: ' lifetime',
+  inView: ' in view',
+  compactions2: ' compactions · ',
+  rounds2: ' rounds',
+  noFullCITime: 'No full CI time',
+  recorded: ' recorded · ',
+  works: ' works',
+  top: ' · Top ',
+  accountFor: ' account for ',
+  markIStyleWidth: '<span class="hintbar"><i style="width:',
+  ofRecorded: '% of recorded ',
+  cost2: 'cost',
+  uncachedInput2: 'uncached input',
+  compactions3: 'compactions',
+  from: ' from ',
+  withoutAMergeInThisWindow: 'without a merge in this window',
+  unpricedRecords: ' unpriced records',
+  of: ' of ',
+  no: 'No ',
+  charges: 'charges',
+  recordedInThisInterval: ' recorded in this interval',
+  input: 'Input',
+  per: ' per ',
+  sharedSquareRootScale: ' · Shared square-root scale',
+  work2: 'WORK',
+  total: 'TOTAL',
+  peak: 'Peak ',
+  unpriced: 'Unpriced',
+  markATargetBlankRelNoopenerHrefWorks: '<a target="_blank" rel="noopener" href="/#/works/',
+  total2: ' total',
+  noEntry: 'No entry',
+  entry: ' entry',
+  entries: ' entries',
+  work3: ' work',
+  inThisInterval: ' in this interval · ',
+  noUsageInThisInterval: 'No usage in this interval',
+  at: ' at ',
+  mergedInPeriod: 'Merged in period',
+  noMergeInPeriod: 'No merge in period',
+  openInANewTab: 'Open in a new tab',
+  markTargetBlankRelNoopener: '" target="_blank" rel="noopener">',
+  run: 'Run ',
+  openW: 'Open W',
+  hideUsageByWork: 'Hide usage by work',
+  showUsageByWorkBelowActivity: 'Show usage by work below Activity',
+  failedRounds: 'Failed rounds',
+  sentBack: 'Sent back',
+  fastCIFailed: 'Fast CI failed',
+  fullCIFailed: 'Full CI failed',
+  serviceFlaggedRequest: 'Service flagged request',
+  usageLimit: 'Usage limit',
+  contextGuard: 'Context guard',
+  transientFailure: 'Transient failure',
+  unreadableResult: 'Unreadable result',
+  promptTooLong: 'Prompt too long',
+  offline: 'Offline',
+  serviceUnavailable: 'Service unavailable',
+  hostHold: 'Host hold',
+  otherFailure: 'Other failure',
+  noInputAddressed: 'No input addressed',
+  waitStillOpen: 'Wait still open',
+  invalidTreeReference: 'Invalid tree reference',
+  outputNotAllowed: 'Output not allowed',
+  requiredOutputMissing: 'Required output missing',
+  replyMarkedUnchanged: 'Reply marked unchanged',
+  nonTestFileChanged: 'Non-test file changed',
+  invalidTreeFormat: 'Invalid tree format',
+  replyStillOwed: 'Reply still owed',
+  anotherCellSQuestion: 'Another cell’s question',
+  lineLimitExceeded: 'Line limit exceeded',
+  missingReviewFindings: 'Missing review findings',
+  noOpenQuestion: 'No open question',
+  protectedEditUnexplained: 'Protected edit unexplained',
+  unreadableReturn: 'Unreadable return',
+  unknownInput: 'Unknown input',
+  noFollowUpTriggered: 'No follow-up triggered',
+  uncommittedChanges: 'Uncommitted changes',
+  questionAlreadyAnswered: 'Question already answered',
+  workWouldStall: 'Work would stall',
+  duplicateQuestion: 'Duplicate question',
+  missingChoice: 'Missing choice',
+  expectedValueEditUnexplained: 'Expected value edit unexplained',
+  extraOutputs: 'Extra outputs',
+  answerMissing: 'Answer missing',
+  tooManyToolRequests: 'Too many tool requests',
+  treeUnchanged: 'Tree unchanged',
+  unwrittenOutput: 'Unwritten output',
+  inputDidNotTriggerRun: 'Input did not trigger run',
+  notAChoice: 'Not a choice',
+  firstOutputMarkedUnchanged: 'First output marked unchanged',
+  newerVersionExists: 'Newer version exists',
+  unfinishedMerge: 'Unfinished merge',
+  choiceMarkedUnchanged: 'Choice marked unchanged',
+  markHeightRxFillVarCardStroke: '" height="17" rx="3" fill="var(--card)" stroke="',
+  across: ' across ',
+  recorded2: ' recorded',
+  failedRequestsIncludingLaterRetries: 'Failed requests, including later retries',
+  hideCauses: 'Hide causes',
+  showCausesBelowFailuresRetries: 'Show causes below Failures & retries',
+  noEventsInThisSelection: 'No events in this selection.',
+  failedSteps: 'failed steps',
+  sentBackForCorrection: 'Sent back for correction',
+  markDivClassRowStrong: '<div class="row"><strong>',
+  eventHas: 'event has',
+  eventsHave: 'events have',
+  moreThanOne: ' more than one ',
+  failedStep: 'failed step',
+  markButtonIdAllReasonsAriaExpanded: '<button id="all-reasons" aria-expanded="',
+  top2: 'Top ',
+  showAll: 'Show all ',
+  markDivDivClassGraphIdCausesTabindexRole:
+    '</div><div class="graph" id="causes" tabindex="0" role="group" aria-label="Occurrences by cause and time. Use up and down to select a cause, left and right to inspect its events. Enter pins a selection. Escape clears it."><svg role="img"></svg></div>',
+  markDivClassReadIdCauseReadDivDiv: '<div class="read" id="cause-read"></div><div class="read" id="event-read"></div>',
+  byWork: 'By work',
+  reasonOccurrences: 'Reason · occurrences',
+  stepOccurrences: 'Step · occurrences',
+  byWorkSmallSegmentsGrouped: 'By work · small segments grouped',
+  oneSegmentPerWork: 'One segment per work',
+  byTime: 'By time',
+  every: 'Every ',
+  markGClassHoverlineIdCauseValueG: '<g class="hoverline" id="cause-value"></g>',
+  here: ' here',
+  groupedWorks: ' grouped works',
+  markClearSelection: '<button id="unpin">Clear selection</button>',
+  selectABarToPin: 'Select a bar to pin',
+  githubRun: 'GitHub run',
+  openTheFailedWorkflowOnGitHub: 'Open the failed workflow on GitHub',
+  markButtonIdEarlierTitlePreviousEventByTime: '<button id="earlier" title="Previous event by time" ',
+  markEarlierButtonIdLaterTitleNextEventBy: '>Earlier</button><button id="later" title="Next event by time" ',
+  event: 'Event ',
+  latest: 'Latest',
+  also: 'Also · ',
+  hourlyCounts: 'Hourly counts',
+  intervals: ' intervals',
+  eachLineGoesFromZeroToItsPeak:
+    'Each line goes from zero to its peak in this window. Drag the solid line to compare counts at one time.',
+  worksPeak: ' works · Peak ',
+  inOneIntervalSelectToInspectCausesAnd: ' in one interval. Select to inspect causes and works.',
+  markButtonTypeButtonIdKind: '<button type="button" id="kind',
+  markGClassSeriesIdCurve: '<g class="series" id="curve',
+  markPathClassCurveD2: '"><path class="curve" d="',
+  markFillNoneStroke: '" fill="none" stroke="',
+  markStrokeLinecapRoundStrokeLinejoinRound: '" stroke-linecap="round" stroke-linejoin="round"/>',
+  noRecordedEvents: 'No recorded events',
+  peak2: ' peak ',
+  markGIdIssueCursorClassHoverlineG: '<g id="issue-cursor" class="hoverline"></g>',
+  markDivClassMeterlineTitle: '<div class="meterline" title="',
+  markIStyleWidth2: '<span class="track"><i style="width:',
+  stopping: 'Stopping',
+  hostFault: 'Host fault',
+  accountLimit: 'Account limit',
+  noRunner: 'No runner',
+  owner: 'Owner',
+  otherItems: 'Other items',
+  agentSlot: 'Agent slot',
+  mergeTurn: 'Merge turn',
+  paused: 'Paused',
+  unavailable: 'Unavailable',
+  hostLimit: 'Host limit',
+  inTotalLongest: ' in total · longest ',
+  markWaitsAmpLoad: '<div class="chart-title"><h3>Waits &amp; load</h3>',
+  recordedWaitsEngineLoadCoversAllProjects: ' · Recorded waits · Engine load covers all projects',
+  markDivClassMonitorRecap: '<div class="monitor-recap">',
+  waitsByCount: 'Waits by count',
+  totalTimeWaiting: 'Total time waiting',
+  markEngineLoad: '<div class="chart-title"><h3>Engine load</h3>',
+  requests: ' requests · ',
+  failed: ' failed · ',
+  abortedGapsAreUnsampled: ' aborted · Gaps are unsampled',
+  noLoadSamples: 'No load samples',
+  markSvgIdRuntimeRoleImgAriaLabelCPU:
+    '<svg id="runtime" role="img" aria-label="CPU time per elapsed time, longest engine loop, HTTP request count"></svg>',
+  ms: ' ms',
+  cpuOneCore: 'CPU · one core',
+  longestLoop: 'Longest loop',
+  requests2: 'Requests',
+  markGIdRuntimeCursorPointerEventsNoneG: '<g id="runtime-cursor" pointer-events="none"></g>',
+  codex: 'Codex',
+  claude: 'Claude',
+  cacheHit: 'Cache hit',
+  contextRound: 'Context / round',
+  changes: 'Changes / 100',
+  architectRequest: 'Architect request',
+  promptOrReturnFormat: 'Prompt or return format',
+  serviceFlagged: 'Service flagged',
+  modelChange: 'Model change',
+  agentChange: 'Agent change',
+  sessionLimit: 'Session limit',
+  accountChange: 'Account change',
+  ownerRequest: 'Owner request',
+  sessionLost: 'Session lost',
+  markButtonStyleSeries: '<button style="--series:',
+  selectToHighlight: 'Select to highlight ',
+  noCompleted: 'No completed ',
+  roundsInThisSelection: ' rounds in this selection',
+  markSvgWidthHeight: '><svg width="19" height="12">',
+  noRounds: 'no rounds',
+  partialRecords: 'Partial records · ',
+  sessionChangesPerRounds: 'Session changes per 100 rounds',
+  noCompletedAgentRoundsInThisSelection: 'No completed agent rounds in this selection',
+  markGClassSeriesIdAgentSeries: '<g class="series" id="agent-series',
+  markGClassHoverlineIdAgentCursorG: '<g class="hoverline" id="agent-cursor"></g>',
+  noRounds2: ' · no rounds',
+  round: ' round',
+  unknown2: 'Unknown · ',
+  change: ' change',
+  changes2: ' changes',
+  known: ' known',
+  markSpanStyleColor: '<span style="color:',
+  hideWorks: 'Hide works',
+  showTheTopWorksAndSessionChangesIn: 'Show the top works and session changes in the selected interval',
+  contextAdded: 'Context added',
+  sessionChanges: 'Session changes',
+  markDivClassRow: '<div class="row">',
+  topWorksTotalsInInterval: 'Top works · totals in interval',
+  markDivDivClassByAgent: '</div><div class="by-agent">',
+  markStrongStyleColor: '<strong style="color:',
+  partialRecords2: 'Partial records',
+  noneRecorded: 'None recorded',
+  whySessionsChanged: 'Why sessions changed',
+  markDivStyleAgentColor: '<div style="--agent-color:',
+  markDivClassAgentSplit: '<div class="agent-split">',
+  mixed: 'Mixed',
+  noMergedWorksInThisInterval: 'No merged works in this interval',
+  works2: ' works, ',
+  compactionsPerWork: ' compactions per work',
+  compaction: ' compaction',
+  compactions4: ' compactions',
+  merged2: 'Merged ',
+  markup: `<div class="headline row">
+  <h1>System</h1>
+  <div class="project-picker">
+    <select id="project" aria-label="Project" title="Filter all charts by project"></select>
+    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M 1 3.5 6 8.5 11 3.5"/></svg>
+  </div>
+  <div class="date-span" id="dates" aria-label="Selected interval"><time id="from"></time><svg width="19" height="12" viewBox="0 0 19 12" aria-hidden="true"><path d="M 1 6H17M12 1l5 5-5 5"/></svg><time id="until"></time><span class="quiet" id="zone-name"></span></div>
+  <span class="grow"></span>
+  <span class="mono" id="duration"></span>
+  <div class="buttons" id="period" role="group" aria-label="Window duration"></div>
+  <button type="button" id="latest">Latest</button>
+  <button type="button" id="more-details" title="Open live status and the detailed reports">Details</button>
+  <span role="status" id="read-notice"></span>
+  <div id="time-pick" role="group" aria-label="Time navigation">
+    <button id="time-before" type="button"><svg viewBox="0 0 12 12"><path d="M 8 1 3 6 8 11"/></svg></button>
+    <div id="timescale" role="group" aria-label="Merged PRs · Drag to select a window, move the selection or resize either edge. Scroll sideways to pan or vertically to zoom.">
+      <svg id="overview-bars" role="img" aria-label="Merged PRs in surrounding history"></svg>
+      <span id="overview-tip" aria-hidden="true"></span>
+      <div id="lens" tabindex="0" role="slider" aria-label="Selected time window"></div>
+      <div id="left-edge" class="handle" role="slider" tabindex="0" aria-label="Window start"></div>
+      <div id="right-edge" class="handle" role="slider" tabindex="0" aria-label="Window end"></div>
+    </div>
+    <button id="time-after" type="button"><svg viewBox="0 0 12 12"><path d="M 4 1 9 6 4 11"/></svg></button>
+    <button id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 12 12"><path d="M 1 6H11"/></svg></button>
+    <button id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 12 12"><path d="M 1 6H11M6 1V11"/></svg></button>
+  </div>
+</div>
+<main>
+<div class="chart-group" id="by-time" role="group" aria-label="By time">
+<section>
+  <div class="chart-title"><span class="group-name">By time</span><h2>Activity</h2><span id="time-selection" class="sub mono"></span><span class="grow"></span>
+    <span class="statkey" id="totals"></span><span class="statkey" id="peaks"></span>
+    <button type="button" id="show-ledger" class="fold-label" aria-expanded="false" aria-controls="ledger-panel" title="Show usage by work below Activity"><span>Usage by work</span><span>Hide usage</span></button>
+  </div>
+  <div class="graph" id="activity" role="group" aria-label="Activity. Click or drag the solid line to read a time. Left and right arrows move one peak interval." tabindex="0"><svg role="img" aria-label="Merged PRs, running works, works waiting to merge and cost by time"></svg></div>
+  <div class="read" id="activity-read"></div>
+  <div class="fold"><div id="ledger-panel" hidden>
+  <div class="chart-title">
+    <h3 id="usage-by-work">Usage by work</h3><span id="cost-note" class="sub"></span><span class="grow"></span>
+    <div class="buttons" role="group" aria-label="Usage measure" id="usage"></div>
+  </div>
+  <div class="fold"><div class="graph" id="ranks" role="group" aria-label="Works ranked by usage during the period. Use the arrow keys to select one." tabindex="0"><svg role="img" aria-label="Actual usage per interval with a shared square-root scale across visible works. Empty intervals are blank."></svg></div>
+  </div><div class="read" id="rank-read"></div>
+  <div class="row"><div id="share" class="read"></div><span class="grow"></span>
+  <div class="buttons" id="pages"><button type="button" id="prev" aria-label="Previous works">Previous</button><span class="num" id="range"></span><button type="button" id="next" aria-label="Next works">Next</button></div></div>
+  </div></div>
+</section>
+<section id="issues">
+  <div class="chart-title">
+    <h2>Failures &amp; retries</h2>
+    <span class="sub" id="issue-note"></span>
+    <span class="grow"></span>
+    <button id="details-button" class="fold-label" type="button" aria-expanded="false" aria-controls="alarm-list" title="Show causes below Failures &amp; retries"><span>Show causes</span><span>Hide causes</span></button>
+  </div>
+  <div id="alarms">
+    <div id="issue-legend" class="line-legend" role="group" aria-label="Event totals and causes"></div>
+    <div id="issue-plot" class="graph" tabindex="0" role="group" aria-label="Counts per interval, each line scaled from zero to its own peak. Click or drag the solid line to read a time. Left and right arrows move one peak interval."><svg role="img"></svg></div>
+  </div>
+  <div id="alarm-row"></div>
+  <div class="fold"><div id="alarm-list" hidden></div></div>
+</section>
+<section id="agents">
+  <div class="chart-title"><h2>Agent efficiency</h2><span class="sub" id="agents-note"></span><span class="grow"></span>
+    <div id="agent-key" class="buttons" role="group" aria-label="Highlight one agent. Select again to show both."></div>
+  </div>
+  <div class="graph" id="usage-trends" tabindex="0" role="group" aria-label="Click or drag the solid line to select an interval. Show works opens the top works and session changes."><svg role="img" aria-label="Cache hit rate, new context per round and session changes per 100 rounds"></svg></div>
+  <div class="row"><div id="agent-read" class="read"></div><span class="grow"></span>
+    <button type="button" id="agent-works" class="fold-label" aria-expanded="false" aria-controls="changes" title="Show the top works and session changes in the selected interval"><span>Show works</span><span>Hide works</span></button>
+  </div>
+  <div class="fold"><div id="changes" hidden></div></div>
+</section>
+</div>
+<div class="chart-group" id="by-work" role="group" aria-label="By merged work">
+<section>
+  <div class="chart-title">
+    <span class="group-name">By work</span><h2>Merged work</h2><span class="sub" id="merge-note"></span>
+    <button id="all" type="button" hidden>Full period</button>
+    <span class="grow"></span>
+    <span class="hint" id="guide"></span>
+    <div class="buttons" role="group" aria-label="Merged work metrics" id="metric"></div>
+  </div>
+  <div class="fold"><div class="graph" id="merge" role="group" aria-label="Click or drag the solid line to a merged work. Left and right arrows select adjacent works." tabindex="0">
+    <div id="legend" class="line-legend" role="group" aria-label="Highlight one measure. Select it again to show all."></div>
+    <svg id="merge-plot" role="img" aria-label="One point per work, at the time its pull request merged"></svg>
+  </div></div>
+  <div class="read" id="merge-read"></div>
+</section>
+<section id="work-compactions">
+  <div class="chart-title"><h2>Compactions per work</h2><span class="sub">Mean per agent · Each point is one merged work</span><span class="grow"></span><span class="hint">By merge time · square-root scale</span></div>
+  <div class="graph" id="work-points" role="group" tabindex="0" aria-label="Compactions per merged work. Use the arrow keys to inspect a work."><svg role="img"></svg></div>
+  <div class="read" id="work-detail"></div>
+</section>
+</div>
+<section>
+  <div id="show-more">
+    <button type="button" id="show-engine" aria-expanded="false" aria-controls="engine-inspect">Waits &amp; load</button>
+    <span id="archive-summary"></span>
+  </div>
+  <div class="fold"><div id="engine-inspect" hidden></div></div>
+</section>
+<details><summary>Data and definitions</summary><div class="fold">
+  <p>Work and round links open their records in a new tab. Project and time selections affect the charts.</p>
+  <p>Failures are rounds that ended in failure, including temporary service and usage limits. A return sent back for correction is counted when the correction round starts. The money shown is the recorded cost of those rounds. A CI failure counts a request with a failed job, across its workflows. It can be an expected development failure. No red CI event by itself means a work remains blocked. A work link opens its current record.</p>
+  <p>Failures, corrections and CI use the time the engine recorded each event. Each line runs from zero to its own highest count in the selected window. Equal heights indicate the same share of each peak. Click or drag the solid line to compare counts at a time. Hover over a category to see its scale. Select it to keep the scale and see its causes. Each cause bar counts all events with that cause. The gaps separate works, largest first. Pale segments group works too small to draw separately. The time bars share a square-root scale. One event can contribute to several causes. A time bar selects the events in that interval, a segment selects one work. The number on the right is the highest count in one interval. CI totals count requests with job records.</p>
+  <p>Times use your browser's time zone. The available history ends at the last reading. The activity rows count merges and charges in each interval. Each step shows the largest number of distinct works running or queued at once. The cursor shows the shorter peak interval alongside the totals interval. Running includes agent rounds, engine rounds and tool calls. The queue uses recorded waits for a project's turn to check and merge. It is a lower bound because open works may have no saved wait history. A blank queue means no recorded wait.</p>
+  <p>Delivery time runs from the first round to confirmed merge. It excludes recorded pauses and engine stops. Overlapping pauses count once. An agent finishing a turn during a pause still counts. Other waits, including CI and the merge queue, count while the work is unpaused.</p>
+  <p>Agent time counts the time an agent program ran before merge, from the recorded start of each try to its reported measurements. It includes work inside the program. Separate engine tool calls, CI and waits between tries add no time. Concurrent agents on a work count once. Missing timing records leave a gap.</p>
+  <p>Bar height on the top strip counts merged PRs for the chosen projects. Blue marks the selection. Point at a bar to see its time range and count. Drag across the strip to select an interval, move its middle or resize either edge. Arrows step by one window. Latest keeps the duration. Drag the plots to move their data. Scroll sideways anywhere on the strip or plots to scroll the same data. Shift with the wheel also pans. Pinch or use Ctrl with the wheel to zoom around the pointer. On the top strip the wheel alone zooms. The minimum window is five minutes.</p>
+  <p>Compactions per work counts each merged work once at the time it merged. Counts include every recorded compaction through merge, including session maintenance. The mean includes works with zero. Mixed means the work ran both agents before merging. The agent comparisons exclude that group. Select a point to inspect its work.</p>
+  <p>Agent efficiency counts completed agent rounds by end time and by the program that ran them. Cache hit is cached input divided by all input tokens. Added per round uses the measured context growth of rounds with records. Compactions occur in the same session. A change counts the first round that uses a reopened session on that line. Several resets before one round count once. The chart shows changes per 100 completed rounds with a known line. Show works gives totals for the selected interval, including work that has yet to merge. Each set of bars shares its scale across agents. A gap means no observations. Missing line records are excluded from both the count and its denominator.</p>
+  <p>Merged work uses the time the engine confirmed a merge, including the merge records kept by earlier versions. Queue time is the sum of recorded waits for that work. Fast CI shows the mean of timed runs with the range from shortest to longest. Full CI uses the last recorded check, from the first job creation to the last completion across its workflows. Lines connect adjacent works unless a value is missing. The cost and token figures cover the whole work through the last reading, including charges recorded after the merge. Each measure has its own scale. Long durations use a square-root scale. Point at a measure to read its scale, or select it to keep the scale visible. The dots sit at each merge time.</p>
+  <p>Usage by work includes charges for rounds, session maintenance and forks at the time they were recorded. The left bars compare totals on one linear scale across the entire list. Each vertical bar on the right counts only that interval. Heights use a shared square-root scale for the visible rows, so even small charges show. An orange mark indicates an unpriced record. Empty intervals have no bar. Values in dollars are cost estimates. A lower bound excludes unpriced records. All time charts share the selected window.</p>
+  <p>The time charts share one cursor. It snaps to the start of each peak interval. Totals stay the same until the next totals interval. The work charts share another, snapped to a merge. The solid lines keep their values as you scroll. Point to preview a position with a dashed line. Click to select it or drag the solid line. Drag elsewhere to pan. Intervals start on the clock. The first and last intervals count only the part inside the window. Use Usage by work to see charges for each work under Activity. Point at a series name to highlight it or select it to keep its scale visible. Select a point to move the work cursor.</p>
+</div></details>
+</main>`,
+};

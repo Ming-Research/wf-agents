@@ -142,3 +142,316 @@
   background: var(--accent-mark);
   background: light-dark(var(--accent-mark), var(--accent-mark-dark));
 }
+
+/* The switch stays in reach while the owner reads a table. */
+.system-chart-head,
+.system-info,
+.system-legend,
+.system-key,
+.system-axis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+}
+
+.system-jumps {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.system-jumps .switch {
+  display: flex;
+  width: max-content;
+}
+
+.system-jumps .switch-choice {
+  padding-inline: var(--space-4);
+}
+
+.system-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.system-page strong,
+.system-period {
+  font-weight: var(--weight-strong);
+}
+
+.system-page .panel-part {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.system-page .panel-part-label {
+  margin-top: 0;
+}
+
+.system-alerts:empty {
+  display: none;
+}
+
+.system-alerts:not(:empty),
+.system-status {
+  margin-bottom: var(--space-8);
+}
+
+.system-status summary {
+  line-height: var(--row);
+  cursor: pointer;
+}
+
+.system-status summary:hover {
+  background: var(--button-hover);
+}
+
+.system-status summary > * {
+  margin-right: var(--space-8);
+}
+
+.system-slots {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--size-small);
+  white-space: nowrap;
+}
+
+.system-slots .system-track {
+  width: var(--space-24);
+}
+
+.system-page .panel-part:has(.system-status) > .tiles {
+  gap: var(--space-4);
+}
+
+.system-page .panel-part:has(.system-rounds) > .tiles .tile {
+  align-items: center;
+  flex-direction: row;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+}
+
+.system-overview {
+  margin-block: var(--space-12);
+  border-block: var(--hairline) solid var(--line);
+}
+
+.system-period {
+  margin: var(--space-8) 0 0;
+  color: var(--head);
+  font-size: var(--size-body);
+}
+
+.system-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--help-column)), 1fr));
+  gap: var(--space-8);
+  padding-block: var(--space-8) var(--space-12);
+}
+
+.system-pair {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-8);
+}
+
+.system-fact {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: var(--space-2);
+}
+
+.system-fact strong {
+  font-size: var(--size-title);
+}
+
+.system-graphics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12) var(--space-24);
+  border-top: var(--hairline) solid var(--line);
+  padding-block: var(--space-12);
+}
+
+.system-graphic {
+  flex: 1 1 calc(var(--field-label) + var(--chart-tab));
+  min-width: 0;
+}
+
+.system-graphic:first-child {
+  flex: 2 1 calc(2 * var(--field-label));
+}
+
+.system-chart-head,
+.system-axis {
+  justify-content: space-between;
+}
+
+.system-info {
+  min-height: var(--control);
+  margin: var(--space-4) 0 var(--space-8);
+}
+
+.system-info .select {
+  max-width: var(--field-label);
+}
+
+/* A common zero and a common maximum within each comparison. The names and values stay outside the tracks. */
+.system-bars {
+  display: grid;
+  grid-template-columns: fit-content(40%) 1fr max-content;
+  align-items: center;
+  column-gap: var(--space-12);
+}
+
+.system-bars li {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: var(--row);
+}
+
+.system-bars li:hover {
+  background: var(--step);
+}
+
+.system-note {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.system-track {
+  display: block;
+  height: var(--meter-high);
+  background: var(--step);
+}
+
+.system-track i {
+  display: block;
+  height: 100%;
+  background: var(--flow-line-1);
+}
+
+.system-bars li > :last-child {
+  text-align: right;
+}
+
+/* The scale, line and hit areas share the same plot. The SVG stretches its coordinates only, never its strokes. */
+.system-plot {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  grid-template-rows: calc(4 * var(--row)) auto;
+  gap: var(--space-8);
+  margin-top: var(--space-12);
+}
+
+.system-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: end;
+  margin-block: calc(-1 * var(--space-8));
+}
+
+.system-scale span:only-child {
+  margin-top: auto;
+}
+
+.system-lines {
+  position: relative;
+  display: flex;
+  border-block: var(--hairline) solid var(--line);
+}
+
+.system-lines::before {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  border-top: var(--hairline) dashed var(--line);
+}
+
+.system-lines svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: var(--chart-main);
+  stroke-linejoin: round;
+}
+
+.system-first {
+  color: var(--flow-line-1);
+}
+
+.system-second {
+  color: var(--flow-line-2);
+}
+
+.system-lines path {
+  stroke: currentColor;
+}
+
+.system-point {
+  flex: 1;
+  position: relative;
+}
+
+.system-point:hover,
+.system-point:focus-visible {
+  background: var(--step);
+}
+
+.system-point i {
+  position: absolute;
+  left: 50%;
+  width: var(--grip);
+  height: var(--grip);
+  border-radius: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+}
+
+.system-point:hover i,
+.system-point:focus-visible i {
+  outline: var(--chart-main) solid currentColor;
+}
+
+.system-axis {
+  grid-column: 2;
+}
+
+.system-legend {
+  margin-top: var(--space-8);
+}
+
+.system-key {
+  gap: var(--space-4);
+}
+
+.system-key i {
+  width: var(--space-12);
+  height: var(--chart-main);
+  background: currentColor;
+}
+
+
+.system-comparison {
+  isolation: isolate;
+  position: relative;
+}
+
+.system-share {
+  position: absolute;
+  z-index: -1;
+  inset: var(--space-4) auto var(--space-4) 0;
+  background: var(--accent-tint);
+}

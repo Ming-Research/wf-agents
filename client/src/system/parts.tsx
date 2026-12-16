@@ -121,3 +121,9 @@ export function ProjectName({ project }: { project: string | null }) {
     </span>
   );
 }
+
+/// A bar behind a table value. The number still fits where the column is narrow.
+export function ShareBar({ value, total, title }: { value: number; total: number; title: string }) {
+  if (total <= 0) return null;
+  return <i aria-hidden="true" className="system-share" style={{ width: `${100 * value / total}%` }} title={title} />;
+}

@@ -1,0 +1,124 @@
+// A real layout is needed for the guide positions. Two far apart merges must
+// remain connected. Moving either cursor leaves the other group alone.
+import '../styles/tokens.css';
+import '../styles/parts.css';
+import { createRoot } from 'react-dom/client';
+import { expect, it } from 'vitest';
+import { SourceContext, FIXTURES } from '../works/source';
+import { SystemSourceContext, FIXTURES as reports } from './api';
+import type { ChartPage } from './series';
+import { SystemView } from './SystemView';
+
+const hour = 3600000;
+const until = Date.UTC(2025, 1, 3, 12);
+const from = until - 24 * hour;
+const spent = {
+  usdMicros: 1200000,
+  inputTokens: 7,
+  cacheWrittenTokens: 2,
+  unsplitTokens: 0,
+  cachedTokens: 21,
+  outputTokens: 4,
+  workingMs: 4000,
+  rounds: 1,
+};
+function merged(work: number, at: number): ChartPage['works'][number] {
+  return {
+    work,
+    item: work,
+    project: 'Sample',
+    pull_url: null,
+    merged: {
+      at,
+      pull: work,
+      queue: 5000,
+      fast: [4500],
+      full: 65000,
+      spent,
+      elapsed: 80000,
+      delivery: 75000,
+      agent: 4000,
+      programs: ['codex'],
+      compactions: work - 1,
+    },
+    charges: [[at, 1200000, 9, work - 1, 1, 0]],
+    agents: [[at, 'codex', 21, 9, 6, work - 1, null, true]],
+    issues: [[at, 1, 1, 'E1', 1200000, null, ['missing']]],
+    checks: [[at, false, [], null]],
+    running: [[at - 4000, at]],
+    waits: [],
+  };
+}
+
+it('keeps the System time and work guides independent across reports', async () => {
+  const data: ChartPage = {
+    first: from - 24 * hour,
+    from,
+    until,
+    works: [merged(1, from + hour), merged(2, until - hour)],
+    load: [],
+    load_error: null,
+  };
+  const frame = document.body.appendChild(document.createElement('div'));
+  frame.className = 'view';
+  const root = createRoot(frame);
+  const source = {
+    ...reports,
+    loadChartPage: async (start?: number, before?: number): Promise<ChartPage> => {
+      if (start === undefined || before === undefined) return data;
+      return { ...data, from: start, until: before, works: [] };
+    },
+  };
+  try {
+    root.render(
+      <SourceContext.Provider value={FIXTURES}>
+        <SystemSourceContext.Provider value={source}>
+          <SystemView period="week" />
+        </SystemSourceContext.Provider>
+      </SourceContext.Provider>,
+    );
+    const charts = () => Array.from(frame.children).find((el) => el.shadowRoot)?.shadowRoot;
+    await expect
+      .poll(
+        () => frame.querySelector('[role="alert"]')?.textContent || charts()?.getElementById('merge-read')?.textContent,
+      )
+      .toContain('W2');
+    const chart = charts()!;
+    const at = (id: string) => chart.getElementById(id)!;
+    const step = (id: string) =>
+      at(id).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    const guide = (id: string) => at(id).querySelector<SVGGElement>('.chart-guide')!.dataset.x;
+    expect(chart.querySelectorAll('.chart-guide[data-group="work"]')).toHaveLength(2);
+    expect(at('merge-plot').innerHTML).not.toContain('NaN');
+    const curves = at('merge-plot').querySelectorAll('path.curve');
+    expect(curves).toHaveLength(6);
+    for (const curve of curves) expect(curve.getAttribute('d')).toMatch(/^M[^M]*L/);
+    const time = guide('activity');
+    const work = guide('merge');
+    step('activity');
+    expect(guide('activity')).not.toBe(time);
+    expect(guide('merge')).toBe(work);
+    const selected = guide('activity');
+    step('merge');
+    expect(guide('merge')).not.toBe(work);
+    for (const id of ['merge-read', 'work-detail']) expect(at(id).textContent).toContain('W1');
+    expect(guide('activity')).toBe(selected);
+    at('more-details').click();
+    await expect.poll(() => frame.querySelector<HTMLElement>('.view-line button')?.textContent).toBe('Charts');
+    frame.querySelector<HTMLElement>('.view-line button')!.click();
+    await expect.poll(() => chart.host.getBoundingClientRect().width).toBeGreaterThan(0);
+    expect(guide('activity')).toBe(selected);
+    expect(at('work-detail').textContent).toContain('W1');
+    at('time-before').click();
+    expect(at('until').getAttribute('datetime')).toBe(new Date(from).toISOString());
+    expect(at('from').getAttribute('datetime')).toBe(new Date(data.first).toISOString());
+    expect(at('merge-plot').textContent).toContain('No engine merges');
+    at('time-after').click();
+    expect(at('until').getAttribute('datetime')).toBe(new Date(until).toISOString());
+    expect(at('from').getAttribute('datetime')).toBe(new Date(from).toISOString());
+    expect(at('work-detail').textContent).toContain('W1');
+  } finally {
+    root.unmount();
+    frame.remove();
+  }
+});

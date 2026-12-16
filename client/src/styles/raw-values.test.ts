@@ -173,6 +173,9 @@ const REQUIRED = [TOKENS, 'styles/parts.css', 'console/console.css'];
 const MEDIA_REASON = 'a media condition cannot read a custom property, so a breakpoint cannot be a named value';
 const MEDIA_PRINCIPLE = 'no-raw-values-in-styles';
 const EXCEPTIONS: Exception[] = [
+  // System charts tighten the keys and date controls, then stack them to leave the plots readable.
+  ...['1040px', '920px', '681px', '760px', '680px', '540px', '940px', '850px', '635px', '950px', '890px', '708px', '500px', '379px']
+    .map((value) => ({ file: 'styles/timeline.css', value })),
   ...['1200px', '760px', '480px'].map((value) => ({ file: 'styles/works.css', value })),
   // Where the Settings view's two blocks stand side by side.
   { file: 'styles/settings.css', value: '1200px' },

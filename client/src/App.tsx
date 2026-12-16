@@ -30,7 +30,7 @@ import { WIDTH_KEYS } from './sizes';
 import { BlockPanel, CellPanel, EveryAgentPanel, Faults, GroupPanel, LinePanel, TestPanel, ToolPanel } from './Side';
 import { SettingsView } from './system/SettingsView';
 import { SystemView } from './system/SystemView';
-import { type Theme, useTheme } from './theme';
+import { ThemeChoice } from './ThemeChoice';
 import { WorkView } from './works/WorkView';
 import { WorksList } from './works/WorksList';
 import { APP_WORDS, SIDE_WORDS, limitsKeys } from './words';
@@ -237,7 +237,6 @@ export function Shell({ route, serves = 'all', children }: {
   serves?: Serves | null;
   children: ReactNode;
 }) {
-  const [theme, setTheme] = useTheme();
   const [bar, setBar] = useState<BarItems>({ items: null, failed: null });
   // What waits on the owner, told of by the browser as it comes, on the engine's own page only.
   useNotifications(bar.items, serves === 'all' && !usesFixtures(window.location.search));
@@ -276,21 +275,7 @@ export function Shell({ route, serves = 'all', children }: {
         name="wf-agents"
         views={views}
         current={here}
-        end={
-          <>
-            {serves === 'all' && <BarEngine onRead={setBar} />}
-            <Switch<Theme>
-            label={APP_WORDS.lightOrDark}
-            value={theme}
-            onChange={setTheme}
-            choices={[
-              { value: 'auto', name: APP_WORDS.auto, title: APP_WORDS.autoTitle },
-              { value: 'light', name: APP_WORDS.light },
-              { value: 'dark', name: APP_WORDS.dark },
-            ]}
-            />
-          </>
-        }
+        end={serves === 'all' ? <BarEngine onRead={setBar} /> : <ThemeChoice />}
       />
       {/* The items the bar reads give every view the titles for the numbers of items in its texts. */}
       <ItemTitlesProvider items={bar.items}>{children}</ItemTitlesProvider>

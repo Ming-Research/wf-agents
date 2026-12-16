@@ -28,6 +28,7 @@
 //! adds is worked out as the work changes and kept between reads ([`Parts`]), and a read puts the kept parts together
 //! for its span with what the driver keeps of the judgments and the merged checks.
 
+pub(crate) mod charts;
 #[cfg(test)]
 #[path = "system/tests/fixtures.rs"]
 mod fixtures;
