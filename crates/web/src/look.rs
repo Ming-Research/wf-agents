@@ -1028,6 +1028,13 @@ mod tests {
             said.unchecked_wait(reference, UncheckedWait::NoEvidence, Some(&round))
                 .contains("can hide a wait")
         );
+        let fault = Now::Fault {
+            words: "the store refused the pause".to_string(),
+        };
+        assert_eq!(
+            said.unchecked_wait(reference, UncheckedWait::NoState, Some(&fault)),
+            "#2/write/approval cannot be checked yet. Now: it cannot go on: the store refused the pause."
+        );
     }
 
     #[test]

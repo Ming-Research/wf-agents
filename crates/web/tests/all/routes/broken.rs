@@ -389,7 +389,7 @@ impl Storage for Unreadable {
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its
 /// own: the first, W2, ran its plan as the owner paused it, and stands paused at the next cell; the second, W4, was added
 /// and not let on.
-fn kept(path: &Path) {
+fn kept(path: &Path, pauser: Pauser) {
     let at = |ms: u64| Time(START - 10_000 + ms);
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let store = Store::open(path).unwrap();
@@ -436,7 +436,7 @@ fn kept(path: &Path) {
         })
         .expect("a round is given");
     let paused = Event::Paused {
-        by: Pauser::Engine,
+        by: pauser,
         why: Some("The round failed.".to_string()),
         waits_for: Vec::new(),
         batch: None,
@@ -465,7 +465,7 @@ fn kept(path: &Path) {
 fn store_of(unreadable: bool) -> (Box<dyn Storage + Send>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("store.sqlite");
-    kept(&path);
+    kept(&path, Pauser::Engine);
     let store = Store::open(&path).unwrap();
     match unreadable {
         true => (
@@ -548,7 +548,7 @@ async fn a_round_whose_flow_version_lacks_its_cell_is_reported_on_the_item_and_i
             outline: outline.to_json(),
         })
         .unwrap();
-    kept(&path);
+    kept(&path, Pauser::Engine);
 
     // The new version has the same cells. Reading the old round still uses its saved outline.
     source.flow.push('\n');
@@ -564,13 +564,24 @@ async fn a_round_whose_flow_version_lacks_its_cell_is_reported_on_the_item_and_i
 async fn a_round_without_its_time_is_reported_as_a_known_fault_on_the_item_and_in_attention() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("store.sqlite");
-    kept(&path);
+    kept(&path, Pauser::Person);
     let store = Unreadable {
         store: Store::open(path).unwrap(),
         missing: MissingRoundData::Times,
     };
     let running = running_on(Box::new(store), dir);
     check_held_fault(&running.router, "the time of one of its rounds", true).await;
+    let attention = get_json(&running.router, "/api/v1/attention").await;
+    let free = attention["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["kind"] == "slots")
+        .unwrap();
+    assert_eq!(
+        free["items"], 1,
+        "only the healthy paused work can fill a slot: {attention}"
+    );
     let (status, detail) = crate::routes::refused(&running.router, "/api/v1/works/2").await;
     assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
     assert!(detail.contains("the time of one of its rounds"), "{detail}");
@@ -580,7 +591,7 @@ async fn a_round_without_its_time_is_reported_as_a_known_fault_on_the_item_and_i
 fn look_says_why_the_driver_stopped_a_work_with_an_untimed_round() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("store.sqlite");
-    kept(&path);
+    kept(&path, Pauser::Person);
     let store = Unreadable {
         store: Store::open(path).unwrap(),
         missing: MissingRoundData::Times,
@@ -601,10 +612,19 @@ fn look_says_why_the_driver_stopped_a_work_with_an_untimed_round() {
         &super::look::looking(|_| {}),
         START,
         "trial",
-        r#"[{"item":2}]"#,
+        r#"[{"item":2,"part":"course"},{"startable":0}]"#,
     );
     assert!(
         said.contains("Now: it cannot go on: the work's records of run 1 lack the time of one of its rounds"),
+        "{said}"
+    );
+    assert_eq!(
+        (
+            said.contains("Not given: the entry at 6 has no time."),
+            said.contains("#2 \"First\""),
+            said.contains("#4 \"Second\"")
+        ),
+        (true, false, true),
         "{said}"
     );
 }
@@ -727,7 +747,7 @@ async fn the_pull_request_a_work_that_cannot_be_read_keeps_is_given_as_its_own()
 async fn a_broken_work_is_worked_out_once_until_what_it_is_made_from_changes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("store.sqlite");
-    kept(&path);
+    kept(&path, Pauser::Engine);
     let store = Unreadable {
         store: Store::open(&path).unwrap(),
         missing: MissingRoundData::Given,
