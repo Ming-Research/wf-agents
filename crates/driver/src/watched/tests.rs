@@ -654,6 +654,24 @@ fn an_unreadable_work_cannot_confirm_a_recognized_wait() {
 }
 
 #[test]
+fn a_driver_hold_cannot_confirm_a_recognized_wait() {
+    let plain = Arc::new(plain());
+    let on = crate::On::installed_flow(&plain);
+    let mut sample = held(&(plain, on), 1, Vec::new(), Work::default(), None);
+    sample.hold_at_fault(sample.work.clone(), None);
+    let decision = decide::decide(&sample.flow.flow, &sample.work.records);
+    let status = check::status(
+        &sample,
+        &decision,
+        None,
+        owner::Shared::default(),
+        WaitKey::Paused(Seq(1)),
+        "#1/pause/1",
+    );
+    assert!(matches!(status, OwnerWaitStatus::Undetermined(UncheckedWait::NoState)));
+}
+
+#[test]
 fn a_write_recheck_says_when_the_history_limit_leaves_candidates_unchecked() {
     let mut flow = plain();
     let request = BlockId::from("request");

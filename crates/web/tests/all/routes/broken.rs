@@ -572,6 +572,39 @@ async fn a_round_without_its_time_is_reported_as_a_known_fault_on_the_item_and_i
     check_held_fault(&running.router, "the time of one of its rounds", true).await;
 }
 
+#[test]
+fn look_says_why_the_driver_stopped_a_work_with_an_untimed_round() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    kept(&path);
+    let store = Unreadable {
+        store: Store::open(path).unwrap(),
+        missing: MissingRoundData::Times,
+    };
+    let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
+    let (driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        crate::routes::project_slots(2),
+        None,
+        driver::ToolWords::default(),
+        Time(START),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    let said = super::look::look(
+        &driver,
+        &super::look::looking(|_| {}),
+        START,
+        "trial",
+        r#"[{"item":2}]"#,
+    );
+    assert!(
+        said.contains("Now: it cannot go on: the work's records of run 1 lack the time of one of its rounds"),
+        "{said}"
+    );
+}
+
 // Where the first work's rounds cannot be read, the items are still given: it says its state is broken, unreadable, with
 // what is certain of it, and the second item is as it is where nothing is broken. Fails where the read answers 500, or
 // where the broken work's summary is given as a work that did nothing, without saying that it is unreadable.
