@@ -241,9 +241,7 @@ export function HistoryChart({ page, rows, chosen, onChoose, covered, more = nul
           )}
         </tbody>
       </table>
-      {page.historyFailed !== undefined ? (
-        <p className="message">{HISTORY_WORDS.unreadable(page.historyFailed)}</p>
-      ) : rows.length === 0 && <p className="message muted">{HISTORY_WORDS.nothingYet}</p>}
+      {rows.length === 0 && <p className="message muted">{HISTORY_WORDS.nothingYet}</p>}
     </div>
   );
 }
