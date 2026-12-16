@@ -19,7 +19,7 @@
 
 use store::{First, ItemChange, ItemNumber, Mains};
 
-use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before};
+use super::opening::{all_migrations, done, done_before, first_schema_in, migrate_before};
 use super::*;
 
 /// The main dependencies the store gives, checked against the items it gives: one of each item some item depends on,
@@ -424,9 +424,7 @@ fn a_file_before_main_dependencies_were_kept_is_opened_with_the_main_dependency_
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611261700");
         assert_eq!(done(&db.path), done_before("202611261700"));
         // 2, cancelled, was added depending on 1; 3, open, came to depend on 1 later.

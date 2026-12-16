@@ -1,0 +1,451 @@
+diff --git a/client/src/guard/page-scan.probe.test.ts b/client/src/guard/page-scan.probe.test.ts
+new file mode 100644
+index 0000000000..3dfab877d4
+--- /dev/null
++++ b/client/src/guard/page-scan.probe.test.ts
+@@ -0,0 +1,121 @@
++// Measurement only, never merged (work 1332): where the scan of the page's sources spends its time. One test, which fails
++// with its readings so that the run's result carries them. The listing and the configuration are copied from
++// `page-sources.test.ts`, which exports neither.
++
++import { execFileSync } from 'node:child_process';
++import { readFileSync } from 'node:fs';
++import { availableParallelism } from 'node:os';
++import { dirname, join, resolve } from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++import { Linter } from 'eslint';
++import { parse } from 'smol-toml';
++import tseslint from 'typescript-eslint';
++import { describe, it } from 'vitest';
++
++import { defaultReason } from './default-reason';
++import { keptTextFields } from './kept-text-fields';
++import { wordsInTheCatalogue } from './words-in-the-catalogue';
++
++const RULE = 'wf/default-reason';
++const WORDS = 'wf/words-in-the-catalogue';
++const DRAFTS = 'wf/kept-text-fields';
++const LEFT_BE = [
++  'client/src/words.ts',
++  'client/src/works/words.ts',
++  'client/src/console/mock.ts',
++  'client/src/console/fake.ts',
++  'client/src/console/architect.fixtures.ts',
++  'client/src/console/replies.fixtures.ts',
++  'client/src/system/settings/harness.tsx',
++  'client/src/no-unstubbed-fetch.ts',
++];
++const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
++
++function sources(root: string): string[] {
++  const table = parse(readFileSync(join(root, 'wf-agents.toml'), 'utf8')) as unknown as { tests: { paths: string[] } };
++  const excluding = (spec: string): string => {
++    const open = spec.startsWith(':(') ? spec.indexOf(')') : -1;
++    return open < 0 ? `:(exclude)${spec}` : `:(exclude,${spec.slice(2, open)})${spec.slice(open + 1)}`;
++  };
++  const specs = [
++    ...['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs'].map((extension) => `:(glob)client/**/*.${extension}`),
++    ...table.tests.paths.map(excluding),
++  ];
++  const listed = execFileSync('git', ['-C', root, 'ls-files', '-z', '--', ...specs], { encoding: 'utf8', maxBuffer: 64 << 20 });
++  return listed.split('\0').filter((name) => name !== '').map((name) => join(root, name));
++}
++
++const base = (rules: Record<string, 'error'>): Linter.Config => ({
++  files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
++  languageOptions: {
++    parser: tseslint.parser as unknown as Linter.Parser,
++    parserOptions: { ecmaFeatures: { jsx: true } },
++  },
++  linterOptions: { noInlineConfig: true },
++  plugins: { wf: { rules: {
++    'default-reason': defaultReason,
++    'words-in-the-catalogue': wordsInTheCatalogue,
++    'kept-text-fields': keptTextFields,
++  } } },
++  rules,
++});
++
++const pageConfigs = (): Linter.Config[] => [
++  base({ [RULE]: 'error' }),
++  { files: ['client/src/**'], ignores: ['client/src/guard/**', ...LEFT_BE], rules: { [WORDS]: 'error' } },
++  { files: ['client/src/**'], rules: { [DRAFTS]: 'error' } },
++];
++
++describe('probe', () => {
++  it('page scan phases', { timeout: 300_000 }, () => {
++    const lines: string[] = [`env cores ${availableParallelism()} node ${process.version}`];
++    const time = (what: string, run: () => number): void => {
++      const began = performance.now();
++      const n = run();
++      lines.push(`${what} ms ${(performance.now() - began).toFixed(1)} count ${n}`);
++    };
++    let files: string[] = [];
++    time('listing', () => (files = sources(ROOT)).length);
++    let texts: [string, string][] = [];
++    time('reading', () => (texts = files.map((f) => [f.slice(ROOT.length + 1), readFileSync(f, 'utf8')])).length);
++    lines.push(`bytes ${texts.reduce((n, [, t]) => n + t.length, 0)}`);
++    const verify = (configs: Linter.Config[], code?: string): number => {
++      const linter = new Linter({ configType: 'flat', cwd: ROOT });
++      let found = 0;
++      for (const [path, text] of texts) found += linter.verify(code ?? text, configs, { filename: path }).length;
++      return found;
++    };
++    for (const round of [0, 1]) {
++      time(`round ${round} all three as the guard`, () => verify(pageConfigs()));
++      time(`round ${round} parse alone`, () => {
++        for (const [path, text] of texts) {
++          tseslint.parser.parseForESLint(text, {
++            ecmaFeatures: { jsx: true },
++            filePath: path,
++            loc: true,
++            range: true,
++            tokens: true,
++            comment: true,
++          });
++        }
++        return texts.length;
++      });
++      time(`round ${round} linter no rule`, () => verify([base({})]));
++      time(`round ${round} defaults alone`, () => verify([base({ [RULE]: 'error' })]));
++      time(`round ${round} words alone`, () => verify([base({}), { files: ['client/src/**'], ignores: ['client/src/guard/**', ...LEFT_BE], rules: { [WORDS]: 'error' } }]));
++      time(`round ${round} drafts alone`, () => verify([base({}), { files: ['client/src/**'], rules: { [DRAFTS]: 'error' } }]));
++      time(`round ${round} configuration alone, no code`, () => verify(pageConfigs(), ''));
++    }
++    // The ten files that take longest with all three rules, warm.
++    const linter = new Linter({ configType: 'flat', cwd: ROOT });
++    const each = texts.map(([path, text]) => {
++      const began = performance.now();
++      linter.verify(text, pageConfigs(), { filename: path });
++      return [performance.now() - began, path, text.length] as const;
++    });
++    each.sort((a, b) => b[0] - a[0]);
++    for (const [ms, path, length] of each.slice(0, 10)) lines.push(`file ${path} ms ${ms.toFixed(1)} bytes ${length}`);
++    throw new Error(`probe readings\n${lines.join('\n')}`);
++  });
++});
+diff --git a/crates/repo_rules/src/silent/tests.rs b/crates/repo_rules/src/silent/tests.rs
+index a84e8dfb70..00a6ecd762 100644
+--- a/crates/repo_rules/src/silent/tests.rs
++++ b/crates/repo_rules/src/silent/tests.rs
+@@ -2863,3 +2863,5 @@ fn a_shebang_line_that_holds_what_no_lexer_reads_is_left_out_with_its_byte_order
+     }
+     assert!(missed.is_empty(), "{}", missed.join("\n"));
+ }
++
++mod probe;
+diff --git a/crates/repo_rules/src/silent/tests/probe.rs b/crates/repo_rules/src/silent/tests/probe.rs
+new file mode 100644
+index 0000000000..09f3abc7b1
+--- /dev/null
++++ b/crates/repo_rules/src/silent/tests/probe.rs
+@@ -0,0 +1,118 @@
++//! Measurement only, never merged (work 1332): the guard of defaults as it is beside the same check with the sources
++//! scanned on threads, each source's scan and the findings compared, and the time of each phase. It fails with its
++//! readings so that the run's result carries them.
++
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Instant;
++
++use super::super::*;
++use crate::root;
++
++fn since(t: Instant) -> f64 {
++    t.elapsed().as_secs_f64() * 1000.0
++}
++
++/// Each of `files` read and scanned on `threads` threads, the largest first, given back in the order of `files`; the
++/// guard stops on the first file in that order that cannot be read, as `read_scans` does.
++fn par_scans(files: &[PathBuf], threads: usize) -> Vec<(&PathBuf, Scan)> {
++    let mut order: Vec<(u64, usize)> = (files.iter().enumerate())
++        .map(|(i, path)| (std::fs::metadata(path).map(|m| m.len()).unwrap_or(0), i))
++        .collect();
++    order.sort_by(|a, b| b.cmp(a));
++    let next = AtomicUsize::new(0);
++    let slots: Vec<Mutex<Option<Result<Scan, String>>>> = files.iter().map(|_| Mutex::new(None)).collect();
++    std::thread::scope(|s| {
++        for _ in 0..threads {
++            s.spawn(|| {
++                loop {
++                    let k = next.fetch_add(1, Ordering::Relaxed);
++                    let Some(&(_, i)) = order.get(k) else { break };
++                    let text = text_of(&files[i]);
++                    let one = scan(&text);
++                    *slots[i].lock().expect("a slot") = Some(one);
++                }
++            });
++        }
++    });
++    (files.iter().zip(slots))
++        .map(
++            |(path, slot)| match slot.into_inner().expect("a slot").expect("scanned") {
++                Ok(one) => (path, one),
++                Err(why) => panic!("{}: {why}", path.display()),
++            },
++        )
++        .collect()
++}
++
++/// The whole check, its scans on `threads` threads or as it is where none, with the time of each phase, its findings and
++/// each source's scan.
++fn check(root: &Path, threads: Option<usize>, times: &mut Vec<String>) -> (Vec<String>, Vec<String>) {
++    let whole = Instant::now();
++    let t = Instant::now();
++    let all = tracked(root, &[":(glob)crates/**/*.rs".to_string()]);
++    let files = sources(root);
++    let listing = since(t);
++    let t = Instant::now();
++    let included = includes(&read_passing(&all, calls_include), &all, &files);
++    let include_ms = since(t);
++    let t = Instant::now();
++    let mut scanned = match threads {
++        None => read_scans(&files),
++        Some(n) => par_scans(&files, n),
++    };
++    let scan_ms = since(t);
++    let t = Instant::now();
++    apply_includes(&mut scanned, &included);
++    let test_files = test_entries(&scanned);
++    let found = findings(root, &scanned, &test_files);
++    let rest = since(t);
++    let scans: Vec<String> = (scanned.iter())
++        .map(|(path, one)| format!("{}: {one:?}", path.display()))
++        .collect();
++    times.push(format!(
++        "check threads {threads:?} whole_ms {:.1} listing_ms {listing:.1} includes_ms {include_ms:.1} scan_ms \
++         {scan_ms:.1} rest_ms {rest:.1} files {} all {}",
++        since(whole),
++        files.len(),
++        all.len()
++    ));
++    (found, scans)
++}
++
++#[test]
++fn probe_the_guard_of_defaults_on_threads() {
++    let root = root();
++    let n = std::thread::available_parallelism().map_or(1, |n| n.get());
++    let mut lines = vec![format!("env threads {n}")];
++    let files = sources(&root);
++    let bytes: u64 = (files.iter())
++        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
++        .sum();
++    lines.push(format!("sources {} bytes {bytes}", files.len()));
++    let (base_found, base_scans) = check(&root, None, &mut lines);
++    for round in 0..3 {
++        let ways: [Option<usize>; 3] = if round % 2 == 0 {
++            [None, Some(n), Some(2)]
++        } else {
++            [Some(2), Some(n), None]
++        };
++        for threads in ways {
++            let (found, scans) = check(&root, threads, &mut lines);
++            let differ = (scans.iter().zip(&base_scans)).filter(|(a, b)| a != b).count();
++            lines.push(format!(
++                "round {round} threads {threads:?} findings_same {} scans {} scans_differ {differ}",
++                found == base_found,
++                scans.len()
++            ));
++        }
++        let t = Instant::now();
++        let found = defaults_without_reason(&root);
++        lines.push(format!(
++            "round {round} defaults_without_reason_ms {:.1} same {}",
++            since(t),
++            found == base_found
++        ));
++    }
++    panic!("probe readings\n{}", lines.join("\n"));
++}
+diff --git a/crates/store/tests/all/store/mod.rs b/crates/store/tests/all/store/mod.rs
+index e3bbdd0b8f..0adcfa1745 100644
+--- a/crates/store/tests/all/store/mod.rs
++++ b/crates/store/tests/all/store/mod.rs
+@@ -35,6 +35,7 @@ mod scopes;
+ mod talk_edges;
+ mod talks;
+ mod versions;
++mod probe;
+ 
+ use std::collections::{BTreeMap, BTreeSet};
+ use std::path::{Path, PathBuf};
+diff --git a/crates/store/tests/all/store/probe.rs b/crates/store/tests/all/store/probe.rs
+new file mode 100644
+index 0000000000..d249991961
+--- /dev/null
++++ b/crates/store/tests/all/store/probe.rs
+@@ -0,0 +1,172 @@
++//! Measurement only, never merged (work 1332): where the tests that build a file of an earlier version spend their
++//! time. One test, which fails with its readings so that the run's result carries them.
++
++use std::time::Instant;
++
++use super::opening::{SCHEMA_1, kept_in, migrate_before};
++use super::*;
++
++fn since(t: Instant) -> f64 {
++    t.elapsed().as_secs_f64() * 1000.0
++}
++
++/// The first schema brought through every migration: on a file outside a transaction (`autocommit`), the same with the
++/// file's syncs off (`sync_off`), in one transaction (`one_transaction`), or in memory (`memory`).
++fn chain(mode: &str) -> f64 {
++    let db = Db::new();
++    let file = if mode == "memory" {
++        Connection::open_in_memory()
++    } else {
++        Connection::open(&db.path)
++    }
++    .expect("the database opens");
++    if mode == "sync_off" {
++        file.pragma_update(None, "synchronous", "OFF").expect("syncs off");
++    }
++    let began = Instant::now();
++    let tx = mode == "one_transaction";
++    if tx {
++        file.execute_batch("BEGIN IMMEDIATE").expect("begin");
++    }
++    file.execute_batch(SCHEMA_1).expect("the first schema is made");
++    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
++        .expect("its version is written");
++    store::bring(&file, &store::known(), None).expect("the migrations run");
++    if tx {
++        file.execute_batch("COMMIT").expect("commit");
++    }
++    since(began)
++}
++
++/// In one transaction: the first schema and the bridge with the older half of the migrations, then the newer half.
++fn halves() -> (f64, f64, usize) {
++    let db = Db::new();
++    let file = Connection::open(&db.path).expect("the database opens");
++    let names = store::migration_names();
++    let half = names.len() / 2;
++    file.execute_batch("BEGIN IMMEDIATE").expect("begin");
++    let began = Instant::now();
++    file.execute_batch(SCHEMA_1).expect("the first schema is made");
++    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
++        .expect("its version is written");
++    store::bring(&file, &store::known(), Some(names[half])).expect("the older half runs");
++    let older = since(began);
++    let began = Instant::now();
++    store::bring(&file, &store::known(), None).expect("the newer half runs");
++    let newer = since(began);
++    file.execute_batch("COMMIT").expect("commit");
++    (older, newer, half)
++}
++
++/// The phases of a test that builds a file before the migration at `minute`: the new file with a work, the old file's
++/// chain outside a transaction or in one, `kept_in` whole as the tests make it, and opening the old file.
++fn kept(minute: &str, tx: bool) -> String {
++    let began = Instant::now();
++    let new = Db::new();
++    {
++        let mut store = new.open();
++        let number = first_work(&mut store);
++        store.save(number, &Work::default()).expect("the work is saved");
++    }
++    let new_ms = since(began);
++    let old = Db::new();
++    let began = Instant::now();
++    {
++        let file = Connection::open(&old.path).expect("the database opens");
++        if tx {
++            file.execute_batch("BEGIN IMMEDIATE").expect("begin");
++        }
++        file.execute_batch(SCHEMA_1).expect("the first schema is made");
++        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
++            .expect("its version is written");
++        migrate_before(&file, minute);
++        if tx {
++            file.execute_batch("COMMIT").expect("commit");
++        }
++    }
++    let chain_ms = since(began);
++    let began = Instant::now();
++    let (old, _new) = kept_in(minute, &Work::default());
++    let kept_ms = since(began);
++    let began = Instant::now();
++    old.open();
++    let open_ms = since(began);
++    format!(
++        "kept {minute} chain_in_transaction {tx} new_ms {new_ms:.1} chain_ms {chain_ms:.1} kept_in_whole_ms {kept_ms:.1} \
++         open_old_ms {open_ms:.1}"
++    )
++}
++
++/// The test that brings a file through each migration in a connection of its own, outside a transaction or with each
++/// in one.
++fn each_alone(tx: bool) -> f64 {
++    let old = Db::new();
++    {
++        let file = Connection::open(&old.path).expect("the database opens");
++        file.execute_batch(SCHEMA_1).expect("the first schema is made");
++        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
++            .expect("its version is written");
++    }
++    let names = store::migration_names();
++    let began = Instant::now();
++    for (place, _) in names.iter().enumerate() {
++        let file = Connection::open(&old.path).expect("the database opens");
++        if tx {
++            file.execute_batch("BEGIN IMMEDIATE").expect("begin");
++        }
++        match names.get(place + 1) {
++            Some(next) => migrate_before(&file, &next[..12]),
++            None => store::bring(&file, &store::known(), None).expect("the last migration runs"),
++        }
++        if tx {
++            file.execute_batch("COMMIT").expect("commit");
++        }
++    }
++    since(began)
++}
++
++#[test]
++fn probe_where_a_file_of_an_earlier_version_spends_its_time() {
++    let mut lines = Vec::new();
++    let probe = Db::new();
++    let file = Connection::open(&probe.path).expect("the database opens");
++    let sync: i64 = file.query_row("PRAGMA synchronous", [], |r| r.get(0)).expect("sync");
++    let journal: String = file
++        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
++        .expect("journal");
++    lines.push(format!(
++        "env threads {:?} temp {} synchronous {sync} journal {journal} migrations {}",
++        std::thread::available_parallelism().map(|n| n.get()),
++        std::env::temp_dir().display(),
++        store::migration_names().len()
++    ));
++    if let Ok(mounts) = std::fs::read_to_string("/proc/mounts") {
++        for line in mounts
++            .lines()
++            .filter(|l| l.split(' ').nth(1).is_some_and(|m| m == "/" || m == "/tmp"))
++        {
++            lines.push(format!("mount {line}"));
++        }
++    }
++    for round in 0..3 {
++        for mode in ["autocommit", "sync_off", "one_transaction", "memory"] {
++            lines.push(format!("chain round {round} mode {mode} ms {:.1}", chain(mode)));
++        }
++        let (older, newer, half) = halves();
++        lines.push(format!(
++            "halves round {round} older_ms {older:.1} newer_ms {newer:.1} half {half}"
++        ));
++        for minute in ["202611101530", "202611261700", "202612151200"] {
++            for tx in [false, true] {
++                lines.push(format!("round {round} {}", kept(minute, tx)));
++            }
++        }
++        for tx in [false, true] {
++            lines.push(format!(
++                "each_alone round {round} in_transaction {tx} ms {:.1}",
++                each_alone(tx)
++            ));
++        }
++    }
++    panic!("probe readings\n{}", lines.join("\n"));
++}

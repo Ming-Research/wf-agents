@@ -5,7 +5,7 @@ use store::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 
-use super::opening::{SCHEMA_1, all_migrations, done, migrate_before};
+use super::opening::{all_migrations, done, first_schema_in, migrate_before};
 use super::*;
 
 fn read(project: &str, workflow: &str, at: u64, state: NightlyState) -> NightlyRead {
@@ -141,9 +141,7 @@ fn a_file_of_the_version_before_the_nightly_readings_opens_with_none_and_keeps_n
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611301400");
         let has: bool = file
             .query_row(
@@ -187,9 +185,7 @@ fn a_file_of_the_version_before_off_and_not_due_keeps_its_readings_and_keeps_bot
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(
             &file,
             "202612120830-keep-a-nightly-reading-that-the-workflow-is-off-or-not-yet-due",
@@ -221,9 +217,7 @@ fn a_file_of_the_version_before_keeps_a_not_due_reading_after_the_migration() {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(
             &file,
             "202612120830-keep-a-nightly-reading-that-the-workflow-is-off-or-not-yet-due",

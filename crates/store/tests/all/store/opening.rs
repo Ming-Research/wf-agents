@@ -123,7 +123,34 @@ fn a_file_with_tables_and_no_record_of_migrations_is_refused() {
 /// The first schema of the store, as databases were made with it before a pause said who paused the work and why: it
 /// has the table `schema_version`, which the migrations no longer keep, so that a file made with it is a database of the
 /// old numbering, which opening brings to the record of the migrations by name.
-pub(crate) const SCHEMA_1: &str = include_str!("schema-1.sql");
+const SCHEMA_1: &str = include_str!("schema-1.sql");
+
+/// Runs `make` on the file in one transaction, as the store brings a file to its schema (`Store::start`). Outside a
+/// transaction every statement is a transaction of its own that the disk syncs, about a millisecond each, and a file
+/// brought by the 104 migrations is some 460 statements: 570 ms there against 64 ms in one transaction, which is the
+/// store's own way (`research/slow-growing-tests-measured.md`).
+pub(crate) fn in_one_transaction<T>(file: &Connection, make: impl FnOnce(&Connection) -> T) -> T {
+    let tx = file.unchecked_transaction().expect("the transaction begins");
+    let made = make(&tx);
+    tx.commit().expect("the transaction commits");
+    made
+}
+
+/// Makes the first schema in a file and gives it the version 1, as the program kept it before the migrations had names.
+pub(crate) fn first_schema_in(file: &Connection) {
+    in_one_transaction(file, |file| {
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+    });
+}
+
+/// Brings a file by the migrations that come before `stop`, or by all it lacks where there is none, in one transaction.
+pub(crate) fn bring_in_one_transaction(file: &Connection, stop: Option<&str>) {
+    in_one_transaction(file, |file| {
+        store::bring(file, &store::known(), stop).expect("the migrations run");
+    });
+}
 
 /// What a table is made of: its columns, with their types, whether they may be null, their defaults and their places in
 /// the keys; its indexes, each by the columns it covers and whether it is unique, a primary key's or one made by a
@@ -201,7 +228,7 @@ pub(crate) fn migration(prefix: &str) -> &'static str {
 
 /// Brings a file that holds the first schema and its version to what it was before the migration `prefix` names.
 pub(crate) fn migrate_before(file: &Connection, prefix: &str) {
-    store::bring(file, &store::known(), Some(migration(prefix))).expect("the migrations run");
+    bring_in_one_transaction(file, Some(migration(prefix)));
 }
 
 /// The names of the migrations a database says were done to it.
@@ -425,14 +452,18 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
         // The rows are copied table by table, in no order of what they name.
         file.pragma_update(None, "foreign_keys", "OFF")
             .expect("the foreign keys are let be");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, minute);
         let path = new.path.to_str().expect("the path is text");
         file.execute("ATTACH DATABASE ?1 AS new", [path])
             .expect("the new file is attached");
-        for table in dump(&old.path).into_keys().filter(|t| t != "migrations") {
+        // The tables are listed before the copy begins: the listing reads the file by a connection of its own.
+        let tables: Vec<String> = dump(&old.path).into_keys().filter(|t| t != "migrations").collect();
+        // One transaction for the copy, as the store brings a file in one; `file` is the transaction, which a
+        // connection's methods are called on.
+        let tx = file.unchecked_transaction().expect("the transaction begins");
+        let file = &tx;
+        for table in tables {
             // A table a new file no longer has holds no row of it: `owner_read` of the files before what the owner
             // follows was kept is replaced by what that keeps, and a file made with it keeps no reads;
             // `observations_read` is dropped by a migration, which nothing ever wrote a row to; the tables of the three
@@ -512,6 +543,7 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
             )
             .expect("the rows are copied");
         }
+        tx.commit().expect("the transaction commits");
     }
     (old, new)
 }
@@ -553,9 +585,7 @@ fn a_file_before_the_owners_choice_for_the_works_was_kept_with_a_stop_is_migrate
     drop(new.open());
     {
         let file = Connection::open(&old.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202612111000");
         file.execute(
             "INSERT INTO stops (what, time) VALUES ('Asked', 1000), ('Now', 2000), ('Over', 3000)",
@@ -1288,9 +1318,7 @@ fn before_the_text_was_kept_in_the_row(minute: &str) -> Connection {
     let file = Connection::open_in_memory().expect("the database opens");
     file.pragma_update(None, "foreign_keys", "OFF")
         .expect("the foreign keys are let be");
-    file.execute_batch(SCHEMA_1).expect("the first schema is made");
-    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-        .expect("its version is written");
+    first_schema_in(&file);
     migrate_before(&file, minute);
     let back = work::Back::Returned {
         dealt_with: Vec::new(),
@@ -1793,9 +1821,7 @@ fn a_file_before_the_taking_of_an_account_was_recorded_is_migrated_keeping_its_a
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611221600");
         assert_eq!(done(&db.path), done_before("202611221600"));
         for (name, what, time) in [("work", "Added", 1), ("home", "Added", 2), ("home", "Taken", 3)] {
@@ -1840,9 +1866,7 @@ fn a_file_before_each_of_the_migrations_is_brought_to_the_current_one_as_it_is_o
     let old = Db::new();
     {
         let file = Connection::open(&old.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
     }
     let names = store::migration_names();
     for (place, name) in names.iter().enumerate() {
@@ -1850,7 +1874,7 @@ fn a_file_before_each_of_the_migrations_is_brought_to_the_current_one_as_it_is_o
         let next = names.get(place + 1).map(|next| &next[..12]);
         match next {
             Some(next) => migrate_before(&file, next),
-            None => store::bring(&file, &store::known(), None).expect("the last migration runs"),
+            None => bring_in_one_transaction(&file, None),
         }
         assert_eq!(done(&old.path), all_migrations()[..=place], "after {name}");
     }
@@ -1876,9 +1900,7 @@ fn an_item_kept_before_items_had_levels_is_opened_at_none() {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611102304");
         file.execute("INSERT INTO items (title, added) VALUES ('kept before', 5)", [])
             .expect("an item is kept");
@@ -1911,9 +1933,7 @@ fn an_item_kept_before_items_had_projects_is_opened_with_none() {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611141700");
         assert_eq!(done(&db.path), done_before("202611141700"));
         file.execute(
@@ -1950,9 +1970,7 @@ fn an_item_kept_before_items_could_continue_anything_is_opened_continuing_nothin
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611221200");
         assert_eq!(done(&db.path), done_before("202611221200"));
         file.execute(
@@ -2004,9 +2022,7 @@ fn a_migration_that_fails_leaves_the_file_as_it_was() {
 /// A file made with the first version of the schema, which holds one item.
 fn made_with_the_first_version(path: &Path) {
     let file = Connection::open(path).expect("the database opens");
-    file.execute_batch(SCHEMA_1).expect("the first schema is made");
-    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-        .expect("its version is written");
+    first_schema_in(&file);
     file.execute("INSERT INTO items (number, title, added) VALUES (1, 'kept', 1)", [])
         .expect("an item is kept");
 }
@@ -2101,9 +2117,7 @@ fn the_choice_for_the_works_kept_with_a_stop_is_one_of_two_words_in_a_new_file_a
     drop(new.open());
     {
         let file = Connection::open(&old.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202612111000");
     }
     drop(old.open());

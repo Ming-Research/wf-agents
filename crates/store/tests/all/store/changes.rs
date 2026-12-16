@@ -6,7 +6,7 @@
 use rusqlite::params;
 use store::{Change, Continues, Fault, ItemChange, ItemNumber};
 
-use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before};
+use super::opening::{all_migrations, done, done_before, first_schema_in, migrate_before};
 use super::*;
 
 #[test]
@@ -281,9 +281,7 @@ fn a_file_before_each_change_of_an_item_was_kept_keeps_each_level_change_as_a_ch
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611111830");
         assert_eq!(done(&db.path), done_before("202611111830"));
         file.execute("INSERT INTO items (title, added, level) VALUES ('kept', 5, '1')", [])
@@ -335,9 +333,7 @@ fn a_file_before_the_observations_of_the_returns_were_kept_keeps_its_cancel_its_
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611141600");
         assert_eq!(done(&db.path), done_before("202611141600"));
         file.execute("INSERT INTO items (title, added, level) VALUES ('kept', 5, '1')", [])

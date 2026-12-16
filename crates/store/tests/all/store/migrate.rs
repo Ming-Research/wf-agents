@@ -5,7 +5,7 @@
 
 use store::{Backups, Fault, LEGACY_LAST, Migration, Observations, Talks, before_migration, bring};
 
-use super::opening::{SCHEMA_1, all_migrations, done, shape};
+use super::opening::{all_migrations, bring_in_one_transaction, done, first_schema_in, shape};
 use super::*;
 
 // A list of migrations to try the rules on, which are written without the program's own: `c` needs what `b` makes, so
@@ -137,9 +137,7 @@ fn a_database_with_tables_and_no_record_is_refused_by_the_migrations() {
 /// A file with the first schema at version 1, as the program kept it before the migrations had names.
 fn first_schema(path: &Path) -> Connection {
     let file = Connection::open(path).expect("the database opens");
-    file.execute_batch(SCHEMA_1).expect("the first schema is made");
-    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-        .expect("its version is written");
+    first_schema_in(&file);
     file
 }
 
@@ -147,7 +145,7 @@ fn first_schema(path: &Path) -> Connection {
 fn brought_before(file: &Connection, done: usize) {
     let known = store::known();
     let stop = known.get(done).map(|m| m.name);
-    bring(file, &known, stop).expect("the migrations run");
+    bring_in_one_transaction(file, stop);
 }
 
 /// A file made as the program kept it before the migrations had names: the first schema, brought by the migrations
@@ -222,10 +220,8 @@ fn a_file_that_lacks_the_name_of_the_last_migration_is_copied_and_brought_curren
     let old = Db::new();
     {
         let file = Connection::open(&old.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
-        store::bring(&file, &store::known(), Some(last)).expect("the migrations before the last run");
+        first_schema_in(&file);
+        bring_in_one_transaction(&file, Some(last));
     }
     let before = dump(&old.path);
     assert_eq!(done(&old.path).len() + 1, all_migrations().len());

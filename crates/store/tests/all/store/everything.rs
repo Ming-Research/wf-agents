@@ -9,7 +9,7 @@ use store::{
     SlotsRecord, StopAct, StopRecord, Switch, WorkHead, migration_names,
 };
 
-use super::opening::{SCHEMA_1, all_migrations, done, done_before, migrate_before, shape};
+use super::opening::{all_migrations, done, done_before, first_schema_in, migrate_before, shape};
 use super::*;
 
 #[test]
@@ -94,9 +94,7 @@ fn a_row_of_the_slots_every_project_shared_is_read_with_no_project_and_one_kept_
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         // The file as it was before the migration that keeps the project of each row of the slots.
         migrate_before(&file, "202612061200");
         assert_eq!(done(&db.path), done_before("202612061200"));
@@ -206,9 +204,7 @@ fn a_file_made_before_the_switch_of_keeping_sessions_warm_was_kept_opens_keeping
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
     }
     let store = db.open();
     assert_eq!(store.keeping_warm(), Ok(true));
@@ -221,9 +217,7 @@ fn a_pause_of_everything_kept_before_it_said_who_set_it_is_read_as_the_owners() 
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         // The file as it was before the migration that says who paused everything.
         migrate_before(&file, "202611112000");
         for (paused, at) in [(1, 0), (0, 1000), (1, 2000)] {
@@ -254,9 +248,7 @@ fn a_file_made_before_the_pause_of_everything_was_kept_opens_with_none() {
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
     }
     let store = db.open();
     assert_eq!(store.retired_pauses(), Ok(Vec::new()));
@@ -408,9 +400,7 @@ fn an_account_added_in_a_file_made_before_its_kind_was_kept_is_read_as_a_token()
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         // The file as it was before the migration that keeps the kind of each account added.
         migrate_before(&file, "202611302100");
         for (n, name, what, taker, left_resets) in [
@@ -479,9 +469,7 @@ fn an_account_added_in_a_file_made_before_its_program_was_kept_is_given_the_prog
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202612081000");
         let launches = [
             (
@@ -823,9 +811,7 @@ fn the_accounts_of_a_file_that_lacks_migrations_the_program_has_are_read_as_the_
     let db = Db::new();
     let kept = {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611302100");
         keep_accounts_of_the_first_schema(&file)
     };
@@ -854,9 +840,7 @@ fn the_accounts_of_a_file_that_lacks_migrations_are_read_with_those_in_its_log_w
     let db = Db::new();
     let file = Connection::open(&db.path).expect("the database opens");
     file.execute_batch("PRAGMA journal_mode = wal").expect("a log is kept");
-    file.execute_batch(SCHEMA_1).expect("the first schema is made");
-    file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-        .expect("its version is written");
+    first_schema_in(&file);
     migrate_before(&file, "202611302100");
     let kept = keep_accounts_of_the_first_schema(&file);
     let mut log = db.path.clone().into_os_string();
@@ -884,9 +868,7 @@ fn the_works_of_a_file_that_lacks_migrations_the_program_has_are_read_as_the_ope
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611302100");
         for (number, flow) in [(1, "judged"), (2, "other")] {
             file.execute(
@@ -977,9 +959,7 @@ fn a_file_before_the_switches_were_kept_in_one_table_keeps_the_rows_of_its_three
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611291300");
         assert_eq!(done(&db.path), done_before("202611291300"));
         // Each table is written in its own order, the times of the three interleaved, and two rows of two tables at one
@@ -1154,9 +1134,7 @@ fn the_accounts_of_a_file_made_before_they_could_be_marked_are_kept_and_the_migr
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202612111400-keep-whether-the-engine-may-move-to-each-account");
         for (n, name, what, kind, program, taker, left_resets) in [
             (1, "work", "Added", Some("Token"), Some("claude"), "Owner", None),

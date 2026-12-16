@@ -4,8 +4,9 @@ For: the work of item #976, which lowers the cost of the tests that read every s
 defaults and of names, and the check of test modules, in the crate `repo_rules`), and its reviewers. The implementation
 checks its results and its times with the same harness; its before and after in instructions are counted on the NUC
 by the declared measurement `test-instructions` (#990, merged in 1c2b41e88), as #948's question `counters` was answered.
-Kept: while the guards read the sources as the work of #976 leaves them; a work that changes how they read deletes it
-or measures again.
+Kept: while each source is scanned as the work of #976 leaves it; a work that changes how a source is scanned deletes it
+or measures again. That the guard of defaults and the check of test modules read the sources on every thread is
+`research/slow-growing-tests-measured.md`'s.
 Written: 2026-12-11; the second run of instructions and the head not counted, 2026-12-12.
 
 ## The question

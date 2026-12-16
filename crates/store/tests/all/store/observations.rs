@@ -1159,11 +1159,8 @@ fn the_current_observation_rows_agree_after_migration_and_live_writes() {
     let new = Db::new();
     drop(new.open());
     let file = Connection::open(&old.path).expect("the old database opens");
-    file.execute_batch(super::opening::SCHEMA_1)
-        .expect("the first schema is made");
-    file.execute("INSERT INTO schema_version VALUES (1)", [])
-        .expect("its version is written");
-    store::bring(&file, &store::known(), Some("202612121500")).expect("the earlier migrations run");
+    super::opening::first_schema_in(&file);
+    super::opening::bring_in_one_transaction(&file, Some("202612121500"));
     drop(file);
 
     for db in [&old, &new] {

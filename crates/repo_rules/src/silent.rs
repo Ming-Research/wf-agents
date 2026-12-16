@@ -24,7 +24,9 @@
 //! reads it): the files `git ls-files` gives under `crates/` less those its `tests.rs` and `tests/` patterns name, less
 //! each file a `#[cfg(test)] mod name;` names. A declaration, a file or a source that cannot be read, a source
 //! that does not parse, a source with a `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, and no source at all,
-//! stop the guard. It reports every place in one message.
+//! stop the guard, which names every such source at once. It reports every place in one message. The sources are read
+//! and scanned on as many threads as the machine has, and the results are put in the order of the files, so the
+//! findings are the same as one thread gives (`read_each`).
 //!
 //! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks only that claim. Its
 //! test `every_test_module_is_a_declared_test_path` checks that each test module that a crate declares by
@@ -54,6 +56,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use proc_macro2::{Delimiter, Group, Spacing, TokenStream, TokenTree};
 use syn::punctuated::Punctuated;
@@ -1288,21 +1291,65 @@ fn sources_of(root: &Path, tests: &[String]) -> Vec<PathBuf> {
     tracked(root, &specs)
 }
 
-/// Each of `files` read and scanned, or the guard stopped where one cannot be read.
+/// Each of `files` read and scanned, or the guard stopped where any cannot be read, naming each.
 fn read_scans(files: &[PathBuf]) -> Vec<(&PathBuf, Scan)> {
-    read_with(files, scan)
+    read_each(files, |text| Some(scan(text)))
 }
 
-/// Each of `files` read by `read`, or the guard stopped where one cannot be read; the message names the file.
-fn read_with(files: &[PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(&PathBuf, Scan)> {
-    let mut scanned: Vec<(&PathBuf, Scan)> = Vec::new();
-    for path in files {
-        let text = text_of(path);
-        match read(&text) {
-            Ok(one) => scanned.push((path, one)),
-            Err(why) => panic!("{}: {why}", path.display()),
+/// The scan of each of `files` that `read` gives one for, in the order of `files`; `read` gives none for a source it
+/// passes over. The sources are read and scanned on as many threads as the machine has, the largest first, each
+/// thread taking the next source as it finishes one: a source is read by one thread alone and its scan does not depend
+/// on another's, so the result is the sequential one. The guard stops where a source cannot be read or `read` refuses
+/// it, with a line `<path>: <why>` for each such source in the order of `files`; a thread that panics gives its panic
+/// to the caller.
+fn read_each(files: &[PathBuf], read: impl Fn(&str) -> Option<Result<Scan, String>> + Sync) -> Vec<(&PathBuf, Scan)> {
+    // default: where the machine does not say how many threads it has, one thread reads the sources, and the result
+    // is the same.
+    let available = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = available.min(files.len()).max(1);
+    // default: a source whose size cannot be read counts as empty and is read last; the read that follows names it
+    // if it fails.
+    let size = |path: &PathBuf| std::fs::metadata(path).map_or(0, |meta| meta.len());
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_key(|&index| std::cmp::Reverse(size(&files[index])));
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut done: Vec<(usize, Result<Option<Scan>, String>)> = Vec::new();
+        while let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let path = &files[index];
+            let outcome = match std::fs::read_to_string(path) {
+                Ok(text) => match read(&text) {
+                    Some(Ok(one)) => Ok(Some(one)),
+                    Some(Err(why)) => Err(format!("{}: {why}", path.display())),
+                    None => Ok(None),
+                },
+                Err(e) => Err(format!("{}: {e}", path.display())),
+            };
+            done.push((index, outcome));
+        }
+        done
+    };
+    let mut outcomes: Vec<(usize, Result<Option<Scan>, String>)> = Vec::with_capacity(files.len());
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        for handle in handles {
+            match handle.join() {
+                Ok(done) => outcomes.extend(done),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+    });
+    outcomes.sort_by_key(|(index, _)| *index);
+    let mut scanned = Vec::new();
+    let mut refused = Vec::new();
+    for (index, outcome) in outcomes {
+        match outcome {
+            Ok(Some(one)) => scanned.push((&files[index], one)),
+            Ok(None) => {}
+            Err(why) => refused.push(why),
         }
     }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
     scanned
 }
 
@@ -1640,17 +1687,10 @@ struct Included {
 }
 
 /// Each source of `all` whose text `wanted` passes, read for the modules it declares and the files it includes, or the
-/// guard stopped where one cannot be read; the message names the file. A source is read from its text once.
-fn read_passing(all: &[PathBuf], wanted: impl Fn(&str) -> bool) -> Vec<(&PathBuf, Scan)> {
-    let mut scanned = Vec::new();
-    for path in all {
-        let text = text_of(path);
-        if wanted(&text) {
-            let one = read_declarations(&text).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
-            scanned.push((path, one));
-        }
-    }
-    scanned
+/// guard stopped where any cannot be read, naming each. A source is read from its text once, on every thread
+/// (`read_each`).
+fn read_passing(all: &[PathBuf], wanted: impl Fn(&str) -> bool + Sync) -> Vec<(&PathBuf, Scan)> {
+    read_each(all, |text| wanted(text).then(|| read_declarations(text)))
 }
 
 /// The files that the `include!`s of the sources `scanned` hold (each with a string literal for its path, from the

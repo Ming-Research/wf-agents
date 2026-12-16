@@ -4,7 +4,7 @@
 //! count of the calls to the model a try made is `model_calls`. A tool's own tables keep `call`. How a work's halts are
 //! kept and read back is held by the tests of the module `round_trip`.
 
-use super::opening::{SCHEMA_1, all_migrations, done, migrate_before, shape};
+use super::opening::{all_migrations, done, first_schema_in, migrate_before, shape};
 use super::*;
 
 /// The rows of a table as text, one for each row, the columns in the order asked for, in the order of `order`.
@@ -32,9 +32,7 @@ fn a_file_made_before_a_halt_was_named_is_brought_here_with_every_row_it_held_an
         let file = Connection::open(&db.path).expect("the database opens");
         file.pragma_update(None, "foreign_keys", "OFF")
             .expect("the foreign keys are let be");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202612041500");
         assert_eq!(
             done(&db.path),

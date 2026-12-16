@@ -205,10 +205,7 @@ fn a_file_before_who_did_each_thing_was_kept_reads_every_old_act_as_not_known_an
     let minute = "202612041210";
     let before = {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(super::opening::SCHEMA_1)
-            .expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        super::opening::first_schema_in(&file);
         migrate_before(&file, minute);
         assert_eq!(done(&db.path), done_before(minute));
         file.execute("INSERT INTO items (title, added, level) VALUES ('kept', 5, '1')", [])

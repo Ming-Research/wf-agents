@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use store::{EndHow, KeptFlow, LaunchEnd, LaunchRecord};
 use work::LaunchId;
 
-use super::opening::{SCHEMA_1, all_migrations, done, migrate_before};
+use super::opening::{all_migrations, done, first_schema_in, migrate_before};
 use super::*;
 
 /// A launch at this time, with this settings text, of the flows named by name and version.
@@ -214,9 +214,7 @@ fn a_file_made_before_launches_were_kept_gets_the_tables_and_the_moments_column(
     let db = Db::new();
     {
         let file = Connection::open(&db.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202612040000");
         let has: bool = file
             .query_row(

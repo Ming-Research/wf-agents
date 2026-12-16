@@ -375,6 +375,74 @@ fn a_file_of_the_list_that_cannot_be_read_is_named_and_stops_the_guard() {
     unreasoned(dir.path(), &[dir.path().join("no-such-source.rs")], &[]);
 }
 
+/// What `read` panics with, as text.
+fn panic_message<T>(read: impl FnOnce() -> T) -> String {
+    let panic = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)) {
+        Ok(_) => panic!("the read did not stop the guard"),
+        Err(panic) => panic,
+    };
+    match panic.downcast::<String>() {
+        Ok(message) => *message,
+        Err(_) => panic!("the guard stopped with a message that is no text"),
+    }
+}
+
+#[test]
+fn every_file_of_the_list_that_cannot_be_read_or_does_not_parse_is_named_in_one_stop() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        path
+    };
+    let broken = write("broken.rs", "fn f( {");
+    let fine = write("fine.rs", "fn g() {}\n");
+    let gone = dir.path().join("gone.rs");
+    let also_broken = write("also_broken.rs", "struct S {");
+    let files = [broken.clone(), fine, gone.clone(), also_broken.clone()];
+    // The stop names each of the three files that fail, one to a line, in the order of the list, and not the file that
+    // reads; the same by each of the two readings that share the threads.
+    let named = [broken, gone, also_broken];
+    for message in [
+        panic_message(|| read_scans(&files)),
+        panic_message(|| read_passing(&files, |_| true)),
+    ] {
+        let lines: Vec<&str> = message.lines().collect();
+        assert_eq!(lines.len(), named.len(), "{message}");
+        for (line, path) in lines.iter().zip(&named) {
+            assert!(
+                line.starts_with(&format!("{}: ", path.display())),
+                "{line} does not name {}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_scans_come_back_in_the_order_of_the_files_whatever_their_sizes() {
+    // Three sources of growing size with a place that needs a reason each, on lines that differ, listed with the
+    // largest last: a reading that gives its results in the order the sources were taken (the largest first) or
+    // finished gives the three in another order.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let place = "fn f(o: Option<u8>) -> u8 { o.unwrap_or(0) }\n";
+    let write = |name: &str, padding: usize| {
+        let path = dir.path().join(name);
+        let text = format!("{}{place}", "// padding\n".repeat(padding));
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        path
+    };
+    let files = [write("small.rs", 0), write("middle.rs", 3), write("large.rs", 400)];
+    let scanned = read_scans(&files);
+    let seen: Vec<(&PathBuf, Vec<usize>)> = (scanned.iter())
+        .map(|(path, one)| (*path, one.missing.iter().map(|(line, _)| *line).collect()))
+        .collect();
+    assert_eq!(
+        seen,
+        vec![(&files[0], vec![1]), (&files[1], vec![4]), (&files[2], vec![401])]
+    );
+}
+
 #[test]
 #[should_panic(expected = "wf-agents.toml")]
 fn a_declaration_that_cannot_be_read_stops_the_guard() {

@@ -1,0 +1,194 @@
+diff --git a/client/src/guard/page-scan.probe-worker.mjs b/client/src/guard/page-scan.probe-worker.mjs
+new file mode 100644
+index 0000000000..a945a5ab9d
+--- /dev/null
++++ b/client/src/guard/page-scan.probe-worker.mjs
+@@ -0,0 +1,47 @@
++// Measurement only, never merged (work 1332): a worker that scans its share of the page's sources as the guard does and
++// says how long its loading and its whole took.
++
++import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { parentPort, workerData } from 'node:worker_threads';
++
++const began = performance.now();
++const { Linter } = await import('eslint');
++const { default: tseslint } = await import('typescript-eslint');
++let rules = {};
++let rulesError = null;
++if (workerData.rules) {
++  try {
++    rules = {
++      'default-reason': (await import(`${workerData.dir}default-reason.ts`)).defaultReason,
++      'words-in-the-catalogue': (await import(`${workerData.dir}words-in-the-catalogue.ts`)).wordsInTheCatalogue,
++      'kept-text-fields': (await import(`${workerData.dir}kept-text-fields.ts`)).keptTextFields,
++    };
++  } catch (e) {
++    rulesError = String(e);
++    rules = {};
++  }
++}
++const loaded = performance.now() - began;
++const withRules = Object.keys(rules).length === 3;
++const configs = [
++  {
++    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
++    languageOptions: { parser: tseslint.parser, parserOptions: { ecmaFeatures: { jsx: true } } },
++    linterOptions: { noInlineConfig: true },
++    plugins: { wf: { rules } },
++    rules: withRules ? { 'wf/default-reason': 'error' } : {},
++  },
++  ...(withRules
++    ? [
++        { files: ['client/src/**'], ignores: ['client/src/guard/**', ...workerData.left], rules: { 'wf/words-in-the-catalogue': 'error' } },
++        { files: ['client/src/**'], rules: { 'wf/kept-text-fields': 'error' } },
++      ]
++    : []),
++];
++const linter = new Linter({ configType: 'flat', cwd: workerData.root });
++let found = 0;
++for (const path of workerData.files) {
++  found += linter.verify(readFileSync(join(workerData.root, path), 'utf8'), configs, { filename: path }).length;
++}
++parentPort.postMessage({ loaded, ms: performance.now() - began, found, withRules, rulesError });
+diff --git a/client/src/guard/page-scan.probe.test.ts b/client/src/guard/page-scan.probe.test.ts
+new file mode 100644
+index 0000000000..a33d470da8
+--- /dev/null
++++ b/client/src/guard/page-scan.probe.test.ts
+@@ -0,0 +1,135 @@
++// Measurement only, never merged (work 1332): the scan of the page's sources on worker threads against the scan in the
++// test's own thread, and the parse with and without JSDoc. One test, which fails with its readings so that the run's
++// result carries them. It first waits for the page's guard, which a request runs beside it, to end.
++
++import { execFileSync } from 'node:child_process';
++import { readFileSync } from 'node:fs';
++import { availableParallelism } from 'node:os';
++import { dirname, join, resolve } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { Worker } from 'node:worker_threads';
++
++import { Linter } from 'eslint';
++import { parse } from 'smol-toml';
++import tseslint from 'typescript-eslint';
++import { describe, it } from 'vitest';
++
++import { defaultReason } from './default-reason';
++import { keptTextFields } from './kept-text-fields';
++import { wordsInTheCatalogue } from './words-in-the-catalogue';
++
++const RULE = 'wf/default-reason';
++const WORDS = 'wf/words-in-the-catalogue';
++const DRAFTS = 'wf/kept-text-fields';
++const LEFT_BE = [
++  'client/src/words.ts',
++  'client/src/works/words.ts',
++  'client/src/console/mock.ts',
++  'client/src/console/fake.ts',
++  'client/src/console/architect.fixtures.ts',
++  'client/src/console/replies.fixtures.ts',
++  'client/src/system/settings/harness.tsx',
++  'client/src/no-unstubbed-fetch.ts',
++];
++const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
++
++function sources(root: string): string[] {
++  const table = parse(readFileSync(join(root, 'wf-agents.toml'), 'utf8')) as unknown as { tests: { paths: string[] } };
++  const excluding = (spec: string): string => {
++    const open = spec.startsWith(':(') ? spec.indexOf(')') : -1;
++    return open < 0 ? `:(exclude)${spec}` : `:(exclude,${spec.slice(2, open)})${spec.slice(open + 1)}`;
++  };
++  const specs = [
++    ...['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs'].map((extension) => `:(glob)client/**/*.${extension}`),
++    ...table.tests.paths.map(excluding),
++  ];
++  const listed = execFileSync('git', ['-C', root, 'ls-files', '-z', '--', ...specs], { encoding: 'utf8', maxBuffer: 64 << 20 });
++  return listed.split('\0').filter((name) => name !== '').map((name) => join(root, name));
++}
++
++const pageConfigs = (jsDoc?: 'none'): Linter.Config[] => [
++  {
++    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
++    languageOptions: {
++      parser: tseslint.parser as unknown as Linter.Parser,
++      parserOptions: jsDoc === undefined ? { ecmaFeatures: { jsx: true } } : { ecmaFeatures: { jsx: true }, jsDocParsingMode: jsDoc },
++    },
++    linterOptions: { noInlineConfig: true },
++    plugins: { wf: { rules: {
++      'default-reason': defaultReason,
++      'words-in-the-catalogue': wordsInTheCatalogue,
++      'kept-text-fields': keptTextFields,
++    } } },
++    rules: { [RULE]: 'error' },
++  },
++  { files: ['client/src/**'], ignores: ['client/src/guard/**', ...LEFT_BE], rules: { [WORDS]: 'error' } },
++  { files: ['client/src/**'], rules: { [DRAFTS]: 'error' } },
++];
++
++interface Result { loaded: number; ms: number; found: number; withRules: boolean; rulesError: string | null }
++
++describe('probe', () => {
++  it('page scan phases', { timeout: 300_000 }, async () => {
++    await new Promise((done) => setTimeout(done, 8000));
++    const lines: string[] = [`env cores ${availableParallelism()} node ${process.version}`];
++    const texts: [string, string][] = sources(ROOT).map((f) => [f.slice(ROOT.length + 1), readFileSync(f, 'utf8')]);
++    lines.push(`files ${texts.length} bytes ${texts.reduce((n, [, t]) => n + t.length, 0)}`);
++    // The files dealt to `k` shares, the largest first, each to the share that has the fewest bytes so far.
++    const shares = (k: number): string[][] => {
++      const bins = Array.from({ length: k }, () => ({ bytes: 0, files: [] as string[] }));
++      for (const [path, text] of [...texts].sort((a, b) => b[1].length - a[1].length)) {
++        const bin = bins.reduce((least, b) => (b.bytes < least.bytes ? b : least));
++        bin.bytes += text.length;
++        bin.files.push(path);
++      }
++      return bins.map((b) => b.files);
++    };
++    const workers = async (k: number, rules: boolean, label: string): Promise<void> => {
++      const began = performance.now();
++      const results = await Promise.all(shares(k).map((files) => new Promise<Result>((done, failed) => {
++        const worker = new Worker(new URL('./page-scan.probe-worker.mjs', import.meta.url), {
++          workerData: { files, root: ROOT, dir: new URL('.', import.meta.url).href, rules, left: LEFT_BE },
++        });
++        worker.once('message', (r: Result) => done(r));
++        worker.once('error', failed);
++      })));
++      const each = results.map((r) => `${r.loaded.toFixed(0)}/${r.ms.toFixed(0)}/${r.found}`).join(' ');
++      lines.push(`${label} workers ${k} rules ${results.every((r) => r.withRules)} ms ${(performance.now() - began).toFixed(1)} found ${results.reduce((n, r) => n + r.found, 0)} each(loaded/ms/found) ${each} error ${results[0].rulesError}`);
++    };
++    const inThread = (label: string, jsDoc?: 'none'): void => {
++      const began = performance.now();
++      const linter = new Linter({ configType: 'flat', cwd: ROOT });
++      let found = 0;
++      for (const [path, text] of texts) found += linter.verify(text, pageConfigs(jsDoc), { filename: path }).length;
++      lines.push(`${label} in the thread jsdoc ${jsDoc ?? 'default'} ms ${(performance.now() - began).toFixed(1)} found ${found}`);
++    };
++    await workers(4, true, 'round 0 cold');
++    await workers(2, true, 'round 0 cold');
++    await workers(1, true, 'round 0 cold');
++    inThread('round 0 cold');
++    await workers(4, true, 'round 1');
++    inThread('round 1 warm');
++    inThread('round 1 warm', 'none');
++    inThread('round 2 warm', 'none');
++    inThread('round 2 warm');
++    const parseAlone = (mode?: 'none'): number => {
++      const began = performance.now();
++      for (const [path, text] of texts) {
++        tseslint.parser.parseForESLint(text, {
++          ecmaFeatures: { jsx: true },
++          filePath: path,
++          loc: true,
++          range: true,
++          tokens: true,
++          comment: true,
++          ...(mode === undefined ? {} : { jsDocParsingMode: mode }),
++        });
++      }
++      return performance.now() - began;
++    };
++    for (const round of [0, 1]) {
++      lines.push(`parse alone round ${round} default ms ${parseAlone().toFixed(1)} none ms ${parseAlone('none').toFixed(1)}`);
++    }
++    throw new Error(`probe readings\n${lines.join('\n')}`);
++  });
++});

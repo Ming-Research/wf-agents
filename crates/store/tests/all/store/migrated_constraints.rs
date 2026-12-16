@@ -4,7 +4,7 @@
 
 use store::SCHEMA;
 
-use super::opening::SCHEMA_1;
+use super::opening::first_schema_in;
 use super::*;
 
 /// The text of every `CHECK (...)` of this SQL, in the order written, with the white space and the quotes taken out and
@@ -78,9 +78,7 @@ fn migrated() -> Db {
     let old = Db::new();
     {
         let file = Connection::open(&old.path).expect("the database opens");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
     }
     old.open();
     old

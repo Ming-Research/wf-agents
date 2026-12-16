@@ -4,7 +4,7 @@
 //! own has the tokens that try wrote to the cache; no other row says how many it wrote. How a work's rounds, pings and
 //! forks are kept and read back is held by the tests of the module `round_trip` and those of the forks in `versions`.
 
-use super::opening::{SCHEMA_1, all_migrations, done, migrate_before, shape};
+use super::opening::{all_migrations, done, first_schema_in, migrate_before, shape};
 use super::*;
 
 /// A try of a round as `measured` held it before the tokens written to the cache were kept apart: the tokens sent fresh and those written to the cache, the
@@ -68,9 +68,7 @@ fn a_file_made_before_the_tokens_written_to_the_cache_were_kept_apart_is_brought
         let file = Connection::open(&db.path).expect("the database opens");
         file.pragma_update(None, "foreign_keys", "OFF")
             .expect("the foreign keys are let be");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611231513");
         // The work and its two runs, which every round, ping and fork below belongs to.
         file.execute("INSERT INTO items (number, title, added) VALUES (1, 'kept', 1)", [])
@@ -198,9 +196,7 @@ fn a_round_has_the_tokens_written_to_the_cache_of_its_own_tries_only() {
         let file = Connection::open(&db.path).expect("the database opens");
         file.pragma_update(None, "foreign_keys", "OFF")
             .expect("the foreign keys are let be");
-        file.execute_batch(SCHEMA_1).expect("the first schema is made");
-        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
-            .expect("its version is written");
+        first_schema_in(&file);
         migrate_before(&file, "202611231513");
         for work in [1, 2] {
             file.execute(
