@@ -650,6 +650,65 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     );
 }
 
+// The first work holds the turn while its agent's service goes down and comes back. The second work's summary
+// and time bar read that same wait, with the turn on each side of the shared wait.
+#[tokio::test(start_paused = true)]
+async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
+    let taking = edit(
+        trial_flow(),
+        "cells/plan.toml",
+        "kind = \"agent\"",
+        "kind = \"agent\"\ntakes_turn = true",
+    );
+    let mut script = trial_script();
+    let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
+    rounds[0].fails = Some("the agent's service is unavailable".to_string());
+    rounds[0].failure = Some(Failure::Unavailable);
+    rounds[1].took.ms = Some(60_000);
+    let (running, _, _, _) = kept_on(script, BOUND_MS, None, &taking);
+    let router = &running.router;
+    for title in ["Holds the turn", "Waits for the turn"] {
+        assert_eq!(
+            add_item(router, &item(title, json!([]), "trial")).await.0,
+            StatusCode::OK
+        );
+    }
+    for work in [2, 4] {
+        assert_eq!(
+            post(
+                router,
+                &format!("/api/v1/works/{work}/acts"),
+                &json!({ "kind": "resume" })
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+        pass(300).await;
+    }
+    let path = "/api/v1/works/4";
+    let before = get_json(router, path).await;
+    pass(5_000).await;
+    let during = get_json(router, path).await;
+    pass(40_000).await;
+    let after = get_json(router, path).await;
+
+    let wait = |page: &Value| page["summary"]["now"]["on"][0].clone();
+    assert_eq!(wait(&before)["kind"], "turn", "{before}");
+    assert_eq!(wait(&during)["kind"], "agents", "{during}");
+    assert_eq!(wait(&during)["outage"]["failure"], "unavailable", "{during}");
+    assert_eq!(wait(&after)["kind"], "turn", "{after}");
+    assert_eq!(wait(&before), wait(&after));
+
+    let bar = |page: &Value| {
+        let mut cells: Vec<char> = page["summary"]["bar"].as_str().unwrap().chars().collect();
+        cells.dedup();
+        cells.into_iter().collect::<String>()
+    };
+    assert_eq!(bar(&before), "q");
+    assert_eq!((bar(&during), bar(&after)), ("qu".to_string(), "quq".to_string()));
+}
+
 // A work whose flow never ends changes with time alone as what it spent leaves the last 24 hours: its summary is worked
 // out again then, and the pages are told to read the items, though nothing was recorded. The trial flow's merge is made
 // an act that ends no work; the work waits for the owner at its plan's limit, after three rounds that each cost
