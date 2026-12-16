@@ -2,7 +2,7 @@
 //! unlike it in every way the interface lets a program be (crate `program`): a script that takes its message as plain
 //! text, its form of return wrapped as the one field `reply` of an object, what its agents may do as `--allow` and
 //! `--deny`, and the account's token in a variable of its own; that names the sessions it begins itself, forks one only
-//! at its end and given its first message and its question as one message, answered by one result, reports no cost,
+//! at its end and given only its question, answered by one result, reports no cost,
 //! and prints a line of JSON for each thing it says. The rounds it runs, through the real
 //! carriers and the loop, show that the carriers reach a program through the interface alone: a path that went around
 //! it to Claude's command line would fail here.
@@ -111,7 +111,7 @@ impl program::Program for StandIn {
         }
     }
 
-    fn fork(&self, round: &RoundStart, _: Option<&str>, first: &str, question: &str) -> Start {
+    fn fork(&self, round: &RoundStart, _: Option<&str>, _first: &str, question: &str) -> Start {
         let resumed = RoundStart {
             begin: Begin::Resume,
             ..round.clone()
@@ -120,7 +120,7 @@ impl program::Program for StandIn {
         args.push("--fork".to_string());
         Start {
             args,
-            stdin: format!("{first}\n\n{question}").into_bytes(),
+            stdin: question.as_bytes().to_vec(),
             files: files(round),
             messages: 1,
         }
@@ -1074,7 +1074,7 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
 
 // A line's next round under a program that names its sessions goes on in the session the program named in the line's
 // round before, as the records keep it, and so does every start that goes on in it: a fork at the session's end and a
-// keep-warm ping, which refuses every tool. The fork, given its first message and its question as one message, is
+// keep-warm ping, which refuses every tool. The fork gets its question with the answer location appended and is
 // answered by the one result its stream holds. A fork that would begin at an earlier round, which the program cannot,
 // is refused, saying so, and runs nothing. Every start has GIT_ALLOW_PROTOCOL=none and the variable the project's
 // declaration names. Fails where a session is gone on in under the engine's id, a fork of one message is taken as not
@@ -1120,12 +1120,9 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
     };
     let forked = Given::of(&real, fork);
     assert_eq!(forked.after("--resume"), Some("stand-in-1"), "{:?}", forked.args);
-    assert!(
-        forked
-            .stdin
-            .contains("\n\nWhy the build?\n\nWrite your answer in `outputs.code`"),
-        "{}",
-        forked.stdin
+    assert_eq!(
+        forked.stdin,
+        "Why the build?\n\nWrite your answer in `outputs.code`. Where you have nothing to point out, say why there."
     );
     // A keep-warm ping of the line's session.
     let ping = {

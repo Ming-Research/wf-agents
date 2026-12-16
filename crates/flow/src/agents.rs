@@ -201,6 +201,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "file_calls",
             "file_answer",
             "tools_return",
+            "mixed_return",
             "no_outcome",
             "omitted_block",
             "blank_block",
@@ -1104,10 +1105,10 @@ pub struct PingWords {
     pub stopped: String,
 }
 
-/// What a fork of a round's session is sent before and after its question.
+/// The opening and answer location for a fork of a round's session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct ForkWords {
-    /// The whole message it is sent first.
+    /// The whole opening message, sent only by a program that sends it separately from the question.
     pub first: String,
     /// What follows its question: `{block}` the block of its return the answer is written in.
     pub into: String,

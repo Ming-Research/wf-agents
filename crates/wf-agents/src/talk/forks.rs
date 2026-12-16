@@ -51,8 +51,7 @@ pub fn forked_said(page: &ForkPage) -> String {
     if let Some(answer) = &answer {
         gather("", answer, &mut fields);
     }
-    // Whether the fork wrote in the block it was asked for is judged as the tool `fork` judges it.
-    let wrote = service::fork_written(page.answer.as_deref(), &page.into).is_some();
+    let usable = service::fork_written(page.answer.as_deref(), &page.into).is_some();
     match fields.is_empty() {
         true => out.push_str(&format!("The fork said:\n{}\n", cut(page.text.trim()))),
         false => {
@@ -61,8 +60,8 @@ pub fn forked_said(page: &ForkPage) -> String {
             }
         }
     }
-    if !wrote {
-        out.push_str(&format!("\nThe fork wrote nothing in `{}`.\n", page.into));
+    if !usable {
+        out.push_str(&format!("\nThe fork gave no usable answer in `{}`.\n", page.into));
     }
     out.push_str(&format!("\nIt cost ${:.4}.\n", page.usd_micros as f64 / 1e6));
     if page.left > 0 {
@@ -131,7 +130,8 @@ pub fn forked_said(page: &ForkPage) -> String {
         )),
         None => {}
     }
-    out.push_str(&format!("The answer is kept in {}.\n", page.kept));
+    let kept = if usable { "answer" } else { "output" };
+    out.push_str(&format!("The {kept} is kept in {}.\n", page.kept));
     out
 }
 
@@ -331,9 +331,8 @@ mod tests {
         assert!(!unknown.contains("under half"), "{unknown}");
     }
 
-    // A fork that wrote nothing in the block it was asked to write in has that said after what it wrote elsewhere, as the
-    // block it names is in the outcome's outputs; a block that holds only blanks, one that is another block's, and a return
-    // that is no JSON are none of them an answer. Fails where the answer is shown as normal.
+    // The notice says when no usable answer was given, after showing any fields the fork wrote. Blank text, another
+    // block, or a value other than text cannot answer the question.
     #[test]
     fn a_fork_that_wrote_nothing_in_the_block_it_was_asked_for_is_said_to_have_written_nothing() {
         let said = |answer: Option<&str>| {
@@ -342,7 +341,7 @@ mod tests {
                 ..page()
             })
         };
-        let nothing = "The fork wrote nothing in `found`.";
+        let nothing = "The fork gave no usable answer in `found`.";
         assert!(!said(None).is_empty() && said(None).contains(nothing));
         assert!(!forked_said(&page()).contains(nothing));
         for outputs in [
@@ -355,6 +354,21 @@ mod tests {
             let said = said(Some(&answer));
             assert!(said.contains(&format!("\n{nothing}\n")), "{outputs}: {said}");
         }
+    }
+
+    // A return with both kinds can hold text in the requested block, but it gives no usable answer.
+    #[test]
+    fn a_fork_returning_both_kinds_shows_its_fields_and_cost_but_has_no_usable_answer() {
+        let mut page = page();
+        page.answer = Some(r#"{"outcome":{"outputs":{"found":"Mixed text."}},"tools":{"query":[]}}"#.to_string());
+        let said = forked_said(&page);
+        assert!(said.contains("The fork gave no usable answer in `found`."), "{said}");
+        assert!(said.contains("outcome.outputs.found:\nMixed text."), "{said}");
+        assert!(said.contains("It cost $0.0410."), "{said}");
+        assert!(
+            said.contains(&format!("The output is kept in {}.", page.kept)),
+            "{said}"
+        );
     }
 
     #[test]

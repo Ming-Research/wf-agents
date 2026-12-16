@@ -494,7 +494,8 @@ pub trait Program: Send + Sync {
     /// A round's start, in the session as `round` says.
     fn round(&self, round: &RoundStart) -> Start;
     /// A fork of the session of `round`, which changes nothing of the session: begun at the message `begins` names, or
-    /// at the session's end for none; given a first message, the same for every fork of the round, then the question.
+    /// at the session's end for none. A program that can send two messages sends the shared opening `first` before
+    /// `question`. A program that takes one message sends `question` alone.
     /// The program's own return is the fork's answer, and every other tool is refused.
     fn fork(&self, round: &RoundStart, begins: Option<&str>, first: &str, question: &str) -> Start;
     /// A keep-warm ping of the session of `round`, gone on in in place with every tool but the return refused, so that

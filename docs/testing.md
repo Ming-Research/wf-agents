@@ -412,13 +412,13 @@ of each part.
     The return cannot show which words can be read another way; the fork, holding everything the round saw, can. Asking
     why it acted as it did is refused whole by the model's safety check (it happened on 2026-11-08). Claude receives
     an opening message shared by all forks of the round so they can use the same prompt cache, then receives the
-    question. Codex receives one message containing both. A fork's spend covers all its messages and is kept with the
+    question. Codex receives the question alone. A fork's spend covers all its messages and is kept with the
     work. A fork names the text block for its answer with `--into` and writes there, including its reason if it has
     nothing to point out.
     A cell of the engineer flow or of the study flow asks the same by the tool `fork`, of any work, one that goes on, as
     the architect's work does, as well as one that has ended: a fork of a work that has not ended begins at the round's
     last message, reads nothing a round or a ping writes after it, and so holds nothing of its session's line, while the
-    forks of one line run one after another so that the first writes the session into the cache for the rest. Where a
+    forks of one line run one after another so that forks with a shared opening can reuse its cache. Where a
     fork can begin only at the session's end, it holds the line, and is refused while a round or a ping of the line is
     under way. A round that has not ended is not forked, and the round asked where none is named is the run's last that
     ended. A session the program compacted after the round is forked at the round all the same, for the program keeps
@@ -436,9 +436,10 @@ of each part.
     fork only at the session's end, the engine refuses where it recorded a later attempt for that session. The tool
     names the requested run and round, the later attempt's existence and the program's limit. The attempt record
     alone leaves message delivery unknown. The tool says when the cause is unknown and distinguishes a plain reply
-    and a missing, blank or invalid block. It uses fixed messages for these facts. What a model reads of the tool's
-    words and of the sentence that names the block can be tried only on a fork of a past round once the words are
-    installed, since the engine runs a commit of main.
+    and a missing, blank or invalid block. A return that contains both an outcome and a tool request gives no answer.
+    The tool uses fixed messages for these facts. What a model reads of the tool's words and of the sentence that names
+    the block can be tried only on a fork of a past round once the words are installed, since the engine runs a commit of
+    main.
 
     Where an agent did what its cell did not mean, the words are traced before they change. Each guess at which
     words led it there is written down first, with those words. A fork of its session, from the end of the round it

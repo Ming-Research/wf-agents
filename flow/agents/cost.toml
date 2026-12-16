@@ -107,10 +107,9 @@ no_round = "no round of the line `{line}` has run"
 no_system = "the session's system prompt is not kept: {why}"
 stopped = "the ping did not end within {minutes} minutes, while the cache kept the session, and was stopped"
 
-# What a fork of a round's session is sent first, before its question, the same for every fork of the round, so that
-# the session's history is written to the prompt cache once for all the forks asked after it: the whole message,
-# `first`, whose answer is not read; and what is added after its question, `into`, `{block}` the block the answer is
-# written in, which the fork's return has to hold.
+# Programs that can send two messages send `first` before the question. It is the same for every fork of the round
+# so later forks can read the prompt cache. Only the question's answer is read. `into` follows the question for every
+# program and names the `{block}` the answer must be written in.
 [fork]
 first = """# A question follows
 

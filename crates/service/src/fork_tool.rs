@@ -308,6 +308,7 @@ enum Block {
     NoReturn,
     Unreadable,
     Tools,
+    Mixed,
     NoOutcome,
     Missing,
     Blank,
@@ -320,6 +321,7 @@ impl Block {
             Self::Text(_) | Self::NoReturn => unreachable!("these results have their own text"),
             Self::Unreadable => "unreadable_return",
             Self::Tools => "tools_return",
+            Self::Mixed => "mixed_return",
             Self::NoOutcome => "no_outcome",
             Self::Missing => "omitted_block",
             Self::Blank => "blank_block",
@@ -335,12 +337,13 @@ fn block(answer: Option<&str>, into: &str) -> Block {
     let Ok(answer) = serde_json::from_str::<Value>(answer) else {
         return Block::Unreadable;
     };
-    let Some(outcome) = answer.get("outcome").filter(|outcome| outcome.is_object()) else {
-        return if answer.get("tools").is_some_and(|tools| tools.is_object()) {
-            Block::Tools
-        } else {
-            Block::NoOutcome
-        };
+    let outcome = answer.get("outcome").filter(|outcome| outcome.is_object());
+    let tools = answer.get("tools").is_some_and(Value::is_object);
+    let outcome = match (outcome, tools) {
+        (Some(outcome), false) => outcome,
+        (Some(_), true) => return Block::Mixed,
+        (None, true) => return Block::Tools,
+        (None, false) => return Block::NoOutcome,
     };
     match outcome.get("outputs").and_then(|outputs| outputs.get(into)) {
         None | Some(Value::Null) => Block::Missing,
@@ -369,6 +372,8 @@ mod tests {
             problem: None,
         })
     }
+
+    const MIXED_RETURN: &str = r#"{"outcome":{"outputs":{"found":"Rejected text."}},"tools":{"query":[]}}"#;
 
     #[test]
     fn a_fork_refused_before_start_says_which_part_of_the_request_is_unavailable() {
@@ -687,8 +692,8 @@ mod tests {
         }
     }
 
-    // The block named is read from the outcome's outputs; an empty text, a block the return lacks, a return of tools and
-    // an answer that is no JSON hold nothing. Fails where any of them is read as an answer.
+    // Only the requested nonblank text from an outcome alone is an answer. A mixed return is refused even when it
+    // includes that text, so the command line and the tool judge the same return the same way.
     #[test]
     fn what_a_fork_wrote_is_read_from_the_block_it_was_asked_to_write_in_and_nothing_else_is_an_answer() {
         let outcome = |outputs: &str| format!(r#"{{"outcome": {{"dealt_with": [], "outputs": {outputs}}}}}"#);
@@ -701,6 +706,7 @@ mod tests {
         assert_eq!(written(Some(&outcome(r#"{"found": ["Two."]}"#)), "found"), None);
         assert_eq!(written(Some(&outcome(r#"{"plan_owner": "Not it."}"#)), "found"), None);
         assert_eq!(written(Some(r#"{"tools": {"query": []}}"#), "found"), None);
+        assert_eq!(written(Some(MIXED_RETURN), "found"), None);
         assert_eq!(written(Some("not json"), "found"), None);
         assert_eq!(written(None, "found"), None);
     }
@@ -713,7 +719,7 @@ mod tests {
             into: "found".to_string(),
             answer: Some(answer.to_string()),
             text: String::new(),
-            diagnostic: returned(),
+            diagnostic: ForkDiagnostic::started(progress(ForkEnd::Returned, None, Some(true))),
             took: work::Took {
                 usd_micros: 1_234_500,
                 ..work::Took::NOTHING
@@ -764,13 +770,26 @@ mod tests {
                 r#"{"tools":{"query":[]}}"#,
                 "The fork asked for tools without returning an outcome.",
             ),
+            // Codex removes null fields from the tools object and can leave it empty.
+            (
+                r#"{"outcome":{"outputs":{"found":"Rejected text. Empty tools."}},"tools":{}}"#,
+                "The fork returned both an outcome and a tool request.",
+            ),
+            (MIXED_RETURN, "The fork returned both an outcome and a tool request."),
             (r#"{"outcome":null}"#, "The fork returned no outcome."),
+            ("{}", "The fork returned no outcome."),
             ("bad JSON", "The program's structured return could not be read."),
         ];
         // A low share, with no expired cache, claims no cause.
         for (answer, expected) in cases {
             let empty = result(&tool, "found", &Ok(Ok(forked(answer, 300))));
             assert!(empty.starts_with(expected), "{empty}");
+            assert!(
+                empty.contains("The program reported a model call for the question."),
+                "{empty}"
+            );
+            assert!(empty.contains("The fork cost $1.2345."), "{empty}");
+            assert!(!empty.contains("Rejected text."), "{empty}");
             assert!(empty.contains("read 30% of the session"), "{empty}");
             assert!(!empty.contains("only") && !empty.contains("did not begin"), "{empty}");
         }

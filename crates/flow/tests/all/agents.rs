@@ -2558,8 +2558,8 @@ fn no_string_of_the_flows_files_writes_a_numbers_letter_before_the_place_the_eng
     assert!(read > 100, "the check reads the texts: {read}");
 }
 
-// The first message every fork of a round is sent is not blank, in the repository's own words as the engine reads them:
-// a blank message is no message, and the fork would then be sent its question alone. A few files read: milliseconds.
+// The repository supplies a nonblank opening for programs that send it as a separate message before the question.
+// A few files read: milliseconds.
 #[test]
 fn the_first_message_of_a_fork_in_the_repositorys_flow_is_not_blank() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");

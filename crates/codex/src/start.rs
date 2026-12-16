@@ -368,10 +368,9 @@ pub fn ping(round: &RoundStart) -> Start {
     }
 }
 
-/// A fork of the session at its end, which the program makes a session of its own and leaves the session as it was:
-/// every tool refused, given the fork's first message and then its question in one message, since the program takes
-/// one message a start.
-pub fn fork(round: &RoundStart, first: &str, question: &str) -> Start {
+/// A fork of the session at its end, which the program makes a session of its own and leaves the session as it was.
+/// Every tool is refused. The program takes one message a start, so it gets the question alone.
+pub fn fork(round: &RoundStart, _first: &str, question: &str) -> Start {
     let mut args = vec!["exec".to_string(), "fork".to_string()];
     args.extend(every(round.permissions));
     args.extend(session(round, &refusing_all()));
@@ -380,7 +379,7 @@ pub fn fork(round: &RoundStart, first: &str, question: &str) -> Start {
     args.push("-".to_string());
     Start {
         args,
-        stdin: format!("{first}\n\n{question}").into_bytes(),
+        stdin: question.as_bytes().to_vec(),
         files: files(round),
         messages: 1,
     }
@@ -429,6 +428,8 @@ mod tests {
         )
     }
 
+    const FORK_QUESTION: &str = "Which words can be read two ways?\n\nWrite your answer in `outputs.notes`.";
+
     /// What each fixture list is of: its name, and the start it is.
     fn starts() -> Vec<(&'static str, Start)> {
         let (marks, waiting, given, calls) = hooks();
@@ -473,7 +474,10 @@ mod tests {
             ("resume", round(&resume)),
             ("reads", round(&reading)),
             ("ping", ping(&resume)),
-            ("fork", fork(&resume, "<FIRST>", "<QUESTION>")),
+            (
+                "fork",
+                program::Program::fork(&crate::Codex, &resume, None, "<FIRST>", FORK_QUESTION),
+            ),
             (
                 "check",
                 check(&CheckStart {
@@ -485,9 +489,8 @@ mod tests {
     }
 
     // Each start uses its fixture list, based on t9 with a count alone for a compaction with no reminder.
-    // Each gives the program one message, a fork its first message and its question together. Fails where
-    // a start is changed and no longer the list the program was seen to take, or a fork is said to give two messages,
-    // which the carrier would then wait for two results of.
+    // Each gives the program one message. A fork sends just its prepared question, including the answer location.
+    // Fails where a start changes the arguments the program was seen to take, or a fork sends the opening as well.
     #[test]
     fn each_starts_arguments_are_those_of_its_fixture_list() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/args");
@@ -496,6 +499,9 @@ mod tests {
             let fixture: Vec<String> = serde_json::from_str(&text).expect("a list of arguments");
             assert_eq!(start.args, fixture, "{name}");
             assert_eq!(start.messages, 1, "{name}");
+            if name == "fork" {
+                assert_eq!(String::from_utf8(start.stdin).expect("UTF-8 input"), FORK_QUESTION);
+            }
         }
     }
 
