@@ -279,8 +279,10 @@ of each part.
    project runs its files one at a time (`fileParallelism: false`: it costs the stage about 3 % of its time and ends the
    files' fight for the processor and for the one shared `localStorage`; the measurement is in
    research/browser-files-in-turn-measured.md), and a test that reads a pixel of a scene that animates stops the
-   scene's own clock first, so that two reads see one picture. Every test in
-   Node and in the stand-in is run with a `fetch` that refuses a request the test did not stub and fails the test,
+   scene's own clock first, so that two reads see one picture. The browser project pre-bundles the flowchart's two ELK
+   imports. If Vite discovers them during collection, it can reload a module while Vitest is registering a suite and
+   leave that module without a runner. The [Chromium trials](../research/browser-test-import.md) show the failure.
+   Every test in Node and in the stand-in is run with a `fetch` that refuses a request the test did not stub and fails it,
    naming the address (`client/src/no-unstubbed-fetch.ts`, in the unit project's `setupFiles`); a test that needs an
    answer stubs `fetch` itself.
    One test in Node reads every stylesheet of the page and fails on a raw colour, size or space in any but `tokens.css`
