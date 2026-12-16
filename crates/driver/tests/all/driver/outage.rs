@@ -1084,16 +1084,17 @@ fn a_wait_on_the_outside_is_what_the_work_waited_for_and_is_read_alike_after_a_r
 }
 
 /// Reads the waiting work's cause at the requested times from the same indexed history that the time bar uses.
-fn sampled_waits(h: &H, work: WorkNumber, times: &[Time]) -> Vec<Option<work::Went>> {
+pub(super) fn sampled_waits(h: &H, work: WorkNumber, times: &[Time]) -> Vec<Option<work::Went>> {
     let driver = h.d();
     let kept = driver.work(work).unwrap();
+    let turns = driver.turns_reaching(kept.item.project.as_deref(), times[0]);
     let history = driver.shared_wait_reading();
     let mut waits = driver::time::Waits::new(
         kept,
         driver.retired_spans(),
         driver.stop_spans(),
         history.legacy,
-        Vec::new(),
+        turns,
         Time(h.clock),
     )
     .with_history(history.history);
@@ -1105,45 +1106,53 @@ fn sampled_waits(h: &H, work: WorkNumber, times: &[Time]) -> Vec<Option<work::We
 // No work can start at that reply, so the difference must survive a restart in the shared record itself.
 #[test]
 fn a_reply_during_the_only_running_round_keeps_its_own_release_time_across_restart() {
-    for delay in [2_000, 6_000] {
-        let (mut h, a, b) = two();
-        h.set_slots(1);
-        fails(&mut h, a, Failure::Unavailable, None);
-        fails(&mut h, b, Failure::Unavailable, None);
-        let retry = next_check(&h);
-        let todos = h.tick(retry, Some(Found::Well));
-        assert_eq!(agents_rounds(&todos), [(a, "write".to_string(), 2)]);
-        let answer = Time(retry.0 + delay);
-        let time_before = Time(answer.0 - 1);
-        let (run, _, number, _) = h.round(a);
-        let before = h.d().shared_wait_sequence();
-        // A delayed reply from the failed round cannot release the newer retry.
-        assert!(h.dm().answered(time_before, a, run, number - 1).unwrap().is_empty());
-        assert_eq!(h.d().shared_wait_sequence(), before);
-        h.clock = answer.0 - 1000;
-        let size = h.d().work(b).unwrap().work.moments.len();
-        assert!(h.service_answers(a).is_empty());
-        assert_eq!(h.d().work(b).unwrap().work.moments.len(), size);
-        assert_eq!(h.d().shared_wait_sequence(), before + 1);
-        assert!(h.service_answers(a).is_empty());
-        assert_eq!(
-            h.d().shared_wait_sequence(),
-            before + 1,
-            "the duplicate answer added a record"
-        );
-        let times = [retry, time_before, answer, Time(answer.0 + 1)];
-        let expected = [
-            Some(work::Went::Unavailable),
-            Some(work::Went::Unavailable),
-            Some(work::Went::Slot),
-            Some(work::Went::Slot),
-        ];
-        assert_eq!(sampled_waits(&h, b, &times), expected);
-        h.clock = retry.0 + 20_000;
-        h.hands_in(a, &[("text", None)]);
-        h.restart();
-        assert_eq!(sampled_waits(&h, b, &times), expected);
-    }
+    release_after(2_000);
+}
+
+#[test]
+fn a_later_reply_during_the_same_retry_keeps_the_later_release_time_across_restart() {
+    release_after(6_000);
+}
+
+fn release_after(delay: u64) {
+    let (mut h, a, b) = two();
+    h.checking_held = false;
+    h.set_slots(1);
+    fails(&mut h, a, Failure::Unavailable, None);
+    fails(&mut h, b, Failure::Unavailable, None);
+    let retry = next_check(&h);
+    let todos = h.tick(retry, Some(Found::Well));
+    assert_eq!(agents_rounds(&todos), [(a, "write".to_string(), 2)]);
+    let answer = Time(retry.0 + delay);
+    let time_before = Time(answer.0 - 1);
+    let (run, _, number, _) = h.round(a);
+    let before = h.d().shared_wait_sequence();
+    // A delayed reply from the failed round cannot release the newer retry.
+    assert!(h.dm().answered(time_before, a, run, number - 1).unwrap().is_empty());
+    assert_eq!(h.d().shared_wait_sequence(), before);
+    h.clock = answer.0 - 1000;
+    let size = h.d().work(b).unwrap().work.moments.len();
+    assert!(h.service_answers(a).is_empty());
+    assert_eq!(h.d().work(b).unwrap().work.moments.len(), size);
+    assert_eq!(h.d().shared_wait_sequence(), before + 1);
+    assert!(h.service_answers(a).is_empty());
+    assert_eq!(
+        h.d().shared_wait_sequence(),
+        before + 1,
+        "the duplicate answer added a record"
+    );
+    let times = [retry, time_before, answer, Time(answer.0 + 1)];
+    let expected = [
+        Some(work::Went::Unavailable),
+        Some(work::Went::Unavailable),
+        Some(work::Went::Slot),
+        Some(work::Went::Slot),
+    ];
+    assert_eq!(sampled_waits(&h, b, &times), expected);
+    h.clock = retry.0 + 20_000;
+    h.hands_in(a, &[("text", None)]);
+    h.restart();
+    assert_eq!(sampled_waits(&h, b, &times), expected);
 }
 
 // The successful check opens the gate while the sole slot is still taken. When the slot frees, the retry begins a
@@ -1198,6 +1207,7 @@ fn a_recovery_wait_begins_when_the_retry_can_start_and_dates_its_current_cause()
 #[test]
 fn a_reply_seen_after_the_clock_goes_back_releases_the_wait_at_the_retry_boundary() {
     let (mut h, a, b) = two();
+    h.checking_held = false;
     h.set_slots(1);
     fails(&mut h, a, Failure::Unavailable, None);
     fails(&mut h, b, Failure::Unavailable, None);
@@ -1224,6 +1234,42 @@ fn a_reply_seen_after_the_clock_goes_back_releases_the_wait_at_the_retry_boundar
     h.hands_in(a, &[("text", None)]);
     h.restart();
     assert_eq!(sampled_waits(&h, b, &times), expected);
+}
+
+#[test]
+fn an_upgrade_keeps_proven_older_waits_and_marks_an_unrecorded_release_unknown() {
+    let (mut h, a, b) = two();
+    h.checking_held = false;
+    h.set_slots(1);
+    fails(&mut h, a, Failure::Unavailable, None);
+    let failed = Time(h.clock);
+    fails(&mut h, b, Failure::Unavailable, None);
+    let retry = next_check(&h);
+    h.tick(retry, Some(Found::Well));
+    h.service_answers(a);
+    let answer = Time(h.clock);
+    h.hands_in(a, &[("text", None)]);
+    let returned = Time(h.clock);
+    // Keep the work records and let the normal opening path perform the missing migration.
+    rusqlite::Connection::open(&h.db.path)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE shared_waits;
+         DELETE FROM migrations WHERE name = '202612161400-keep-shared-wait-changes.sql';",
+        )
+        .unwrap();
+    h.restart();
+    assert!(h.d().shared_waits().coverage().unwrap() > returned);
+    assert_eq!(
+        sampled_waits(&h, b, &[failed, Time(retry.0 - 2_000), retry, answer, returned]),
+        [
+            None,
+            Some(work::Went::Unavailable),
+            Some(work::Went::UnknownWait),
+            Some(work::Went::UnknownWait),
+            None
+        ],
+    );
 }
 
 #[test]

@@ -1769,6 +1769,89 @@ fn system_keeps_the_wait_started_at_the_read_time() {
 }
 
 #[test]
+fn system_carries_a_whole_outage_between_reads_and_keeps_its_ended_stretches() {
+    let (mut driver, _dir) = one_slot_driver();
+    let running = planned(&mut driver, START, 1_000, 1_000);
+    let waiting = add_trial_work(&mut driver, "trial", START + 2_000);
+    happened(&mut driver, START + 3_000, waiting, engine::Event::Resumed);
+    let mut parts = web::system::Parts::default();
+    let weeks = [START];
+    let before = read_waits(&driver, &mut parts, START + 4_000, &weeks);
+    assert_eq!(wait_figures(&before, "slot"), (1_000, 0));
+    let size = driver.work(waiting).unwrap().work.moments.len();
+    let run = round_of(&driver, running);
+    let failed = START + 6_000;
+    happened(
+        &mut driver,
+        failed,
+        running,
+        engine::Event::Failed {
+            run,
+            why: "The service is unavailable.".to_string(),
+            failure: decide::run::Failure::Unavailable,
+            resets: None,
+            hindrance: None,
+            spent: engine::Spent::NOTHING,
+        },
+    );
+    let retry = work::Time(failed + driver::outage::PROBE);
+    let under = driver.accounts().in_use().map(str::to_string);
+    driver
+        .tick(
+            retry,
+            Some(driver::Check {
+                under,
+                began: retry,
+                found: driver::Found::Well,
+            }),
+            None,
+        )
+        .unwrap();
+    let answered = retry.0 + 5_000;
+    assert!(
+        driver
+            .answered(work::Time(answered), running, run, 2)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(driver.work(waiting).unwrap().work.moments.len(), size);
+    let later = read_waits(&driver, &mut parts, answered + 3_000, &weeks);
+    assert_eq!(wait_figures(&later, "unavailable"), (35_000, 1));
+    assert_eq!(wait_figures(&later, "slot"), (6_000, 1));
+    let item = driver.work(waiting).unwrap().item.number;
+    let ended = work::Time(answered + 4_000);
+    driver
+        .change(
+            ended,
+            Some("Not needed."),
+            &work::Actor::Owner,
+            vec![(item, driver::Asked::Cancel)],
+        )
+        .unwrap();
+    let kept = &driver.work(waiting).unwrap().work.kept_time.last().unwrap().stretches;
+    assert_eq!(
+        kept,
+        &[
+            work::Stretch {
+                from: work::Time(START + 3_000),
+                until: work::Time(failed),
+                went: work::Went::Slot
+            },
+            work::Stretch {
+                from: work::Time(failed),
+                until: work::Time(answered),
+                went: work::Went::Unavailable
+            },
+            work::Stretch {
+                from: work::Time(answered),
+                until: ended,
+                went: work::Went::Slot
+            },
+        ]
+    );
+}
+
+#[test]
 fn system_keeps_the_first_slot_wait_from_release_through_cancellation() {
     let (mut driver, _dir) = one_slot_driver();
     planned(&mut driver, START, 1_000, 1_000);

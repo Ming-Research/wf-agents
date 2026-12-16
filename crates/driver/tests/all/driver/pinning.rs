@@ -6,7 +6,7 @@ use decide::run::Failure;
 use driver::{Asked, Found};
 use store::{ItemChange, Pin};
 
-use super::outage::{agents_rounds, fails};
+use super::outage::{agents_rounds, down, fails, sampled_waits};
 use super::*;
 
 const HOUR: u64 = 3_600_000;
@@ -22,6 +22,59 @@ fn pin(account: &str) -> ItemChange {
 /// The item's pin as the driver holds it.
 fn pinned(h: &H, work: WorkNumber) -> Option<Pin> {
     h.d().work(work).expect("the work is there").item.account.clone()
+}
+
+#[test]
+fn an_account_specific_check_only_asks_its_own_works_owner_for_help() {
+    let mut h = H::new();
+    h.add_account("default");
+    h.add_account("pinned");
+    h.take_account("default");
+    let (_, a) = h.add_let_on(new_item("default account", &[], "plain"));
+    let (item, b) = h.add(new_item("pinned account", &[], "plain"));
+    h.change(item, pin("pinned"));
+    h.let_on(b);
+    fails(&mut h, a, Failure::CannotRun, None);
+    fails(&mut h, b, Failure::CannotRun, None);
+    let first = h.d().wake().unwrap().at;
+    h.tick_candidate(first, "pinned", down(Failure::Offline));
+    let check = |h: &H, time: Time, owner: WorkNumber, network: WorkNumber| {
+        let driver = h.d();
+        let shared = driver.at_once();
+        for (work, cause, asking, went) in [
+            (owner, Failure::CannotRun, true, work::Went::Owner),
+            (network, Failure::Offline, false, work::Went::Offline),
+        ] {
+            let kept = driver.work(work).unwrap();
+            let view = driver.view(work).unwrap();
+            assert_eq!(shared.agents_for(kept.item).unwrap().down().0, cause);
+            assert_eq!(
+                !driver
+                    .waits_on_owner_at(work, &view, driver.held_at(work, &shared), &shared)
+                    .is_empty(),
+                asking
+            );
+            assert_eq!(sampled_waits(h, work, &[time]), [Some(went)]);
+        }
+    };
+    check(&h, first, a, b);
+    let next = Time(first.0 + 60_000);
+    h.tick(next, Some(down(Failure::Offline)));
+    h.tick_candidate(next, "pinned", down(Failure::CannotRun));
+    check(&h, next, b, a);
+    let well = Time(next.0 + 60_000);
+    h.tick_candidate(well, "pinned", Found::Well);
+    let driver = h.d();
+    let shared = driver.at_once();
+    assert!(
+        driver
+            .waits_on_owner_at(b, &driver.view(b).unwrap(), driver.held_at(b, &shared), &shared)
+            .is_empty()
+    );
+    assert_eq!(
+        shared.agents_for(driver.work(a).unwrap().item).unwrap().down().0,
+        Failure::Offline
+    );
 }
 
 #[test]

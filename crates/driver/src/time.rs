@@ -26,7 +26,7 @@ use work::{Ask, Back, Halt, Stretch, Time, TurnSpan, Went, Work};
 
 use crate::attention::on_items;
 use crate::history::Tally;
-use crate::outage::{OutsideSpan, Service};
+use crate::outage::{OutsideSpan, PROBE, Service};
 use crate::shared_waits::{History as SharedHistory, Reading as SharedReading};
 use crate::{Kept, Span, StopSpan, owner, turn};
 
@@ -1003,21 +1003,28 @@ impl<'a> Waits<'a> {
             stopping,
             agents,
             uncertain_limit,
+            uncertain_legacy,
             host,
             turn,
         } = self.held_at(at, within);
         // What the command line said, where it could not run: the owner's to mend.
         let mut cannot_run = agents
-            .filter(|(failure, _)| *failure == Failure::CannotRun)
+            .filter(|(failure, _)| *failure == Failure::CannotRun && !uncertain_legacy.0)
             .map(|(_, why)| why);
         let mut agents = agents.map(|(failure, _)| {
-            if failure == Failure::UsageLimit && uncertain_limit {
+            if uncertain_legacy.0 || (failure == Failure::UsageLimit && uncertain_limit) {
                 Went::UnknownWait
             } else {
                 went_of_failure(failure)
             }
         });
-        let mut host = host.map(|(failure, _)| went_of_failure(failure));
+        let mut host = host.map(|(failure, _)| {
+            if uncertain_legacy.1 {
+                Went::UnknownWait
+            } else {
+                went_of_failure(failure)
+            }
+        });
         let mut recovery = (false, false);
         if let Some(history) = self
             .history
@@ -1052,8 +1059,12 @@ impl<'a> Waits<'a> {
     /// whether the retired pause of everything and a stop of the engine stood, what held the rounds of each service,
     /// and what kept the work from the turn, each found by halving.
     fn held_at(&self, at: Time, within: &Within<'a>) -> HeldAt<'a> {
-        let failure_of = |spans: &'a [OutsideSpan]| holding(spans, at, |s| s.from, |s| s.until)?.failure_at(at);
-        let cause = |(_, failure, why): &'a (Time, Failure, String)| (*failure, why.as_str());
+        let failure_of = |spans: &'a [OutsideSpan]| {
+            let span = holding(spans, at, |s| s.from, |s| s.until)?;
+            Some((span, span.failure_at(at)?))
+        };
+        let cause = |(_, (_, failure, why)): (&'a OutsideSpan, &'a (Time, Failure, String))| (*failure, why.as_str());
+        let uncertain = |(span, _): (&OutsideSpan, _)| self.history.is_some() && at >= legacy_uncertain_from(span);
         let shared = failure_of(within.agents);
         let account = if within.accounts.is_empty() {
             None
@@ -1061,22 +1072,26 @@ impl<'a> Waits<'a> {
             self.account_at(at)
         };
         let limited = match account {
-            Some(account) => failure_of(account_spans(within.accounts, account)).filter(|(failed, _, _)| {
+            Some(account) => failure_of(account_spans(within.accounts, account)).filter(|(_, (failed, _, _))| {
                 self.kept
                     .accounts
                     .is_none_or(|accounts| !accounts.replaced_since(account, *failed, at))
             }),
             None => by_account(within.accounts)
                 .filter_map(failure_of)
-                .max_by_key(|(at, _, _)| *at),
+                .max_by_key(|(_, (at, _, _))| *at),
         };
-        let use_limit = limited.is_some_and(|(failed, _, _)| shared.is_none_or(|(since, _, _)| failed > since));
+        let use_limit =
+            limited.is_some_and(|(_, (failed, _, _))| shared.is_none_or(|(_, (since, _, _))| failed > since));
+        let agents = if use_limit { limited } else { shared };
+        let host = failure_of(within.host);
         HeldAt {
             retired: holding(within.retired, at, |s| s.from, |s| s.until).is_some(),
             stopping: holding(within.stops, at, |s| s.from, |s| s.until).is_some(),
-            agents: (if use_limit { limited } else { shared }).map(cause),
+            agents: agents.map(cause),
             uncertain_limit: !use_limit || account.is_none(),
-            host: failure_of(within.host).map(cause),
+            uncertain_legacy: (agents.is_some_and(uncertain), host.is_some_and(uncertain)),
+            host: host.map(cause),
             turn: turn::standing_at(
                 (within.turns.iter()).map(|&i| {
                     count_held(1);
@@ -1177,6 +1192,9 @@ impl<'a> Waits<'a> {
             count_held(1);
             points.extend([Some(span.from), span.until].into_iter().flatten());
             points.extend(span.failures.iter().map(|(at, _, _)| *at));
+            if self.history.is_some() {
+                points.push(legacy_uncertain_from(span));
+            }
         }
         self.account_points(start, until, within.accounts, &mut points);
         if let Some(history) = self.history
@@ -1231,6 +1249,9 @@ impl<'a> Waits<'a> {
             let mut add = |spans: &[OutsideSpan]| {
                 for span in reaching_times(spans, from, to, |s| s.from, |s| s.until) {
                     points.extend([Some(span.from), span.until].into_iter().flatten());
+                    if self.history.is_some() {
+                        points.push(legacy_uncertain_from(span));
+                    }
                     let first = span.failures.partition_point(|(time, _, _)| *time < from);
                     points.extend(
                         span.failures[first..]
@@ -1577,8 +1598,23 @@ struct HeldAt<'a> {
     stopping: bool,
     agents: Option<(Failure, &'a str)>,
     uncertain_limit: bool,
+    uncertain_legacy: (bool, bool),
     host: Option<(Failure, &'a str)>,
     turn: Option<TurnWait>,
+}
+
+/// An old check or reply could open the gate from this time on without leaving a record of its own.
+fn legacy_uncertain_from(span: &OutsideSpan) -> Time {
+    if span
+        .failures
+        .first()
+        .is_some_and(|(_, failure, _)| *failure == Failure::UsageLimit)
+    {
+        // A look at an account can end a limit as soon as it is met.
+        span.from
+    } else {
+        Time(span.from.0.saturating_add(PROBE))
+    }
 }
 
 fn account_spans<'a>(spans: &'a [OutsideSpan], account: &str) -> &'a [OutsideSpan] {
@@ -1639,13 +1675,13 @@ thread_local! {
 
 /// Counts stretches of what holds every work, and works of the project, a reading visited ([`HELD_READ`]).
 #[cfg(test)]
-fn count_held(read: usize) {
+pub(crate) fn count_held(read: usize) {
     HELD_READ.with(|held| held.set(held.get() + read));
 }
 
 /// Counts nothing outside the tests.
 #[cfg(not(test))]
-fn count_held(_: usize) {}
+pub(crate) fn count_held(_: usize) {}
 
 /// What stands at a time of the work's span that nothing of it ran in.
 #[derive(Clone, Copy)]
@@ -1722,11 +1758,20 @@ fn waited(
     };
     let slot = takes_slot(kept, cell);
     let turn = room.turn.filter(|_| takes_turn(kept, cell));
+    let round_turn = if turn.is_some() && matches!(decision, Decision::GoOn { .. }) {
+        match engine::held_for_decision(kept.flow, work_at(kept, place, scratch), room, &decision) {
+            Some(Holder::Turn(turn)) => Some(turn),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let ready = match &decision {
         // default: if the owner reader did not need the round's next step, read it here only for a possible wait.
         Decision::GoOn { run, .. } => eligible.unwrap_or_else(|| {
-            (stopping || shared.is_some() || turn.is_some() || slot)
-                && engine::next_is_round(kept.flow, work_at(kept, place, scratch), *run)
+            round_turn.is_some()
+                || ((stopping || shared.is_some() || slot)
+                    && engine::next_is_round(kept.flow, work_at(kept, place, scratch), *run))
         }),
         _ => true,
     };
@@ -1738,10 +1783,7 @@ fn waited(
             [Waited::Turn(turn)] => Some(*turn),
             _ => None,
         },
-        Decision::GoOn { .. } if turn.is_some() => match engine::held(kept.flow, work_at(kept, place, scratch), room) {
-            Some(Holder::Turn(turn)) => Some(turn),
-            _ => None,
-        },
+        Decision::GoOn { .. } => round_turn,
         _ => None,
     };
     match owner::round_wait(stopping, || shared, turn, slot) {
@@ -2751,6 +2793,66 @@ mod tests {
         with_kept(flow, &work, |kept| {
             stretches(kept, &[], &[], outside, Vec::new(), Time(9000))
         })
+    }
+
+    #[test]
+    fn keeping_an_ended_works_stretches_visits_only_the_shared_changes_in_its_span() {
+        use store::{SharedWaitRecord, WaitScope};
+
+        let flow = flow();
+        let mut work = held_back(&flow);
+        for moment in &mut work.moments {
+            moment.at.0 += 10_000;
+        }
+        let read = |older: u64| {
+            let changes = [(0, WaitScope::Coverage, SharedHold::Open)]
+                .into_iter()
+                .chain((1..=older).map(|at| {
+                    let hold = if at % 2 == 1 {
+                        SharedHold::Held(Failure::Offline)
+                    } else {
+                        SharedHold::Open
+                    };
+                    (at, WaitScope::Agents, hold)
+                }))
+                .chain([
+                    (13_500, WaitScope::Agents, SharedHold::Held(Failure::Offline)),
+                    (15_500, WaitScope::Agents, SharedHold::Open),
+                ]);
+            let history = SharedHistory::read(
+                changes
+                    .enumerate()
+                    .map(|(i, (at, scope, hold))| SharedWaitRecord {
+                        n: i as u64 + 1,
+                        launch: work::LaunchId(1),
+                        at: Time(at),
+                        scope,
+                        hold,
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            HELD_READ.with(|read| read.set(0));
+            let stretches = with_kept(&flow, &work, |kept| {
+                stretches_with(
+                    kept,
+                    &[],
+                    &[],
+                    SharedReading {
+                        legacy: &[],
+                        history: Some(&history),
+                    },
+                    Vec::new(),
+                    Time(17_000),
+                    Some(Time(17_000)),
+                    &mut Decided::default(),
+                )
+            });
+            (stretches, HELD_READ.with(std::cell::Cell::get))
+        };
+        let short = read(0);
+        assert!(short.0.contains(&stretch(13_500, 15_500, Went::Offline)));
+        assert_eq!(read(4_096), short);
     }
 
     // A wait in which the agents' command line could not run is a wait on the owner from the time its first round failed
@@ -3992,6 +4094,7 @@ mod tests {
             stopping: (waits.stops.iter()).any(|stop| holds(stop.from, stop.until)),
             agents: cause_of(Service::Agents),
             uncertain_limit: true,
+            uncertain_legacy: (false, false),
             host: cause_of(Service::Host),
             turn: turn::standing_at(waits.turns.iter().copied(), at, waits.kept.head.number),
         }

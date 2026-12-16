@@ -1431,8 +1431,7 @@ impl Kept {
     }
 }
 
-/// Each stretch in which a cause every work shares held the rounds of a service, of the agents' and of the acts', from
-/// the rounds of these works ([`Rounds`]), those that are over and the one of each service that stands now.
+/// The old estimate of shared waits from failures and later starts, for comparing legacy readings.
 ///
 /// Shared waits end at the next recorded round of the service. A named usage limit ends when a round sent after the
 /// failure comes back under that account. It reads only the records of rounds, which are kept whole and only added to
@@ -1440,17 +1439,42 @@ impl Kept {
 /// the rounds the service answered under way, is what decides which rounds begin ([`outage`]), and a restart loses it,
 /// so it is no part of what a bar says a work waited for.
 pub fn outside_spans<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> Vec<OutsideSpan> {
-    spans_of_rounds(works, None)
+    spans_of_rounds(works, None, None)
 }
 
-pub(crate) fn outside_spans_before<'a>(works: impl Iterator<Item = &'a Rounds> + Clone, end: Time) -> Vec<OutsideSpan> {
-    spans_of_rounds(works, Some(end))
+/// Before coverage, a qualifying return sets an upper bound on the wait. A retry start alone does not release it.
+pub(crate) fn outside_spans_before<'a>(
+    works: impl Iterator<Item = (&'a Rounds, &'a Work, &'a crate::history::Tally)> + Clone,
+    end: Time,
+) -> Vec<OutsideSpan> {
+    let mut recoveries = [Recoveries::default(), Recoveries::default()];
+    for (rounds, work, tally) in works.clone() {
+        for returned in &work.records.returned {
+            let Some(at) = work.time_of(returned.at) else { continue };
+            if at >= end {
+                break;
+            }
+            let run = returned.run;
+            if let Some(number) = tally.number_returned_at(run, returned.at)
+                && came_back(work.back.get(&(run, number)).map(Arc::as_ref))
+                && let Some(began) = tally.began_at(run, number).and_then(|place| work.time_of(place))
+                && let Some(&(_, agent)) = rounds.read.runs.get(&run).and_then(|read| read.starts.first())
+            {
+                recoveries[usize::from(!agent)].insert(began, at);
+            }
+        }
+    }
+    spans_of_rounds(works.map(|(rounds, _, _)| rounds), Some(end), Some(&recoveries))
 }
 
-fn spans_of_rounds<'a>(works: impl Iterator<Item = &'a Rounds> + Clone, end: Option<Time>) -> Vec<OutsideSpan> {
+fn spans_of_rounds<'a>(
+    works: impl Iterator<Item = &'a Rounds> + Clone,
+    end: Option<Time>,
+    recoveries: Option<&[Recoveries; 2]>,
+) -> Vec<OutsideSpan> {
     let mut spans = Vec::new();
     for service in [Service::Agents, Service::Host] {
-        spans.extend(Failed::of(works.clone(), service, None, end).spans(service, None));
+        spans.extend(Failed::of(works.clone(), service, None, end, recoveries).spans(service, None));
     }
     let accounts: BTreeSet<&str> = works
         .clone()
@@ -1459,7 +1483,8 @@ fn spans_of_rounds<'a>(works: impl Iterator<Item = &'a Rounds> + Clone, end: Opt
         .collect();
     for account in accounts {
         spans.extend(
-            Failed::of(works.clone(), Service::Agents, Some(account), end).spans(Service::Agents, Some(account)),
+            Failed::of(works.clone(), Service::Agents, Some(account), end, recoveries)
+                .spans(Service::Agents, Some(account)),
         );
     }
     if let Some(end) = end {
@@ -1483,10 +1508,16 @@ impl<'a> Failed<'a> {
         service: Service,
         account: Option<&str>,
         end: Option<Time>,
+        recoveries: Option<&[Recoveries; 2]>,
     ) -> Failed<'a> {
         let served = works.map(move |rounds| rounds.served(service));
-        let mut ends_wait: Vec<(Time, Time)> = match account {
-            None => served
+        let mut ends_wait: Vec<(Time, Time)> = match (account, recoveries) {
+            (None, Some(recoveries)) => recoveries[place_of(service)]
+                .0
+                .iter()
+                .map(|(&began, &returned)| (began, returned))
+                .collect(),
+            (None, None) => served
                 .clone()
                 .flat_map(|served| {
                     served
@@ -1497,7 +1528,7 @@ impl<'a> Failed<'a> {
                         .map(|at| (at, at))
                 })
                 .collect(),
-            Some(account) => served
+            (Some(account), _) => served
                 .clone()
                 .filter_map(|served| served.account_returns.get(account))
                 .flat_map(|recoveries| recoveries.0.iter().map(|(&began, &returned)| (began, returned)))

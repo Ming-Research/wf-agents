@@ -225,6 +225,52 @@ fn of_two_works_due_to_check_at_once_the_lower_number_begins_and_the_other_waits
     assert_eq!(h.d().held(b), None);
 }
 
+#[test]
+fn giving_up_the_turn_during_an_outage_leaves_the_shared_wait_until_recovery() {
+    let mut h = H::with_slots_of(vec![turning()], [("one".to_string(), 1), ("two".to_string(), 1)].into());
+    let (_, a) = h.add_let_on(new_item("has the turn", &[], "turning"));
+    let (_, b) = h.add_let_on(new_item("waits for the turn", &[], "turning"));
+    let mut outside = new_item("meets the outage", &[], "turning");
+    outside.project = "two".to_string();
+    let (_, c) = h.add_let_on(outside);
+    h.outside("main", "Main is at 1.");
+    let wanted = Time(h.clock);
+    h.outside_of("two", "main", "Main is at 1.");
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
+    h.checking_held = true;
+    super::outage::fails(&mut h, c, Failure::Unavailable, None);
+    let failed = Time(h.clock);
+    assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
+    assert_eq!(finishes(&mut h, a, "verdict"), [(a, "land".to_string(), 1)]);
+    pauses(&mut h, b);
+    let paused = Time(h.clock);
+    h.let_on(b);
+    let resumed = Time(h.clock);
+    assert!(finishes(&mut h, a, "merged").is_empty());
+    let free = Time(h.clock);
+    assert_eq!(kept_from(&h, b), None);
+    let retry = h.d().wake().unwrap().at;
+    assert_eq!(
+        begun(&h.tick(retry, Some(driver::Found::Well))),
+        [(c, "check".to_string(), 2)]
+    );
+    assert_eq!(begun(&h.service_answers(c)), [(b, "check".to_string(), 1)]);
+    let answer = Time(h.clock);
+    let went = super::outage::sampled_waits(&h, b, &[wanted, failed, paused, resumed, free, retry, answer]);
+    assert_eq!(
+        went,
+        [
+            Some(work::Went::Turn),
+            Some(work::Went::Unavailable),
+            Some(work::Went::Paused),
+            Some(work::Went::Unavailable),
+            Some(work::Went::Unavailable),
+            Some(work::Went::Unavailable),
+            None,
+        ]
+    );
+}
+
 // What the page says of a work that waits for the turn is what the walk decides of it: whose turn it is, which is none
 // for the holder itself, and since when the work has wanted it, which is when its walk came to the check and goes on
 // through the holder's merge. Fails where the time is the holder's, or the turn is named to the work that holds it.

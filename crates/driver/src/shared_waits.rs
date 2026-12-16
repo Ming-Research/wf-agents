@@ -13,10 +13,16 @@ use crate::{Driver, Fault, Outage, OutsideSpan, Service};
 pub struct History {
     coverage: Option<Time>,
     last: Option<(Time, u64)>,
-    agents: Vec<Change>,
-    host: Vec<Change>,
-    accounts: BTreeMap<String, Vec<Change>>,
+    agents: Series,
+    host: Series,
+    accounts: BTreeMap<String, Series>,
     overrides: BTreeSet<String>,
+}
+
+#[derive(Default)]
+struct Series {
+    changes: Vec<Change>,
+    last_cause: Option<(Time, Failure)>,
 }
 
 pub(crate) struct Changes {
@@ -77,8 +83,8 @@ impl History {
     }
 
     pub(crate) fn has_holds(&self) -> bool {
-        self.agents.last().is_some_and(|c| c.hold != SharedHold::Open)
-            || self.host.last().is_some_and(|c| c.hold != SharedHold::Open)
+        self.agents.changes.last().is_some_and(|c| c.hold != SharedHold::Open)
+            || self.host.changes.last().is_some_and(|c| c.hold != SharedHold::Open)
             || !self.overrides.is_empty()
     }
 
@@ -99,19 +105,24 @@ impl History {
                 self.accounts.entry(account).or_default()
             }
         };
-        series.push(Change { at, hold });
+        if let SharedHold::Held(cause) | SharedHold::Recovering(cause) = hold {
+            series.last_cause = Some((at, cause));
+        }
+        series.changes.push(Change { at, hold });
     }
 
     pub fn service(&self, service: Service) -> &[Change] {
         match service {
-            Service::Agents => &self.agents,
-            Service::Host => &self.host,
+            Service::Agents => &self.agents.changes,
+            Service::Host => &self.host.changes,
         }
     }
 
     pub fn account(&self, account: &str) -> &[Change] {
         // default: an account without its own records takes the default scope.
-        self.accounts.get(account).map_or(&[], Vec::as_slice)
+        self.accounts
+            .get(account)
+            .map_or(&[], |series| series.changes.as_slice())
     }
 
     /// The applicable change, including a positive decision that an account is open. No change is open by default.
@@ -146,27 +157,21 @@ impl History {
         series[first..]
             .iter()
             .map(|change| change.at)
+            .inspect(|_| crate::time::count_held(1))
             .take_while(move |at| *at <= until)
-    }
-
-    fn previous_cause(series: &[Change], outage: &Outage) -> Failure {
-        // default: the failure that opened the outage supplies the cause if coverage began during a retry.
-        series
-            .iter()
-            .rev()
-            .take_while(|change| change.at >= outage.since)
-            .find_map(|change| match change.hold {
-                SharedHold::Held(cause) | SharedHold::Recovering(cause) => Some(cause),
-                _ => None,
-            })
-            .unwrap_or(outage.failure)
     }
 }
 
-fn live(outage: Option<&Outage>, series: &[Change]) -> SharedHold {
+fn live(outage: Option<&Outage>, last_cause: Option<(Time, Failure)>) -> SharedHold {
     match outage {
         Some(outage) if outage.holds() => SharedHold::Held(outage.down().0),
-        Some(outage) if outage.goes_first() => SharedHold::Recovering(History::previous_cause(series, outage)),
+        Some(outage) if outage.goes_first() => {
+            let cause = last_cause
+                .filter(|(at, _)| *at >= outage.since)
+                // default: coverage can begin during a retry whose failure is known only to the live outage.
+                .map_or(outage.failure, |(_, cause)| cause);
+            SharedHold::Recovering(cause)
+        }
         _ => SharedHold::Open,
     }
 }
@@ -178,12 +183,17 @@ impl Driver {
     }
 
     pub(crate) fn read_legacy_shared_waits(&mut self, now: Time) {
-        // default: on the first launch that keeps shared waits, coverage begins at its opening boundary.
         let covered = self
             .shared_waits
             .coverage()
+            // default: on the first launch that keeps shared waits, coverage begins at its opening boundary.
             .unwrap_or_else(|| now.max(self.works.operation_time.get()));
-        self.legacy_shared_waits = crate::outage::outside_spans_before(self.rounds(), covered);
+        let older = self
+            .works
+            .values()
+            .filter(|held| held.work.moments.first().is_some_and(|m| m.at < covered));
+        self.legacy_shared_waits =
+            crate::outage::outside_spans_before(older.map(|held| (&held.rounds, &held.work, &held.tally)), covered);
     }
 
     pub fn shared_wait_reading(&self) -> Reading<'_> {
@@ -197,7 +207,7 @@ impl Driver {
     /// first retry starts, and a service answer can open it without starting another work.
     pub(crate) fn save_shared_waits(&mut self, at: Time) -> Result<(), Fault> {
         let (agents, host, pinned) = self.outages();
-        self.shared_may_change = agents.is_some() || host.is_some() || !pinned.is_empty();
+        let retry_or_hold = agents.is_some() || host.is_some() || !pinned.is_empty();
         let mut changes = Vec::new();
         let history = &self.shared_waits;
         if history.coverage().is_none() {
@@ -209,17 +219,19 @@ impl Driver {
                 changes.push((scope, hold));
             }
         };
-        let agents = live(agents.as_ref(), &history.agents);
-        let host = live(host.as_ref(), &history.host);
-        change(WaitScope::Agents, &history.agents, agents, SharedHold::Open);
-        change(WaitScope::Host, &history.host, host, SharedHold::Open);
+        let agents = live(agents.as_ref(), history.agents.last_cause);
+        let host = live(host.as_ref(), history.host.last_cause);
+        change(WaitScope::Agents, &history.agents.changes, agents, SharedHold::Open);
+        change(WaitScope::Host, &history.host.changes, host, SharedHold::Open);
         let accounts = self.pinned_accounts();
         for account in &accounts {
-            let series = history.account(account);
             change(
                 WaitScope::Account((*account).to_string()),
-                series,
-                live(pinned.get(*account), series),
+                history.account(account),
+                live(
+                    pinned.get(*account),
+                    history.accounts.get(*account).and_then(|series| series.last_cause),
+                ),
                 SharedHold::Default,
             );
         }
@@ -233,6 +245,7 @@ impl Driver {
                 );
             }
         }
+        self.shared_may_change = retry_or_hold || !accounts.is_empty();
         if changes.is_empty() {
             return Ok(());
         }
