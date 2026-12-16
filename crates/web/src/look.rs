@@ -290,15 +290,18 @@ impl Looking {
                     checked.status,
                     OwnerWaitStatus::Undetermined(UncheckedWait::HeldAtFault)
                 );
-                let current = checked.current.and_then(|(number, decision, holder)| {
-                    let kept = driver.work(number)?;
-                    let at_once = said.at_once(driver);
-                    let outages = Outages::of(at_once);
-                    Some((
-                        kept,
-                        Now::from_decision(kept, &decision, holder, driver, at_once, &outages),
-                    ))
-                });
+                let current = checked
+                    .current
+                    .filter(|_| !held_at_fault)
+                    .and_then(|(number, decision, holder)| {
+                        let kept = driver.work(number)?;
+                        let at_once = said.at_once(driver);
+                        let outages = Outages::of(at_once);
+                        Some((
+                            kept,
+                            Now::from_decision(kept, &decision, holder, driver, at_once, &outages),
+                        ))
+                    });
                 let (mut line, proof) = match checked.status {
                     OwnerWaitStatus::Waiting(why) => (
                         said.text("exact_wait_open", &[("wait", &reference), ("why", &why)]),
