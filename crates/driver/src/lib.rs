@@ -7446,7 +7446,12 @@ impl Held {
         match held.update_with_fork_starts(policy, forks) {
             Ok(()) => (held, None),
             Err(refused) => {
-                held.finish_holding_at_fault(taken.at, Some(FaultCause::Refused(refused.clone())));
+                if matches!(held.standing, Standing::Ended(_)) {
+                    held.actors_up();
+                    held.revision = next_revision();
+                } else {
+                    held.finish_holding_at_fault(taken.at, Some(FaultCause::Refused(refused.clone())));
+                }
                 (held, Some(refused))
             }
         }
