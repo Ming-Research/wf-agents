@@ -10,8 +10,9 @@
 //! as it was when it began.
 
 use decide::run::{Failure, PASSING};
+use driver::accounts::Instead;
 use driver::outage::{LONGEST_CHECK, PROBE, spacing};
-use driver::{Found, Until, Wake};
+use driver::{Found, Limit, Until, Wake};
 
 use super::*;
 
@@ -560,6 +561,106 @@ fn two_under_accounts() -> (H, WorkNumber, WorkNumber) {
     h.ran_under(a, "first");
     h.ran_under(b, "first");
     (h, a, b)
+}
+
+// The account limit rules distinguish a round answered at the same time in another work from a successful check at
+// that time. A retry moves the round's answer to the new account. The last standing failure supplies the reset, and
+// only round records survive a restart. See the account limit rules in crates/driver/src/outage.rs and decision
+// an-account-found-able-to-run-ends-its-usage-limit-for-every-work.
+#[test]
+fn a_fork_uses_the_latest_standing_failure_through_an_answer_a_retry_and_a_restart() {
+    let (mut h, early, late) = two_under_accounts();
+    let (_, recovery) = h.add(new_item("recovery", &[], "plain"));
+    h.let_on(recovery);
+    h.ran_under(recovery, "first");
+    let (run, ..) = h.round(recovery);
+    let kept = h.d().work(recovery).expect("the recovery work").work;
+    let began = kept.records.rounds.last().expect("the recovery round").at;
+    let same = kept.time_of(began).expect("the round's start time");
+    let earlier = Time(same.0 - 1);
+    let reset = Time(same.0 + 3_600_000);
+    let mut retry = kept.ran.last().expect("the recovery attempt").on.clone();
+    retry.account = Some("second".to_string());
+    h.take_account("second");
+
+    let fail_at = |h: &mut H, work, at, resets| {
+        let (run, ..) = h.round(work);
+        let failure = Event::Failed {
+            run,
+            why: "the account hit its usage limit".to_string(),
+            failure: Failure::UsageLimit,
+            resets,
+            hindrance: None,
+            spent: h.spent(),
+        };
+        assert!(matches!(h.try_on(at, work, failure), Outcome::Done(_)));
+    };
+    let limit = |since, met, resets| Some(Limit { since, met, resets });
+    let check = |h: &H, stage: &str, expected: Option<Limit>, account, instead| {
+        assert_eq!(h.d().limit_of("first"), expected, "{stage}");
+        let choices = h.d().fork_accounts("claude", Some("first"), None);
+        assert_eq!(choices.resets, expected.and_then(|limit| limit.resets), "{stage}");
+        let (chosen, reason) = choices.first(Time(h.clock));
+        assert_eq!(
+            (chosen.map(|account| account.name.as_str()), reason),
+            (Some(account), instead),
+            "{stage}"
+        );
+    };
+
+    fail_at(&mut h, early, earlier, Some(reset));
+    check(
+        &h,
+        "the only failure supplies its reset",
+        limit(earlier, earlier, Some(reset)),
+        "second",
+        Some(Instead::AtLimit("first".to_string())),
+    );
+    fail_at(&mut h, late, same, None);
+    let both = limit(earlier, same, None);
+    check(&h, "the latest failure gave no reset", both, "first", None);
+    h.service_answers(recovery);
+    check(
+        &h,
+        "another work answered at the same time",
+        limit(same, same, None),
+        "first",
+        None,
+    );
+    h.on(
+        recovery,
+        Event::Ran {
+            run,
+            attempt: 2,
+            on: retry,
+        },
+    );
+    check(
+        &h,
+        "the retry moved the answer to the second account",
+        both,
+        "first",
+        None,
+    );
+    h.hands_in(recovery, &[("text", None)]);
+
+    let now = h.now();
+    h.look_found(now, same, "first", Found::Well);
+    check(
+        &h,
+        "a successful check at the same time clears both failures",
+        None,
+        "first",
+        None,
+    );
+    h.restart();
+    check(
+        &h,
+        "restart rebuilds the failures from round records",
+        both,
+        "first",
+        None,
+    );
 }
 
 // The round that goes first after a check finds the outside well, failing for a cause of its own work, lets the next

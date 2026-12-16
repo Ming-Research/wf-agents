@@ -303,6 +303,15 @@ fn an_account_whose_limit_stands_with_a_reset_to_come_is_not_checked() {
     let outage = h.d().outage().expect("the wait stands");
     // The first's limit stands until a time to come: the third is checked, and the first is not.
     assert_eq!(asked(&h), Some((outage.met, "third".to_string())));
+    #[cfg(debug_assertions)]
+    for (path, reads) in [
+        ("outage", driver::fork_reads::count(|| h.d().outage()).1),
+        ("wake", driver::fork_reads::count(|| asked(&h)).1),
+    ] {
+        assert_eq!(reads.earliest_searches, 0, "{path} only needs candidates' resets");
+        assert_eq!(reads.limits, 2, "{path} considers the first and third accounts");
+        assert_eq!(reads.failures, 1, "{path} reads the first account's latest failure");
+    }
     let todos = h.tick_candidate(outage.met, "third", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("third"));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 3)]);

@@ -28,7 +28,7 @@ use work::Time;
 
 use crate::Found;
 use crate::accounts::Accounts;
-use crate::outage::Limit;
+use crate::outage::LatestLimit;
 
 /// How long after an account's usage was last heard of a look is taken under it as the owner opens the accounts, in
 /// milliseconds: usage moves slowly, and a look costs a short request and, for some programs, a start more (judgment).
@@ -118,7 +118,7 @@ pub struct Limited {
 /// not said, or when the engine's rounds met a limit that stands (`limit`) and the service has not spoken since the
 /// latest of them without refusing: an account the service finds able to run, after the round that met its limit, is
 /// not held by that record. A window the service lets calls through in with a warning is no limit.
-pub fn limited(limit: Option<&Limit>, usage: Option<&Usage>, now: Time) -> Option<Limited> {
+pub fn limited(limit: Option<LatestLimit>, usage: Option<&Usage>, now: Time) -> Option<Limited> {
     let standing = |resets: Option<Time>| resets.is_none_or(|resets| resets > now);
     let seen = usage.and_then(|usage| usage.seen.as_ref());
     let mut resets: Vec<Option<Time>> = Vec::new();
@@ -478,9 +478,8 @@ mod tests {
         }
     }
 
-    fn held(met: u64, resets: Option<u64>) -> Limit {
-        Limit {
-            since: Time(met),
+    fn held(met: u64, resets: Option<u64>) -> LatestLimit {
+        LatestLimit {
             met: Time(met),
             resets: resets.map(Time),
         }
@@ -560,46 +559,46 @@ mod tests {
         let limit = held(500, Some(4_000));
         let ok = |at: u64| heard_at(at, vec![named("seven_day", "allowed", Some(9_000))]);
         assert_eq!(
-            limited(Some(&limit), None, now),
+            limited(Some(limit), None, now),
             Some(Limited {
                 resets: Some(Time(4_000))
             }),
             "the record alone"
         );
         assert_eq!(
-            limited(Some(&limit), Some(&ok(400)), now),
+            limited(Some(limit), Some(&ok(400)), now),
             Some(Limited {
                 resets: Some(Time(4_000))
             }),
             "a word from before the round that met it says nothing of now"
         );
         assert_eq!(
-            limited(Some(&limit), Some(&ok(500)), now),
+            limited(Some(limit), Some(&ok(500)), now),
             Some(Limited {
                 resets: Some(Time(4_000))
             }),
             "at the same time"
         );
         assert_eq!(
-            limited(Some(&limit), Some(&ok(600)), now),
+            limited(Some(limit), Some(&ok(600)), now),
             None,
             "a later word that lets the account run"
         );
         let refused = heard_at(600, vec![named("seven_day", "rejected", Some(7_000))]);
         assert_eq!(
-            limited(Some(&limit), Some(&refused), now),
+            limited(Some(limit), Some(&refused), now),
             Some(Limited {
                 resets: Some(Time(7_000))
             }),
             "a later word that refuses it keeps it, to the later reset"
         );
         assert_eq!(
-            limited(Some(&held(500, Some(900))), None, now),
+            limited(Some(held(500, Some(900))), None, now),
             None,
             "a record whose reset has passed"
         );
         assert_eq!(
-            limited(Some(&held(500, None)), None, now),
+            limited(Some(held(500, None)), None, now),
             Some(Limited { resets: None }),
             "a record that names no reset"
         );

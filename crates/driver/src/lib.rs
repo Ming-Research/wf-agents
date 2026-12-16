@@ -126,6 +126,9 @@ pub mod changes;
 
 pub mod entries;
 
+#[doc(hidden)]
+pub mod fork_reads;
+
 pub mod held_all;
 
 pub mod history;
@@ -190,7 +193,7 @@ use decide::{
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{Tool, fill};
-pub use outage::{Candidate, Check, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
+pub use outage::{Candidate, Check, Checked, Found, LatestLimit, Limit, Move, Outage, OutsideSpan, Service, Until};
 pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
@@ -677,16 +680,12 @@ pub struct Driver {
     /// When the latest check under each account that found it well began, kept apart from `checked`, whose entry a
     /// later check that found it down replaces: a usage limit the account met before the check stays ended, whatever a
     /// later check finds and whichever account is in use. Only [`Driver::found_well`] writes it.
-    well: BTreeMap<Option<String>, Time>,
+    well: decide::Map<Option<String>, Time>,
     /// The latest look at the acts' host, while the acts' rounds wait for it: when, and whether it was reached.
     looked_at_host: Option<(Time, bool)>,
     /// When the driver was last told the time it asked for: a wake at or before it has been acted on. Lost in a stop,
     /// when a wake whose time has come is acted on again.
     ticked: Option<Time>,
-    /// Each round, of a work and run by its number, that the service it reaches answered while it was under way: the
-    /// agents' service an agent's round, the host an act. What the outside says at a moment, kept only in memory: lost
-    /// in a stop, the round is given again and answers again.
-    answered: BTreeSet<(WorkNumber, decide::RunId, usize)>,
     /// The keep-warm pings given and not yet said to have ended, by work and line ([`warm`]): while one of a line is,
     /// no round of that line of the work begins. Lost in a stop, when a ping still due is given again.
     pinging: BTreeSet<(WorkNumber, String)>,
@@ -1041,6 +1040,22 @@ impl AtOnce {
 struct Works {
     held: BTreeMap<WorkNumber, Held>,
     changed: RefCell<BTreeSet<WorkNumber>>,
+    limits: outage::Limits,
+    /// Rounds that the service answered while under way, kept until the driver restarts.
+    answered: BTreeSet<(WorkNumber, decide::RunId, usize)>,
+}
+
+struct ChangedWork<'a> {
+    held: &'a mut Held,
+    limits: &'a mut outage::Limits,
+    answered: &'a BTreeSet<(WorkNumber, decide::RunId, usize)>,
+}
+
+impl Drop for ChangedWork<'_> {
+    fn drop(&mut self) {
+        self.limits
+            .update(self.held.head.number, &mut self.held.rounds, self.answered);
+    }
 }
 
 impl std::ops::Deref for Works {
@@ -1062,21 +1077,39 @@ impl<'a> IntoIterator for &'a Works {
 
 impl Works {
     /// The work of this number, to be changed, noted as changed.
-    fn get_mut(&mut self, number: &WorkNumber) -> Option<&mut Held> {
+    fn get_mut(&mut self, number: &WorkNumber) -> Option<ChangedWork<'_>> {
         self.changed.get_mut().insert(*number);
-        self.held.get_mut(number)
+        Some(ChangedWork {
+            held: self.held.get_mut(number)?,
+            limits: &mut self.limits,
+            answered: &self.answered,
+        })
     }
 
     /// Holds the work under this number, in place of the one held under it, noted as changed.
-    fn insert(&mut self, number: WorkNumber, held: Held) -> Option<Held> {
+    fn insert(&mut self, number: WorkNumber, mut held: Held) -> Option<Held> {
         self.changed.get_mut().insert(number);
+        if self.held.contains_key(&number) {
+            self.limits.update(number, &mut held.rounds, &self.answered);
+        } else {
+            self.limits.replace(number, &mut held.rounds, &self.answered);
+        }
         self.held.insert(number, held)
+    }
+
+    fn answer(&mut self, number: WorkNumber, run: decide::RunId, round: usize) {
+        if self.answered.insert((number, run, round))
+            && let Some(held) = self.held.get(&number)
+        {
+            self.limits.answered(number, run, round, &held.rounds, &self.answered);
+        }
     }
 
     /// Holds no work under this number, noted as changed.
     #[cfg(test)]
     fn remove(&mut self, number: &WorkNumber) -> Option<Held> {
         self.changed.get_mut().insert(*number);
+        self.limits.remove(*number);
         self.held.remove(number)
     }
 }
@@ -1778,13 +1811,12 @@ impl Driver {
             tests_tool: tools.tests,
             fork_tool: tools.fork,
             checked: BTreeMap::new(),
-            well: BTreeMap::new(),
+            well: decide::Map::new(),
             looked_at_host: None,
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
             lot_most: BTreeMap::new(),
             ticked: None,
-            answered: BTreeSet::new(),
             pinging: BTreeSet::new(),
             along: BTreeMap::new(),
             queued: BTreeMap::new(),
@@ -2006,9 +2038,13 @@ impl Driver {
                     let Driver {
                         store, works, policy, ..
                     } = &mut driver;
-                    let Some(held) = works.get_mut(&number).filter(|held| held.standing == Standing::Going) else {
+                    let Some(change) = works
+                        .get_mut(&number)
+                        .filter(|change| change.held.standing == Standing::Going)
+                    else {
                         continue;
                     };
+                    let held = &mut *change.held;
                     let leave = (room, gate.clone());
                     let paused = match step(store.as_mut(), held, policy.as_ref(), now, event, (room, gate), None) {
                         Ok((effects, _)) => {
@@ -2366,9 +2402,10 @@ impl Driver {
     /// what items stopped depending on is kept with the changes ([`Driver::released_since`]). Whether the driver holds
     /// the work.
     fn change_item(&mut self, work: WorkNumber, change: Change) -> bool {
-        let Some(held) = self.works.get_mut(&work) else {
+        let Some(change_work) = self.works.get_mut(&work) else {
             return false;
         };
+        let held = &mut *change_work.held;
         release(&mut self.released, &held.item, &change);
         held.item.changed(change);
         held.revision = next_revision();
@@ -2706,9 +2743,9 @@ impl Driver {
             };
             // A level can give the line's rounds another model, which its session is not kept warm for.
             if self.change_item(work, change)
-                && let Some(held) = self.works.get_mut(&work)
+                && let Some(change) = self.works.get_mut(&work)
             {
-                held.warm_again(self.policy.as_ref());
+                change.held.warm_again(self.policy.as_ref());
             }
         }
         // The main dependencies as the store keeps them after the changes, which may have moved some.
@@ -3077,9 +3114,10 @@ impl Driver {
                 &mut Default::default(),
             );
             let turn = held.turned.spans.clone();
-            let Some(held) = self.works.get_mut(&number) else {
+            let Some(change) = self.works.get_mut(&number) else {
                 continue;
             };
+            let held = &mut *change.held;
             let at = held.work.tick();
             held.work.kept_time.push(KeptTime {
                 at,
@@ -3184,9 +3222,10 @@ impl Driver {
         if scoped && let Err(fault) = self.store.open_scope() {
             return Err(self.stop(Fault::Store(fault), false));
         }
-        let Some(held) = self.works.get_mut(&work) else {
+        let Some(change) = self.works.get_mut(&work) else {
             return Err(self.unscoped(scoped, Failed::NoSuchWork(work)));
         };
+        let held = &mut *change.held;
         let was = held.standing;
         let item = held.head.item;
         let mut todos = Vec::new();
@@ -3202,17 +3241,23 @@ impl Driver {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
             Err(StepFailed::Refused(refused)) => {
                 let refused = Failed::refused(&held.flow, refused);
+                drop(change);
                 return Err(self.unscoped(scoped, refused));
             }
             // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
             // is as the store keeps it, and what was asked is refused. Whoever asked pauses the work
             // ([`Driver::pause_unsaved`]), as it does for a refusal.
-            Err(StepFailed::Unsaved(fault)) => return Err(self.unscoped(scoped, Failed::Unsaved(fault))),
+            Err(StepFailed::Unsaved(fault)) => {
+                drop(change);
+                return Err(self.unscoped(scoped, Failed::Unsaved(fault)));
+            }
             Err(StepFailed::Store(fault)) => {
+                drop(change);
                 let stopped = self.stop(Fault::Store(fault), false);
                 return Err(self.unscoped(scoped, stopped));
             }
         }
+        drop(change);
         if let Some(talk) = &talked
             && let Err(fault) = self.talks_entry(now, talk, &mut todos)
         {
@@ -3930,8 +3975,8 @@ impl Driver {
         policy.program = program;
         let numbers: Vec<WorkNumber> = self.works.keys().copied().collect();
         for number in numbers {
-            if let Some(held) = self.works.get_mut(&number) {
-                held.warm_again(self.policy.as_ref());
+            if let Some(change) = self.works.get_mut(&number) {
+                change.held.warm_again(self.policy.as_ref());
             }
         }
     }
@@ -3948,7 +3993,14 @@ impl Driver {
             return Ok(false);
         };
         let reset_of = |name: &str| self.usage.resets_of(name, now);
-        let moved = outage::move_on(&outage, &self.accounts, || self.limits(), &self.checked, reset_of, now);
+        let moved = outage::move_on(
+            &outage,
+            &self.accounts,
+            |name| self.limit_reset(name),
+            &self.checked,
+            reset_of,
+            now,
+        );
         let Move::Take { name, left_resets } = moved else {
             return Ok(false);
         };
@@ -4150,15 +4202,44 @@ impl Driver {
 
     /// The usage limit of each account that stands, by the account's name, whether or not it is in use ([`outage`]).
     pub fn limits(&self) -> BTreeMap<String, Limit> {
-        outage::limits(self.rounds(), &self.answered, &self.well_checks())
+        self.works
+            .limits
+            .names()
+            .filter_map(|name| self.limit_of(name).map(|limit| (name.to_string(), limit)))
+            .collect()
     }
 
-    /// When the latest check of the outside under each account that found it well began, by the account's name: a usage
-    /// limit the account met before then stands no more.
-    fn well_checks(&self) -> BTreeMap<String, Time> {
-        (self.well.iter())
-            .filter_map(|(account, at)| account.as_ref().map(|name| (name.clone(), *at)))
-            .collect()
+    /// The limit of a named account, as the work records and the latest successful check say.
+    pub fn limit_of(&self, name: &str) -> Option<Limit> {
+        self.works.limits.get(name, self.limit_check(name))
+    }
+
+    /// The latest failure of a named account's standing limit.
+    pub fn latest_limit(&self, name: &str) -> Option<LatestLimit> {
+        self.works.limits.latest(name, self.limit_check(name))
+    }
+
+    fn limit_reset(&self, name: &str) -> Option<Time> {
+        self.latest_limit(name)?.resets
+    }
+
+    fn limit_check(&self, name: &str) -> Option<Time> {
+        #[cfg(test)]
+        outage::LIMIT_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
+        let well = self.well.get(&Some(name.to_string())).copied();
+        let checked = usize::from(well.is_some());
+        fork_reads::record(|reads| {
+            reads.searches += 1;
+            reads.checks += checked;
+            reads.limits += 1;
+        });
+        well
+    }
+
+    /// The accounts a fork can use as the records stand now.
+    pub fn fork_accounts(&self, program: &str, original: Option<&str>, pin: Option<&str>) -> accounts::SessionAccounts {
+        self.accounts
+            .for_session(program, original, pin, |name| self.limit_reset(name))
     }
 
     /// What is said in each words block of the work of this number, as the driver keeps it ([`news::Words`]); none for
@@ -4444,7 +4525,7 @@ impl Driver {
             && outage::may_move(
                 &outage,
                 &self.accounts,
-                || self.limits(),
+                |name| self.limit_reset(name),
                 &self.checked,
                 // default: before any time is told, the wait's own met time stands in for now, never the start of 1970.
                 self.ticked.unwrap_or(outage.met),
@@ -4452,9 +4533,8 @@ impl Driver {
         Some(outage)
     }
 
-    /// The wait every work shares for the agents' service as [`Driver::outage`] gives it, but for whether the engine may
-    /// yet move to another account in it: what the driver decides by, which asks nothing of the accounts' limits, whose
-    /// worth is a scan of every round of every work.
+    /// The wait every work shares for the agents' service, before the driver considers whether it can move to another
+    /// account.
     fn agents_wait(&self) -> Option<Outage> {
         self.outage_of(Service::Agents)
     }
@@ -4468,7 +4548,7 @@ impl Driver {
     /// The wait of the service every work shares, if one stands, with what the outside said of it since it began.
     fn outage_of(&self, service: Service) -> Option<Outage> {
         let in_use = self.accounts.in_use();
-        let mut outage = outage::outage(service, self.rounds(), &self.answered, in_use, &self.well)?;
+        let mut outage = outage::outage(service, self.rounds(), &self.works.answered, in_use, &self.well)?;
         match service {
             Service::Agents => {
                 outage.checked = (self.checked.get(&in_use.map(str::to_string)))
@@ -4515,7 +4595,7 @@ impl Driver {
     /// The wait the rounds of the items pinned to this account share, if one stands: its usage limit holds them, and
     /// no other work's rounds, and the engine moves none of them to another account ([`outage::outage_under`]).
     fn pinned_wait(&self, account: &str) -> Option<Outage> {
-        let mut outage = outage::outage_under(self.rounds(), &self.answered, account, &self.well)?;
+        let mut outage = outage::outage_under(self.rounds(), &self.works.answered, account, &self.well)?;
         outage.checked = (self.checked.get(&Some(account.to_string())))
             .filter(|(of, _)| *of == outage.began)
             .map(|(_, checked)| checked.clone());
@@ -4646,7 +4726,7 @@ impl Driver {
             return Ok(Vec::new());
         }
         let waits = self.outages();
-        self.answered.insert((work, run, began));
+        self.works.answer(work, run, began);
         if self.outages() == waits {
             return Ok(Vec::new());
         }
@@ -4708,7 +4788,14 @@ impl Driver {
         // default: before any time is told, the wait's met time stands in for now, never the start of 1970.
         let now = self.ticked.unwrap_or(outage.met);
         let reset_of = |name: &str| self.usage.resets_of(name, now);
-        match outage::move_on(outage, &self.accounts, || self.limits(), &self.checked, reset_of, now) {
+        match outage::move_on(
+            outage,
+            &self.accounts,
+            |name| self.limit_reset(name),
+            &self.checked,
+            reset_of,
+            now,
+        ) {
             Move::Check { name, at } => Some((at, name)),
             Move::Take { .. } | Move::Stay => None,
         }
@@ -4771,9 +4858,9 @@ impl Driver {
             && let Some(outage) = outage::outage(
                 Service::Agents,
                 self.rounds(),
-                &self.answered,
+                &self.works.answered,
                 under.as_deref(),
-                &BTreeMap::new(),
+                &decide::Map::new(),
             )
         {
             if began >= outage.met {
@@ -5118,13 +5205,14 @@ impl Driver {
         todos: &mut Vec<Todo>,
     ) -> Result<bool, Fault> {
         let (room, gate) = (self.room(Some(number), slot, now), self.hold_with(number, holding));
-        let Some(held) = self
+        let Some(change) = self
             .works
             .get_mut(&number)
-            .filter(|held| held.standing == Standing::Going)
+            .filter(|change| change.held.standing == Standing::Going)
         else {
             return Ok(false);
         };
+        let held = &mut *change.held;
         let leave = (room, gate.clone());
         let paused = match step_following(
             self.store.as_mut(),
@@ -5261,9 +5349,10 @@ impl Driver {
             // The turn is the work's as the works written before it left it, so that where several are due to check at
             // once, one begins and the others wait.
             let room = self.room(Some(*number), false, now);
-            let Some(held) = self.works.get_mut(number) else {
+            let Some(change) = self.works.get_mut(number) else {
                 continue;
             };
+            let held = &mut *change.held;
             // default: works of other projects or sources are skipped as documented, every work has a gate, and a head
             // said now ends the unreadable record.
             let gate = gates.get(number).cloned().unwrap_or_default();
@@ -5405,9 +5494,10 @@ impl Driver {
             return Err(fault.clone());
         }
         let (room, gate) = (self.room(Some(work), false, now), self.gate_of(work));
-        let Some(held) = self.works.get_mut(&work) else {
+        let Some(change) = self.works.get_mut(&work) else {
             return Ok(Paused::default());
         };
+        let held = &mut *change.held;
         let waits = &held.flow.waits;
         // A work whose round is being stopped is going on as the walk reads it, and takes no pause, as one that has
         // ended takes none ([`decide::stopping`]): what is not taken of it is said by an observation.
@@ -5425,11 +5515,13 @@ impl Driver {
                 let todos = match pause_in(self.store.as_mut(), held, self.policy.as_ref(), now, why, (room, gate)) {
                     Ok(todos) => todos,
                     Err(fault) => {
+                        drop(change);
                         let fault = Fault::Store(fault);
                         self.stop(fault.clone(), true);
                         return Err(fault);
                     }
                 };
+                drop(change);
                 let todos = self.filled(now, todos)?;
                 Ok(Paused { todos, observed: false })
             }
@@ -5444,6 +5536,7 @@ impl Driver {
                     return Ok(Paused::default());
                 };
                 let project = held.item.project.clone();
+                drop(change);
                 self.add_observed(now, work, project, (title, text), engine_project)?;
                 Ok(Paused {
                     todos: Vec::new(),
@@ -7103,9 +7196,10 @@ impl Driver {
         };
         let room = self.room_listing(Some(number), slot, now, Some(lot));
         let gate = self.gate_of(number);
-        let Some(held) = self.works.get_mut(&number) else {
+        let Some(change) = self.works.get_mut(&number) else {
             return Ok(Vec::new());
         };
+        let held = &mut *change.held;
         let leave = (room, gate.clone());
         let paused = match step(
             self.store.as_mut(),
@@ -7166,9 +7260,10 @@ impl Driver {
             };
             looked.insert(number);
             let (room, gate) = (self.room(Some(number), true, now), self.gate_of(number));
-            let Some(held) = self.works.get_mut(&number) else {
+            let Some(change) = self.works.get_mut(&number) else {
                 break;
             };
+            let held = &mut *change.held;
             let leave = (room, gate.clone());
             let paused = match step(
                 self.store.as_mut(),
@@ -9292,11 +9387,12 @@ mod tests {
         let Driver {
             store, works, policy, ..
         } = &mut driver;
-        let held = works.get_mut(&work).expect("the work is held");
+        let change = works.get_mut(&work).expect("the work is held");
         assert!(
-            reload(store.as_mut(), held, policy.as_ref()).is_ok(),
+            reload(store.as_mut(), change.held, policy.as_ref()).is_ok(),
             "the work is read again"
         );
+        drop(change);
         assert_eq!(
             read_in_order(&driver, work),
             whole,

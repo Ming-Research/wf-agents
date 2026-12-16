@@ -134,13 +134,7 @@ pub fn named(account: Option<&Account>) -> Option<&str> {
 /// The account of this name as a credential is given of it, with what its credential is and the program it was added
 /// for, as the records of the accounts say; none where none is named or none of the name was ever added.
 pub fn recorded(accounts: &driver::Accounts, name: Option<&str>) -> Option<Account> {
-    let name = name?;
-    let kind = accounts.kind_of(name)?;
-    Some(Account {
-        name: name.to_string(),
-        kind,
-        program: accounts.program_of(name)?,
-    })
+    accounts.credential_record(name?)
 }
 
 /// The login directories of the accounts whose credential is one, in the data directory: where they are, how the

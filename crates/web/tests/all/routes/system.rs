@@ -582,7 +582,7 @@ fn opus() -> work::RanOn {
 }
 
 /// The run of the work's round given to be done.
-fn round_of(driver: &driver::Driver, work: store::WorkNumber) -> decide::RunId {
+pub(super) fn round_of(driver: &driver::Driver, work: store::WorkNumber) -> decide::RunId {
     (driver.pending().into_iter())
         .find_map(|todo| match todo.effect {
             engine::Effect::Round { run, .. } if todo.work == work => Some(run),
@@ -669,7 +669,7 @@ fn planned_on(
     work
 }
 
-fn add_trial_work(driver: &mut driver::Driver, project: &str, at: u64) -> store::WorkNumber {
+pub(super) fn add_trial_work(driver: &mut driver::Driver, project: &str, at: u64) -> store::WorkNumber {
     let new = driver::NewItem {
         title: "Plan".to_string(),
         level: Some("2".to_string()),
@@ -1681,7 +1681,7 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     assert_eq!(system["cancelled"].as_array().map(Vec::len), Some(1), "{system}");
 }
 
-fn one_slot_driver() -> (driver::Driver, tempfile::TempDir) {
+pub(super) fn one_slot_driver() -> (driver::Driver, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let flow = flow::compile(&trial_flow(), &crate::routes::trial_has(&flow::Source::default())).unwrap();

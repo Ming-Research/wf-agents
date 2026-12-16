@@ -5,8 +5,8 @@
 
 use decide::RunId;
 use engine::Event;
-use service::{Act, ForkFailed, Forked, Message, Refusal};
-use store::{AccountAct, WorkNumber};
+use service::{Account, AccountChange, Act, ForkFailed, Forked, Message, Refusal};
+use store::{AccountAct, AccountKind, WorkNumber};
 use work::{Left, Time, Took};
 
 use crate::works::failing::{failing_as, flagged_in, flagged_script, unclassified_refusal_script};
@@ -126,10 +126,9 @@ pub(super) fn took() -> Took {
     }
 }
 
-// The fork is given the accounts and the usage limits as they stand when it is asked, by which the carrier chooses the
-// account it runs under: the plan's round met the usage limit under the first account, the owner took another after
-// that, and the fork is given the second as the one in use and the first's limit with when it resets, so that a fork of
-// a session of the first account is not run under it. The scripted carriers on the paused clock: milliseconds.
+// The fork gets the accounts it can use and the session account's limit as they stand when it is asked. The plan's
+// round met the usage limit under the first account, and the owner took the second after that. An unrelated account
+// serves neither the original session nor a second attempt. The scripted carriers on the paused clock: milliseconds.
 #[tokio::test(start_paused = true)]
 async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked() {
     let mut trial = Trial::opened(
@@ -146,26 +145,38 @@ async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked(
         assert!(trial.step().await.is_some(), "the plan's round meets the limit");
     }
     let run = trial.first_round_back(work).await;
-    trial.account("second", AccountAct::Added);
+    trial.change_account(
+        "second",
+        AccountChange::Add {
+            kind: AccountKind::Login,
+            program: "claude".to_string(),
+        },
+    );
     trial.account("second", AccountAct::Taken);
+    trial.account("unrelated", AccountAct::Added);
     trial.will_answer(Ok(answered(took())));
     let asked = trial.fork(work, run, "Which words can be read two ways?").await;
     assert!(matches!(asked, Ok(Some(Ok(_)))), "{asked:?}");
     let given = trial.forks.asked.lock().expect("the forks asked").clone();
     assert_eq!(given.len(), 1);
+    let choices = &given[0].accounts;
     assert_eq!(
-        given[0].accounts.in_use(),
-        Some("second"),
-        "the one in use as it is asked"
+        [choices.preferred.clone(), choices.fallback.clone()],
+        [
+            Some(Account {
+                name: ACCOUNT.to_string(),
+                kind: AccountKind::Token,
+                program: "claude".to_string()
+            }),
+            Some(Account {
+                name: "second".to_string(),
+                kind: AccountKind::Login,
+                program: "claude".to_string()
+            }),
+        ],
+        "the request carries just the session's account and the fallback as they stand"
     );
-    let limits: Vec<(&str, Option<Time>)> = (given[0].limits.iter())
-        .map(|(name, limit)| (name.as_str(), limit.resets))
-        .collect();
-    assert_eq!(
-        limits,
-        [(ACCOUNT, Some(Time(START.0 + RESETS_AFTER)))],
-        "the limit that stands as it is asked"
-    );
+    assert_eq!(choices.resets, Some(Time(START.0 + RESETS_AFTER)));
 }
 
 // Reads: the fork's run, round and what it took are what the work keeps, as one entry of its own.

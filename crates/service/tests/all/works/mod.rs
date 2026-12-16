@@ -416,7 +416,6 @@ impl Trial {
 
     /// The owner adds, removes or takes the account of this name; an account is added for this program.
     pub fn account_for(&mut self, name: &str, what: store::AccountAct, program: &str) {
-        let (reply, mut answer) = oneshot::channel();
         let change = match what {
             store::AccountAct::Added => AccountChange::Add {
                 kind: store::AccountKind::Token,
@@ -427,6 +426,11 @@ impl Trial {
             store::AccountAct::OpenedToMoves => AccountChange::OpenToMoves { open: true },
             store::AccountAct::ClosedToMoves => AccountChange::OpenToMoves { open: false },
         };
+        self.change_account(name, change);
+    }
+
+    fn change_account(&mut self, name: &str, change: AccountChange) {
+        let (reply, mut answer) = oneshot::channel();
         self.take(Message::Account {
             name: name.to_string(),
             change,

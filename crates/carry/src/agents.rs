@@ -2430,12 +2430,7 @@ impl Inner {
         // one was removed, the try ran under none, or that one is at its usage limit, which has not reset. With none in
         // use, no token can be given and nothing is run.
         let now = (self.clock.now()).map_err(|why| format!("The time cannot be read: {why}."))?;
-        let (mut account, mut instead) = fork.accounts.of_session(
-            made.on.account.as_deref(),
-            fork.item.account.as_ref().map(|pin| pin.account.as_str()),
-            &fork.limits,
-            now,
-        );
+        let (mut account, mut instead) = fork.accounts.first(now);
         // An item pinned to an account that was removed runs under that account alone: no other would serve, whichever
         // is in use, so the fork says so and not that none is in use.
         if account.is_none()
@@ -2449,8 +2444,8 @@ impl Inner {
         }
         // A session another program made is that program's: the program the fork's account was added for can neither
         // read it nor go on in it. With no account, the fork fails below, as no token can be given.
-        if let Some(expected) = account.as_deref().and_then(|name| fork.accounts.holder(name))
-            && made.on.program != expected
+        if let Some(account) = account
+            && made.on.program != account.program
         {
             let removed = match &instead {
                 Some(Instead::Removed(name)) => format!(" The account the session ran under, `{name}`, was removed."),
@@ -2459,7 +2454,7 @@ impl Inner {
             return Err(no_session(format!(
                 "The session was made by the agents' program {}, and the account the fork runs under was added for {}: \
                  no fork of it can be run.{removed}",
-                made.on.program, expected
+                made.on.program, account.program
             )));
         }
         // The fork writes its answer in a block of the return its session had, which holds a text.
@@ -2542,13 +2537,9 @@ impl Inner {
             })?),
         };
         let no_account = &of.beside.cost.check.no_account;
-        let credential = account::credential_of(
-            &self.tokens,
-            account::recorded(&fork.accounts, account.as_deref()).as_ref(),
-            no_account,
-        )
-        .await
-        .map_err(|why| ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable))?;
+        let credential = account::credential_of(&self.tokens, account, no_account)
+            .await
+            .map_err(|why| ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable))?;
         let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
         if !place.dir.exists() && !fork.ended {
             return Err(ForkFailed::before_start(
@@ -2600,23 +2591,17 @@ impl Inner {
             .await;
         // Its session's account at a usage limit the engine did not know of: once more under the one in use, which it
         // says, what the first cost and left counted with what the second does.
-        let in_use = fork.accounts.in_use().map(str::to_string);
-        // An item pinned to its account has no other to run under: it waits for the account at its limit.
-        let again = matches!(&asked, Err(Unforked { limited: true, .. }))
-            && fork.item.account.is_none()
+        if let Some(fallback) = &fork.accounts.fallback
             && instead.is_none()
-            && in_use.is_some()
-            && in_use != account
-            && in_use.as_deref().and_then(|name| fork.accounts.holder(name)) == Some(made.on.program.as_str());
-        if again && let Err(Unforked { failed: first, .. }) = asked {
-            let credential = account::credential_of(
-                &self.tokens,
-                account::recorded(&fork.accounts, in_use.as_deref()).as_ref(),
-                no_account,
-            )
-            .await;
-            instead = account.take().map(Instead::AtLimit);
-            account = in_use;
+            && let Err(Unforked {
+                limited: true,
+                failed: first,
+                ..
+            }) = asked
+        {
+            let credential = account::credential_of(&self.tokens, Some(fallback), no_account).await;
+            instead = account.map(|account| Instead::AtLimit(account.name.clone()));
+            account = Some(fallback);
             asked = match credential {
                 Ok(credential) => {
                     self.forked(fork, &made, begins.as_deref(), (&place.dir, &credential), false)
@@ -2669,7 +2654,7 @@ impl Inner {
             later: origin.later.clone(),
             kept: kept.display().to_string(),
             // default: a fork that ran on no account names none.
-            account: account.unwrap_or_default(),
+            account: account.map(|account| account.name.clone()).unwrap_or_default(),
             instead,
             usage,
             left,
@@ -5423,19 +5408,15 @@ mod tests {
             question: "Which words can be read two ways?".to_string(),
             into: "found".to_string(),
             ended: false,
-            accounts: driver::Accounts::new(
-                accounts(&[
-                    ("work", AccountAct::Added),
-                    ("home", AccountAct::Added),
-                    ("work", AccountAct::Taken),
-                ]),
-                &["claude"],
-            ),
-            limits: BTreeMap::new(),
+            accounts: Default::default(),
             began: service::ForkBegins::to_none(WorkNumber(3)),
             cut: tokio::sync::watch::channel(false).1,
         };
-        let fork = fork_with_records(&agents, &fork, &fork_records());
+        let fork = with_fork_accounts(
+            fork_with_records(&agents, &fork, &fork_records()),
+            default_fork_accounts(),
+            None,
+        );
         (agents, fork)
     }
 
@@ -5488,6 +5469,25 @@ mod tests {
             prices,
             ..fork.clone()
         }
+    }
+
+    fn default_fork_accounts() -> Vec<store::AccountRecord> {
+        accounts(&[
+            ("work", AccountAct::Added),
+            ("home", AccountAct::Added),
+            ("work", AccountAct::Taken),
+        ])
+    }
+
+    fn with_fork_accounts(mut fork: Fork, records: Vec<store::AccountRecord>, resets: Option<work::Time>) -> Fork {
+        let original = fork.origin.as_ref().and_then(|origin| origin.last.as_ref());
+        fork.accounts = driver::Accounts::new(records, &["claude", "codex"]).for_session(
+            original.map_or("claude", |last| last.on.program.as_str()),
+            original.and_then(|last| last.on.account.as_deref()),
+            fork.item.account.as_ref().map(|pin| pin.account.as_str()),
+            |_| resets,
+        );
+        fork
     }
 
     fn fork_left_from(fork: &Fork, n: usize) -> ForkLeft {
@@ -5698,7 +5698,7 @@ mod tests {
     // the session, it fails, saying which. What its
     // stream says of the usage of the account it ran under comes with it; it is given the variable the flows give every
     // agent's program, as a round is. Five forks of a stand-in program: a few tens of milliseconds.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_fork_runs_under_its_sessions_account_or_the_one_in_use_saying_why_and_none_with_none_in_use() {
         let dir = tempfile::tempdir().expect("a directory");
         let data = std::path::absolute(dir.path()).expect("absolute");
@@ -5737,10 +5737,7 @@ mod tests {
         let mut kept = fork_records();
         kept.ran[0].on.account = Some("home".to_string());
         let under_home = fork_with_records(&agents, &fork, &kept);
-        let under = |done: &[(&str, AccountAct)]| Fork {
-            accounts: driver::Accounts::new(accounts(done), &["claude"]),
-            ..under_home.clone()
-        };
+        let under = |done: &[(&str, AccountAct)]| with_fork_accounts(under_home.clone(), accounts(done), None);
         let mut done = vec![
             ("work", AccountAct::Added),
             ("home", AccountAct::Added),
@@ -5753,17 +5750,7 @@ mod tests {
         );
         // The session's account is at its usage limit, which resets after now, ten thousand seconds in: under the one
         // in use. Once the limit has reset, under the session's own again.
-        let limited = |resets: u64| Fork {
-            limits: BTreeMap::from([(
-                "home".to_string(),
-                driver::Limit {
-                    since: work::Time(9_000_000),
-                    met: work::Time(9_000_000),
-                    resets: Some(work::Time(resets)),
-                },
-            )]),
-            ..under(&done)
-        };
+        let limited = |resets| with_fork_accounts(under_home.clone(), accounts(&done), Some(work::Time(resets)));
         let forked = agents
             .inner
             .fork(&limited(20_000_000))
@@ -5777,7 +5764,19 @@ mod tests {
                 "sk-ant-oat01-work".to_string()
             )
         );
-        let forked = agents.inner.fork(&limited(9_500_000)).await.expect("the fork is asked");
+        let resets = agents.inner.clock.now().expect("the clock").0 + 1000;
+        let queued = limited(resets);
+        let line = &queued.origin.as_ref().expect("the origin").line;
+        let turn = agents.inner.fork_lock(queued.work, line).lock_owned().await;
+        let asked = agents.inner.fork(&queued);
+        tokio::pin!(asked);
+        tokio::select! {
+            biased;
+            _ = &mut asked => panic!("the fork starts before its turn"),
+            () = tokio::time::advance(std::time::Duration::from_secs(1)) => {}
+        }
+        drop(turn);
+        let forked = asked.await.expect("the fork is asked");
         assert_eq!(
             (forked.account.as_str(), forked.instead, given()),
             ("home", None, "sk-ant-oat01-home".to_string())
@@ -5794,10 +5793,7 @@ mod tests {
         );
         // With none in use, a session last run under none has no account to run under.
         std::fs::remove_file(data.join("token")).expect("taken away");
-        let none = Fork {
-            accounts: driver::Accounts::new(accounts(&[("work", AccountAct::Added)]), &["claude"]),
-            ..fork.clone()
-        };
+        let none = with_fork_accounts(fork.clone(), accounts(&[("work", AccountAct::Added)]), None);
         let refused = agents.inner.fork(&none).await.expect_err("no account is in use");
         assert_eq!(refused.why, "No account is in use: choose one on the Settings view.");
         assert_eq!(refused.took, None, "nothing was run, and nothing cost");
@@ -5806,10 +5802,7 @@ mod tests {
         // made the session, which can neither read it nor go on in it: the fork is refused, saying which.
         let mut elsewhere = accounts(&[("home", AccountAct::Added), ("home", AccountAct::Taken)]);
         elsewhere[0].program = Some("codex".to_string());
-        let other = Fork {
-            accounts: driver::Accounts::new(elsewhere, &["claude", "codex"]),
-            ..fork.clone()
-        };
+        let other = with_fork_accounts(fork.clone(), elsewhere, None);
         let refused = agents
             .inner
             .fork(&other)
@@ -5833,10 +5826,7 @@ mod tests {
             ("home", AccountAct::Removed),
         ]);
         removed[1].program = Some("codex".to_string());
-        let gone = Fork {
-            accounts: driver::Accounts::new(removed, &["claude", "codex"]),
-            ..under_home
-        };
+        let gone = with_fork_accounts(under_home, removed.clone(), None);
         let refused = agents
             .inner
             .fork(&gone)
@@ -5863,6 +5853,7 @@ mod tests {
             account: "home".to_string(),
             program: "claude".to_string(),
         });
+        let pinned = with_fork_accounts(pinned, removed, None);
         let refused = agents
             .inner
             .fork(&pinned)
@@ -5908,9 +5899,8 @@ mod tests {
         };
         let mut kept = fork_records();
         kept.ran[0].on.account = Some("home".to_string());
-        let under = |done: &[(&str, AccountAct)]| Fork {
-            accounts: driver::Accounts::new(accounts(done), &["claude"]),
-            ..fork_with_records(&agents, &fork, &kept)
+        let under = |done: &[(&str, AccountAct)]| {
+            with_fork_accounts(fork_with_records(&agents, &fork, &kept), accounts(done), None)
         };
         let work_in_use = [
             ("work", AccountAct::Added),
@@ -5933,9 +5923,7 @@ mod tests {
         removed.push(("home", AccountAct::Taken));
         let mut gone = kept.clone();
         gone.ran[0].on.account = Some("work".to_string());
-        let gone = Fork {
-            ..fork_with_records(&agents, &under(&removed), &gone)
-        };
+        let gone = with_fork_accounts(fork_with_records(&agents, &fork, &gone), accounts(&removed), None);
         let refused = agents.inner.fork(&gone).await.expect_err("at its limit");
         assert_eq!(tokens(), ["sk-ant-oat01-home"]);
         assert!(refused.why.contains("was not answered"), "{}", refused.why);
@@ -5992,6 +5980,7 @@ mod tests {
             item,
             ..fork_with_records(&agents, &fork, &kept)
         };
+        let pinned = with_fork_accounts(pinned, default_fork_accounts(), None);
         let refused = agents.inner.fork(&pinned).await.expect_err("at its limit");
         assert_eq!(
             tokens(),
@@ -6020,11 +6009,8 @@ mod tests {
             ("work", AccountAct::Taken),
         ]);
         elsewhere[1].program = Some("codex".to_string());
-        let pinned = Fork {
-            item,
-            accounts: driver::Accounts::new(elsewhere, &["claude", "codex"]),
-            ..fork.clone()
-        };
+        let pinned = Fork { item, ..fork.clone() };
+        let pinned = with_fork_accounts(pinned, elsewhere, None);
         let refused = agents.inner.fork(&pinned).await.expect_err("another program's session");
         assert!(
             refused.why.contains("made by the agents' program claude") && refused.why.contains("was added for codex"),
@@ -6877,6 +6863,7 @@ mod tests {
             began: service::ForkBegins::new(WorkNumber(3), to),
             ..fork_with_records(&agents, &fork, &kept)
         };
+        let fork = with_fork_accounts(fork, default_fork_accounts(), None);
         let asked = agents.inner.fork(&fork);
         tokio::pin!(asked);
         let mut begun = Vec::new();
@@ -7038,13 +7025,12 @@ mod tests {
         let (settings, registered) = settings_with_codex();
         let mut project = settings.projects["example"].clone();
         project.repo = data.join("repo");
-        let (agents, mut fork) = forking_with(&data, project, settings, registered);
+        let (agents, fork) = forking_with(&data, project, settings, registered);
         let mut work = fork_records();
         work.ran[0].on.program = "codex".to_string();
         work.ran[0].on.model = "gpt-6.1-terra".to_string();
         let mut accounts = accounts(&[("work", AccountAct::Added), ("work", AccountAct::Taken)]);
         accounts[0].program = Some("codex".to_string());
-        fork.accounts = driver::Accounts::new(accounts, &["codex"]);
         let tool = &repo_flows::beside().tools["fork"];
         for id in [None, Some("")] {
             if let Some(id) = id {
@@ -7056,7 +7042,7 @@ mod tests {
                     id: id.to_string(),
                 });
             }
-            let asked = fork_with_records(&agents, &fork, &work);
+            let asked = with_fork_accounts(fork_with_records(&agents, &fork, &work), accounts.clone(), None);
             assert_eq!(
                 asked
                     .origin
@@ -7114,7 +7100,7 @@ mod tests {
         );
         let mut records = accounts(&[("work", AccountAct::Added), ("work", AccountAct::Taken)]);
         records[0].program = Some("codex".to_string());
-        fork.accounts = driver::Accounts::new(records, &["codex"]);
+        fork = with_fork_accounts(fork, records, None);
 
         async fn check(agents: &Agents, fork: &Fork, work: &Work) -> (ForkFailed, u64) {
             // Bring up the records' index before counting what the fork reads.

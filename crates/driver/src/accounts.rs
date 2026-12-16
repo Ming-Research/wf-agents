@@ -16,20 +16,38 @@ use std::collections::{BTreeMap, BTreeSet};
 use store::{AccountAct, AccountKind, AccountRecord, AccountTaker};
 use work::Time;
 
+#[cfg(test)]
 use crate::outage::Limit;
 
 /// The accounts, as the records the store keeps of them say, and the agents' programs the engine can run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Accounts {
     /// Every record of every program, in the order they were kept.
-    all: Vec<AccountRecord>,
+    all: decide::List<AccountRecord>,
     /// When the account in use changed, pointing into `all`. A backwards clock leaves an unknown interval until
     /// it reaches the latest recorded take again. Then the last take in record order holds.
     taken: BTreeMap<Time, Option<usize>>,
     added: BTreeMap<String, BTreeSet<Time>>,
+    current: decide::Map<String, Current>,
+    current_takes: BTreeSet<usize>,
     /// The agents' programs the engine can run, by their names: those the settings give a table of that the engine's
     /// binary registers. An account of another program is held, and can be the one in use, but the engine moves to none.
     runnable: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Current {
+    added: Option<usize>,
+    held: bool,
+    taken: Option<usize>,
+}
+
+/// An account handed to a carrier, with the credential kind and program from its addition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub name: String,
+    pub kind: AccountKind,
+    pub program: String,
 }
 
 /// Why a command of a session runs under the account in use and not the one the session's last try ran under, whose
@@ -40,6 +58,27 @@ pub enum Instead {
     Removed(String),
     NoAccount,
     AtLimit(String),
+}
+
+/// The accounts a fork can use, as they stood when requested.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionAccounts {
+    pub preferred: Option<Account>,
+    pub instead: Option<Instead>,
+    pub fallback: Option<Account>,
+    pub resets: Option<Time>,
+}
+
+impl SessionAccounts {
+    /// The first account to try, and the reason for using it in place of the session's account.
+    pub fn first(&self, now: Time) -> (Option<&Account>, Option<Instead>) {
+        if let (Some(preferred), Some(fallback)) = (&self.preferred, &self.fallback)
+            && self.resets.is_some_and(|resets| resets > now)
+        {
+            return (Some(fallback), Some(Instead::AtLimit(preferred.name.clone())));
+        }
+        (self.preferred.as_ref(), self.instead.clone())
+    }
 }
 
 /// An account that has been added and not removed since: its name, when it was added, what its credential is, the
@@ -99,12 +138,6 @@ fn in_use_of(records: &[AccountRecord]) -> Option<&str> {
     None
 }
 
-/// Whether this act is one that adds or removes an account, which says whether the account of its name is held, and not
-/// one that takes it or marks it.
-fn holds(what: AccountAct) -> bool {
-    matches!(what, AccountAct::Added | AccountAct::Removed)
-}
-
 /// Whether this act is one that marks an account open or closed to moves, or adds it, which is open.
 fn marks(what: AccountAct) -> bool {
     matches!(
@@ -157,9 +190,11 @@ impl Accounts {
     /// The accounts the records say, in the order they were kept, and the agents' programs the engine can run.
     pub fn new<S: AsRef<str>>(records: Vec<AccountRecord>, runnable: &[S]) -> Accounts {
         let mut accounts = Accounts {
-            all: Vec::with_capacity(records.len()),
+            all: decide::List::new(),
             taken: BTreeMap::new(),
             added: BTreeMap::new(),
+            current: decide::Map::new(),
+            current_takes: BTreeSet::new(),
             runnable: runnable.iter().map(|program| program.as_ref().to_string()).collect(),
         };
         for record in records {
@@ -181,8 +216,14 @@ impl Accounts {
 
     /// Adds a record after the others.
     pub(crate) fn push(&mut self, record: AccountRecord) {
+        let position = self.all.len();
+        let current = self.current.entry(record.name.clone()).or_default();
         match record.what {
             AccountAct::Taken => {
+                if let Some(previous) = current.taken.replace(position) {
+                    self.current_takes.remove(&previous);
+                }
+                self.current_takes.insert(position);
                 let at = record.at;
                 // default: with no take before it, this take is the latest and the clock did not go back.
                 let latest = self.taken.last_key_value().map_or(at, |(&time, _)| time.max(at));
@@ -200,6 +241,14 @@ impl Accounts {
             }
             AccountAct::Added => {
                 self.added.entry(record.name.clone()).or_default().insert(record.at);
+                current.added = Some(position);
+                current.held = true;
+            }
+            AccountAct::Removed => {
+                current.held = false;
+                if let Some(previous) = current.taken.take() {
+                    self.current_takes.remove(&previous);
+                }
             }
             _ => {}
         }
@@ -209,17 +258,20 @@ impl Accounts {
     /// The program of the account of this name that is added and not removed, of whichever program: a name is one
     /// account's, since its credential is kept under the name alone. None where no account of the name is live.
     pub fn holder(&self, name: &str) -> Option<&str> {
-        let latest = (self.all.iter().rev()).find(|r| r.name == name && holds(r.what))?;
-        match latest.what {
-            AccountAct::Added => latest.program.as_deref(),
-            _ => None,
-        }
+        crate::fork_reads::record(|reads| reads.searches += 1);
+        let current = self.current.get(name)?;
+        let added = current.added.filter(|_| current.held)?;
+        crate::fork_reads::record(|reads| reads.accounts += 1);
+        self.all[added].program.as_deref()
     }
 
     /// The account the agents run under: the latest taken that has not been removed since, of whichever program; none
     /// where none is, and no agent's call can be made.
     pub fn in_use(&self) -> Option<&str> {
-        in_use_of(&self.all)
+        crate::fork_reads::record(|reads| reads.searches += 1);
+        let &position = self.current_takes.last()?;
+        crate::fork_reads::record(|reads| reads.accounts += 1);
+        Some(self.all[position].name.as_str())
     }
 
     /// The account selected by then, where the kept takes can place it. The engine refuses to remove the account in use.
@@ -350,13 +402,35 @@ impl Accounts {
     /// program it was added; none where none of the name was ever added. An account removed is still known by what its
     /// credential was, which is what is let go of.
     pub fn kind_of(&self, name: &str) -> Option<AccountKind> {
-        added_before(&self.all, name).map(|(kind, _)| kind)
+        let added = self.current.get(name)?.added?;
+        Some(added_as(&self.all[added]).0)
     }
 
     /// The program the account of this name was added for, the latest time it was; none where none of the name was ever
     /// added. An account removed is still known by it, since its credential is let go of with its program's.
     pub fn program_of(&self, name: &str) -> Option<String> {
-        added_before(&self.all, name).map(|(_, program)| program)
+        let added = self.current.get(name)?.added?;
+        Some(added_as(&self.all[added]).1)
+    }
+
+    /// The credential metadata from the latest addition, and whether it is still held.
+    fn recorded(&self, name: &str) -> Option<(Account, bool)> {
+        crate::fork_reads::record(|reads| reads.searches += 1);
+        let current = self.current.get(name)?;
+        let record = &self.all[current.added?];
+        crate::fork_reads::record(|reads| reads.accounts += 1);
+        let (kind, program) = added_as(record);
+        let account = Account {
+            name: name.to_string(),
+            kind,
+            program,
+        };
+        Some((account, current.held && record.program.is_some()))
+    }
+
+    /// The credential metadata from the latest addition, including for a removed account.
+    pub fn credential_record(&self, name: &str) -> Option<Account> {
+        self.recorded(name).map(|(account, _)| account)
     }
 
     /// The account an item's work runs under: the one it is pinned to, of whichever program, where that is added and
@@ -369,13 +443,55 @@ impl Accounts {
         }
     }
 
-    /// The account a command of a session runs under at `now`, the session's last try having run under this one: that
-    /// account where it is still added and not at its usage limit; else the account in use, none where none is, with
-    /// why it runs under that one instead: the session's account was removed, the try ran under none, or the session's
-    /// account is at its limit. An account is at its limit where its limit stands, as `limits` says, and resets after
-    /// `now`; one whose reset was not said is not known to be, and the command meets the limit if it still stands. The
-    /// session's account stays where it is the one in use, or none is, or the one in use is of another program: no
-    /// other account would serve.
+    /// Prepares the session's account choices. Only a live original with a compatible fallback needs a reset reading.
+    pub fn for_session(
+        &self,
+        program: &str,
+        original: Option<&str>,
+        pin: Option<&str>,
+        reset_of: impl FnOnce(&str) -> Option<Time>,
+    ) -> SessionAccounts {
+        if let Some(pin) = pin {
+            let instead = match original {
+                None => Some(Instead::NoAccount),
+                Some(name) if name != pin && self.holder(name).is_none() => Some(Instead::Removed(name.to_string())),
+                Some(_) => None,
+            };
+            let preferred = self.recorded(pin).filter(|(_, held)| *held).map(|(account, _)| account);
+            return SessionAccounts {
+                preferred,
+                instead,
+                ..SessionAccounts::default()
+            };
+        }
+        let in_use = self.in_use();
+        let original_account = original.and_then(|name| self.recorded(name)).filter(|(_, held)| *held);
+        if let Some((preferred, _)) = original_account {
+            let fallback = in_use
+                .filter(|&name| name != preferred.name && preferred.program == program)
+                .and_then(|name| self.recorded(name))
+                .filter(|(account, held)| *held && account.program == program)
+                .map(|(account, _)| account);
+            let resets = fallback.as_ref().and_then(|_| reset_of(&preferred.name));
+            return SessionAccounts {
+                preferred: Some(preferred),
+                fallback,
+                resets,
+                instead: None,
+            };
+        }
+        let instead = match original {
+            Some(name) => Instead::Removed(name.to_string()),
+            None => Instead::NoAccount,
+        };
+        SessionAccounts {
+            preferred: in_use.and_then(|name| self.credential_record(name)),
+            instead: Some(instead),
+            ..SessionAccounts::default()
+        }
+    }
+
+    #[cfg(test)]
     pub fn of_session(
         &self,
         account: Option<&str>,
@@ -383,35 +499,12 @@ impl Accounts {
         limits: &BTreeMap<String, Limit>,
         now: Time,
     ) -> (Option<String>, Option<Instead>) {
-        // An item pinned to an account runs under that account alone, at its usage limit too: no other would serve.
-        if pin.is_some() {
-            let instead = match account {
-                None => Some(Instead::NoAccount),
-                Some(name) if Some(name) != pin && self.holder(name).is_none() => {
-                    Some(Instead::Removed(name.to_string()))
-                }
-                Some(_) => None,
-            };
-            return (self.of_item(pin).map(str::to_string), instead);
-        }
-        let in_use = self.in_use().map(str::to_string);
-        let at_limit = |name: &str| {
-            (limits.get(name))
-                .and_then(|limit| limit.resets)
-                .is_some_and(|resets| resets > now)
-        };
-        match account {
-            // An account of another program than the one in use would not serve its session: a session is the program's
-            // that made it, so the session's account stays, at its usage limit too.
-            Some(name) if self.is_held(name) => match &in_use {
-                Some(other) if other != name && at_limit(name) && self.holder(name) == self.holder(other) => {
-                    (in_use, Some(Instead::AtLimit(name.to_string())))
-                }
-                _ => (Some(name.to_string()), None),
-            },
-            Some(name) => (in_use, Some(Instead::Removed(name.to_string()))),
-            None => (in_use, Some(Instead::NoAccount)),
-        }
+        let program = account.and_then(|name| self.holder(name)).unwrap_or("");
+        let choices = self.for_session(program, account, pin, |name| {
+            limits.get(name).and_then(|limit| limit.resets)
+        });
+        let (first, instead) = choices.first(now);
+        (first.map(|account| account.name.clone()), instead)
     }
 
     /// When the owner last took an account as the one the agents run under; none where none was ever taken.
