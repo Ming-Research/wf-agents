@@ -596,9 +596,18 @@ impl Driver {
         result: impl Fn(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
         let architect = self.architect_asking(asking, call);
-        let scoped = self.open_watch_by(architect.as_ref().map(|(_, by)| by))?;
+        let changes_pin = acts.iter().any(|act| {
+            matches!(
+                act,
+                BatchAct::Change {
+                    change: Changing::Account(_),
+                    ..
+                }
+            )
+        });
+        let scoped = self.open_watch_by(architect.as_ref().map(|(_, by)| by), changes_pin)?;
         let done = self.act_batch_in_scope(now, (asking, call), architect, why, acts, result);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// The architect that makes the batch the work asks for by this call, with the name of its project: the architect
@@ -863,11 +872,11 @@ impl Driver {
         result: String,
     ) -> Result<Vec<Todo>, Failed> {
         let architect = self.architect_asking(asking, call);
-        let scoped = self.open_watch_by(architect.as_ref().map(|(_, by)| by))?;
+        let scoped = self.open_watch_by(architect.as_ref().map(|(_, by)| by), false)?;
         let done = self
             .going()
             .and_then(|()| self.answer_refused(now, (asking, call), result));
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// Answers the call of a batch that made nothing with `result`, keeping under the call that its batch was refused,

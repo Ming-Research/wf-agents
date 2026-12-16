@@ -59,7 +59,7 @@ pub use handle::{
     answered_by, at_rest, carried, handle, handle_ended, handle_held, handle_in, handle_then, handle_with, letting_go,
     letting_go_after, passing_before, pending, pending_after,
 };
-pub use held::{held, sends_back};
+pub use held::{held, next_is_round, sends_back};
 pub use work::{
     Ask, Back, Fill, Filled, Given, Halt, Handed, LaunchId, Moment, Question, Ran, RanOn, Session, Spent, Taken, Time,
     Took, Way, Why, Work,

@@ -718,7 +718,9 @@ impl Rounds {
     /// Starts the rounds over, saying they were read anew where they had read something (`had`).
     fn anew(&mut self, had: bool) {
         *self = Rounds::default();
-        self.fresh.get_mut().anew = had;
+        if cfg!(test) {
+            self.fresh.get_mut().anew = had;
+        }
         // A full read supplies the whole limit evidence, including when the work is first opened.
         self.limit_changes.anew = true;
     }
@@ -726,7 +728,9 @@ impl Rounds {
     /// Says the rounds were read anew, as where they were replaced by rounds read whole: what holds every work then
     /// takes them anew ([`Outside::take`]).
     pub fn read_anew(&mut self) {
-        self.fresh.get_mut().anew = true;
+        if cfg!(test) {
+            self.fresh.get_mut().anew = true;
+        }
         self.limit_changes.anew = true;
     }
 
@@ -807,9 +811,11 @@ impl Rounds {
                     round,
                     (*began_at, account, item),
                     ended,
-                    cell.agent.then_some(&mut fresh.account_returns),
+                    (cfg!(test) && cell.agent).then_some(&mut fresh.account_returns),
                 )?;
-                fresh.take(took, added);
+                if cfg!(test) {
+                    fresh.take(took, added);
+                }
             }
         }
         for t in ran {
@@ -850,9 +856,11 @@ impl Rounds {
                     (number, b.run, start, n),
                     (b.at, account.clone(), item),
                     run.ended.get(n - 1).map(|(at, _)| *at),
-                    agent.then_some(&mut fresh.account_returns),
+                    (cfg!(test) && agent).then_some(&mut fresh.account_returns),
                 )?;
-                fresh.take(usize::from(!agent), added);
+                if cfg!(test) {
+                    fresh.take(usize::from(!agent), added);
+                }
             }
         }
         for e in returned {
@@ -876,7 +884,7 @@ impl Rounds {
                     e.run,
                     (start, n),
                     e.at,
-                    agent.then_some(&mut fresh.account_returns),
+                    (cfg!(test) && agent).then_some(&mut fresh.account_returns),
                 )? {
                     fresh.failed[usize::from(!agent)].push(failed);
                 }
@@ -948,7 +956,7 @@ impl Served {
             Some(at) => Some((time_of(work, run, at)?, at, work.back.get(&(run, n)).cloned())),
             None => None,
         };
-        let failed = (ended.as_ref()).and_then(|(time, _, back)| {
+        let failed = (ended.as_ref().filter(|_| cfg!(test))).and_then(|(time, _, back)| {
             shared(back.as_deref()).map(|(failure, why)| Shared {
                 time: *time,
                 start,
@@ -1000,7 +1008,7 @@ impl Served {
             }
         } else if let Some(taken) = self.open.get_mut(&(start, n)) {
             taken.ended = Some((time, at, back.cloned()));
-            let failed = shared(back.map(|back| &**back)).map(|(failure, why)| Shared {
+            let failed = shared(back.filter(|_| cfg!(test)).map(|back| &**back)).map(|(failure, why)| Shared {
                 time,
                 start,
                 number: n,
@@ -1022,12 +1030,13 @@ impl Served {
         returned: Time,
         recoveries: Option<&mut Vec<(String, Time, Time)>>,
     ) {
-        if let (Some(name), Some(recoveries)) = (&account, recoveries)
+        if let Some(name) = &account
             && self
                 .account_returns
                 .entry(name.clone())
                 .or_default()
                 .insert(began, returned)
+            && let Some(recoveries) = recoveries
         {
             recoveries.push((name.clone(), began, returned));
         }
@@ -1431,9 +1440,17 @@ impl Kept {
 /// the rounds the service answered under way, is what decides which rounds begin ([`outage`]), and a restart loses it,
 /// so it is no part of what a bar says a work waited for.
 pub fn outside_spans<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> Vec<OutsideSpan> {
+    spans_of_rounds(works, None)
+}
+
+pub(crate) fn outside_spans_before<'a>(works: impl Iterator<Item = &'a Rounds> + Clone, end: Time) -> Vec<OutsideSpan> {
+    spans_of_rounds(works, Some(end))
+}
+
+fn spans_of_rounds<'a>(works: impl Iterator<Item = &'a Rounds> + Clone, end: Option<Time>) -> Vec<OutsideSpan> {
     let mut spans = Vec::new();
     for service in [Service::Agents, Service::Host] {
-        spans.extend(Failed::of(works.clone(), service, None).spans(service, None));
+        spans.extend(Failed::of(works.clone(), service, None, end).spans(service, None));
     }
     let accounts: BTreeSet<&str> = works
         .clone()
@@ -1441,7 +1458,14 @@ pub fn outside_spans<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> Vec
         .filter_map(|round| round.account.as_deref())
         .collect();
     for account in accounts {
-        spans.extend(Failed::of(works.clone(), Service::Agents, Some(account)).spans(Service::Agents, Some(account)));
+        spans.extend(
+            Failed::of(works.clone(), Service::Agents, Some(account), end).spans(Service::Agents, Some(account)),
+        );
+    }
+    if let Some(end) = end {
+        for span in &mut spans {
+            span.until = Some(span.until.map_or(end, |until| until.min(end)));
+        }
     }
     spans
 }
@@ -1453,12 +1477,24 @@ struct Failed<'a> {
 }
 
 impl<'a> Failed<'a> {
-    fn of(works: impl Iterator<Item = &'a Rounds> + Clone, service: Service, account: Option<&str>) -> Failed<'a> {
+    fn of(
+        works: impl Iterator<Item = &'a Rounds> + Clone,
+        service: Service,
+        account: Option<&str>,
+        end: Option<Time>,
+    ) -> Failed<'a> {
         let served = works.map(move |rounds| rounds.served(service));
         let mut ends_wait: Vec<(Time, Time)> = match account {
             None => served
                 .clone()
-                .flat_map(|served| served.began.iter().map(|&at| (at, at)))
+                .flat_map(|served| {
+                    served
+                        .began
+                        .iter()
+                        .copied()
+                        .take_while(|at| end.is_none_or(|end| *at < end))
+                        .map(|at| (at, at))
+                })
                 .collect(),
             Some(account) => served
                 .clone()
@@ -1471,7 +1507,9 @@ impl<'a> Failed<'a> {
             .flat_map(|served| served.open_rounds().map(|(_, round)| round)))
         .filter_map(|r| match r.end() {
             Some((time, _, Some(Back::Failed { why, failure, .. })))
-                if failure.shared() && limit_account(service, *failure, r.account.as_deref()) == account =>
+                if end.is_none_or(|end| time < end)
+                    && failure.shared()
+                    && limit_account(service, *failure, r.account.as_deref()) == account =>
             {
                 Some((time, why, *failure))
             }

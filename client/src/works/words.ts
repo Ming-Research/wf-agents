@@ -495,7 +495,12 @@ export function failureWords(failure: Failure): string {
 /// as the round that met it did.
 export function outageDown(outage: Outage): { failure: Failure; why: string } {
   const found = outage.checked?.found;
-  return outage.holds && found?.kind === 'down' ? found : { failure: outage.failure, why: outage.why };
+  const checked = outage.holds && found?.kind === 'down' ? found : null;
+  return { failure: outage.effective?.failure ?? checked?.failure ?? outage.failure, why: checked?.why ?? outage.why };
+}
+
+function recoveryWait(outage: Outage): string | null {
+  return outage.first == null ? null : `a reply to ${workName(outage.first)}'s retry`;
 }
 
 /// A text with its first letter a capital, to begin a sentence.
@@ -527,19 +532,18 @@ export function heldWords(service: Outage['service'], failure: Failure, mayMove 
 /// in what was found is marked so (`Coded` draws it).
 export function outageWords(outage: Outage): string | null {
   if (!outage.holds) return null;
-  if (outage.first != null) {
-    const what = outage.service === 'host' ? 'act' : 'round';
-    return `${capital(failureWords(outage.failure))} since ${clock(outage.since)}. It is well again: ${workName(outage.first)}'s ${what} goes first, and the rest begin once it comes back.`;
-  }
+  const since = outage.effective?.since ?? outage.since;
+  const recovery = recoveryWait(outage);
+  if (recovery !== null) return `${waitingFor(recovery)} since ${clock(since)}. Other rounds can start once the service replies or the retry returns successfully.`;
   if (outage.unchecked) {
-    return `${capital(failureWords(outage.failure))} since ${clock(outage.since)}, under the account before the one now in use. The engine checks the account now in use at once, and every work goes on once it is well.`;
+    return `${capital(failureWords(outage.failure))} since ${clock(since)}, under the account before the one now in use. The engine checks the account now in use at once, and every work goes on once it is well.`;
   }
   const found = outage.checked?.found;
   const down = outageDown(outage);
   // The check's time, without its day where that is the day the wait began.
-  const at = (ms: number) => (dayOf(ms) === dayOf(outage.since) ? minuteOf(ms) : clock(ms));
+  const at = (ms: number) => (dayOf(ms) === dayOf(since) ? minuteOf(ms) : clock(ms));
   const why = outage.checked && found?.kind === 'down' ? ` At ${at(outage.checked.at)} the check found: ${sentence(found.why)}` : '';
-  return `${capital(failureWords(down.failure))} since ${clock(outage.since)}.${why} ${heldWords(outage.service, down.failure, outage.mayMove)}`;
+  return `${capital(failureWords(down.failure))} since ${clock(since)}.${why} ${heldWords(outage.service, down.failure, outage.mayMove)}`;
 }
 
 /// The engine's wait before a tool's call, which the host could not carry out for now, is asked for again, said as the
@@ -579,11 +583,8 @@ export function waitedWords(waited: Waited): string {
       return 'a free slot, which the engine gives in its order';
     case 'agents': {
       const outage = waited.outage;
-      if (outage.first != null) {
-        const what = outage.service === 'host' ? 'act' : 'round';
-        return `${workName(outage.first)}'s ${what} to come back: it is well again, and that ${what} goes first`;
-      }
-      return `the agents' rounds to begin again, as ${failureWords(outageDown(outage).failure)}`;
+      const rounds = outage.service === 'host' ? "the engine's acts" : "the agents' rounds";
+      return recoveryWait(outage) ?? `${rounds} to begin again, as ${failureWords(outageDown(outage).failure)}`;
     }
     case 'stopping':
       return `the engine to start again, as it was asked to stop at ${clock(waited.since)}`;
@@ -1325,8 +1326,29 @@ export function stateParts(
   time = Date.now(),
 ): Part[] {
   const state = stateOf(s, time);
-  const parts = state.tone === 'calling' ? callWaitParts(callsWaited(s), time) : [state.word];
+  const wait = state.which === 'waiting' && s.now.kind === 'waits' && s.now.on.length === 1 ? s.now.on[0] : undefined;
+  const parts = state.tone === 'calling' ? callWaitParts(callsWaited(s), time) : [scheduledWaitWords(wait) ?? state.word];
   return pausedUnder(s) ? [...parts, ' · ', pausedWords(s.pausedBy)] : parts;
+}
+
+function scheduledWaitWords(wait: Waited | undefined): string | null {
+  switch (wait?.kind) {
+    case 'slot': return 'Waiting for a slot';
+    case 'turn':
+    case 'stopping': return waitingFor(waitedWords(wait));
+    case 'agents': {
+      const recovery = recoveryWait(wait.outage);
+      if (recovery !== null) return waitingFor(recovery);
+      switch (outageDown(wait.outage).failure) {
+        case 'offline': return 'Waiting for network access';
+        case 'unavailable': return "Waiting for the agents' service to respond";
+        case 'usageLimit': return "Waiting for the account's usage limit to clear";
+        case 'cannotRun': return "Waiting for the agents' command line to run";
+        default: return waitingFor(waitedWords(wait));
+      }
+    }
+    default: return null;
+  }
 }
 
 /// What a work's state line says: the tone of its dot, the word of its state from the catalogue, and the cell it
@@ -1849,8 +1871,8 @@ export const WAIT_WORDS: Record<import('../system/api').WaitReason, { name: stri
   },
   paused: { name: 'Paused', title: 'A pause held the work, by itself or together with others, or a stop of the engine' },
   usageLimit: { name: 'Usage limit', title: 'The account that would run the next round had reached its usage limit' },
-  offline: { name: 'Offline', title: 'A network connection failed and held a round or tool call' },
-  unavailable: { name: 'Service unavailable', title: 'The model service did not answer the next round' },
+  offline: { name: 'Offline', title: 'Waiting for network access or the first reply after reconnection' },
+  unavailable: { name: 'Service unavailable', title: "Waiting for the agents' service to respond, including the first retry" },
   hostLimit: { name: 'GitHub limit', title: 'GitHub limited the requests the engine could make' },
   hostFault: { name: 'GitHub fault', title: 'A fault at GitHub held a round or tool call' },
   noRunner: { name: 'No CI runner', title: 'No runner took the CI run the work asked for' },
@@ -2950,8 +2972,8 @@ export const TRACK_WORDS: Record<BarKind, string> = {
   turn: STATE.turn,
   slot: 'Waiting for a slot: the engine would have begun a round, and every slot was taken',
   'usage-limit': `Waiting on the outside: ${failureWords('usageLimit')}`,
-  offline: `Waiting on the outside: ${failureWords('offline')}`,
-  unavailable: `Waiting on the outside: ${failureWords('unavailable')}`,
+  offline: 'Waiting for network access or the first reply after reconnection',
+  unavailable: "Waiting for the agents' service to respond, including the first retry",
   'host-limit': `Waiting on the outside: ${obstacleWords('limit')}`,
   'host-fault': `Waiting on the outside: ${obstacleWords('fault')}`,
   'no-runner': `Waiting on the outside: ${obstacleWords('noRunner')}`,

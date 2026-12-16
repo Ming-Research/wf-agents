@@ -59,6 +59,14 @@ pub fn sends_back(flow: &Compiled, work: &Work, run: RunId) -> bool {
     .unwrap_or(false)
 }
 
+/// Whether a run at rest would begin a round if it had the room and the service it needs.
+pub fn next_is_round(flow: &Compiled, work: &Work, run: RunId) -> bool {
+    with_run(flow, work, run, |log, requires| {
+        run::next(log, requires, Hold::Rounds) == Step::Held
+    })
+    .unwrap_or(false)
+}
+
 /// What `then` makes of the run's own log and of what the flow requires of what it returns, as the engine's loop reads
 /// them; none where they cannot be read.
 fn with_run<R>(

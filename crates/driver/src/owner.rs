@@ -201,6 +201,39 @@ pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId>
     }
 }
 
+/// The cell whose next round can be held by a shared wait or a scheduling limit.
+pub fn scheduled_round(decision: &Decision, held: Option<Holder>, goes_on: impl FnOnce() -> bool) -> Option<&CellId> {
+    match decision {
+        Decision::Wait { at, on } if matches!(on.as_slice(), [Waited::Slot] | [Waited::Turn(_)]) => Some(at),
+        Decision::GoOn { cell, .. } if held != Some(Holder::Pause) && goes_on() => Some(cell),
+        Decision::Run { cell, .. } => Some(cell),
+        _ => None,
+    }
+}
+
+/// What the page and historical readers say holds an eligible round back, in order of priority.
+pub enum RoundWait<T> {
+    Stopping,
+    Shared(T),
+    Turn(decide::TurnWait),
+    Slot,
+}
+
+pub fn round_wait<T>(
+    stopping: bool,
+    shared: impl FnOnce() -> Option<T>,
+    turn: impl FnOnce() -> Option<decide::TurnWait>,
+    slot: bool,
+) -> Option<RoundWait<T>> {
+    if stopping {
+        return Some(RoundWait::Stopping);
+    }
+    shared()
+        .map(RoundWait::Shared)
+        .or_else(|| turn().map(RoundWait::Turn))
+        .or_else(|| slot.then_some(RoundWait::Slot))
+}
+
 /// Everything the work, on these records and so decided, waits on the owner for, in the order it waits for them: the
 /// engine's pause, then what it waits for at its cell, then the agents' command line. `held` is what holds back the
 /// round it would begin next, where anything does, and is read here only to tell whether the wait every work shares
@@ -267,16 +300,13 @@ pub fn waits(
     // The cell whose agent's next round the wait every work shares holds, where it holds one: one that would begin a
     // round ([`would_begin`]), or that waits for a slot or for the turn alone, which the owner's mend of the wait ends
     // for it as for every other.
-    let shared_holds = would_begin(decision, held).or(match decision {
-        Decision::Wait { at, on } if matches!(on.as_slice(), [Waited::Slot] | [Waited::Turn(_)]) => Some(at),
-        _ => None,
-    });
     if let Decision::Wait { at, on } = decision {
         for waited in on {
             at_cell(kept, (records, before), words, at, waited, &mut waits);
         }
     }
-    if let (Some(cell), Some(why)) = (shared_holds, shared.cannot_run)
+    if let Some(why) = shared.cannot_run
+        && let Some(cell) = scheduled_round(decision, held, || true)
         && agent(cell)
     {
         let what = Ends::Outside {

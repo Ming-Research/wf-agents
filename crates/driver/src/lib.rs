@@ -159,6 +159,7 @@ mod refused;
 pub mod runout;
 
 pub mod sessions;
+pub mod shared_waits;
 
 pub mod time;
 /// What the times of the project's tests and jobs say, by the history of their own kind.
@@ -662,6 +663,11 @@ pub struct Driver {
     /// read after a change ([`Driver::held_all`]): the stretches a cause every work shares held a service's rounds, and
     /// each project's stretches of the turn by their ends.
     every: RefCell<Every>,
+    shared_waits: shared_waits::History,
+    legacy_shared_waits: Vec<OutsideSpan>,
+    pending_shared_waits: Option<shared_waits::Changes>,
+    shared_may_change: bool,
+    watch_shared: bool,
     /// What stopped the driver, once something has.
     fault: Option<Fault>,
     /// When a line begins a new session; with none, only what others record of sessions is followed.
@@ -1015,7 +1021,11 @@ impl AtOnce {
 
     /// The agents' wait where it holds the rounds now and their command line cannot run: since when, and what it said.
     pub fn cannot_run(&self) -> Option<(Time, &str)> {
-        let outage = self.agents.as_ref().filter(|outage| outage.holds())?;
+        Self::cannot_run_in(self.agents.as_ref())
+    }
+
+    fn cannot_run_in(outage: Option<&Outage>) -> Option<(Time, &str)> {
+        let outage = outage.filter(|outage| outage.holds())?;
         let (failure, why) = outage.down();
         (failure == Failure::CannotRun).then_some((outage.since, why))
     }
@@ -1025,10 +1035,19 @@ impl AtOnce {
         gate_of_waits(self.agents.as_ref(), self.host.as_ref())
     }
 
-    /// What every work's waits on the owner read alike ([`owner::Shared`]).
-    fn shared(&self) -> owner::Shared<'_> {
+    /// The agents' wait that applies to this item's account, including a separate account with no wait.
+    pub fn agents_for(&self, item: &Item) -> Option<&Outage> {
+        let pin = item.account.as_ref().map(|pin| pin.account.as_str());
+        match shared_waits::account_override(pin, self.in_use.as_deref()) {
+            Some(account) => self.pinned.get(account),
+            None => self.agents.as_ref(),
+        }
+    }
+
+    /// What an item's wait asks of the owner, using the same account as its rounds.
+    fn shared(&self, item: &Item) -> owner::Shared<'_> {
         owner::Shared {
-            cannot_run: self.cannot_run().map(|(_, why)| why),
+            cannot_run: Self::cannot_run_in(self.agents_for(item)).map(|(_, why)| why),
         }
     }
 }
@@ -1043,16 +1062,24 @@ struct Works {
     limits: outage::Limits,
     /// Rounds that the service answered while under way, kept until the driver restarts.
     answered: BTreeSet<(WorkNumber, decide::RunId, usize)>,
+    operation_time: Cell<Time>,
 }
 
 struct ChangedWork<'a> {
     held: &'a mut Held,
     limits: &'a mut outage::Limits,
     answered: &'a BTreeSet<(WorkNumber, decide::RunId, usize)>,
+    moments: usize,
+    operation_time: &'a Cell<Time>,
 }
 
 impl Drop for ChangedWork<'_> {
     fn drop(&mut self) {
+        if self.held.work.moments.len() > self.moments
+            && let Some(last) = self.held.work.moments.last()
+        {
+            self.operation_time.set(self.operation_time.get().max(last.at));
+        }
         self.limits
             .update(self.held.head.number, &mut self.held.rounds, self.answered);
     }
@@ -1079,16 +1106,25 @@ impl Works {
     /// The work of this number, to be changed, noted as changed.
     fn get_mut(&mut self, number: &WorkNumber) -> Option<ChangedWork<'_>> {
         self.changed.get_mut().insert(*number);
+        let held = self.held.get_mut(number)?;
         Some(ChangedWork {
-            held: self.held.get_mut(number)?,
+            moments: held.work.moments.len(),
+            held,
             limits: &mut self.limits,
             answered: &self.answered,
+            operation_time: &self.operation_time,
         })
     }
 
     /// Holds the work under this number, in place of the one held under it, noted as changed.
     fn insert(&mut self, number: WorkNumber, mut held: Held) -> Option<Held> {
         self.changed.get_mut().insert(number);
+        let before = self.held.get(&number).map_or(0, |was| was.work.moments.len());
+        if held.work.moments.len() > before
+            && let Some(last) = held.work.moments.last()
+        {
+            self.operation_time.set(self.operation_time.get().max(last.at));
+        }
         if self.held.contains_key(&number) {
             self.limits.update(number, &mut held.rounds, &self.answered);
         } else {
@@ -1118,7 +1154,6 @@ impl Works {
 /// time each part of what holds every work changed since that was last taken ([`Driver::take_held_changed`]).
 #[derive(Clone, Debug, Default)]
 struct Every {
-    outside: outage::Outside,
     turns: Turns,
     changed: HeldChanged,
 }
@@ -1760,6 +1795,8 @@ impl Driver {
         let nightly = nightly::Nightly::new(store.nightly_reads().map_err(Fault::Store)?);
         let main_readings = store.main_readings(timed::STEP_HISTORY).map_err(Fault::Store)?;
         let loads = load::Loads::new(store.machine_holds().map_err(Fault::Store)?);
+        let shared_waits =
+            shared_waits::History::read(store.shared_waits().map_err(Fault::Store)?).map_err(Fault::Store)?;
         // The launch is kept as the last step that can fail before the driver is made, and before any moment of the
         // works is taken, so that every moment of this run names it and a launch kept is one the driver can end below.
         let record = store::LaunchRecord {
@@ -1806,6 +1843,11 @@ impl Driver {
             stop_spans: stop_spans(&stops),
             stops,
             every: RefCell::default(),
+            shared_waits,
+            legacy_shared_waits: Vec::new(),
+            pending_shared_waits: None,
+            shared_may_change: false,
+            watch_shared: false,
             fault: None,
             policy,
             tests_tool: tools.tests,
@@ -1982,6 +2024,14 @@ impl Driver {
                 driver.unreadable.extend(refused.map(|refused| (number, refused)));
                 driver.works.insert(held.head.number, held);
             }
+            let shared = driver.shared_waits.coverage().is_none()
+                || driver.shared_waits.has_holds()
+                || driver.may_hold_shared_waits();
+            if shared && !scoped {
+                driver.store.open_scope().map_err(Fault::Store)?;
+                scoped = true;
+            }
+            driver.read_legacy_shared_waits(now);
             driver.held_all_anew();
             driver.keep_times(now)?;
             // What each project's architect watches is worked out of the works as the store kept them, before the
@@ -2075,9 +2125,13 @@ impl Driver {
                 )?;
             }
             let todos = driver.finish_todos(now, todos)?;
+            if shared {
+                driver.save_shared_waits(now)?;
+            }
             if scoped {
                 driver.store.commit_scope().map_err(Fault::Store)?;
             }
+            driver.publish_shared_waits();
             Ok(todos)
         };
         match begin() {
@@ -2146,9 +2200,9 @@ impl Driver {
         new: NewItem,
         by: &Actor,
     ) -> Result<(ItemNumber, WorkNumber, Vec<Todo>, Vec<Crowded>), Failed> {
-        let scoped = self.open_watch_by(Some(by))?;
+        let scoped = self.open_watch_by(Some(by), false)?;
         let done = self.add_in_scope(now, new, by);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::add`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -2586,9 +2640,12 @@ impl Driver {
         by: &Actor,
         asked: Vec<(ItemNumber, Asked)>,
     ) -> Result<(Vec<bool>, Vec<Todo>, Vec<Crowded>), Failed> {
-        let scoped = self.open_watch_by(Some(by))?;
+        let changes_pin = asked
+            .iter()
+            .any(|(_, change)| matches!(change, Asked::Item(ItemChange::Account(_))));
+        let scoped = self.open_watch_by(Some(by), changes_pin)?;
         let done = self.change_in_scope(now, why, by, asked);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     fn account_pin(&self, name: &str) -> Result<store::Pin, Failed> {
@@ -3086,8 +3143,6 @@ impl Driver {
         if numbers.is_empty() {
             return Ok(());
         }
-        let outside = self.outside_spans().to_vec();
-        let stops = self.stop_spans.clone();
         for number in numbers {
             let Some(held) = self.works.get(&number) else {
                 continue;
@@ -3102,11 +3157,11 @@ impl Driver {
                 Standing::Ended(end) => decide::ended_at(end, &held.work.records).and_then(|at| held.work.time_of(at)),
                 _ => None,
             };
-            let stretches = time::stretches_to(
+            let stretches = time::stretches_with(
                 &held.kept().with_accounts(&self.accounts),
                 &self.spans,
-                &stops,
-                &outside,
+                &self.stop_spans,
+                self.shared_wait_reading(),
                 turns,
                 // default: a work with no recorded end is read to the time of this step.
                 end.unwrap_or(taken.at),
@@ -3148,9 +3203,10 @@ impl Driver {
         acted: Option<&Acted>,
         event: Event,
     ) -> Result<Vec<Todo>, Failed> {
-        let scoped = self.open_watch_by(acted.map(|acted| &acted.by))?;
+        let shared = matches!(&event, Event::Failed { failure, .. } if failure.shared());
+        let scoped = self.open_watch_by(acted.map(|acted| &acted.by), shared)?;
         let done = self.happened_by_in_scope(now, work, acted, event);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::happened_by`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -3359,6 +3415,15 @@ impl Driver {
     /// Pauses the works going on in one batch. A work already checking, merging or waiting its turn
     /// may finish that work first, as far as the engine can take it without an agent or a person.
     pub fn pause_all(&mut self, now: Time, by: &Actor) -> Result<Vec<Todo>, Failed> {
+        if self.shared_may_change {
+            let scoped = self.open_watch_by(Some(by), false)?;
+            let done = self.pause_all_in_scope(now, by);
+            return self.close_watch(now, scoped, done);
+        }
+        self.pause_all_in_scope(now, by)
+    }
+
+    fn pause_all_in_scope(&mut self, now: Time, by: &Actor) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         let mut todos = Vec::new();
         let batches = self.batches.len();
@@ -3375,9 +3440,9 @@ impl Driver {
     /// has ended. Where none is, nothing is written and nothing is given. The works are let on first, then the account a check found well in the wait is taken where the owner
     /// lets the engine move, then each is looked at and the free slots given in the engine's order.
     pub fn start_all(&mut self, now: Time, by: &Actor) -> Result<Vec<Todo>, Failed> {
-        let scoped = self.open_watch_by(Some(by))?;
+        let scoped = self.open_watch_by(Some(by), false)?;
         let done = self.start_all_in_scope(now, by);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::start_all`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -3497,6 +3562,15 @@ impl Driver {
     /// Asked again while a stop stands changes nothing, but a stop at once while one waits for what is under way stands
     /// from then, and a request never makes a stop that stands weaker: what the stop does is the stronger of the two.
     pub fn ask_to_stop(&mut self, now: Time, at_once: bool, works: OnRestart) -> Result<Vec<Todo>, Failed> {
+        if self.shared_may_change {
+            let scoped = self.open_watch_by(None, false)?;
+            let done = self.ask_to_stop_in_scope(now, at_once, works);
+            return self.close_watch(now, scoped, done);
+        }
+        self.ask_to_stop_in_scope(now, at_once, works)
+    }
+
+    fn ask_to_stop_in_scope(&mut self, now: Time, at_once: bool, works: OnRestart) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         let standing = self.stopping();
         let at_once = at_once || standing.is_some_and(|stop| stop.at_once);
@@ -3598,9 +3672,9 @@ impl Driver {
     /// gives ([`Driver::wake`]); but where an account was found well in the wait before the switch was off, it is taken
     /// now.
     pub fn set_moving_on(&mut self, now: Time, moving: bool) -> Result<Vec<Todo>, Failed> {
-        let scoped = self.open_watch_by(None)?;
+        let scoped = self.open_watch_by(None, false)?;
         let done = self.set_moving_on_in_scope(now, moving);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::set_moving_on`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -3634,9 +3708,9 @@ impl Driver {
     /// it as it stands changes nothing. Each project's architect is told by the block of [`ANSWERING`] of its work,
     /// which runs the cell that watches it.
     pub fn set_architect_answers(&mut self, now: Time, answering: bool) -> Result<Vec<Todo>, Failed> {
-        let scoped = self.open_watch_by(None)?;
+        let scoped = self.open_watch_by(None, false)?;
         let done = self.set_architect_answers_in_scope(now, answering);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::set_architect_answers`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -3687,9 +3761,9 @@ impl Driver {
     /// keeps each number a project's slots are set to, with when, which no step reads: whoever sets them keeps them, so
     /// that the driver is opened with them again. Setting them as they stand changes nothing.
     pub fn set_slots(&mut self, now: Time, project: &str, slots: usize) -> Result<Vec<Todo>, Failed> {
-        let scoped = self.open_watch_by(None)?;
+        let scoped = self.open_watch_by(None, false)?;
         let done = self.set_slots_in_scope(now, project, slots);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::set_slots`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -3856,9 +3930,9 @@ impl Driver {
     /// another account's usage limit ending. Taking the account in use changes nothing; there being no such account, it
     /// is refused.
     pub fn take_account(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
-        let scoped = self.open_watch_by(None)?;
+        let scoped = self.open_watch_by(None, true)?;
         let done = self.take_account_in_scope(now, name);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::take_account`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -3897,9 +3971,9 @@ impl Driver {
     /// take it, and rounds of items pinned to it run under it. Where an account is opened that a check found well in the
     /// wait that stands, and the engine may move, it is taken now.
     pub fn set_open_to_moves(&mut self, now: Time, name: &str, open: bool) -> Result<Vec<Todo>, Failed> {
-        let scoped = self.open_watch_by(None)?;
+        let scoped = self.open_watch_by(None, false)?;
         let done = self.set_open_to_moves_in_scope(now, name, open);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::set_open_to_moves`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -4149,9 +4223,9 @@ impl Driver {
         found: &Found,
         said: Option<Said>,
     ) -> Result<(bool, Vec<Todo>), Fault> {
-        let scoped = self.open_watch(None)?;
+        let scoped = self.open_watch(None, false)?;
         let done = self.look_found_in_scope(now, began, account, found, said);
-        self.close_watch_of_fault(scoped, done)
+        self.close_watch_of_fault(now, scoped, done)
     }
 
     /// [`Driver::look_found`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -4706,9 +4780,9 @@ impl Driver {
     /// for a cause outside every work, that service's wait is over, and every work is looked at again; what is to be
     /// done is given. A round no longer under way is passed over.
     pub fn answered(&mut self, now: Time, work: WorkNumber, run: decide::RunId) -> Result<Vec<Todo>, Fault> {
-        let scoped = self.open_watch(None)?;
+        let scoped = self.open_watch(None, false)?;
         let done = self.answered_in_scope(now, work, run);
-        self.close_watch_of_fault(scoped, done)
+        self.close_watch_of_fault(now, scoped, done)
     }
 
     /// [`Driver::answered`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -4837,9 +4911,9 @@ impl Driver {
     /// A check kept of the account in use may let the engine take at once an account found well in the wait, which no
     /// check of its own is left to ask for ([`Driver::move_if_due`]).
     pub fn tick(&mut self, now: Time, check: Option<Check>, host_reached: Option<bool>) -> Result<Vec<Todo>, Fault> {
-        let scoped = self.open_watch(None)?;
+        let scoped = self.open_watch(None, false)?;
         let done = self.tick_in_scope(now, check, host_reached);
-        self.close_watch_of_fault(scoped, done)
+        self.close_watch_of_fault(now, scoped, done)
     }
 
     /// [`Driver::tick`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -4912,9 +4986,9 @@ impl Driver {
     /// under an account an item is pinned to that began before the latest round of the account's own wait failed says
     /// nothing of that wait either.
     pub fn tick_candidate(&mut self, now: Time, began: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
-        let scoped = self.open_watch(None)?;
+        let scoped = self.open_watch(None, false)?;
         let done = self.tick_candidate_in_scope(now, began, account, found);
-        self.close_watch_of_fault(scoped, done)
+        self.close_watch_of_fault(now, scoped, done)
     }
 
     /// [`Driver::tick_candidate`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -5289,9 +5363,9 @@ impl Driver {
     /// [`ANSWERING`] and [`entries::OWNER_WAITS`] are written by the driver alone. Fails only where the driver is
     /// stopped, or stops on it.
     pub fn outside(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
-        let scoped = self.open_watch(None)?;
+        let scoped = self.open_watch(None, false)?;
         let done = self.outside_in_scope(now, project, source, content);
-        self.close_watch_of_fault(scoped, done)
+        self.close_watch_of_fault(now, scoped, done)
     }
 
     /// [`Driver::outside`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -5477,9 +5551,9 @@ impl Driver {
         engine_project: &str,
         cause: Cause<'_>,
     ) -> Result<Paused, Fault> {
-        let scoped = self.open_watch(None)?;
+        let scoped = self.open_watch(None, false)?;
         let done = self.pausing_in_scope(now, work, engine_project, cause);
-        self.close_watch_of_fault(scoped, done)
+        self.close_watch_of_fault(now, scoped, done)
     }
 
     /// [`Driver::pausing`], within the scope of the store its call opened.
@@ -6551,7 +6625,15 @@ impl Driver {
         let Some(kept) = self.work(number) else {
             return Vec::new();
         };
-        owner::waits(&kept, &kept.work.records, None, &view.decision, held, at_once.shared())
+        let mut shared = at_once.shared(kept.item);
+        if shared.cannot_run.is_some()
+            && let Decision::GoOn { run, .. } = &view.decision
+            && held.is_none()
+            && !engine::next_is_round(kept.flow, kept.work, *run)
+        {
+            shared.cannot_run = None;
+        }
+        owner::waits(&kept, &kept.work.records, None, &view.decision, held, shared)
     }
 
     /// What the installation waits on the owner for as the works paused in a batch stand ([`owner::installation_waits`]),
@@ -6598,8 +6680,9 @@ impl Driver {
     /// each service that stands now, as a bar reads them: the agents' and then the acts', as the driver keeps them as
     /// the works' rounds grow ([`outage::Outside`]), the same that [`outage::outside_spans`] works out of the rounds of
     /// every work at once, and from nothing the engine keeps in memory beside the records.
-    pub fn outside_spans(&self) -> Ref<'_, [OutsideSpan]> {
-        Ref::map(self.held_all(), |every| every.outside.spans())
+    /// Kept for tests of the historical inference that predates recorded shared waits.
+    pub fn outside_spans(&self) -> Vec<OutsideSpan> {
+        outage::outside_spans(self.rounds())
     }
 
     /// Each work of the project with a stretch that held or wanted the turn to check and merge that ends at or after
@@ -6634,36 +6717,21 @@ impl Driver {
     }
 
     /// What holds every work at once that the works' records give, caught up with each work changed since it was last
-    /// read: what each one's rounds took in since ([`outage::Outside::take`]), worked out again whole where a work's
-    /// rounds were read anew or a work is no longer held, and each one's stretches of the turn from the first changed;
-    /// the earliest time each part then differs is kept for [`Driver::take_held_changed`]. What is read while nothing
-    /// changes is read as it is.
+    /// read. Each changed turn contributes its earliest affected time. Shared waits contribute their boundaries when
+    /// the store commits them, independently of work growth.
     fn held_all(&self) -> Ref<'_, Every> {
         let works = std::mem::take(&mut *self.works.changed.borrow_mut());
         if !works.is_empty() {
             let mut every = self.every.borrow_mut();
-            let Every {
-                outside,
-                turns,
-                changed,
-            } = &mut *every;
-            let mut anew = false;
+            let Every { turns, changed } = &mut *every;
             for number in works {
                 match self.works.get(&number) {
                     Some(held) => {
-                        anew |= outside.take(number, &held.rounds, changed);
                         let project = held.item.project.as_deref();
                         turns.take(number, project, held.turn_spans(), held.turn_changed.take(), changed);
                     }
-                    None => {
-                        anew = true;
-                        turns.drop_work(number, changed);
-                    }
+                    None => turns.drop_work(number, changed),
                 }
-            }
-            if anew {
-                let was = std::mem::replace(outside, outage::Outside::of(self.rounds()));
-                changed.every_at(held_all::outside_differ(was.spans(), outside.spans()));
             }
         }
         self.every.borrow()
@@ -6684,7 +6752,6 @@ impl Driver {
     /// from the start of all, as what a reader held before is not known.
     fn held_all_anew(&mut self) {
         let every = self.every.get_mut();
-        every.outside = outage::Outside::of(self.works.values().map(|held| &held.rounds));
         every.turns = Turns::default();
         for (number, held) in self.works.iter() {
             held.turn_changed.set(None);

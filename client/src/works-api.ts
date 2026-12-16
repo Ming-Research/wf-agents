@@ -157,6 +157,8 @@ export interface Outage {
   round: number;
   /// Since when what the rounds need is down: when the first round that failed so in the wait ended.
   since: number;
+  /// When the current cause or recovery phase began holding the rounds.
+  effective?: { failure: Failure; since: number; recovering: boolean };
   /// The latest check of the outside in the wait, where one was taken.
   checked: Checked | null;
   until: Until;

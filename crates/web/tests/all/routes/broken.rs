@@ -207,6 +207,19 @@ impl Storage for Unreadable {
         self.store.keep_launch_end(end)
     }
 
+    fn shared_waits(&self) -> Result<Vec<store::SharedWaitRecord>, Fault> {
+        self.store.shared_waits()
+    }
+
+    fn keep_shared_waits(
+        &mut self,
+        launch: work::LaunchId,
+        at: work::Time,
+        changes: &[(store::WaitScope, store::SharedHold)],
+    ) -> Result<u64, Fault> {
+        self.store.keep_shared_waits(launch, at, changes)
+    }
+
     fn keep_sample(&mut self, sample: &store::Sample) -> Result<(), Fault> {
         self.store.keep_sample(sample)
     }

@@ -860,7 +860,7 @@ pub(crate) fn gather(
     let by_work: BTreeMap<u64, &Item> = items.iter().map(|item| (item.work.number, item)).collect();
     let by_item: BTreeMap<u64, &Item> = items.iter().map(|item| (item.number, item)).collect();
     let at_once = driver.at_once();
-    let outages = Outages::of(&at_once);
+    let outages = Outages::of(&at_once, driver.shared_waits());
     let mut things = Vec::new();
     let mut told = Vec::new();
     // Since when each work has waited on the owner, and when each work that ended did, as the records read them.
@@ -2523,6 +2523,7 @@ mod tests {
             run: 1,
             round: 1,
             since: 100,
+            effective: None,
             checked: Some(Checked {
                 at: 200 + u64::from(taken),
                 taken,

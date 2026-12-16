@@ -21,12 +21,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::records::Obstacle;
 use decide::run::Failure;
 use decide::{Decision, HaltId, Holder, Records, Room, RunId, Seq, TurnWait, Waited};
-use store::WorkNumber;
+use store::{SharedHold, WorkNumber};
 use work::{Ask, Back, Halt, Stretch, Time, TurnSpan, Went, Work};
 
 use crate::attention::on_items;
 use crate::history::Tally;
 use crate::outage::{OutsideSpan, Service};
+use crate::shared_waits::{History as SharedHistory, Reading as SharedReading};
 use crate::{Kept, Span, StopSpan, owner, turn};
 
 /// Each stretch of the work's time that ran, from its begin to its end, one under way to `now`: each round, a model's
@@ -455,6 +456,19 @@ fn went_of_failure(failure: Failure) -> Went {
     }
 }
 
+fn went_of_shared_hold(hold: SharedHold) -> Option<Went> {
+    match hold {
+        SharedHold::Held(failure) => Some(went_of_failure(failure)),
+        SharedHold::Recovering(Failure::CannotRun) => Some(Went::Unavailable),
+        SharedHold::Recovering(failure) => Some(went_of_failure(failure)),
+        SharedHold::Open | SharedHold::Default => None,
+    }
+}
+
+fn is_recovery(hold: Option<SharedHold>) -> bool {
+    matches!(hold, Some(SharedHold::Recovering(_)))
+}
+
 /// The stretches of the work's time in which a call of a tool or a round of an engine's cell waited for a run of the
 /// project's CI: each call or round that a run of the CI was read for, by what asked for the run ([`work::Timed`]:
 /// `call/<call>`, `run/<run>/round/<round>`), as the tools' time of it is ([`ran`]), less the engine's wait for the host.
@@ -538,7 +552,22 @@ pub fn stretches_to(
     to: Option<Time>,
     decided: &mut Decided,
 ) -> Vec<Stretch> {
-    let mut waits = Waits::new(*kept, spans, stops, outside, turns, now);
+    stretches_with(kept, spans, stops, outside.into(), turns, now, to, decided)
+}
+
+/// Reads a work's stretches with the shared waits that the installation kept.
+#[allow(clippy::too_many_arguments)]
+pub fn stretches_with(
+    kept: &Kept<'_>,
+    spans: &[Span],
+    stops: &[StopSpan],
+    outside: SharedReading<'_>,
+    turns: Vec<(WorkNumber, &[TurnSpan])>,
+    now: Time,
+    to: Option<Time>,
+    decided: &mut Decided,
+) -> Vec<Stretch> {
+    let mut waits = Waits::new(*kept, spans, stops, outside.legacy, turns, now).with_history(outside.history);
     waits.recall(decided);
     waits.carry_to(to);
     let mut out = waits.ran.clone();
@@ -560,7 +589,7 @@ pub fn waits_of(
     tally: &Tally,
     spans: &[Span],
     stops: &[StopSpan],
-    outside: &[OutsideSpan],
+    outside: SharedReading<'_>,
     turns: Vec<(WorkNumber, &[TurnSpan])>,
     now: Time,
     to: Option<Time>,
@@ -572,9 +601,10 @@ pub fn waits_of(
     // default: a read with no cutoff is made at the time the caller gives.
     let read_at = through.map_or(now, |through| now.max(through));
     let mut waits = match since {
-        Some(since) => Waits::since(*kept, tally, spans, stops, outside, turns, read_at, since),
-        None => Waits::new(*kept, spans, stops, outside, turns, read_at),
-    };
+        Some(since) => Waits::since(*kept, tally, spans, stops, outside.legacy, turns, read_at, since),
+        None => Waits::new(*kept, spans, stops, outside.legacy, turns, read_at),
+    }
+    .with_history(outside.history);
     waits.recall(decided);
     waits.carry_to(through);
     let open = to.and_then(|at| waits.at(at));
@@ -652,6 +682,7 @@ pub struct Waits<'a> {
     stops: &'a [StopSpan],
     /// Each stretch a cause every work shares held the rounds of a service.
     outside: &'a [OutsideSpan],
+    history: Option<&'a SharedHistory>,
     /// Each time the engine held a call or an act's round back for the host, which nothing of the work ran in.
     pub held: Vec<(Time, Time, Went)>,
     /// Each stretch each work of the work's project, its own among them, held or wanted the turn to check and merge.
@@ -688,6 +719,7 @@ struct Then {
     stopping: bool,
     agents: Option<Went>,
     host: Option<Went>,
+    recovery: (bool, bool),
     turn: Option<TurnWait>,
 }
 
@@ -717,6 +749,10 @@ pub struct Decided {
 }
 
 impl<'a> Waits<'a> {
+    pub fn with_history(mut self, history: Option<&'a SharedHistory>) -> Self {
+        self.history = history;
+        self
+    }
     /// Include waits up to this time once the work has begun, even if no round has run yet.
     pub fn carry_to(&mut self, to: Option<Time>) {
         if let Some(to) = to.filter(|to| self.from.is_some_and(|from| from <= *to)) {
@@ -783,6 +819,7 @@ impl<'a> Waits<'a> {
             spans,
             stops,
             outside,
+            history: None,
             held: held_waits(work, now),
             turns,
             from: let_on.into_iter().chain(first).min(),
@@ -849,6 +886,7 @@ impl<'a> Waits<'a> {
             spans,
             stops,
             outside,
+            history: None,
             held,
             turns,
             from,
@@ -891,6 +929,15 @@ impl<'a> Waits<'a> {
         );
         debug_assert!(in_order(stops, |s| s.from, |s| s.until), "the stops are in order");
         // The shared stretches come first, by service, then the account groups in name order.
+        let outside = if self
+            .history
+            .and_then(SharedHistory::coverage)
+            .is_some_and(|covered| lo >= covered)
+        {
+            &[]
+        } else {
+            outside
+        };
         let (shared, accounts) = outside.split_at(outside.partition_point(|span| span.account.is_none()));
         let (agents, host) = shared.split_at(shared.partition_point(|span| span.service == Service::Agents));
         debug_assert!(in_order(agents, |s| s.from, |s| s.until) && in_order(host, |s| s.from, |s| s.until));
@@ -960,23 +1007,41 @@ impl<'a> Waits<'a> {
             turn,
         } = self.held_at(at, within);
         // What the command line said, where it could not run: the owner's to mend.
-        let cannot_run = agents
+        let mut cannot_run = agents
             .filter(|(failure, _)| *failure == Failure::CannotRun)
             .map(|(_, why)| why);
+        let mut agents = agents.map(|(failure, _)| {
+            if failure == Failure::UsageLimit && uncertain_limit {
+                Went::UnknownWait
+            } else {
+                went_of_failure(failure)
+            }
+        });
+        let mut host = host.map(|(failure, _)| went_of_failure(failure));
+        let mut recovery = (false, false);
+        if let Some(history) = self
+            .history
+            .filter(|history| history.coverage().is_some_and(|from| at >= from))
+        {
+            let agent_hold = history
+                .at(Service::Agents, self.kept.item.pin_at(at), at)
+                .map(|change| change.hold);
+            let host_hold = history.at(Service::Host, None, at).map(|change| change.hold);
+            cannot_run = (agent_hold == Some(SharedHold::Held(Failure::CannotRun)))
+                .then_some("the agents' command line could not run");
+            agents = agent_hold.and_then(went_of_shared_hold);
+            host = host_hold.and_then(went_of_shared_hold);
+            recovery = (is_recovery(agent_hold), is_recovery(host_hold));
+        }
         Some(Standing::Waiting {
             key: Then {
                 place,
                 paused,
                 retired,
                 stopping,
-                agents: agents.map(|(failure, _)| {
-                    if failure == Failure::UsageLimit && uncertain_limit {
-                        Went::UnknownWait
-                    } else {
-                        went_of_failure(failure)
-                    }
-                }),
-                host: host.map(|(failure, _)| went_of_failure(failure)),
+                agents,
+                host,
+                recovery,
                 turn,
             },
             cannot_run,
@@ -1114,6 +1179,25 @@ impl<'a> Waits<'a> {
             points.extend(span.failures.iter().map(|(at, _, _)| *at));
         }
         self.account_points(start, until, within.accounts, &mut points);
+        if let Some(history) = self.history
+            && let Some(covered) = history.coverage().filter(|at| *at <= until)
+        {
+            let from = start.max(covered);
+            points.push(from);
+            for service in [Service::Agents, Service::Host] {
+                points.extend(SharedHistory::boundaries(history.service(service), from, until));
+            }
+            let pins: Vec<Time> = std::iter::once(from)
+                .chain(self.kept.item.pin_changes_in(from, until).filter(|at| *at > from))
+                .collect();
+            for (i, &from) in pins.iter().enumerate() {
+                if let Some(account) = self.kept.item.pin_at(from) {
+                    let to = pins.get(i + 1).copied().unwrap_or(until);
+                    points.extend(SharedHistory::boundaries(history.account(account), from, to));
+                }
+            }
+            points.extend(pins);
+        }
         for (a, b, _) in &self.held {
             points.extend([*a, *b]);
         }
@@ -1576,8 +1660,8 @@ enum Standing<'a> {
 /// ([`owner::waits`]); a pause, its own or, where `retired`, the pause of everything the installation kept before Pause
 /// all became a batch of pauses of the works; the stop of the engine, where `stopping`, which holds a work that would
 /// begin a round or waits for a slot or for the turn;
-/// the turn of its project, which another work holds; what held the rounds of the service the round it would begin is
-/// of (`outside`), where it would begin one ([`owner::would_begin`]); the items its item depends on; the slots, where the
+/// what held the rounds of the service the round it would begin is of (`outside`); the turn of its project, which
+/// another work holds; the items its item depends on; the slots, where the
 /// walk would run a cell that takes one in a room with every slot free and nothing held back the rounds of its service,
 /// so that only the slots can have kept the round from beginning; anything else, a stalled work among it; as the flow
 /// installed decides on them, in the room the engine left the work.
@@ -1596,35 +1680,74 @@ fn waited(
     let records = &kept.work.records;
     let decision = decide::decide_before(&kept.flow.flow, records, room, place);
     let paused = decide::pause_before(records, place).is_some();
-    let begins = matches!(&decision, Decision::Run { .. } | Decision::GoOn { .. })
-        || matches!(&decision, Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]));
+    let candidate = owner::scheduled_round(&decision, None, || true);
     // The retired pause of everything held a work that would begin a round, where its own pause did not: it is drawn as a
     // pause held it.
-    let held = (retired && begins && !paused).then_some(Holder::Pause);
+    let held = (retired && candidate.is_some() && !paused).then_some(Holder::Pause);
+    let mut eligible = None;
+    let mut then = then;
+    if then.cannot_run.is_some()
+        && let Decision::GoOn { run, .. } = &decision
+    {
+        let round = engine::next_is_round(kept.flow, work_at(kept, place, scratch), *run);
+        eligible = Some(round);
+        if !round {
+            then.cannot_run = None;
+        }
+    }
     if !owner::waits(kept, records, place, &decision, held, then).is_empty() {
         return Went::Owner;
     }
-    // What held the rounds of the service of the round the work would begin.
-    let outside_of = owner::would_begin(&decision, held).and_then(|cell| match is_agent(kept, cell) {
-        true => outside.agents,
-        false => outside.host,
-    });
-    match decision {
-        Decision::Paused { .. } => Went::Paused,
-        Decision::Stalled { .. } | Decision::Run { .. } | Decision::GoOn { .. } if paused => Went::Paused,
-        _ if held.is_some() => Went::Paused,
-        Decision::Run { .. } | Decision::GoOn { .. } if stopping => Went::Stopping,
-        Decision::Wait { on, .. } if stopping && matches!(on.as_slice(), [Waited::Slot] | [Waited::Turn(_)]) => {
-            Went::Stopping
-        }
-        Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]) => Went::Turn,
-        Decision::GoOn { cell, .. } if kept_from_turn(kept, place, &cell, room, scratch) => Went::Turn,
-        // default: the last `_ => Went::Other` is the named "anything else, a stalled work among it" bucket, and
-        // `unwrap_or(Went::Other)` is guarded by `is_some()`.
-        Decision::Run { .. } | Decision::GoOn { .. } if outside_of.is_some() => outside_of.unwrap_or(Went::Other),
-        Decision::Wait { on, .. } if on.iter().any(on_items) => Went::Items,
-        Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if takes_slot(kept, &cell) => Went::Slot,
-        _ => Went::Other,
+    if held.is_some()
+        || matches!(&decision, Decision::Paused { .. })
+        || (paused
+            && matches!(
+                &decision,
+                Decision::Stalled { .. } | Decision::Run { .. } | Decision::GoOn { .. }
+            ))
+    {
+        return Went::Paused;
+    }
+    if matches!(&decision, Decision::Wait { on, .. } if on.iter().any(on_items)) {
+        return Went::Items;
+    }
+    let Some(cell) = candidate else {
+        return Went::Other;
+    };
+    let shared = if is_agent(kept, cell) {
+        outside.agents
+    } else {
+        outside.host
+    };
+    let slot = takes_slot(kept, cell);
+    let turn = room.turn.filter(|_| takes_turn(kept, cell));
+    let ready = match &decision {
+        Decision::GoOn { run, .. } => eligible.unwrap_or_else(|| {
+            (stopping || shared.is_some() || turn.is_some() || slot)
+                && engine::next_is_round(kept.flow, work_at(kept, place, scratch), *run)
+        }),
+        _ => true,
+    };
+    if !ready {
+        return Went::Other;
+    }
+    let turn = || match &decision {
+        Decision::Wait { on, .. } => match on.as_slice() {
+            [Waited::Turn(turn)] => Some(*turn),
+            _ => None,
+        },
+        Decision::GoOn { .. } if turn.is_some() => match engine::held(kept.flow, work_at(kept, place, scratch), room) {
+            Some(Holder::Turn(turn)) => Some(turn),
+            _ => None,
+        },
+        _ => None,
+    };
+    match owner::round_wait(stopping, || shared, turn, slot) {
+        Some(owner::RoundWait::Stopping) => Went::Stopping,
+        Some(owner::RoundWait::Shared(went)) => went,
+        Some(owner::RoundWait::Turn(_)) => Went::Turn,
+        Some(owner::RoundWait::Slot) => Went::Slot,
+        None => Went::Other,
     }
 }
 
@@ -1645,34 +1768,16 @@ fn takes_turn(kept: &Kept<'_>, cell: &decide::CellId) -> bool {
     flow.place(cell).is_some_and(|i| flow.cells()[i].turn)
 }
 
-/// Whether the turn keeps a run at rest, which the walk goes on at the cell, from beginning its next round, as the
-/// engine says it of the same records in the same room ([`engine::held`]): the room keeps the work from the turn, the
-/// cell takes it, and what the run does next is a round, for a run that sends back what it returned or ends begins
-/// none and waits for nothing. The engine reads a whole work, so where the records are read as they stand the work is
-/// read as it is, and where they are read before a place the work is read from `scratch` with a copy of what it
-/// recorded before the place ([`Records::before`]): `scratch` is copied once with the records of the first place that
-/// needs it ([`Work::on_records`]) and has them replaced at each place after. Only a run at a cell that takes the turn
-/// in a room that keeps the work from it needs either, and this is the one reading of a past place that copies the
-/// records.
-fn kept_from_turn(
-    kept: &Kept<'_>,
-    place: Option<Seq>,
-    cell: &decide::CellId,
-    room: Room,
-    scratch: &mut Option<Work>,
-) -> bool {
-    if room.turn.is_none() || !takes_turn(kept, cell) {
-        return false;
-    }
-    let then = match place {
+/// The engine reads a work when it tells whether a run at rest is due for another round.
+fn work_at<'a>(kept: &Kept<'a>, place: Option<Seq>, scratch: &'a mut Option<Work>) -> &'a Work {
+    match place {
         None => kept.work,
         Some(place) => {
             let copy = scratch.get_or_insert_with(|| kept.work.on_records(Records::default()));
             copy.records = kept.work.records.before(place);
             &*copy
         }
-    };
-    matches!(engine::held(kept.flow, then, room), Some(Holder::Turn(_)))
+    }
 }
 
 #[cfg(test)]
@@ -2742,10 +2847,8 @@ mod tests {
         );
     }
 
-    // A pause, a stop of the engine and the turn of the project are what a work waited for first where a cause every work
-    // shares held its rounds too: the pause of everything from 4000 to 5000 and a stop from 3500 to 4500 inside a wait
-    // for the usage limit from 2000 to 6000, and the turn held by another work from 2000 to 6000 in the same wait.
-    // Fails where the outside is read before one of them.
+    // A pause and a stop take priority over the shared wait, which takes priority over the turn. The pause spans
+    // 4000 to 5000, the stop 3500 to 4500, and the shared wait and turn 2000 to 6000.
     #[test]
     fn what_holds_a_work_first_is_said_before_a_wait_on_the_outside() {
         let flow = flow();
@@ -2802,7 +2905,7 @@ mod tests {
         });
         assert_eq!(
             turned,
-            with(&[stretch(1000, 3000, Went::Owner), stretch(3000, 6000, Went::Turn)])
+            with(&[stretch(1000, 3000, Went::Owner), stretch(3000, 6000, Went::UnknownWait)])
         );
     }
 

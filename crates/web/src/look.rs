@@ -289,7 +289,7 @@ impl Looking {
                 let current = checked.current.and_then(|(number, decision, holder)| {
                     let kept = driver.work(number)?;
                     let at_once = said.at_once(driver);
-                    let outages = Outages::of(at_once);
+                    let outages = Outages::of(at_once, driver.shared_waits());
                     Some((
                         kept,
                         Now::from_decision(kept, &decision, holder, driver, at_once, &outages),

@@ -1201,7 +1201,7 @@ fn stops_of(
         tally,
         held.retired,
         held.stops,
-        &held.outside,
+        held.outside,
         held.turns_of_project(&kept, again),
         now,
         going.then_some(now),

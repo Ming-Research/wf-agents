@@ -157,6 +157,9 @@ pub struct Outage {
     pub round: usize,
     /// Since when what the rounds need is down: when the first round that failed so in the wait ended.
     pub since: u64,
+    /// When this cause or recovery phase began holding the rounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective: Option<EffectiveWait>,
     /// The latest check of the outside in the wait, where one was taken.
     pub checked: Option<Checked>,
     /// When the rounds it holds may begin again.
@@ -177,6 +180,14 @@ pub struct Outage {
     /// account well.
     #[serde(default)]
     pub unchecked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveWait {
+    pub failure: Failure,
+    pub since: u64,
+    pub recovering: bool,
 }
 
 /// The latest check of the outside of the agents' rounds in a wait: when, how many were taken in the wait, and what it
@@ -3873,28 +3884,8 @@ fn levels_of(
 pub(crate) struct Holding<'d> {
     pub(crate) retired: &'d [driver::Span],
     pub(crate) stops: &'d [driver::StopSpan],
-    pub(crate) outside: Outside<'d>,
+    pub(crate) outside: driver::shared_waits::Reading<'d>,
     turns: Turns<'d>,
-}
-
-/// The stretches a cause every work shares held a service's rounds, as a bar reads them: lent by the driver, which keeps
-/// them as the works' rounds grow and catches them up as they are read, or, in a test, by a copy of them it made.
-pub(crate) enum Outside<'d> {
-    Kept(std::cell::Ref<'d, [driver::OutsideSpan]>),
-    #[cfg(test)]
-    Copied(&'d [driver::OutsideSpan]),
-}
-
-impl std::ops::Deref for Outside<'_> {
-    type Target = [driver::OutsideSpan];
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Outside::Kept(kept) => kept,
-            #[cfg(test)]
-            Outside::Copied(copied) => copied,
-        }
-    }
 }
 
 /// Where a bar reads the stretches of the turn from: the driver, which keeps them by project and end, or, in a test, a
@@ -3913,18 +3904,17 @@ impl<'d> Holding<'d> {
         Holding {
             retired: &all.retired,
             stops: &all.stops,
-            outside: Outside::Copied(&all.outside),
+            outside: all.outside.as_slice().into(),
             turns: Turns::Copied(&all.turns),
         }
     }
 
-    /// What holds every work at once as the driver keeps it, lent: the outside stretches as the works' rounds took them
-    /// in, caught up as this is read ([`Driver::outside_spans`]).
+    /// What holds every work at once as the driver keeps it.
     pub(crate) fn of(driver: &'d Driver) -> Holding<'d> {
         Holding {
             retired: driver.retired_spans(),
             stops: driver.stop_spans(),
-            outside: Outside::Kept(driver.outside_spans()),
+            outside: driver.shared_wait_reading(),
             turns: Turns::Kept(driver),
         }
     }
@@ -3984,11 +3974,19 @@ impl<'a> TimeOf<'a> {
         if kept.on.installed() {
             let turns = all.turns_of_project(&kept, since);
             let waits = match since {
-                Some(since) => {
-                    driver::time::Waits::since(kept, tally, all.retired, all.stops, &all.outside, turns, now, since)
-                }
-                None => driver::time::Waits::new(kept, all.retired, all.stops, &all.outside, turns, now),
-            };
+                Some(since) => driver::time::Waits::since(
+                    kept,
+                    tally,
+                    all.retired,
+                    all.stops,
+                    all.outside.legacy,
+                    turns,
+                    now,
+                    since,
+                ),
+                None => driver::time::Waits::new(kept, all.retired, all.stops, all.outside.legacy, turns, now),
+            }
+            .with_history(all.outside.history);
             return TimeOf::Decided(Box::new(waits));
         }
         let tried = |run: RunId| tally.tried(run);
@@ -4352,14 +4350,6 @@ impl Now {
             };
             outage.filter(|o| o.holds)
         };
-        let shared = |cell: &CellId| holding(cell).is_some();
-        // Held by the stop of the engine, which holds every round while it stands.
-        let stopped = |cell: &CellId| {
-            (outages.stopping).map(|since| Now::Waits {
-                at: cell.to_string(),
-                on: vec![Waited::Stopping { since }],
-            })
-        };
         // The turn to check and merge, whose it is, and since when the work has wanted it, as the walk or what holds
         // the work back says it.
         let turned = |turn: &decide::TurnWait| Waited::Turn {
@@ -4371,17 +4361,42 @@ impl Now {
             },
             since: turn.since,
         };
-        let held_by_turn = match held {
-            Some(Holder::Turn(turn)) => Some(turn),
-            _ => None,
+        let (turn, slot) = match (held, decision) {
+            (Some(Holder::Turn(turn)), _) => (Some(turn), false),
+            (Some(Holder::Slot), _) => (None, true),
+            (_, Decision::Wait { on, .. }) => match on.as_slice() {
+                [WaitedOf::Turn(turn)] => (Some(*turn), false),
+                [WaitedOf::Slot] => (None, true),
+                _ => (None, false),
+            },
+            _ => (None, false),
         };
-        let waits_shared = |cell: &CellId| Now::Waits {
-            at: cell.to_string(),
-            on: holding(cell)
-                .into_iter()
-                .map(|outage| Waited::Agents { outage: outage.clone() })
-                .collect(),
+        let eligible = || match decision {
+            Decision::GoOn { cell, run } => {
+                turn.is_some()
+                    || slot
+                    || ((outages.stopping.is_some() || holding(cell).is_some())
+                        && engine::next_is_round(kept.flow, work, *run))
+            }
+            _ => true,
         };
+        if let Some(cell) = driver::owner::scheduled_round(decision, held, eligible)
+            && let Some(wait) = driver::owner::round_wait(outages.stopping.is_some(), || holding(cell), || turn, slot)
+        {
+            use driver::owner::RoundWait;
+            let wait = match wait {
+                RoundWait::Stopping => Waited::Stopping {
+                    since: outages.stopping.ok_or_else(|| Broken("no stop stands".to_string()))?,
+                },
+                RoundWait::Shared(outage) => Waited::Agents { outage: outage.clone() },
+                RoundWait::Turn(turn) => turned(&turn),
+                RoundWait::Slot => Waited::Slot {},
+            };
+            return Ok(Now::Waits {
+                at: cell.to_string(),
+                on: vec![wait],
+            });
+        }
         Ok(match decision {
             Decision::Fault(fault) => Now::Fault {
                 words: service::record_fault_words(fault),
@@ -4420,31 +4435,6 @@ impl Now {
             // A run at rest that goes on holds its next round while something holds it back: the engine leaves a work
             // so only then, as when the run's last round failed and the work was paused.
             Decision::GoOn { cell, .. } if held == Some(Holder::Pause) => Now::paused(work, cell, paused_for)?,
-            // A cell that would run or go on, and does not, is held by the stop of the engine where one stands, else by
-            // the wait every work shares, where it holds now and holds the cell's rounds: the engine leaves a work so
-            // only then. Each is said before a slot.
-            Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if outages.stopping.is_some() => {
-                stopped(cell).ok_or_else(|| Broken("no stop stands".to_string()))?
-            }
-            Decision::Wait { at, on }
-                if matches!(on.as_slice(), [WaitedOf::Slot] | [WaitedOf::Turn(_)]) && outages.stopping.is_some() =>
-            {
-                stopped(at).ok_or_else(|| Broken("no stop stands".to_string()))?
-            }
-            Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if shared(cell) => waits_shared(cell),
-            Decision::Wait { at, on }
-                if matches!(on.as_slice(), [WaitedOf::Slot] | [WaitedOf::Turn(_)]) && shared(at) =>
-            {
-                waits_shared(at)
-            }
-            Decision::GoOn { cell, .. } if held_by_turn.is_some() => Now::Waits {
-                at: cell.to_string(),
-                on: held_by_turn.iter().map(turned).collect(),
-            },
-            Decision::GoOn { cell, .. } if held == Some(Holder::Slot) => Now::Waits {
-                at: cell.to_string(),
-                on: vec![Waited::Slot {}],
-            },
             Decision::Wait { at, on } => Now::Waits {
                 at: at.to_string(),
                 on: (on.iter())
@@ -7035,14 +7025,26 @@ pub struct Outages {
 
 impl Outages {
     /// The waits as the driver works them out, each saying whether it holds its rounds now.
-    pub(crate) fn of(at_once: &driver::AtOnce) -> Outages {
+    pub(crate) fn of(at_once: &driver::AtOnce, history: &driver::shared_waits::History) -> Outages {
         let gate = at_once.gate();
         let (agents, host) = (gate.holds_agents(), gate.holds_acts());
         Outages {
-            agents: at_once.agents.as_ref().map(|outage| Outage::of(outage, agents)),
-            host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
+            agents: at_once
+                .agents
+                .as_ref()
+                .map(|outage| Outage::of(outage, agents).with_hold(history.current(driver::Service::Agents, None))),
+            host: at_once
+                .host
+                .as_ref()
+                .map(|outage| Outage::of(outage, host).with_hold(history.current(driver::Service::Host, None))),
             pinned: (at_once.pinned.iter())
-                .map(|(account, outage)| (account.clone(), Outage::of(outage, outage.holds_now())))
+                .map(|(account, outage)| {
+                    (
+                        account.clone(),
+                        Outage::of(outage, outage.holds_now())
+                            .with_hold(history.current(driver::Service::Agents, Some(account))),
+                    )
+                })
                 .collect(),
             in_use: at_once.in_use.clone(),
             stopping: at_once.stopping.map(|stop| stop.since.0),
@@ -7052,8 +7054,9 @@ impl Outages {
     /// The wait that holds the agents' rounds of the work of this item, if one stands: its account's, where the item
     /// is pinned to an account that is not the one in use, else the one the works of the account in use share.
     fn agents_of(&self, item: &store::Item) -> Option<&Outage> {
-        match &item.account {
-            Some(pin) if self.in_use.as_deref() != Some(pin.account.as_str()) => self.pinned.get(&pin.account),
+        let pin = item.account.as_ref().map(|pin| pin.account.as_str());
+        match driver::shared_waits::account_override(pin, self.in_use.as_deref()) {
+            Some(account) => self.pinned.get(account),
             _ => self.agents.as_ref(),
         }
     }
@@ -7072,7 +7075,7 @@ impl<'d> EveryWork<'d> {
     /// lent as the driver keeps it, built of nothing.
     pub(crate) fn with(driver: &'d Driver, at_once: &'d driver::AtOnce) -> EveryWork<'d> {
         EveryWork {
-            outages: Outages::of(at_once),
+            outages: Outages::of(at_once, driver.shared_waits()),
             held: Holding::of(driver),
             at_once,
         }
@@ -7080,6 +7083,22 @@ impl<'d> EveryWork<'d> {
 }
 
 impl Outage {
+    fn with_hold(mut self, change: Option<driver::shared_waits::Change>) -> Self {
+        self.effective = change.and_then(|change| {
+            let (failure, recovering) = match change.hold {
+                store::SharedHold::Held(failure) => (failure, false),
+                store::SharedHold::Recovering(failure) => (failure, true),
+                store::SharedHold::Open | store::SharedHold::Default => return None,
+            };
+            Some(EffectiveWait {
+                failure: Failure::of(failure),
+                since: change.at.0,
+                recovering,
+            })
+        });
+        self
+    }
+
     pub(crate) fn of(outage: &driver::Outage, holds: bool) -> Outage {
         Outage {
             service: match outage.service {
@@ -7092,6 +7111,7 @@ impl Outage {
             run: outage.run.0,
             round: outage.round,
             since: outage.since.0,
+            effective: None,
             checked: (outage.checked.as_ref()).map(|checked| Checked {
                 at: checked.at.0,
                 taken: checked.taken,

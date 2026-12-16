@@ -75,6 +75,7 @@ mod nightly_starts;
 mod observations;
 mod overseer_messages;
 mod samples;
+mod shared_waits;
 mod slot_notices;
 mod tables;
 mod talks;
@@ -121,6 +122,7 @@ pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
 };
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
+pub use shared_waits::{SharedHold, SharedWaitRecord, WaitScope};
 pub use slot_notices::{SlotCandidate, SlotNotice, SlotNoticeChange};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
@@ -848,6 +850,17 @@ pub trait Storage {
     /// Keeps how a launch ended. A launch whose end is kept already keeps the first, and a store that was not told of an
     /// end has none for it: the launch ended without the engine saying how.
     fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault>;
+
+    /// The installation's effective shared wait changes, in the order they were kept.
+    fn shared_waits(&self) -> Result<Vec<SharedWaitRecord>, Fault>;
+
+    /// Keeps the changes of one operation together and gives the last record's insertion number.
+    fn keep_shared_waits(
+        &mut self,
+        launch: LaunchId,
+        at: Time,
+        changes: &[(WaitScope, SharedHold)],
+    ) -> Result<u64, Fault>;
 
     /// Keeps what the engine measured of its own load over one stretch, with what each route asked of in it had asked of
     /// it, in one transaction. A sample at a time that has one is refused, and a launch the store does not keep is.
@@ -1950,6 +1963,19 @@ impl Storage for Store {
 
     fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault> {
         self.write(|db| launches::keep_end(db, end))
+    }
+
+    fn shared_waits(&self) -> Result<Vec<SharedWaitRecord>, Fault> {
+        shared_waits::read(&self.db)
+    }
+
+    fn keep_shared_waits(
+        &mut self,
+        launch: LaunchId,
+        at: Time,
+        changes: &[(WaitScope, SharedHold)],
+    ) -> Result<u64, Fault> {
+        self.write(|db| shared_waits::keep(db, launch, at, changes))
     }
 
     fn keep_sample(&mut self, sample: &Sample) -> Result<(), Fault> {

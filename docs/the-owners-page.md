@@ -54,6 +54,8 @@ and those of its look.
     It shows the six outside causes by name in the totals and by week, alongside the time spent waiting for CI runs.
     Usage limits count for works whose rounds would use the limited account. Where older records cannot establish the
     cause, the time bar and Waited show that the cause is unknown.
+    A shared service wait includes the time another work's first retry holds other rounds while it awaits a reply.
+    The work line names the retry. The time bar and Waited count it with the outage that led to it.
 
     System opens on a rolling day. The time bar shows nearby merges. The owner can move either edge, pan or zoom
     the window, step by its width, or go back to the latest data. Each chart follows the window and the project.

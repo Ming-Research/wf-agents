@@ -649,15 +649,18 @@ impl WaitQueue {
 
 impl Driver {
     /// Opens the scope of the store that a call of the driver keeps what it does in, together with the entries of what
-    /// happened that it causes, where a project is watched, and takes who makes the call: gives whether a scope was
+    /// happened that it causes, where a project is watched or a shared wait could change. Takes who makes the call and
+    /// gives whether a scope was
     /// opened, which [`Driver::close_watch`] is then given. Fails where the driver is stopped, or stops as the store
     /// cannot open the scope, having kept nothing.
-    pub(crate) fn open_watch(&mut self, by: Option<&Actor>) -> Result<bool, Fault> {
+    pub(crate) fn open_watch(&mut self, by: Option<&Actor>, may_begin_shared: bool) -> Result<bool, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
         self.acting = by.cloned();
-        if self.watched.is_empty() {
+        self.works.operation_time.set(Time(0));
+        self.watch_shared = may_begin_shared || self.shared_may_change;
+        if self.watched.is_empty() && !self.watch_shared {
             return Ok(false);
         }
         match self.store.open_scope() {
@@ -672,8 +675,8 @@ impl Driver {
     }
 
     /// [`Driver::open_watch`], for a call that says whether it kept what it was asked.
-    pub(crate) fn open_watch_by(&mut self, by: Option<&Actor>) -> Result<bool, Failed> {
-        self.open_watch(by)
+    pub(crate) fn open_watch_by(&mut self, by: Option<&Actor>, may_begin_shared: bool) -> Result<bool, Failed> {
+        self.open_watch(by, may_begin_shared)
             .map_err(|fault| Failed::Stopped { fault, kept: false })
     }
 
@@ -681,9 +684,9 @@ impl Driver {
     /// the call went through, or was refused, what it kept is committed, the entries it caused with it; where the
     /// driver stopped, nothing of the call is kept, and the call says it kept nothing. Where the store cannot commit or
     /// roll back the scope, the driver stops on that fault, having kept nothing.
-    pub(crate) fn close_watch<T>(&mut self, scoped: bool, done: Result<T, Failed>) -> Result<T, Failed> {
+    pub(crate) fn close_watch<T>(&mut self, now: Time, scoped: bool, done: Result<T, Failed>) -> Result<T, Failed> {
         let stopped = matches!(done, Err(Failed::Stopped { .. }));
-        match (self.end_watch(scoped, !stopped), done) {
+        match (self.end_watch(now, scoped, !stopped), done) {
             (Err(fault), _) => Err(Failed::Stopped { fault, kept: false }),
             (Ok(()), Err(Failed::Stopped { fault, kept })) => Err(Failed::Stopped {
                 fault,
@@ -695,8 +698,13 @@ impl Driver {
 
     /// [`Driver::close_watch`], for a call that gives the fault that stopped the driver: where it gives one, nothing of
     /// the call is kept.
-    pub(crate) fn close_watch_of_fault<T>(&mut self, scoped: bool, done: Result<T, Fault>) -> Result<T, Fault> {
-        match (self.end_watch(scoped, done.is_ok()), done) {
+    pub(crate) fn close_watch_of_fault<T>(
+        &mut self,
+        now: Time,
+        scoped: bool,
+        done: Result<T, Fault>,
+    ) -> Result<T, Fault> {
+        match (self.end_watch(now, scoped, done.is_ok()), done) {
             (Err(fault), _) => Err(fault),
             (Ok(()), done) => done,
         }
@@ -704,20 +712,34 @@ impl Driver {
 
     /// Commits the scope a call opened, where `keep`, or rolls it back, where `scoped` says it opened one, and forgets
     /// who made the call. Where the store cannot, the driver stops on that fault.
-    fn end_watch(&mut self, scoped: bool, keep: bool) -> Result<(), Fault> {
+    fn end_watch(&mut self, now: Time, scoped: bool, keep: bool) -> Result<(), Fault> {
         self.acting = None;
+        let shared = std::mem::take(&mut self.watch_shared);
         if !scoped {
             return Ok(());
         }
-        let ended = match keep {
+        let saved = if keep && shared {
+            self.save_shared_waits(now)
+        } else {
+            Ok(())
+        };
+        let commit = keep && saved.is_ok();
+        let ended = match commit {
             true => self.store.commit_scope(),
             false => self.store.roll_back_scope(),
         };
-        ended.map_err(|fault| {
-            let fault = Fault::Store(fault);
-            self.stop(fault.clone(), false);
-            fault
-        })
+        match ended.map_err(Fault::Store).and(saved) {
+            Ok(()) if commit => {
+                self.publish_shared_waits();
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+            Err(fault) => {
+                self.pending_shared_waits = None;
+                self.stop(fault.clone(), false);
+                Err(fault)
+            }
+        }
     }
 
     /// Updates what each project watches and writes the entries due ([`Driver::told_now`]). A repeated opening can

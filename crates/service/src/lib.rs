@@ -1013,6 +1013,7 @@ impl Service {
     /// Takes one thing: gives it to the driver, hands out what is to be done, and tells whoever listens what changed.
     fn take_it(&mut self, message: Message) -> Result<(), Fault> {
         let before = self.sizes();
+        let shared_waits = self.driver.shared_wait_sequence();
         let mut items = false;
         let mut accounts = false;
         // Whether the rounds the service answered changed, which the usage limits that stand are worked out from.
@@ -1807,6 +1808,7 @@ impl Service {
         // The items the pages read hold the accounts' windows that run out before they reset: they are told to read
         // again where those changed, not at every change of the accounts.
         let items = items || (accounts && self.runouts_changed(self.now()?));
+        let items = items || self.driver.shared_wait_sequence() != shared_waits;
         self.tell(&before, items, accounts, answered, engine);
         Ok(())
     }

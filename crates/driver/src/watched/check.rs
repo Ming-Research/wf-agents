@@ -83,7 +83,7 @@ impl Driver {
             }
             None => return unavailable(),
         };
-        let status = status(source, &decision, holder, at_once.shared(), key, reference);
+        let status = status(source, &decision, holder, at_once.shared(&source.item), key, reference);
         CheckedOwnerWait {
             status,
             current: Some((number, decision, holder)),

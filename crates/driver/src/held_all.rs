@@ -82,7 +82,7 @@ impl HeldAll {
         HeldAll {
             retired: driver.retired_spans().to_vec(),
             stops: driver.stop_spans().to_vec(),
-            outside: driver.outside_spans().to_vec(),
+            outside: driver.outside_spans(),
             turns: driver.turn_spans(),
         }
     }

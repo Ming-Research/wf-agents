@@ -131,6 +131,7 @@ struct Inner {
     entries: BTreeMap<u64, Entry>,
     /// What holds every work at once as the last check found it, which every summary is made from.
     outages: Option<Outages>,
+    shared_wait_sequence: u64,
     /// The switch setting used to name who can end waits in the cached summaries.
     architect_answers: bool,
     /// What the whole installation waits on the owner for as the last check found it.
@@ -171,6 +172,7 @@ impl ItemsCache {
                 rev: 0,
                 entries: BTreeMap::new(),
                 outages: None,
+                shared_wait_sequence: 0,
                 architect_answers: false,
                 waits: Vec::new(),
                 runouts: Vec::new(),
@@ -198,9 +200,11 @@ impl ItemsCache {
     /// ran this leaves no item marked with no look under way.
     pub(crate) fn check(self: &Arc<Self>, driver: &Driver, now: Time, bar: Option<u64>) -> Result<Checked, Broken> {
         let at_once = driver.at_once();
-        let outages = Outages::of(&at_once);
+        let outages = Outages::of(&at_once, driver.shared_waits());
+        let sequence = driver.shared_wait_sequence();
         let mut inner = self.lock();
         let everything_changed = inner.outages.as_ref() != Some(&outages);
+        let shared_history_changed = inner.shared_wait_sequence != sequence;
         let architect_answers = driver.architect_answers();
         let wait_makers_changed = inner.architect_answers != architect_answers;
         let mut every: Option<EveryWork> = None;
@@ -220,6 +224,7 @@ impl ItemsCache {
                 None => true,
                 Some(entry) => {
                     everything_changed
+                        || (shared_history_changed && entry.live_bar)
                         || entry.key != key
                         || (wait_makers_changed && !entry.base.work.waits.is_empty())
                         || (bar == Some(item)
@@ -287,6 +292,7 @@ impl ItemsCache {
             }
         }
         inner.outages = Some(outages);
+        inner.shared_wait_sequence = sequence;
         inner.architect_answers = architect_answers;
         inner.waits = (driver.installation_waits(&at_once).into_iter())
             .map(InstallationWait::of)

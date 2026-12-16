@@ -106,9 +106,9 @@ impl Driver {
             Sayer::Architect(_) => None,
             Sayer::Overseer { by, .. } => Some(by),
         };
-        let scoped = self.open_watch_by(by)?;
+        let scoped = self.open_watch_by(by, false)?;
         let done = self.tell_in_scope(now, project, sayer, words);
-        self.close_watch(scoped, done)
+        self.close_watch(now, scoped, done)
     }
 
     /// [`Driver::tell`], within the scope of the store its call opened ([`Driver::open_watch`]).
@@ -219,9 +219,9 @@ impl Driver {
         (project, source): (&str, &str),
         said: &dyn Fn(&flow::Block) -> String,
     ) -> Result<Vec<Todo>, Fault> {
-        let scoped = self.open_watch(None)?;
+        let scoped = self.open_watch(None, false)?;
         let done = self.add_entry_in_scope(now, (project, source), said);
-        self.close_watch_of_fault(scoped, done)
+        self.close_watch_of_fault(now, scoped, done)
     }
 
     /// [`Driver::add_entry`], within the scope of the store its call opened ([`Driver::open_watch`]).

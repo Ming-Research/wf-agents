@@ -59,18 +59,18 @@ describe("a work's time track", () => {
 
   it('draws each wait on the outside as a block of its own that names what held the work back on pointing at it', () => {
     const waits: [string, string, string][] = [
-      ['l', 'usage-limit', "the account's usage limit was reached"],
-      ['n', 'offline', 'the network cannot be reached'],
-      ['u', 'unavailable', "the agents' service is down, overloaded or not answering"],
-      ['g', 'host-limit', "GitHub's limit on its requests"],
-      ['f', 'host-fault', 'GitHub failed'],
-      ['r', 'no-runner', 'no machine took the run'],
+      ['l', 'usage-limit', "Waiting on the outside: the account's usage limit was reached"],
+      ['n', 'offline', 'Waiting for network access or the first reply after reconnection'],
+      ['u', 'unavailable', "Waiting for the agents' service to respond, including the first retry"],
+      ['g', 'host-limit', "Waiting on the outside: GitHub's limit on its requests"],
+      ['f', 'host-fault', 'Waiting on the outside: GitHub failed'],
+      ['r', 'no-runner', 'Waiting on the outside: no machine took the run'],
     ];
     for (const [char, kind, why] of waits) {
       const spans = barSpans(`mm${char}${char}m`);
       expect(spans.map((s) => s.kind)).toEqual(['model', kind, 'model']);
       expect(spans[1]).toMatchObject({ left: (2 / 5) * 100, width: (2 / 5) * 100 });
-      expect(TRACK_WORDS[kind as keyof typeof TRACK_WORDS]).toBe(`Waiting on the outside: ${why}`);
+      expect(TRACK_WORDS[kind as keyof typeof TRACK_WORDS]).toBe(why);
       // No wait on the outside has an entry of its own in the legend.
       expect(TRACK_KINDS).not.toContain(kind);
     }

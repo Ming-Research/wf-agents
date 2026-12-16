@@ -97,7 +97,7 @@ describe('the words of a round that failed and of the waits that follow', () => 
     expect(words).not.toContain('resets');
   });
 
-  it('says which round goes first once the outside is well again, and that the rest wait for it', () => {
+  it('names the retry while other works wait for its first reply', () => {
     const first = outage({
       failure: 'offline',
       until: { kind: 'well', at: 0 },
@@ -105,13 +105,12 @@ describe('the words of a round that failed and of the waits that follow', () => 
       first: 5,
     });
     expect(outageWords(first)).toMatch(
-      /^The network cannot be reached since [^.]*\. It is well again: W5's round goes first, and the rest begin once it comes back\.$/,
+      /^Waiting for a reply to W5's retry since [^.]*\. Other rounds can start once the service replies or the retry returns successfully\.$/,
     );
     const act = outage({ service: 'host', failure: 'offline', until: { kind: 'looked', at: 0 }, first: 2 });
-    expect(outageWords(act)).toMatch(/W2's act goes first, and the rest begin once it comes back\.$/);
-    // Each work the wait holds meanwhile says it waits for that one, not for the cause the check found gone.
-    expect(waitedWords({ kind: 'agents', outage: first })).toBe("W5's round to come back: it is well again, and that round goes first");
-    expect(waitedWords({ kind: 'agents', outage: act })).toBe("W2's act to come back: it is well again, and that act goes first");
+    expect(outageWords(act)).toMatch(/^Waiting for a reply to W2's retry since /);
+    expect(waitedWords({ kind: 'agents', outage: first })).toBe("a reply to W5's retry");
+    expect(waitedWords({ kind: 'agents', outage: act })).toBe("a reply to W2's retry");
   });
 
   it('says the wait every work shares as what the agents\' rounds wait for', () => {

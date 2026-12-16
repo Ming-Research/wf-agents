@@ -652,6 +652,26 @@ CREATE TABLE launch_ends (
     why TEXT NOT NULL
 );
 
+-- Changes in which rounds a shared service wait holds, ordered by `n`. The coverage row marks when the engine
+-- began keeping these changes. `time` is the effective time, bounded by the preceding change and the work records
+-- that contributed. Changes at one time apply in insertion order. `launch` is the engine that made the judgment.
+-- Agents is the default account's scope, Host is the acts' host, and Account names an override for a pinned account.
+-- Open means the scope holds nothing. Default ends an account override. Held and Recovering name the cause, with
+-- Recovering holding other rounds until the first retry gets a reply. No row is added for an unchanged check.
+CREATE TABLE shared_waits (
+    n INTEGER PRIMARY KEY,
+    launch INTEGER NOT NULL REFERENCES launches (n),
+    time INTEGER NOT NULL,
+    scope TEXT NOT NULL CHECK (scope IN ('Coverage', 'Agents', 'Host', 'Account')),
+    account TEXT,
+    state TEXT NOT NULL CHECK (state IN ('Open', 'Default', 'Held', 'Recovering')),
+    cause TEXT CHECK (cause IN ('UsageLimit', 'CannotRun', 'Offline', 'Unavailable')),
+    CHECK ((scope = 'Account') = (account IS NOT NULL)),
+    CHECK (state <> 'Default' OR scope = 'Account'),
+    CHECK ((state IN ('Held', 'Recovering')) = (cause IS NOT NULL)),
+    CHECK (scope <> 'Coverage' OR state = 'Open')
+);
+
 -- What the engine read of a nightly workflow of a project (`[ci.nightly]` of its declaration) on the main branch, at
 -- `read_at`, `n` counting from one: a row is kept only where the reading differs from the one before it of the same
 -- project and workflow, so the latest row of a workflow says how it stands. `state` is `Passed`, `Failed` (the latest
