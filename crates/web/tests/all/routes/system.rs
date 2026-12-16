@@ -1816,7 +1816,8 @@ fn system_carries_a_whole_outage_between_reads_and_keeps_its_ended_stretches() {
     );
     assert_eq!(driver.work(waiting).unwrap().work.moments.len(), size);
     let later = read_waits(&driver, &mut parts, answered + 3_000, &weeks);
-    assert_eq!(wait_figures(&later, "unavailable"), (35_000, 1));
+    // The failed work waited 30 seconds before the retry. The queued work also waited 5 seconds for the reply.
+    assert_eq!(wait_figures(&later, "unavailable"), (30_000 + 35_000, 2));
     assert_eq!(wait_figures(&later, "slot"), (6_000, 1));
     let item = driver.work(waiting).unwrap().item.number;
     let ended = work::Time(answered + 4_000);

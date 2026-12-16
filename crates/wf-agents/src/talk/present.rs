@@ -678,6 +678,7 @@ mod tests {
             run: 2,
             round: 1,
             since: 0,
+            effective: None,
             checked: Some(Checked {
                 at: 30_000,
                 taken: 1,

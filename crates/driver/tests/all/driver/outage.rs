@@ -1258,10 +1258,11 @@ fn an_upgrade_keeps_proven_older_waits_and_marks_an_unrecorded_release_unknown()
          DELETE FROM migrations WHERE name = '202612161400-keep-shared-wait-changes.sql';",
         )
         .unwrap();
+    let opened = h.now();
     h.restart();
-    assert!(h.d().shared_waits().coverage().unwrap() > returned);
+    assert_eq!(h.d().shared_waits().coverage(), Some(opened));
     assert_eq!(
-        sampled_waits(&h, b, &[failed, Time(retry.0 - 2_000), retry, answer, returned]),
+        sampled_waits(&h, b, &[failed, Time(failed.0 + 2_000), retry, answer, returned]),
         [
             None,
             Some(work::Went::Unavailable),

@@ -119,9 +119,9 @@ impl History {
     }
 
     pub fn account(&self, account: &str) -> &[Change] {
-        // default: an account without its own records takes the default scope.
         self.accounts
             .get(account)
+            // default: an account without its own records takes the default scope.
             .map_or(&[], |series| series.changes.as_slice())
     }
 

@@ -748,6 +748,7 @@ mod tests {
             run: 2,
             round: 1,
             since: hour,
+            effective: None,
             checked: None,
             until: Until::Checked { at: 3 * hour },
             holds: true,
@@ -861,6 +862,7 @@ mod tests {
                 run: 2,
                 round: 1,
                 since: hour,
+                effective: None,
                 checked: None,
                 until: Until::Checked { at: 3 * hour },
                 holds: true,
@@ -1423,6 +1425,7 @@ mod tests {
             run: 2,
             round: 1,
             since: hour,
+            effective: None,
             checked: Some(Checked {
                 at: 2 * hour,
                 taken: 1,

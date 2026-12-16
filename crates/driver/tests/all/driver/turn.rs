@@ -252,18 +252,16 @@ fn giving_up_the_turn_during_an_outage_leaves_the_shared_wait_until_recovery() {
     let retry = h.d().wake().unwrap().at;
     assert_eq!(
         begun(&h.tick(retry, Some(driver::Found::Well))),
-        [(c, "check".to_string(), 2)]
+        [(b, "check".to_string(), 1)]
     );
-    assert_eq!(begun(&h.service_answers(c)), [(b, "check".to_string(), 1)]);
-    let answer = Time(h.clock);
-    let went = super::outage::sampled_waits(&h, b, &[wanted, failed, paused, resumed, free, retry, answer]);
+    assert_eq!(begun(&h.service_answers(b)), [(c, "check".to_string(), 2)]);
+    let went = super::outage::sampled_waits(&h, b, &[wanted, failed, paused, resumed, free, retry]);
     assert_eq!(
         went,
         [
             Some(work::Went::Turn),
             Some(work::Went::Unavailable),
             Some(work::Went::Paused),
-            Some(work::Went::Unavailable),
             Some(work::Went::Unavailable),
             Some(work::Went::Unavailable),
             None,
