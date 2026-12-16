@@ -5,9 +5,12 @@
 //! changed, or JUnit left out, changes what a green run means. GitHub is the reference for the workflow syntax; the comments at the head of each
 //! workflow say what it must and must not hold.
 
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use yaml_rust2::parser::{Event, Parser};
+use yaml_rust2::scanner::ScanError;
 
 fn workflow(file: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -56,33 +59,721 @@ fn under<'a>(lines: &[&'a str], key: &str) -> Vec<&'a str> {
     std::iter::once(lines[at]).chain(rest.copied()).collect()
 }
 
-/// Each script a workflow runs, with the line its `run:` stands on: what follows `run:` on that line, or the lines under
-/// `run: |` without their indentation, as GitHub gives them to the shell.
-fn scripts(text: &str) -> Vec<(usize, String)> {
-    let indent = |l: &str| l.len() - l.trim_start().len();
-    let lines: Vec<&str> = text.lines().collect();
-    let mut out = Vec::new();
-    for (at, line) in lines.iter().enumerate() {
-        let Some(rest) = line.trim().trim_start_matches("- ").strip_prefix("run:") else {
-            continue;
-        };
-        // A block that keeps its lines is `|`, with `-` or `+` for the line breaks at its end. A folded one, `>`, joins
-        // its lines into one, which this does not do: no script is written so, and one that is fails here.
-        let block = rest.trim();
-        assert!(!block.starts_with('>'), "line {}: a folded script is not read", at + 1);
-        if !matches!(block, "|" | "|-" | "|+") {
-            out.push((at + 1, block.to_string()));
-            continue;
+enum YamlValue {
+    Scalar(String),
+    Mapping(Vec<(usize, usize)>),
+    Sequence(Vec<usize>),
+    Alias(usize),
+}
+
+struct YamlNode {
+    line: usize,
+    value: YamlValue,
+}
+
+struct YamlError {
+    line: usize,
+    message: String,
+}
+
+impl YamlError {
+    fn new(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            line,
+            message: message.into(),
         }
-        let body: Vec<&str> = (lines[at + 1..].iter().copied())
-            .take_while(|l| l.trim().is_empty() || indent(l) > indent(line))
-            .collect();
-        let written = body.iter().filter(|l| !l.trim().is_empty());
-        let least = written.map(|l| indent(l)).min().unwrap_or(0);
-        let script: Vec<&str> = body.iter().map(|l| l.get(least..).unwrap_or("")).collect();
-        out.push((at + 1, script.join("\n")));
     }
-    out
+}
+
+impl From<ScanError> for YamlError {
+    fn from(error: ScanError) -> Self {
+        Self::new(error.marker().line(), error.info())
+    }
+}
+
+struct StepScript<'a> {
+    line: usize,
+    node: usize,
+    text: &'a str,
+}
+
+const BASH_STEP_SHELL: &str = "bash -e {0}";
+
+#[derive(Clone, Copy)]
+struct ShellDeclaration<'a> {
+    line: usize,
+    template: &'a str,
+}
+
+/// The nodes and source lines reported by the YAML parser. An alias carries the ID of its current anchor.
+struct WorkflowYaml {
+    nodes: Vec<YamlNode>,
+    anchors: HashMap<usize, usize>,
+}
+
+impl WorkflowYaml {
+    fn read(text: &str) -> Result<(Self, usize), YamlError> {
+        let mut yaml = Self {
+            nodes: Vec::new(),
+            anchors: HashMap::new(),
+        };
+        let mut parser = Parser::new_from_str(text.strip_prefix('\u{feff}').unwrap_or(text));
+        parser.next_token()?; // StreamStart
+        let (event, mark) = parser.next_token()?;
+        if event != Event::DocumentStart {
+            return Err(YamlError::new(mark.line(), "expected a YAML document"));
+        }
+        let root = yaml.read_node(&mut parser)?;
+        parser.next_token()?; // DocumentEnd
+        let (event, mark) = parser.next_token()?;
+        if event != Event::StreamEnd {
+            return Err(YamlError::new(mark.line(), "expected a single YAML document"));
+        }
+        Ok((yaml, root))
+    }
+
+    fn read_node(&mut self, parser: &mut Parser<std::str::Chars<'_>>) -> Result<usize, YamlError> {
+        let (event, mark) = parser.next_token()?;
+        let (anchor, value) = match event {
+            Event::Scalar(text, _, anchor, _) => (anchor, YamlValue::Scalar(text)),
+            Event::Alias(anchor) => (0, YamlValue::Alias(anchor)),
+            Event::SequenceStart(anchor, _) => {
+                let mut items = Vec::new();
+                while parser.peek()?.0 != Event::SequenceEnd {
+                    items.push(self.read_node(parser)?);
+                }
+                parser.next_token()?;
+                (anchor, YamlValue::Sequence(items))
+            }
+            Event::MappingStart(anchor, _) => {
+                let mut fields = Vec::new();
+                while parser.peek()?.0 != Event::MappingEnd {
+                    fields.push((self.read_node(parser)?, self.read_node(parser)?));
+                }
+                parser.next_token()?;
+                (anchor, YamlValue::Mapping(fields))
+            }
+            _ => return Err(YamlError::new(mark.line(), "expected a YAML node")),
+        };
+        let index = self.nodes.len();
+        self.nodes.push(YamlNode {
+            line: mark.line(),
+            value,
+        });
+        if anchor != 0 {
+            self.anchors.insert(anchor, index);
+        }
+        Ok(index)
+    }
+
+    fn resolve(&self, node: usize) -> usize {
+        match self.nodes[node].value {
+            YamlValue::Alias(anchor) => self.anchors[&anchor],
+            _ => node,
+        }
+    }
+
+    fn mapping(&self, node: usize) -> Result<&[(usize, usize)], YamlError> {
+        match &self.nodes[self.resolve(node)].value {
+            YamlValue::Mapping(fields) => Ok(fields),
+            _ => Err(YamlError::new(self.nodes[node].line, "expected a YAML mapping")),
+        }
+    }
+
+    fn scalar(&self, node: usize) -> Result<&str, YamlError> {
+        match &self.nodes[self.resolve(node)].value {
+            YamlValue::Scalar(text) => Ok(text),
+            _ => Err(YamlError::new(self.nodes[node].line, "expected a YAML scalar")),
+        }
+    }
+
+    fn field(&self, node: usize, name: &str) -> Result<Option<(usize, usize)>, YamlError> {
+        let mut found = None;
+        for &(key, value) in self.mapping(node)? {
+            let text = self.scalar(key)?;
+            if text == "<<" {
+                return Err(YamlError::new(
+                    self.nodes[key].line,
+                    "YAML merge keys are not supported",
+                ));
+            }
+            if text == name && found.replace((key, value)).is_some() {
+                return Err(YamlError::new(self.nodes[key].line, format!("duplicate {name} key")));
+            }
+        }
+        Ok(found)
+    }
+
+    fn shell_at(&self, node: usize) -> Result<Option<ShellDeclaration<'_>>, YamlError> {
+        let Some((key, value)) = self.field(node, "shell")? else {
+            return Ok(None);
+        };
+        let line = self.nodes[if self.resolve(node) == node { key } else { node }].line;
+        Ok(Some(ShellDeclaration {
+            line,
+            template: self.scalar(value)?,
+        }))
+    }
+
+    fn default_shell(&self, node: usize) -> Result<Option<ShellDeclaration<'_>>, YamlError> {
+        if let Some((_, defaults)) = self.field(node, "defaults")?
+            && let Some((_, run)) = self.field(defaults, "run")?
+        {
+            return self.shell_at(run);
+        }
+        Ok(None)
+    }
+
+    fn step_script(&self, step: usize) -> Result<Option<StepScript<'_>>, YamlError> {
+        match (self.field(step, "run")?, self.field(step, "uses")?) {
+            (Some((key, run)), None) => Ok(Some(StepScript {
+                line: self.nodes[key].line,
+                node: self.resolve(run),
+                text: self.scalar(run)?,
+            })),
+            (None, Some((_, action))) => {
+                self.scalar(action)?;
+                Ok(None)
+            }
+            _ => Err(YamlError::new(
+                self.nodes[step].line,
+                "expected either run or uses in a step",
+            )),
+        }
+    }
+
+    fn runner_labels(&self, node: usize) -> Result<Vec<&str>, YamlError> {
+        let node = if let YamlValue::Mapping(_) = &self.nodes[self.resolve(node)].value {
+            let Some((_, labels)) = self.field(node, "labels")? else {
+                return Ok(Vec::new());
+            };
+            labels
+        } else {
+            node
+        };
+        match &self.nodes[self.resolve(node)].value {
+            YamlValue::Scalar(label) => Ok(vec![label]),
+            YamlValue::Sequence(items) => items.iter().map(|&item| self.scalar(item)).collect(),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    fn check_runner(&self, job: usize, uses_implicit_shell: bool) -> Result<(), YamlError> {
+        if let Some((key, _)) = self.field(job, "container")? {
+            return Err(YamlError::new(self.nodes[key].line, "job containers default to sh"));
+        }
+        let Some((key, selection)) = self.field(job, "runs-on")? else {
+            return Err(YamlError::new(
+                self.nodes[job].line,
+                "expected runs-on for a job with scripts",
+            ));
+        };
+        // GitHub's standard images are selected by their exact scalar labels. Labels in a
+        // group or a list can be assigned to nonstandard runners.
+        if let YamlValue::Scalar(label) = &self.nodes[self.resolve(selection)].value {
+            match label.to_ascii_lowercase().as_str() {
+                "ubuntu-latest" | "ubuntu-22.04" | "ubuntu-24.04" | "ubuntu-26.04" | "ubuntu-22.04-arm"
+                | "ubuntu-24.04-arm" | "ubuntu-26.04-arm" | "macos-latest" | "macos-15" | "macos-15-intel"
+                | "macos-26" | "macos-26-intel" => return Ok(()),
+                "windows-latest"
+                | "windows-2022"
+                | "windows-2025"
+                | "windows-2025-vs2026"
+                | "windows-11-arm"
+                | "windows-11-vs2026-arm" => {
+                    return Err(YamlError::new(self.nodes[key].line, "Windows runners default to pwsh"));
+                }
+                _ => {}
+            }
+        }
+        let labels = self.runner_labels(selection)?;
+        let self_hosted = labels.iter().any(|label| label.eq_ignore_ascii_case("self-hosted"));
+        if self_hosted && labels.iter().any(|label| label.eq_ignore_ascii_case("windows")) {
+            return Err(YamlError::new(self.nodes[key].line, "Windows runners default to pwsh"));
+        }
+        if self_hosted && labels.iter().any(|label| label.eq_ignore_ascii_case("linux")) {
+            if uses_implicit_shell {
+                return Err(YamlError::new(
+                    self.nodes[key].line,
+                    format!("self-hosted script tests require shell: {BASH_STEP_SHELL}"),
+                ));
+            }
+            return Ok(());
+        }
+        Err(YamlError::new(
+            self.nodes[key].line,
+            "cannot establish the job's default Bash from runs-on",
+        ))
+    }
+
+    fn read_steps(
+        &self,
+        job: usize,
+        execution: bool,
+        workflow_shell: Option<ShellDeclaration<'_>>,
+        seen: &mut HashSet<usize>,
+        scripts: &mut Vec<(usize, String)>,
+    ) -> Result<(), YamlError> {
+        let Some((_, steps)) = self.field(job, "steps")? else {
+            return Ok(());
+        };
+        let YamlValue::Sequence(items) = &self.nodes[self.resolve(steps)].value else {
+            return Err(YamlError::new(
+                self.nodes[steps].line,
+                "expected a YAML sequence of steps",
+            ));
+        };
+        let job_shell = if execution {
+            self.default_shell(job)?.or(workflow_shell)
+        } else {
+            None
+        };
+        let mut has_scripts = false;
+        let mut uses_implicit_shell = false;
+        for &step in items {
+            let at_step = |mut error: YamlError| {
+                if self.resolve(step) != step {
+                    error.line = self.nodes[step].line;
+                }
+                error
+            };
+            let script = self.step_script(step).map_err(at_step)?;
+            if let Some(script) = script {
+                if execution {
+                    match self.shell_at(step).map_err(at_step)?.or(job_shell) {
+                        Some(shell) if shell.template != BASH_STEP_SHELL => {
+                            return Err(YamlError::new(
+                                shell.line,
+                                format!("script tests require shell: {BASH_STEP_SHELL}"),
+                            ));
+                        }
+                        Some(_) => {}
+                        None => uses_implicit_shell = true,
+                    }
+                }
+                has_scripts = true;
+                if seen.insert(script.node) {
+                    scripts.push((script.line, script.text.to_owned()));
+                }
+            }
+        }
+        if execution && has_scripts {
+            self.check_runner(job, uses_implicit_shell)?;
+        }
+        Ok(())
+    }
+
+    fn scripts(&self, root: usize, execution: bool) -> Result<Vec<(usize, String)>, YamlError> {
+        let mut scripts = Vec::new();
+        let mut seen = HashSet::new();
+        let workflow_shell = if execution { self.default_shell(root)? } else { None };
+        if let Some((_, jobs)) = self.field(root, "jobs")? {
+            for &(_, job) in self.mapping(jobs)? {
+                self.read_steps(job, execution, workflow_shell, &mut seen, &mut scripts)?;
+            }
+        } else if !execution && let Some((_, runs)) = self.field(root, "runs")? {
+            self.read_steps(runs, false, None, &mut seen, &mut scripts)?;
+        } else {
+            return Err(YamlError::new(
+                self.nodes[root].line,
+                "expected workflow jobs or a composite action",
+            ));
+        }
+        Ok(scripts)
+    }
+}
+
+/// Reads the run scripts and their key lines. For execution, check the shell of each use of a step.
+fn scripts(text: &str, file: &str, execution: bool) -> Result<Vec<(usize, String)>, String> {
+    WorkflowYaml::read(text)
+        .and_then(|(yaml, root)| yaml.scripts(root, execution))
+        .map_err(|error| format!("{file}:{}: {}", error.line, error.message))
+}
+
+fn workflow_scripts(file: &str) -> Vec<(usize, String)> {
+    scripts(&workflow(file), file, true).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn a_workflow_read_for_execution_must_use_the_default_shell() {
+    let file = "example.yml";
+    for (text, line) in [
+        (
+            "defaults:\n  run:\n    shell: bash\njobs:\n  test:\n    steps:\n      - run: echo hello\n",
+            3,
+        ),
+        (
+            "jobs:\n  test:\n    defaults:\n      run:\n        shell: bash\n    steps:\n      - run: echo hello\n",
+            5,
+        ),
+        (
+            "jobs:\n  test:\n    steps:\n      - shell: bash\n        run: echo hello\n",
+            4,
+        ),
+        (
+            "jobs:\n  test:\n    steps:\n      - run: |\n          echo hello\n        shell: bash\n",
+            6,
+        ),
+        (
+            "\u{feff}jobs:\n  test:\n    steps:\n      - shell: bash\n        run: echo hello\n",
+            4,
+        ),
+    ] {
+        let error = scripts(text, file, true).unwrap_err();
+        assert!(error.starts_with(&format!("{file}:{line}: ")), "{error}");
+    }
+
+    let text = "\
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - env: # The step's environment
+          shell: bash
+          run: just a variable
+        run: |
+          cat <<'DATA'
+          shell: bash
+          DATA
+";
+    let scripts = scripts(text, file, true).unwrap();
+    assert_eq!(scripts, [(11, "cat <<'DATA'\nshell: bash\nDATA\n".to_owned())]);
+}
+
+#[test]
+fn execution_reads_scripts_in_flow_mappings() {
+    let text = "\
+defaults: {run: {working-directory: client}}
+jobs: {test: {runs-on: ubuntu-latest, steps: [{run: 'echo: hello'}]}}
+";
+    assert_eq!(
+        scripts(text, "example.yml", true).unwrap(),
+        [(2, "echo: hello".to_owned())]
+    );
+}
+
+#[test]
+fn execution_rejects_shell_overrides_in_flow_mappings_and_aliases() {
+    let file = "example.yml";
+    for (text, line) in [
+        (
+            "defaults: {run: {shell: bash}}\njobs:\n  test:\n    steps:\n      - run: echo hello\n",
+            1,
+        ),
+        (
+            "jobs:\n  test:\n    defaults:\n      run: {shell: bash}\n    steps:\n      - run: echo hello\n",
+            4,
+        ),
+        (
+            "jobs:\n  test:\n    steps:\n      - {shell: bash, run: echo hello}\n",
+            4,
+        ),
+        (
+            "jobs:\n  test:\n    env: &variables\n      shell: bash\n      run: echo hello\n    steps:\n      - *variables\n",
+            7,
+        ),
+        (
+            "\
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - &shared
+        run: echo build
+  test:
+    env: &shared
+      run: echo test
+      shell: bash
+    steps:
+      - *shared
+",
+            12,
+        ),
+    ] {
+        let error = scripts(text, file, true).unwrap_err();
+        assert!(error.starts_with(&format!("{file}:{line}: ")), "{error}");
+        assert!(error.ends_with("script tests require shell: bash -e {0}"), "{error}");
+    }
+
+    let text = "\
+env: {VALUE: &value just a scalar}
+jobs:
+  test:
+    steps:
+      - *value
+";
+    assert_eq!(
+        scripts(text, file, true).unwrap_err(),
+        "example.yml:5: expected a YAML mapping"
+    );
+}
+
+#[test]
+fn a_step_alias_survives_anchor_text_in_comments_and_scalars() {
+    let file = "example.yml";
+    for (comment, field) in [
+        (" # See &shared above", ""),
+        ("", "        name: See &shared above\n"),
+        ("", "        name: 'See &shared above'\n"),
+        ("", "        with: {note: \"See &shared above\"}\n"),
+    ] {
+        let text = format!(
+            "\
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - &shared
+        run: echo timing
+      - uses: ./some-action{comment}
+{field}      - *shared
+"
+        );
+        assert_eq!(scripts(&text, file, true).unwrap(), [(6, "echo timing".to_owned())]);
+    }
+}
+
+#[test]
+fn step_aliases_report_invalid_targets_at_the_reference() {
+    let file = "example.yml";
+    let read_alias = |fields| {
+        let text = format!(
+            "\
+env: &step {{{fields}}}
+jobs:
+  test:
+    steps:
+      - *step
+"
+        );
+        scripts(&text, file, true)
+    };
+    assert_eq!(
+        [read_alias("VALUE: hello"), read_alias("run: [echo, hello]")],
+        [
+            Err("example.yml:5: expected either run or uses in a step".to_owned()),
+            Err("example.yml:5: expected a YAML scalar".to_owned()),
+        ]
+    );
+    assert!(read_alias("uses: ./some-action").unwrap().is_empty());
+}
+
+#[test]
+fn shared_run_is_selected_once_and_its_uses_are_checked() {
+    let file = "example.yml";
+    let text = "\
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: &body echo timing
+      - run: *body
+";
+    let repeated = format!("{text}      - run: echo timing\n");
+    assert_eq!(
+        scripts(&repeated, file, true).unwrap(),
+        [(5, "echo timing".to_owned()), (7, "echo timing".to_owned())]
+    );
+    let override_at_alias = format!("{text}        shell: bash\n");
+    assert_eq!(
+        scripts(&override_at_alias, file, true).unwrap_err(),
+        "example.yml:7: script tests require shell: bash -e {0}"
+    );
+}
+
+#[test]
+fn a_job_checks_the_shell_of_aliased_run_defaults() {
+    let file = "example.yml";
+    let read = |defaults| {
+        let text = format!(
+            "\
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    env: &run_defaults {{{defaults}}}
+    steps:
+      - &step
+        run: echo timing
+  reuse:
+    runs-on: ubuntu-latest
+    defaults:
+      run: *run_defaults
+    steps:
+      - *step
+"
+        );
+        scripts(&text, file, true)
+    };
+    assert_eq!(
+        read("shell: bash").unwrap_err(),
+        "example.yml:11: script tests require shell: bash -e {0}"
+    );
+    assert_eq!(read("").unwrap(), [(7, "echo timing".to_owned())]);
+}
+
+#[test]
+fn execution_refuses_the_default_shell_of_a_job_container() {
+    let text = "\
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - run: echo hello
+";
+    assert_eq!(
+        scripts(text, "example.yml", true).unwrap_err(),
+        "example.yml:4: job containers default to sh"
+    );
+}
+
+#[test]
+fn execution_refuses_the_default_shell_of_a_windows_job() {
+    let text = "\
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - &step
+        run: echo hello
+  reuse:
+    runs-on: windows-latest
+    steps:
+      - *step
+";
+    assert_eq!(
+        scripts(text, "example.yml", true).unwrap_err(),
+        "example.yml:8: Windows runners default to pwsh"
+    );
+}
+
+#[test]
+fn execution_requires_a_known_default_shell_for_a_dynamic_runner() {
+    let text = "\
+jobs:
+  test:
+    runs-on: [self-hosted, \"${{ matrix.runner }}\"]
+    steps:
+      - run: echo hello
+";
+    assert_eq!(
+        scripts(text, "example.yml", true).unwrap_err(),
+        "example.yml:3: cannot establish the job's default Bash from runs-on"
+    );
+    let linux = text.replace("[self-hosted,", "[self-hosted, linux,");
+    assert_eq!(
+        scripts(&linux, "example.yml", true).unwrap_err(),
+        "example.yml:3: self-hosted script tests require shell: bash -e {0}"
+    );
+    let configured = linux.replace(
+        "    steps:",
+        "    defaults:\n      run:\n        shell: bash -e {0}\n    steps:",
+    );
+    assert_eq!(
+        scripts(&configured, "example.yml", true).unwrap(),
+        [(8, "echo hello".to_owned())]
+    );
+    let without_linux = configured.replace("[self-hosted, linux,", "[self-hosted,");
+    assert_eq!(
+        scripts(&without_linux, "example.yml", true).unwrap_err(),
+        "example.yml:3: cannot establish the job's default Bash from runs-on"
+    );
+}
+
+#[test]
+fn a_self_hosted_machine_label_does_not_establish_bash() {
+    for machine in ["nuc", "14900k"] {
+        let text = format!(
+            "\
+jobs:
+  test:
+    runs-on: [self-hosted, {machine}]
+    steps:
+      - run: echo hello
+"
+        );
+        assert_eq!(
+            scripts(&text, "example.yml", true).unwrap_err(),
+            "example.yml:3: cannot establish the job's default Bash from runs-on",
+            "{machine}"
+        );
+    }
+}
+
+#[test]
+fn execution_uses_the_most_specific_bash_declaration() {
+    for (workflow_shell, job_defaults, step_shell) in [
+        ("bash -e {0}", "", ""),
+        ("bash", "    defaults: {run: {shell: 'bash -e {0}'}}\n", ""),
+        (
+            "bash",
+            "    defaults: {run: {shell: bash}}\n",
+            "        shell: bash -e {0}\n",
+        ),
+    ] {
+        let text = format!(
+            "\
+defaults:
+  run:
+    shell: {workflow_shell}
+jobs:
+  test:
+    runs-on: [self-hosted, linux]
+{job_defaults}    steps:
+      - run: echo hello
+{step_shell}"
+        );
+        let found = scripts(&text, "example.yml", true).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1, "echo hello");
+    }
+}
+
+#[test]
+fn custom_runner_labels_do_not_establish_the_default_shell() {
+    for selection in [
+        "ubuntu-build",
+        "{group: build-runners, labels: ubuntu-build}",
+        "{group: build-runners, labels: ubuntu-24.04}",
+        "{group: build-runners, labels: macos-15}",
+    ] {
+        let text = format!(
+            "\
+jobs:
+  test:
+    runs-on: {selection}
+    steps:
+      - run: echo hello
+"
+        );
+        assert_eq!(
+            scripts(&text, "example.yml", true).unwrap_err(),
+            "example.yml:3: cannot establish the job's default Bash from runs-on",
+            "{selection}"
+        );
+    }
+}
+
+#[test]
+fn syntax_check_reads_the_folded_body_of_a_composite_bash_step() {
+    let text = "\
+name: Display a greeting
+description: Print a greeting
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: >-
+        printf '%s\\n'
+        hello
+";
+    assert_eq!(
+        scripts(text, "action.yml", false).unwrap(),
+        [(7, "printf '%s\\n' hello".to_owned())]
+    );
 }
 
 // The full workflow keeps a job `check` that is red whenever `scope`, `tree` or a job of the code did not pass, cancelled
@@ -186,8 +877,8 @@ fn the_whole_rust_lint_and_the_change_lint_have_distinct_check_names() {
 // milliseconds a case, which is the start of python.
 #[test]
 fn scope_says_only_the_design_tree_changed_only_where_every_file_listed_is_in_it() {
-    let text = workflow("ci.yml");
-    let found: Vec<String> = (scripts(&text).into_iter())
+    let found: Vec<String> = workflow_scripts("ci.yml")
+        .into_iter()
         .map(|(_, script)| script)
         .filter(|script| script.contains("tree_only="))
         .collect();
@@ -263,8 +954,8 @@ fn scope_says_only_the_design_tree_changed_only_where_every_file_listed_is_in_it
 // few milliseconds each, under bash, the `gh` that reads the failed jobs' logs stood in for.
 #[test]
 fn check_passes_a_run_of_only_the_design_tree_and_is_red_for_a_job_not_run_anywhere_else() {
-    let text = workflow("ci.yml");
-    let found: Vec<String> = (scripts(&text).into_iter())
+    let found: Vec<String> = workflow_scripts("ci.yml")
+        .into_iter()
         .map(|(_, script)| script)
         .filter(|script| script.contains("red=false"))
         .collect();
@@ -293,7 +984,7 @@ fn check_passes_a_run_of_only_the_design_tree_and_is_red_for_a_job_not_run_anywh
             ("GITHUB_RUN_ATTEMPT", "1"),
             ("RUNNER_TEMP", dir.path().to_str().unwrap()),
         ];
-        try_script(&found[0], dir.path(), &env).0
+        try_script(&found[0], dir.path(), &env).0.success()
     };
     let ok = ["success"; 4];
     let skipped = ["skipped"; 4];
@@ -345,8 +1036,8 @@ fn check_passes_a_run_of_only_the_design_tree_and_is_red_for_a_job_not_run_anywh
 // before this one answers nothing, so the filter is read by no other test.
 #[test]
 fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_change_of_only_the_tree() {
-    let text = workflow("ci.yml");
-    let found: Vec<String> = (scripts(&text).into_iter())
+    let found: Vec<String> = workflow_scripts("ci.yml")
+        .into_iter()
         .map(|(_, script)| script)
         .filter(|script| script.contains("red=false"))
         .collect();
@@ -390,8 +1081,8 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
             ("GITHUB_RUN_ATTEMPT", "1"),
             ("RUNNER_TEMP", dir.path().to_str().unwrap()),
         ];
-        let (ok, said) = try_script(&found[0], dir.path(), &env);
-        assert!(!ok, "a run with a failed job ends red: {said}");
+        let (status, said) = try_script(&found[0], dir.path(), &env);
+        assert!(!status.success(), "a run with a failed job ends red: {said}");
         said.lines()
             .find(|l| l.starts_with("Did not pass:"))
             .unwrap_or_else(|| panic!("no line of the jobs that did not pass: {said}"))
@@ -621,7 +1312,8 @@ fn the_stop_the_engine_gives_goes_into_a_copy_of_nextests_file_and_with_none_the
             "{file}: no input test_stop in {inputs:?}"
         );
     }
-    let ci: Vec<String> = (scripts(&workflow("ci.yml")).into_iter())
+    let ci: Vec<String> = workflow_scripts("ci.yml")
+        .into_iter()
         .map(|(_, script)| script)
         .filter(|script| script.contains("cargo nextest run"))
         .collect();
@@ -644,8 +1336,8 @@ fn the_stop_the_engine_gives_goes_into_a_copy_of_nextests_file_and_with_none_the
             ("RUNNER_TEMP", temp.to_str().unwrap()),
             ("TEST_STOP", stop),
         ];
-        let (ok, said) = try_script(&script, dir.path(), &env);
-        (ok, said, read(&calls))
+        let (status, said) = try_script(&script, dir.path(), &env);
+        (status.success(), said, read(&calls))
     };
     // The config file each call of nextest names.
     let named = |calls: &str| -> Vec<String> {
@@ -931,9 +1623,9 @@ fn fast_jobs_upload_their_machine_beside_their_timed_steps() {
             std::fs::create_dir(&machine).unwrap();
             let junit = results.join("test.xml");
             std::fs::write(&junit, "<testsuites/>").unwrap();
-            let (ok, said) = try_script(&script, &checkout, &env);
+            let (status, said) = try_script(&script, &checkout, &env);
             assert!(
-                !ok && said.contains("machine.csv") && said.contains("Is a directory"),
+                !status.success() && said.contains("machine.csv") && said.contains("Is a directory"),
                 "{said}"
             );
             assert_eq!(read(&junit), "<testsuites/>");
@@ -949,7 +1641,7 @@ fn workspace_lint_checks_the_whole_workspace_and_reports_the_steps_it_ran() {
 
     let action = root().join(".github/actions/rust-workspace-lint");
     let action_text = read(&action.join("action.yml"));
-    let scripts = scripts(&action_text);
+    let scripts = scripts(&action_text, "rust-workspace-lint/action.yml", false).expect("the action's script");
     let [(_, script)] = scripts.as_slice() else {
         panic!("one script for the shared check: {scripts:?}");
     };
@@ -1172,7 +1864,8 @@ fn the_fast_workflow_selects_tests_by_their_names_as_they_are() {
 
 /// The one script of a workflow that holds `marker`.
 fn script_of(file: &str, marker: &str) -> String {
-    let mut found: Vec<String> = (scripts(&workflow(file)).into_iter())
+    let mut found: Vec<String> = workflow_scripts(file)
+        .into_iter()
         .map(|(_, script)| script)
         .filter(|script| script.contains(marker))
         .collect();
@@ -1190,12 +1883,14 @@ fn fast_script(marker: &str) -> String {
     script_of("fast.yml", marker)
 }
 
-/// Runs a script of a workflow under bash in `dir`, with the environment a step is given: whether it ended well, and
-/// what it printed, its standard error after its standard output.
-fn try_script(script: &str, dir: &Path, env: &[(&str, &str)]) -> (bool, String) {
+/// Runs a workflow step with `bash -e` in `dir`. Returns its exit status and what it printed,
+/// with its standard error after its standard output.
+fn try_script(script: &str, dir: &Path, env: &[(&str, &str)]) -> (ExitStatus, String) {
+    let mut file = tempfile::NamedTempFile::new().expect("a step script file");
+    file.write_all(script.as_bytes()).expect("the step script is written");
     let ended = Command::new("bash")
-        .arg("-c")
-        .arg(script)
+        .arg("-e")
+        .arg(file.path())
         .current_dir(dir)
         .envs(env.iter().copied())
         .output()
@@ -1205,14 +1900,27 @@ fn try_script(script: &str, dir: &Path, env: &[(&str, &str)]) -> (bool, String) 
         String::from_utf8_lossy(&ended.stdout),
         String::from_utf8_lossy(&ended.stderr)
     );
-    (ended.status.success(), said)
+    (ended.status, said)
 }
 
 /// Runs a script of a workflow as `try_script` does, which must end well, and returns what it printed.
 fn run_script(script: &str, dir: &Path, env: &[(&str, &str)]) -> String {
-    let (ok, said) = try_script(script, dir, env);
-    assert!(ok, "{said}");
+    let (status, said) = try_script(script, dir, env);
+    assert!(status.success(), "{said}");
     said
+}
+
+#[test]
+fn a_workflow_script_sets_its_own_pipefail_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = "false | true\nprintf 'continued\\n'";
+    let (status, said) = try_script(body, dir.path(), &[]);
+    assert!(status.success(), "{said}");
+    assert_eq!(said, "continued\n");
+
+    let (status, said) = try_script(&format!("set -o pipefail\n{body}"), dir.path(), &[]);
+    assert!(!status.success(), "pipefail makes the step stop: {said}");
+    assert_eq!(said, "");
 }
 
 fn read(path: &Path) -> String {
@@ -1274,6 +1982,31 @@ fn the_names_given_are_written_one_a_line_for_the_command_that_runs_the_rust_tes
     assert_eq!(read(&temp.join("test-results/test/none.xml")), "<testsuites/>\n");
 }
 
+#[test]
+fn reading_test_names_stops_when_the_results_directory_cannot_be_made() {
+    let script = fast_script("Named: ");
+    let dir = tempfile::tempdir().unwrap();
+    let results = dir.path().join("test-results");
+    std::fs::create_dir(&results).unwrap();
+    std::fs::write(results.join("test"), "blocks the results directory\n").unwrap();
+    let output = dir.path().join("output");
+    std::fs::write(&output, "").unwrap();
+    let env = [
+        ("TESTS", "works"),
+        ("RUNNER_TEMP", dir.path().to_str().unwrap()),
+        ("GITHUB_OUTPUT", output.to_str().unwrap()),
+    ];
+
+    let (status, said) = try_script(&script, dir.path(), &env);
+    assert!(
+        said.contains("test-results/test"),
+        "mkdir reports the blocked directory: {said}"
+    );
+    assert!(!status.success(), "the step fails when mkdir fails: {said}");
+    assert!(!dir.path().join("names/given").exists());
+    assert_eq!(read(&output), "");
+}
+
 // The step of the Rust tests gives the command the names, the directory of the results, the file of the other names,
 // the cargo profile and nextest's profile ci, and the stop the engine gave; a stop that is no whole number of seconds
 // fails the step before the command runs. The step ends as the command ends, and says whether the command left names
@@ -1316,8 +2049,8 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
             ("GITHUB_OUTPUT", out.to_str().expect("a path")),
             ("TEST_STOP", stop),
         ];
-        let (ok, said) = try_script(&script, dir.path(), &env);
-        (ok, said, read(&calls), read(&out))
+        let (status, said) = try_script(&script, dir.path(), &env);
+        (status, said, read(&calls), read(&out))
     };
     let t = temp.display();
     let asked = format!(
@@ -1325,25 +2058,33 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
          --cargo-profile ci --profile ci --prepare python3 -I ci/fast_lint.py --page-for"
     );
 
-    let (ok, said, called, output) = run("", "", "0");
-    assert!(ok, "{said}");
+    let (status, said, called, output) = run("", "", "0");
+    assert_eq!(status.code(), Some(0), "{said}");
     assert_eq!(called, format!("{asked}\n"));
     assert_eq!(output, "others=false\n");
 
-    let (ok, said, called, output) = run("12", "a describe > its title\n", "1");
-    assert!(!ok, "a test that failed fails the step: {said}");
+    let (status, said, called, output) = run("12", "a describe > its title\n", "1");
     assert_eq!(called, format!("{asked} --test-stop 12\n"));
     assert_eq!(output, "others=true\n");
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "the step returns the test failure's code: {said}"
+    );
 
     // The command could not run, and wrote no names: the page's steps are given none, not an earlier command's.
-    let (ok, _, _, output) = run("", "", "2");
-    assert!(!ok);
+    let (status, said, _, output) = run("", "", "2");
     assert_eq!(output, "others=false\n");
+    assert_eq!(
+        status.code(),
+        Some(2),
+        "the step returns the command failure's code: {said}"
+    );
 
     for wrong in ["twelve", "0", "1.5", "-3", "12 s"] {
-        let (ok, said, called, _) = run(wrong, "", "0");
+        let (status, said, called, _) = run(wrong, "", "0");
         assert!(
-            !ok && said.contains("test_stop is not a whole number of seconds"),
+            !status.success() && said.contains("test_stop is not a whole number of seconds"),
             "{wrong}: {said}"
         );
         assert_eq!(called, "", "{wrong}: no test runs");
@@ -1364,8 +2105,8 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
     ] {
         std::fs::write(&runner, runner_text).expect("a file");
         std::fs::write(&groups, groups_text).expect("a file");
-        let (ok, said, called, _) = run("12", "", "0");
-        assert!(ok, "{said}");
+        let (status, said, called, _) = run("12", "", "0");
+        assert!(status.success(), "{said}");
         let expected = if said_beside {
             format!("{beside} --test-stop 12\n")
         } else {
@@ -1379,8 +2120,8 @@ fn the_rust_step_gives_the_command_the_names_and_the_stop_and_says_whether_names
     // request.
     std::fs::copy(root().join("ci/fast_rust_tests.py"), &runner).expect("the runner");
     std::fs::copy(root().join(".config/nightly_groups.py"), &groups).expect("the script of groups");
-    let (ok, said, called, _) = run("12", "", "0");
-    assert!(ok, "{said}");
+    let (status, said, called, _) = run("12", "", "0");
+    assert!(status.success(), "{said}");
     assert_eq!(
         called,
         format!("{beside} --test-stop 12\n"),
@@ -1538,7 +2279,8 @@ enum Names {
 
 /// The script of ci.yml that names the results of a job of this kind and says a step of it that failed.
 fn naming_script(kind: Names) -> String {
-    let found: Vec<String> = (scripts(&workflow("ci.yml")).into_iter())
+    let found: Vec<String> = workflow_scripts("ci.yml")
+        .into_iter()
         .map(|(_, script)| script)
         .filter(|script| script.contains("of the job failed"))
         .filter(|script| {
@@ -1784,7 +2526,8 @@ fn the_jobs_that_run_no_tests_say_a_step_that_failed_and_the_tree_job_always_has
 // with a `cargo` that builds nothing and exits 101, as a build that fails does. A few milliseconds under bash.
 #[test]
 fn a_build_of_the_tests_that_fails_leaves_no_results_of_an_earlier_run_to_be_uploaded() {
-    let tests: Vec<String> = (scripts(&workflow("ci.yml")).into_iter())
+    let tests: Vec<String> = workflow_scripts("ci.yml")
+        .into_iter()
         .map(|(_, script)| script)
         .filter(|script| script.contains("cargo nextest run"))
         .collect();
@@ -1797,10 +2540,17 @@ fn a_build_of_the_tests_that_fails_leaves_no_results_of_an_earlier_run_to_be_upl
     )
     .unwrap();
     let cargo = dir.path().join("cargo.sh");
-    std::fs::write(&cargo, "cargo() { return 101; }\n").unwrap();
-    let env = [("BASH_ENV", cargo.to_str().unwrap())];
-    let (ok, said) = try_script(&tests[0], dir.path(), &env);
-    assert!(!ok, "the build fails the step: {said}");
+    std::fs::write(&cargo, "cargo() { echo 'the test build failed'; return 101; }\n").unwrap();
+    let env = [
+        ("BASH_ENV", cargo.to_str().unwrap()),
+        ("TEST_STOP", ""),
+        ("RUST_SKIP", ""),
+    ];
+    let (status, said) = try_script(&tests[0], dir.path(), &env);
+    assert!(
+        !status.success() && said.lines().any(|line| line == "the test build failed"),
+        "the build fails the step: {said}"
+    );
     let job = "test";
     let results = dir.path().join("temp").join(format!("{job}.xml"));
     std::fs::create_dir_all(results.parent().unwrap()).unwrap();
@@ -1914,8 +2664,8 @@ fn the_build_step_that_checks_the_program_fails_for_a_program_that_names_another
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let (ok, said) = try_script(&script, dir.path(), &env);
-        assert_eq!(ok, passes, "a program that says {says:?}: {said}");
+        let (status, said) = try_script(&script, dir.path(), &env);
+        assert_eq!(status.success(), passes, "a program that says {says:?}: {said}");
         if !passes {
             assert!(
                 said.contains(commit) && said.contains(&says),
@@ -1960,7 +2710,7 @@ fn every_script_of_the_workflows_parses() {
         ("../actions/rust-workspace-lint/action.yml", 1),
     ];
     for (file, least) in counts {
-        let found = scripts(&workflow(file));
+        let found = scripts(&workflow(file), file, false).unwrap_or_else(|e| panic!("{e}"));
         assert!(found.len() >= least, "{file}: only {} scripts found", found.len());
         // The script this test was written for is among them.
         let gathers = found.iter().any(|(_, script)| script.contains("Did not pass:"));
@@ -2059,7 +2809,8 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
     ];
     let run = |marker: &str, dir: &Path, env: &[(&str, String)]| {
         let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        try_script(&script_of("measure.yml", marker), dir, &env)
+        let (status, said) = try_script(&script_of("measure.yml", marker), dir, &env);
+        (status.success(), said)
     };
 
     let (ok, said) = run("git worktree add", &candidate, &env);
@@ -2149,7 +2900,8 @@ fn the_measure_workflows_step_that_times_takes_the_gate_before_the_harness_exact
             ("GATE", gate.to_string()),
         ];
         let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        try_script(&script, dir.path(), &env)
+        let (status, said) = try_script(&script, dir.path(), &env);
+        (status.success(), said)
     };
     let order = temp.join("order");
     for (gate, why) in [
@@ -2206,8 +2958,8 @@ fn the_measure_workflow_runs_nothing_for_a_base_that_is_no_commit_or_a_name_that
     };
     let refused = |marker: &str, dir: &Path, env: Vec<(&'static str, String)>| {
         let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let (ok, said) = try_script(&script_of("measure.yml", marker), dir, &env);
-        assert!(!ok, "{said}");
+        let (status, said) = try_script(&script_of("measure.yml", marker), dir, &env);
+        assert!(!status.success(), "{said}");
         said
     };
     let said = refused("git worktree add", &candidate, env("0123abc", "seen"));
@@ -2402,11 +3154,6 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// A step's script with the flags GitHub runs a step with (bash with `-e` and `pipefail`).
-fn as_a_step(script: &str) -> String {
-    format!("set -eo pipefail\n{script}")
-}
-
 /// A directory with the groups' script as the repository has it and the file `groups`, which names `a` and `b`.
 fn with_groups(groups: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -2547,8 +3294,8 @@ fn the_whole_rebuild_workflow_takes_the_gate_once_in_the_step_it_names_measure_a
     // The step `prepare` reads this workflow's runs and their jobs.
     assert!(block(&text, "permissions").contains(&"  actions: read"));
     assert!(
-        text.contains("    runs-on: [self-hosted, 14900k]"),
-        "it runs on the build machine"
+        text.contains("    runs-on: [self-hosted, linux, 14900k]"),
+        "it runs on the Linux build machine"
     );
 
     // What the program of the workflow looks for is what the workflow is.
@@ -2619,7 +3366,8 @@ fn the_whole_rebuild_workflow_takes_the_gate_once_in_the_step_it_names_measure_a
     let run = |commits: &'static str| {
         let env = env_for(commits);
         let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        try_script(&script, dir.path(), &env)
+        let (status, said) = try_script(&script, dir.path(), &env);
+        (status.success(), said)
     };
     let measured = format!("measure --scratch {scratch} --out {temp_dir}/results --core 2\n");
 
@@ -2669,8 +3417,12 @@ fn scope_leaves_out_the_groups_a_change_does_not_touch_and_none_in_the_nightly_r
             ("RUNNER_TEMP", dir.path().to_str().unwrap()),
             ("GITHUB_OUTPUT", out.to_str().unwrap()),
         ];
-        let (ok, said) = try_script(&as_a_step(&step), dir.path(), &env);
-        (ok, said, if out.exists() { read(&out) } else { String::new() })
+        let (status, said) = try_script(&step, dir.path(), &env);
+        (
+            status.success(),
+            said,
+            if out.exists() { read(&out) } else { String::new() },
+        )
     };
     let listed = |names: &[&str]| {
         let files: Vec<String> = names.iter().map(|n| format!(r#"{{"filename":"{n}"}}"#)).collect();
@@ -2722,8 +3474,8 @@ fn the_test_job_gives_nextest_the_filterset_scope_says_and_none_where_it_says_no
             ("RUST_SKIP", skip),
             ("TEST_STOP", ""),
         ];
-        let (ok, said) = try_script(&as_a_step(&step), dir.path(), &env);
-        assert!(ok, "{said}");
+        let (status, said) = try_script(&step, dir.path(), &env);
+        assert!(status.success(), "{said}");
         let calls = read(&calls);
         let words: Vec<&str> = calls.lines().take_while(|l| *l != "--").collect();
         words.iter().map(|w| w.to_string()).collect::<Vec<_>>()
@@ -2823,11 +3575,11 @@ fn the_test_job_fails_a_filterset_of_a_group_that_matches_no_test_and_says_which
             ("BASH_ENV", cargo.to_str().unwrap()),
             ("RUNNER_TEMP", temp.to_str().unwrap()),
         ];
-        let (ok, said) = try_script(&as_a_step(&step), dir.path(), &env);
+        let (status, said) = try_script(&step, dir.path(), &env);
         let listed = temp.join("rust-nightly-tests.txt");
         let listed = if listed.exists() { read(&listed) } else { String::new() };
         (
-            ok,
+            status.success(),
             said,
             if calls.exists() { read(&calls) } else { String::new() },
             listed,
@@ -2890,7 +3642,7 @@ fn the_page_job_lists_the_page_files_of_the_groups_for_the_engine() {
     let step = script_of("ci.yml", "nightly_groups.py page-files");
     let (_dir, client, temp) = page_and_temp(GROUPS);
     let env = [("RUNNER_TEMP", temp.to_str().unwrap())];
-    run_script(&as_a_step(&step), &client, &env);
+    run_script(&step, &client, &env);
     assert_eq!(read(&temp.join("page-nightly-tests.txt")), "src/b.browser.test.tsx\n");
 }
 
@@ -2900,8 +3652,11 @@ fn the_page_job_fails_where_the_groups_cannot_be_read() {
     let step = script_of("ci.yml", "nightly_groups.py page-files");
     let (_dir, client, temp) = page_and_temp("[group");
     let env = [("RUNNER_TEMP", temp.to_str().unwrap())];
-    let (ok, said) = try_script(&as_a_step(&step), &client, &env);
-    assert!(!ok && said.contains("nightly.toml cannot be read"), "{said}");
+    let (status, said) = try_script(&step, &client, &env);
+    assert!(
+        !status.success() && said.contains("nightly.toml cannot be read"),
+        "{said}"
+    );
 }
 
 // The two files that list the tests of the groups are uploaded as artifacts the merge in `check` takes (`junit-*`), from
@@ -2990,8 +3745,8 @@ fn check_names_the_jobs_that_did_not_pass_whether_or_not_the_callers_name_stands
             ("GITHUB_RUN_ATTEMPT", "1"),
             ("RUNNER_TEMP", dir.path().to_str().unwrap()),
         ];
-        let (ok, said) = try_script(&found, dir.path(), &env);
-        assert!(!ok, "a run with a failed job ends red: {said}");
+        let (status, said) = try_script(&found, dir.path(), &env);
+        assert!(!status.success(), "a run with a failed job ends red: {said}");
         let line = said
             .lines()
             .find(|l| l.starts_with("Did not pass:"))

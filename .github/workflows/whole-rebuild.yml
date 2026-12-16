@@ -49,7 +49,10 @@ concurrency:
 jobs:
   # The job is named for the directory its files are in, in the artifact: the engine reads each file as the job's by it.
   whole-rebuild:
-    runs-on: [self-hosted, 14900k]
+    runs-on: [self-hosted, linux, 14900k]
+    defaults:
+      run:
+        shell: bash -e {0}
     # The longest the steps take together, as far as it is known. `prepare` builds the first checkout from nothing and,
     # the first night, up to twenty pages: the build took about a minute in the trial of 3 December 2026, and a page built
     # from nothing was not measured, so 30 minutes is a bound. The wait for the gate is for the jobs already running on the
