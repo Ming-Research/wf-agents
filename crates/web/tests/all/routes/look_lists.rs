@@ -1692,26 +1692,26 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
     assert!(!omitted.contains("no longer waits on the owner."), "{omitted}");
     assert!(omitted.contains("Ask for them in another request."), "{omitted}");
     assert!(proof.is_empty());
-    let (result, proof) = view(&driver, &looking(|_| {}), &input);
+    let (cleared_result, cleared_proof) = view(&driver, &looking(|_| {}), &input);
     assert!(
-        result.contains(&format!("{cleared} no longer waits on the owner.")),
-        "{result}"
+        cleared_result.contains(&format!("{cleared} no longer waits on the owner.")),
+        "{cleared_result}"
     );
     let standing = format!(
         "{still_waiting} still waits. Review {}. The owner decides the wording.",
         names[1]
     );
-    assert!(result.lines().any(|line| line == standing), "{result}");
+    assert!(cleared_result.lines().any(|line| line == standing), "{cleared_result}");
     assert_eq!(
-        result
+        cleared_result
             .matches("That wait reference was not delivered to this run.")
             .count(),
         2,
-        "{result}"
+        "{cleared_result}"
     );
-    assert_eq!(proof.len(), 1);
-    assert_eq!(proof[0].reference, cleared);
-    assert_eq!(proof[0].work, early.0);
+    assert_eq!(cleared_proof.len(), 1);
+    assert_eq!(cleared_proof[0].reference, cleared);
+    assert_eq!(cleared_proof[0].work, early.0);
 
     // Another save adds a pull while the driver still holds the earlier records. The driver's attempt to pause the
     // work then fails against the store, which still holds the open question.
@@ -1755,7 +1755,7 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
         &mut driver,
         now.0,
         architect,
-        engine::Event::tool_result(halt, result, proof, false),
+        engine::Event::tool_result(halt, cleared_result, cleared_proof, false),
     );
 }
 
