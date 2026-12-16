@@ -101,7 +101,7 @@ describe("an ended work's unreadable history", () => {
       </SourceContext.Provider>,
     );
     await expect.poll(() => host.querySelector('table.history thead')?.textContent ?? '').toContain(cell.title);
-    expect(host.textContent).toContain("The page could not read the work's history. the entry at 6 has no time");
+    expect(host.textContent).toContain("The page could not read the work's history because the entry at 6 has no time.");
     expect(host.textContent).not.toContain('Nothing has happened to the work yet');
   });
 });
