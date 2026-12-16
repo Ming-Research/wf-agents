@@ -78,6 +78,52 @@ afterEach(async () => {
 });
 
 describe("a work's time bar", () => {
+  it('shows the disagreement in the recorded shared wait', async () => {
+    // The two fields from the live work response in run 49806969549, while W4 is waiting behind W2.
+    const page = structuredClone(fixtureWork(41));
+    page.summary.state = 'waiting';
+    page.summary.waits = [];
+    page.summary.paused = null;
+    page.summary.bar = 'q'.repeat(96);
+    page.summary.now = {
+      at: 'plan', kind: 'waits', on: [{ kind: 'agents', outage: {
+        checked: null, failure: 'unavailable', first: null, holds: true, mayMove: false,
+        round: 1, run: 1, service: 'agents', since: 1794268801500, unchecked: false,
+        until: { at: 1794268831500, kind: 'checked' }, why: "the agent's service is unavailable", work: 2,
+      } }],
+    };
+    const replay: Source = {
+      ...source,
+      loadItems: async () => {
+        const items = fixtureItems();
+        items.items = items.items.map((item) =>
+          item.number === page.summary.item ? { ...item, work: page.summary } : item,
+        );
+        return items;
+      },
+    };
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    unmount = () => flushSync(() => root.unmount());
+    root.render(
+      <div className="page">
+        <div className="view">
+          <SourceContext.Provider value={replay}>
+            <WorkScreen page={page} onActed={() => undefined} />
+          </SourceContext.Provider>
+        </div>
+      </div>,
+    );
+    await expect.poll(() => host.querySelectorAll('.cw-item > .status-line > .status-word')[1]?.textContent)
+      .toContain('Waiting for the engine');
+    const track = host.querySelector('.cw-track .us-track')!;
+    const box = track.getBoundingClientRect();
+    expect(box.width).toBeGreaterThan(0);
+    const block = document.elementFromPoint(box.left + box.width * 0.9, box.top + box.height / 2);
+    expect(block?.getAttribute('title')).toContain('Waiting for its turn to check and merge');
+  });
+
   it('draws the wait after the last round when its item opens', async () => {
     const page = structuredClone(fixtureWork(41));
     page.summary.bar = 'm'.repeat(96);

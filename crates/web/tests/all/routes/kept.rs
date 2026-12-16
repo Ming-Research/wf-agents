@@ -700,6 +700,8 @@ async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
     assert_eq!(wait(&before)["kind"], "turn");
     assert_eq!(wait(&during)["kind"], "agents");
     assert_eq!(wait(&during)["outage"]["failure"], "unavailable");
+    assert_eq!(wait(&retry)["kind"], "agents");
+    assert_eq!(wait(&retry)["outage"]["first"], 2);
     assert_eq!(wait(&after)["kind"], "turn");
     assert_eq!(wait(&before), wait(&after));
 
@@ -713,10 +715,7 @@ async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
         (bar(&during), bar(&after)),
         ("qu".to_string(), "quq".to_string()),
         "{}",
-        json!([&during, &retry, &after].map(|page| json!({
-            "now": page["summary"]["now"],
-            "bar": page["summary"]["bar"],
-        })))
+        json!({ "retry": wait(&retry), "barDuringRetry": bar(&retry) })
     );
 }
 
