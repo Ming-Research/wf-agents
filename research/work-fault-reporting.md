@@ -15,3 +15,9 @@ Evidence for #1447, for the engineer and reviewers checking work fault reporting
 - Chromium rendered the first run's captured `now` object in the item window and showed the repeated-decision reason.
   The browser probe used the captured value and the route tests ran the service separately. The probe changes were
   reverted. [CI run 49807111666](https://github.com/Ming-Research/wf-agents/actions/runs/49807111666)
+- The missing-time regression omits the first work's moments at the storage interface, as the driver test for W377's
+  case does. The item and attention routes both gave a `broken` state saying that the entry at place 6 had no time.
+  The summary was marked unreadable. The startup observation was present. This reproduces loss of the driver's
+  missing-round-time reason when the page cannot read the rest of the summary. In the same run the missing-cell
+  regression also checked that the startup observation was present.
+  [CI run 49809105286](https://github.com/Ming-Research/wf-agents/actions/runs/49809105286)
