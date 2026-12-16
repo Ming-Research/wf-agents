@@ -568,6 +568,46 @@ fn a_work_whose_records_are_at_fault_is_a_line_first() {
 }
 
 #[test]
+fn a_decision_bound_stop_keeps_the_driver_refusal_and_appears_in_attention() {
+    let mut h = H::new();
+    let (_, work) = h.add(new_item("a", &[], "plain"));
+    h.let_on(work);
+    assert!(standing(&h).iter().all(|line| line.heed != (Heed::Fault { work })));
+    let (run, ..) = h.round(work);
+    let spent = h.spent();
+    let now = h.now();
+    h.dm()
+        .happened(
+            now,
+            work,
+            Event::Failed {
+                run,
+                why: "the host could not run the round yet".to_string(),
+                failure: decide::run::Failure::Passing,
+                resets: None,
+                hindrance: None,
+                spent,
+            },
+        )
+        .unwrap();
+    let hold = h.d().fault_hold(work).expect("the bound stopped the work");
+    assert!(
+        matches!(
+            hold.cause,
+            Some(driver::FaultCause::Refused(engine::Refused::WithoutEnd(
+                Decision::Wait { .. }
+            )))
+        ),
+        "{hold:?}"
+    );
+    assert_eq!(hold.since, now);
+    assert!(standing(&h).contains(&Line {
+        heed: Heed::Fault { work },
+        since: now
+    }));
+}
+
+#[test]
 fn a_work_waiting_for_an_item_whose_records_are_at_fault_is_a_line() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "plain"));
