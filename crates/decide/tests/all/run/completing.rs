@@ -491,18 +491,26 @@ fn the_name_of_the_owners_words_a_return_was_sent_back_for_is_not_carried_into_t
 fn the_name_of_a_block_of_waits_a_return_was_sent_back_for_is_not_carried_into_the_next() {
     let mut s = must_write(&["verdict"]);
     s.told.ran_by = vec!["request".into(), "owner_waits".into()];
-    let standing = vec![Unmet::WaitStands {
-        block: "owner_waits".into(),
-        reference: "#4/question/9".to_string(),
-    }];
-    let before = told(standing, works(&["owner_waits"], vec![]));
-    let verdict = works(&["request"], vec![valued("verdict", "yes")]);
-    assert_eq!(
-        step(vec![before.clone(), verdict], &s),
-        Step::Finish {
-            dealt_with: vec!["request".into()],
-            writes: vec![valued("verdict", "yes")],
-        }
-    );
-    assert_eq!(carried(&[before], None).dealt_with, Vec::<BlockId>::new());
+    // Whether the wait may be left to the owner or only an answer clears it, the name is not carried.
+    for standing in [
+        Unmet::WaitStands {
+            block: "owner_waits".into(),
+            reference: "#4/question/9".to_string(),
+        },
+        Unmet::WaitAnswerable {
+            block: "owner_waits".into(),
+            reference: "#4/question/9".to_string(),
+        },
+    ] {
+        let before = told(vec![standing], works(&["owner_waits"], vec![]));
+        let verdict = works(&["request"], vec![valued("verdict", "yes")]);
+        assert_eq!(
+            step(vec![before.clone(), verdict], &s),
+            Step::Finish {
+                dealt_with: vec!["request".into()],
+                writes: vec![valued("verdict", "yes")],
+            }
+        );
+        assert_eq!(carried(&[before], None).dealt_with, Vec::<BlockId>::new());
+    }
 }

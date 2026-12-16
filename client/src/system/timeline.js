@@ -2000,6 +2000,7 @@ export function mountTimeline(host, db, request, openDetails) {
   const returnReason = {
     DealtWithNothing: labels.noInputAddressed,
     WaitStands: labels.waitStillOpen,
+    WaitAnswerable: labels.answerableWaitStillOpen,
     NotAnEntry: labels.invalidTreeReference,
     NotAnOutput: labels.outputNotAllowed,
     NotHandedIn: labels.requiredOutputMissing,

@@ -2848,6 +2848,9 @@ pub struct SentBackFaults {
     /// the run, still stands and no act among the calls made since the cell last dealt with the block cleared it or
     /// said why it is left to the owner.
     pub wait_stands: String,
+    /// `{block}` and `{reference}` as for `wait_stands`, where the wait is a question the architect may answer itself, so
+    /// that no remark or talk explains it and only an act that clears it counts.
+    pub wait_answerable: String,
 }
 
 impl SentBackFaults {

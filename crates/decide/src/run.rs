@@ -647,8 +647,13 @@ pub enum Unmet {
     /// (`verifies_dispositions`), or a group of the cell's watches that holds it, and the wait of the entry given to the run with this reference still stands, with no
     /// act among the calls made since the cell last dealt with the block that cleared it or explained why only the owner can: as the engine found it, looking
     /// at the waits as the round ended. A later return is not held to the block's dealing with: it names it again
-    /// only where it deals with it, and is looked at again.
+    /// only where it deals with it, and is looked at again. The wait is one that may be left to the owner, saying why;
+    /// [`Unmet::WaitAnswerable`] is the same for a wait that may not.
     WaitStands { block: BlockId, reference: String },
+    /// As [`Unmet::WaitStands`], where the wait is one the project's architect may answer itself: no remark or talk
+    /// explains it, so that of the calls made since the cell last dealt with the block only an act that clears it
+    /// counts.
+    WaitAnswerable { block: BlockId, reference: String },
 }
 
 /// What a thing wrong with a return records, as a value of it.
@@ -709,6 +714,7 @@ impl Unmet {
             Unmet::Unanswered { .. } => "unanswered",
             Unmet::WouldStall { .. } => "would_stall",
             Unmet::WaitStands { .. } => "wait_stands",
+            Unmet::WaitAnswerable { .. } => "wait_answerable",
         }
     }
 
@@ -798,7 +804,9 @@ impl Unmet {
             Unmet::NotAnEntry { line, .. } => vec![text("line", line)],
             Unmet::TreeForm { lines } => lines.iter().map(|line| text("faults", line)).collect(),
             Unmet::WouldStall { blocks } => blocks.iter().map(|b| text("blocks", b.as_str())).collect(),
-            Unmet::WaitStands { block: b, reference } => vec![block(b), text("reference", reference)],
+            Unmet::WaitStands { block: b, reference } | Unmet::WaitAnswerable { block: b, reference } => {
+                vec![block(b), text("reference", reference)]
+            }
             Unmet::TooManyRequests { name, count, most } => vec![
                 text("name", name),
                 text("count", &count.to_string()),
@@ -921,7 +929,8 @@ impl Unmet {
             | Unmet::TreeForm { .. }
             | Unmet::Unanswered { .. }
             | Unmet::WouldStall { .. }
-            | Unmet::WaitStands { .. } => (Vec::new(), Vec::new()),
+            | Unmet::WaitStands { .. }
+            | Unmet::WaitAnswerable { .. } => (Vec::new(), Vec::new()),
         }
     }
 
@@ -943,7 +952,7 @@ impl Unmet {
     fn wrongly_dealt_with(&self) -> Option<&str> {
         match self {
             Unmet::NotAnswered { name } => Some(name),
-            Unmet::WaitStands { block, .. } => Some(block.as_str()),
+            Unmet::WaitStands { block, .. } | Unmet::WaitAnswerable { block, .. } => Some(block.as_str()),
             _ => None,
         }
     }

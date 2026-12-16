@@ -4248,9 +4248,7 @@ impl Driver {
             return event;
         };
         let standing = self.standing_waits(now, work, run, came.dealt_with.as_deref());
-        came.found.extend(
-            (standing.into_iter()).map(|(block, reference)| decide::run::Unmet::WaitStands { block, reference }),
-        );
+        came.found.extend(standing);
         Event::Returned { run, came, spent }
     }
 

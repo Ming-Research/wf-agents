@@ -116,6 +116,9 @@ would_stall = "After this return the work cannot go on: none of these blocks hol
 # stands, and none of the calls made since the cell last dealt with the block cleared it or said why it is left to the
 # owner.
 wait_stands = "`{block}` is named in `dealt_with`, but the wait `{reference}` still stands and no `act` of yours cleared it or said why only the owner can: clear it; or, if only the owner can, say why with a `remark` on its question or a `talk` that gives `wait` as `{reference}`; or leave `{block}` out of `dealt_with`."
+# The same, where the wait is a question the architect may answer itself: no remark or talk explains it, and of the
+# calls made since the cell last dealt with the block only an `answer` that clears it counts.
+wait_answerable = "`{block}` is named in `dealt_with`, but the wait `{reference}` still stands. It is a question you may answer, so a `remark` or a `talk` does not explain it, and of your acts since you last dealt with `{block}` only an `answer` clears it: answer it, or leave `{block}` out of `dealt_with`."
 
 # Why what came back could not be read as a return, said in `{why}` of `unreadable`: `{error}` what the reading of its
 # JSON says, `{name}` a tool's name.

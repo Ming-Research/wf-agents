@@ -3358,6 +3358,7 @@ export const SYSTEM_TIMELINE = {
   otherFailure: 'Other failure',
   noInputAddressed: 'No input addressed',
   waitStillOpen: 'Wait still open',
+  answerableWaitStillOpen: 'Wait you may answer still open',
   invalidTreeReference: 'Invalid tree reference',
   outputNotAllowed: 'Output not allowed',
   requiredOutputMissing: 'Required output missing',

@@ -2267,24 +2267,37 @@ fn sent_back_for(h: &H, ours: WorkNumber) -> Vec<String> {
 /// As [`sent_back_for`], each wait said of the block of this name, as the return named it: the name the flow gives the
 /// block of waits, or a group's that holds it.
 fn sent_back_by(h: &H, ours: WorkNumber, name: &str) -> Vec<String> {
+    let mut references: Vec<String> = sent_back_kinds(h, ours, name)
+        .into_iter()
+        .map(|(_, reference)| reference)
+        .collect();
+    references.sort();
+    references
+}
+
+/// As [`sent_back_by`], each wait with the key of the thing wrong it was sent back for: `wait_stands` where the
+/// architect may leave it to the owner, `wait_answerable` where only an answer clears it. In the order given.
+fn sent_back_kinds(h: &H, ours: WorkNumber, name: &str) -> Vec<(&'static str, String)> {
     let (.., given) = h.round(ours);
     let Given::SentBack(unmet) = given else {
         return Vec::new();
     };
-    let mut references: Vec<String> = (unmet.into_iter())
-        .filter_map(|unmet| match unmet {
+    (unmet.into_iter())
+        .filter_map(|unmet| match &unmet {
             Unmet::WaitStands {
                 block: named,
                 reference,
+            }
+            | Unmet::WaitAnswerable {
+                block: named,
+                reference,
             } => {
-                assert_eq!(named, block(name), "the name the return gave the block");
-                Some(reference)
+                assert_eq!(*named, block(name), "the name the return gave the block");
+                Some((unmet.key(), reference.clone()))
             }
             _ => None,
         })
-        .collect();
-    references.sort();
-    references
+        .collect()
 }
 
 /// The references of the architect's entries of waits, in order.
@@ -2424,6 +2437,41 @@ fn a_return_is_sent_back_only_for_the_waits_nothing_was_done_about() {
     ));
     deals_with_everything(&mut h, ours);
     assert!(was_taken(&h, ours));
+}
+
+// A return that names the waits as dealt with is sent back for a question the architect may answer as one that no remark
+// or talk explains, though it made both, and for the questions only the owner answers as ones it may leave to the owner,
+// saying why. Fails where a wait is told as the other kind, or where an explanation of the one the architect may answer
+// counts.
+#[test]
+fn a_question_the_architect_may_answer_is_sent_back_as_one_a_remark_or_a_talk_does_not_explain() {
+    let (mut h, ours, item, work) = three_questions_asked();
+    let scope = reference_of(&h, ours, "scope");
+    let timing = reference_of(&h, ours, "timing");
+    let other = reference_of(&h, ours, "other");
+    let note = remark_on(
+        item,
+        "other",
+        version_of(&h, work, "other"),
+        "Only you can decide this.",
+    );
+    let talk = talk_about(item, WORDS, Some(other.clone()));
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Explain what the architect may answer.",
+        vec![note, talk]
+    ));
+    deals_with_everything(&mut h, ours);
+    let mut expected = vec![
+        ("wait_answerable", other),
+        ("wait_stands", scope),
+        ("wait_stands", timing),
+    ];
+    expected.sort();
+    let mut kinds = sent_back_kinds(&h, ours, "owner_waits");
+    kinds.sort();
+    assert_eq!(kinds, expected);
 }
 
 // A wait whose item is cancelled before the return is taken no longer stands, though no verified disposition of it was

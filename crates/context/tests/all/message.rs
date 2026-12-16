@@ -1372,6 +1372,7 @@ reasons! {
     NoPoint { block: BlockId::from("b"), value: "v".into(), name: BlockId::from("b") } => "no_point",
     WouldStall { blocks: vec![BlockId::from("b")] } => "would_stall",
     WaitStands { block: BlockId::from("b"), reference: "r".into() } => "wait_stands",
+    WaitAnswerable { block: BlockId::from("b"), reference: "r".into() } => "wait_answerable",
 }
 
 // Each reason a return is sent back for has the key its words have in `[faults]` of the file, which the owner's page

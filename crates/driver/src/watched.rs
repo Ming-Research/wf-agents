@@ -61,6 +61,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included};
 
+use decide::run::Unmet;
 use decide::{BlockId, End, HaltId, Outsider, Pauser, RunId, Seq};
 use engine::Event;
 use flow::agents::fill;
@@ -889,7 +890,9 @@ impl Driver {
     /// Of a return of the work's run that names these as dealt with, each wait it was given that still stands though
     /// it names the block of waits, with the name it names it by: the references of the entries of the run's slice whose wait stands
     /// now and that no verified disposition cleared or explained among the calls made since the cell last dealt with
-    /// the block (a run that asks for calls ends, so those calls are of the runs before this one).
+    /// the block (a run that asks for calls ends, so those calls are of the runs before this one). Each is the thing
+    /// wrong it is sent back for: [`Unmet::WaitAnswerable`] where the architect may answer the wait itself, so that no
+    /// remark or talk explains it, and [`Unmet::WaitStands`] where it may leave it to the owner.
     ///
     /// None are found, and the return is taken as before, where the owner has not switched on that the architects
     /// answer (the waits are the owner's then, and no act of the run could clear or explain one), where the return does
@@ -902,7 +905,7 @@ impl Driver {
         work: WorkNumber,
         run: RunId,
         dealt_with: Option<&[BlockId]>,
-    ) -> Vec<(BlockId, String)> {
+    ) -> Vec<Unmet> {
         let Some(dealt_with) = dealt_with.filter(|named| !named.is_empty() && self.architect_answers) else {
             return Vec::new();
         };
@@ -928,23 +931,30 @@ impl Driver {
         waits
             .into_iter()
             .filter(|(_, (_, proof))| !disposed.contains(proof))
-            .filter(|(reference, (item, _))| self.wait_owed(*item, reference, now) == Some(true))
-            .map(|(reference, _)| (named.clone(), reference))
+            .filter_map(|(reference, (item, _))| {
+                let reach = self.wait_owed(item, &reference, now)?;
+                let (block, reference) = (named.clone(), reference);
+                match reach {
+                    owner::Reach::Untouched => None,
+                    owner::Reach::Clear => Some(Unmet::WaitAnswerable { block, reference }),
+                    owner::Reach::ClearOrLeave | owner::Reach::Leave => Some(Unmet::WaitStands { block, reference }),
+                }
+            })
             .collect()
     }
 
-    /// Whether the wait of this reference stands now and a return that names its block as dealt with owes something for
-    /// it ([`owner::reach`]), as the live decision of its item's work says it: none where the work's cell is running,
-    /// which waits for no one, or the decision cannot be read.
-    fn wait_owed(&self, item: ItemNumber, reference: &str, now: Time) -> Option<bool> {
+    /// What an act of the architect can do to the wait of this reference as it stands now ([`owner::reach`]), as the
+    /// live decision of its item's work says it: none where the wait does not stand, the work's cell is running, which
+    /// waits for no one, or the decision cannot be read.
+    fn wait_owed(&self, item: ItemNumber, reference: &str, now: Time) -> Option<owner::Reach> {
         let held = self.held_of(item)?;
         let (going_on, waits) = current_state(held, self.room(Some(held.head.number), true, now))?;
         if going_on {
             return None;
         }
-        Some(waits.iter().any(|(key, wait)| {
-            key.reference(item) == reference && owner::reach(held.kept(), self.architect_answers, &wait.ends).owes()
-        }))
+        (waits.iter())
+            .find(|(key, _)| key.reference(item) == reference)
+            .map(|(_, wait)| owner::reach(held.kept(), self.architect_answers, &wait.ends))
     }
 
     /// Checks an exact delivered wait using the live decision, before the tool renders its bounded result.

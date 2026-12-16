@@ -190,7 +190,10 @@ counts once, even if it was delivered again. K1 acknowledges its input with its 
 The engine looks at that acknowledgement. Where the architects answer, a return that names `owner_waits` as dealt with
 while a wait it was given in this run still stands, with no such answer, release, write, remark or talk among the calls made since it last dealt with the block (the calls of the runs that asked for them end those runs, and the results go to the next),
 is sent back, naming each standing wait by its reference: a batch refused as a whole makes none of its acts, so a K1 that
-only said in the talk that it answered has left the wait where it was. The check is of the declaration the block's file
+only said in the talk that it answered has left the wait where it was. The words say which of two things the wait is: one
+the architect may leave to the owner, saying why in a remark or a linked talk (`wait_stands`), or a question the architect
+may answer itself, which no remark or talk explains and only an answer clears (`wait_answerable`). The engine takes the
+kind from the same reading of what the architect can do to the wait that the page's mark uses. The check is of the declaration the block's file
 makes (`verifies_dispositions`), which also says that a verified disposition breaks the streak of calls, and it counts
 against the limit of returns sent back like any other thing wrong with a return. It is not made while the switch is off
 (the waits are the owner's then, and no act could clear one), for a wait of a work whose cell is running (whether it

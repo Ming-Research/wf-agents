@@ -103,11 +103,6 @@ impl Reach {
     pub(crate) fn may_leave(self) -> bool {
         matches!(self, Self::ClearOrLeave | Self::Leave)
     }
-
-    /// A return that names the waits as dealt with owes an act or a reason for the wait.
-    pub(crate) fn owes(self) -> bool {
-        self != Self::Untouched
-    }
 }
 
 /// What an act of the architect can do to this wait of the work, where `answers` says whether the owner has switched on
@@ -1410,10 +1405,9 @@ mod tests {
             assert_eq!(none(&ends), (Reach::Untouched, false));
             assert_eq!(root(&ends), (Reach::Untouched, false));
         }
-        // What may be left to the owner is owed an act or a reason; only what no act touches is owed nothing.
-        assert!(Reach::Clear.owes() && !Reach::Clear.may_leave());
-        assert!(Reach::ClearOrLeave.owes() && Reach::ClearOrLeave.may_leave());
-        assert!(Reach::Leave.owes() && Reach::Leave.may_leave() && !Reach::Leave.ends());
-        assert!(!Reach::Untouched.owes() && !Reach::Untouched.may_leave() && !Reach::Untouched.ends());
+        assert!(!Reach::Clear.may_leave());
+        assert!(Reach::ClearOrLeave.may_leave());
+        assert!(Reach::Leave.may_leave() && !Reach::Leave.ends());
+        assert!(!Reach::Untouched.may_leave() && !Reach::Untouched.ends());
     }
 }
