@@ -2059,13 +2059,18 @@ export function mountTimeline(host, db, request, openDetails) {
     visibleIssues,
     allCauses = false,
     chosenCause = null;
-  const issueColors = [C[0], 'var(--return-line)', C[1], C[2]];
-  const issueDash = (j) => (j === 1 ? '5 3' : '');
+  const issueColors = [
+    'var(--red)',
+    'var(--system-return)',
+    'var(--system-fast-failure)',
+    'var(--system-full-failure)',
+  ];
+  const issueDash = (j) => (j === 1 ? '5 3' : j === 3 ? '2 3' : '');
   function pointSymbol(j, x, y, r, colors = issueColors) {
     const c = colors[j];
-    if (c === C[0]) return circle(x, y, r, c);
+    if (c === C[0] || c === issueColors[0]) return circle(x, y, r, c);
     if (c === C[5]) return circle(x, y, r * 1.15, c) + circle(x, y, r * 0.5, 'var(--card)');
-    if (c === 'var(--return-line)' || c === C[3])
+    if (c === issueColors[1] || c === C[3])
       return path(
         'M' +
           x +
@@ -2091,7 +2096,7 @@ export function mountTimeline(host, db, request, openDetails) {
       );
     if (c === C[4])
       return path('M' + x + ' ' + (y + r * 1.3) + 'l' + r * 1.25 + ' -' + r * 2.3 + 'h-' + r * 2.5 + 'Z', c, 0, '', c);
-    if (c === C[1]) return rect(x - r, y - r, 2 * r, 2 * r, c);
+    if (c === C[1] || c === issueColors[2]) return rect(x - r, y - r, 2 * r, 2 * r, c);
     return path('M' + x + ' ' + (y - r * 1.3) + 'l' + r * 1.25 + ' ' + r * 2.3 + 'h-' + r * 2.5 + 'Z', c, 0, '', c);
   }
   // Place each count beside its point. Use both sides at a crossing, then spread close labels vertically.
@@ -2328,7 +2333,7 @@ export function mountTimeline(host, db, request, openDetails) {
         const span = (length * part.length) / max,
           gap = Math.min(2, span * 0.12);
         tr.parts.push([at, at + span, part, w]);
-        html += rect(at, mid - 8, span - gap, 16, w === null ? blue : 'var(--accent-text)', w === null ? 0.24 : 1);
+        html += rect(at, mid - 8, span - gap, 16, w === null ? blue : 'var(--red-text)', w === null ? 0.24 : 1);
         const t = w === null ? affected(part) + labels.works : 'W' + w + (part.length > 1 ? ' × ' + part.length : '');
         if (span > t.length * 7 + 13)
           html += text(at + 6, mid + 4, t, 'start', 'segment-label', w === null ? ink : 'var(--card)');

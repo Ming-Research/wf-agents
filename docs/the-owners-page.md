@@ -80,7 +80,8 @@ and those of its look.
     the-engines-own-load-is-sampled-each-minute-and-what-records-hold-is-not); its monitors and its curves are still to
     be built.
 
-14. The lines of every chart of numbers take their colours in one order of hues (Article 8).
+14. The charts use a consistent order of colours. Failures and retries use warm reds, with different marks
+    and line patterns for the causes. In the dark theme a white guide stays distinct from every series (Article 8).
 
 ## The settings
 

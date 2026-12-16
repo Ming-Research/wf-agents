@@ -197,11 +197,11 @@ main > section,
   touch-action: none;
 }
 .chart-guide .solid {
-  stroke: var(--accent);
+  stroke: var(--system-guide);
   stroke-width: var(--system-pointer);
 }
 .chart-guide .grip-mark {
-  fill: var(--accent);
+  fill: var(--system-guide);
   stroke: var(--card);
   stroke-width: var(--hairline);
 }
@@ -518,8 +518,13 @@ details p {
     margin-right: var(--space-4);
   }
 }
+#issues {
+  --measure: var(--red);
+}
+#issues h2 {
+  color: var(--red-text);
+}
 #alarms {
-  --return-line: color-mix(in srgb, color-mix(in oklch, var(--flow-line-1) 55%, var(--flow-line-5)) 74%, var(--text));
   display: grid;
   grid-template-columns: var(--monitor-left) minmax(0, 1fr) var(--monitor-right);
 }

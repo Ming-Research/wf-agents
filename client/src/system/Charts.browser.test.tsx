@@ -93,6 +93,23 @@ it('keeps the System time and work guides independent across reports', async () 
     const curves = at('merge-plot').querySelectorAll('path.curve');
     expect(curves).toHaveLength(6);
     for (const curve of curves) expect(curve.getAttribute('d')).toMatch(/^M[^M]*L/);
+    // Even when the owner changes the accent, the selected work and time
+    // stand out from the data in dark mode. Keep the four series distinct.
+    const doc = document.documentElement;
+    const theme = doc.getAttribute('data-theme');
+    try {
+      doc.dataset.theme = 'dark';
+      const fixed = chart.querySelectorAll('.chart-guide .solid');
+      for (const line of fixed) expect(getComputedStyle(line).stroke).toBe('rgb(255, 255, 255)');
+      for (const mode of ['dark', 'light']) {
+        doc.dataset.theme = mode;
+        const strokes = Array.from(at('issue-plot').querySelectorAll('path.curve'), (line) => getComputedStyle(line).stroke);
+        expect(new Set(strokes).size).toBe(4);
+      }
+    } finally {
+      if (theme === null) doc.removeAttribute('data-theme');
+      else doc.setAttribute('data-theme', theme);
+    }
     const time = guide('activity');
     const work = guide('merge');
     step('activity');
