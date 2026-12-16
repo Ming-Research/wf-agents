@@ -1,0 +1,220 @@
+diff --git a/client/src/guard/parse.probe-worker.mjs b/client/src/guard/parse.probe-worker.mjs
+index 65ba8c8ba0..9434cacc4d 100644
+--- a/client/src/guard/parse.probe-worker.mjs
++++ b/client/src/guard/parse.probe-worker.mjs
+@@ -14,7 +14,16 @@ const timed = async (name, load) => {
+   return module;
+ };
+ 
+-if (workerData.way === 'load') {
++if (workerData.way === 'tstree') {
++  const { default: ts } = await timed('typescript', () => import('typescript'));
++  const { floor } = await timed('floor', () => import(`${workerData.dir}tstree.probe-floor.mjs`));
++  const loaded = performance.now() - began;
++  let found = 0;
++  for (const path of workerData.files) {
++    found += floor(ts, path, readFileSync(join(workerData.root, path), 'utf8')).comments.length;
++  }
++  parentPort.postMessage({ loads, loaded, ms: performance.now() - began, found });
++} else if (workerData.way === 'load') {
+   await timed('typescript', () => import('typescript'));
+   await timed('eslint', () => import('eslint'));
+   await timed('typescript-eslint', () => import('typescript-eslint'));
+diff --git a/client/src/guard/tstree.probe-floor.mjs b/client/src/guard/tstree.probe-floor.mjs
+new file mode 100644
+index 0000000000..52779eaf91
+--- /dev/null
++++ b/client/src/guard/tstree.probe-floor.mjs
+@@ -0,0 +1,76 @@
++// Measurement only, never merged (work 1350): the least a guard that reads TypeScript's own tree must do for a source:
++// parse it with each node's parent set, walk every node, and find its comments, which TypeScript's tree does not list,
++// as every `//` and `/*` outside a literal of the tree (a string, a template's parts, a regular expression, the text of
++// a JSX element) and outside an earlier comment.
++
++const TERMINATOR = new RegExp(`[\\n\\r${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
++
++function kindOf(ts, path) {
++  if (path.endsWith('.tsx')) return ts.ScriptKind.TSX;
++  if (path.endsWith('.ts')) return ts.ScriptKind.TS;
++  return ts.ScriptKind.JSX;
++}
++
++// The comments of `text`, each as [type, start, end, value], given the ranges of the tree's literals in the order of
++// their starts.
++export function commentsOf(text, literals) {
++  const out = [];
++  let i = 0;
++  if (text.startsWith('#!')) {
++    TERMINATOR.lastIndex = 0;
++    i = TERMINATOR.test(text) ? TERMINATOR.lastIndex - 1 : text.length;
++  }
++  let r = 0;
++  for (;;) {
++    const slash = text.indexOf('/', i);
++    if (slash < 0) break;
++    while (r < literals.length && literals[r][1] <= slash) r += 1;
++    if (r < literals.length && literals[r][0] <= slash) {
++      i = literals[r][1];
++      continue;
++    }
++    const next = text.charCodeAt(slash + 1);
++    if (next === 47) {
++      TERMINATOR.lastIndex = slash;
++      const end = TERMINATOR.test(text) ? TERMINATOR.lastIndex - 1 : text.length;
++      out.push(['Line', slash, end, text.slice(slash + 2, end)]);
++      i = end;
++    } else if (next === 42) {
++      const close = text.indexOf('*/', slash + 2);
++      const end = close < 0 ? text.length : close + 2;
++      out.push(['Block', slash, end, text.slice(slash + 2, end - 2)]);
++      i = end;
++    } else {
++      i = slash + 1;
++    }
++  }
++  return out;
++}
++
++// Parses, walks and finds the comments of one source: how many nodes it has, and its comments.
++export function floor(ts, path, text) {
++  const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kindOf(ts, path));
++  const literal = new Set([
++    ts.SyntaxKind.StringLiteral,
++    ts.SyntaxKind.NoSubstitutionTemplateLiteral,
++    ts.SyntaxKind.TemplateHead,
++    ts.SyntaxKind.TemplateMiddle,
++    ts.SyntaxKind.TemplateTail,
++    ts.SyntaxKind.RegularExpressionLiteral,
++    ts.SyntaxKind.JsxText,
++  ]);
++  const literals = [];
++  let nodes = 0;
++  const visit = (node) => {
++    nodes += 1;
++    if (literal.has(node.kind)) {
++      const start = node.kind === ts.SyntaxKind.JsxText ? node.pos : ts.skipTrivia(text, node.pos);
++      literals.push([start, node.end]);
++    }
++    ts.forEachChild(node, visit);
++  };
++  visit(file);
++  literals.sort((a, b) => a[0] - b[0]);
++  const broken = file.parseDiagnostics.length > 0;
++  return { nodes, comments: commentsOf(text, literals), broken, lines: file.getLineStarts().length };
++}
+diff --git a/client/src/guard/tstree.probe.test.ts b/client/src/guard/tstree.probe.test.ts
+new file mode 100644
+index 0000000000..cf65032095
+--- /dev/null
++++ b/client/src/guard/tstree.probe.test.ts
+@@ -0,0 +1,110 @@
++// Measurement only, never merged (work 1350): the least a guard that reads TypeScript's own tree, and not ESLint's, must
++// spend on the page's sources (`tstree.probe-floor.mjs`), warm in the test's thread and cold in a worker of its own,
++// alternating with the guard as it is; and whether the comments it finds are those typescript-estree finds, in every
++// script of the page, its tests included. One test, which fails with its readings. It first waits for the page's
++// guard, which a request runs beside it, to end.
++
++import { execFileSync } from 'node:child_process';
++import { readFileSync } from 'node:fs';
++import { dirname, join, resolve } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { Worker } from 'node:worker_threads';
++
++import { parse as estreeParse } from '@typescript-eslint/typescript-estree';
++import { parse as toml } from 'smol-toml';
++import ts from 'typescript';
++import { describe, it } from 'vitest';
++
++import { floor } from './tstree.probe-floor.mjs';
++
++const LEFT_BE = [
++  'client/src/words.ts',
++  'client/src/works/words.ts',
++  'client/src/console/mock.ts',
++  'client/src/console/fake.ts',
++  'client/src/console/architect.fixtures.ts',
++  'client/src/console/replies.fixtures.ts',
++  'client/src/system/settings/harness.tsx',
++  'client/src/no-unstubbed-fetch.ts',
++];
++const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
++const EXTENSIONS = ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs'];
++
++function listed(specs: string[]): string[] {
++  const out = execFileSync('git', ['-C', ROOT, 'ls-files', '-z', '--', ...specs], { encoding: 'utf8', maxBuffer: 64 << 20 });
++  return out.split('\0').filter((name) => name !== '');
++}
++
++function guardSources(): string[] {
++  const table = toml(readFileSync(join(ROOT, 'wf-agents.toml'), 'utf8')) as unknown as { tests: { paths: string[] } };
++  const excluding = (spec: string): string => {
++    const open = spec.startsWith(':(') ? spec.indexOf(')') : -1;
++    return open < 0 ? `:(exclude)${spec}` : `:(exclude,${spec.slice(2, open)})${spec.slice(open + 1)}`;
++  };
++  return listed([...EXTENSIONS.map((e) => `:(glob)client/**/*.${e}`), ...table.tests.paths.map(excluding)]);
++}
++
++interface Result { loads: Record<string, number>; loaded: number; ms: number; found: number }
++
++describe('probe', () => {
++  it('the floor of a guard that reads the TypeScript tree', { timeout: 600_000 }, async () => {
++    await new Promise((done) => setTimeout(done, 8000));
++    const lines: string[] = [`node ${process.version} typescript ${ts.version}`];
++    const texts: [string, string][] = guardSources().map((p) => [p, readFileSync(join(ROOT, p), 'utf8')]);
++    lines.push(`guard sources ${texts.length} characters ${texts.reduce((n, [, t]) => n + t.length, 0)}`);
++    for (const round of [0, 1, 2]) {
++      let began = performance.now();
++      for (const [path, text] of texts) ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false);
++      lines.push(`round ${round} createSourceFile, no parents, ms ${(performance.now() - began).toFixed(1)}`);
++      began = performance.now();
++      let nodes = 0;
++      let comments = 0;
++      for (const [path, text] of texts) {
++        const f = floor(ts, path, text);
++        nodes += f.nodes;
++        comments += f.comments.length;
++      }
++      lines.push(`round ${round} floor (parents, walk, comments) ms ${(performance.now() - began).toFixed(1)} nodes ${nodes} comments ${comments}`);
++    }
++
++    const worker = (way: string): Promise<Result> =>
++      new Promise<Result>((done, failed) => {
++        const w = new Worker(new URL('./parse.probe-worker.mjs', import.meta.url), {
++          workerData: { way, files: texts.map(([p]) => p), root: ROOT, dir: new URL('.', import.meta.url).href, left: LEFT_BE },
++        });
++        w.once('message', (r: Result) => done(r));
++        w.once('error', failed);
++      });
++    for (const round of [0, 1, 2]) {
++      for (const way of ['guard', 'tstree']) {
++        const began = performance.now();
++        const r = await worker(way);
++        const loads = Object.entries(r.loads).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(' ');
++        lines.push(`cold round ${round} ${way} ms ${(performance.now() - began).toFixed(1)} loaded ${r.loaded.toFixed(0)} found ${r.found} loads ${loads}`);
++      }
++    }
++
++    const all = listed(EXTENSIONS.map((e) => `:(glob)client/**/*.${e}`));
++    let differ = 0;
++    let total = 0;
++    let broken = 0;
++    const firsts: string[] = [];
++    for (const path of all) {
++      const text = readFileSync(join(ROOT, path), 'utf8');
++      const ours = floor(ts, path, text);
++      if (ours.broken) broken += 1;
++      const theirs = estreeParse(text, { filePath: path, jsx: true, range: true, comment: true }).comments ?? [];
++      const a = ours.comments.map(([type, start, end, value]) => `${type}:${start}:${end}:${value}`);
++      const b = theirs.map((c) => `${c.type}:${c.range[0]}:${c.range[1]}:${c.value}`);
++      total += b.length;
++      if (JSON.stringify(a) !== JSON.stringify(b)) {
++        differ += 1;
++        const at = a.findIndex((x, i) => x !== b[i]);
++        if (firsts.length < 10) firsts.push(`${path} ours ${a.length} theirs ${b.length} first ${at}: ${a[at]?.slice(0, 80)} // ${b[at]?.slice(0, 80)}`);
++      }
++    }
++    lines.push(`comments: scripts ${all.length} comments of typescript-estree ${total} files that differ ${differ} files with parse diagnostics ${broken}`);
++    lines.push(...firsts);
++    throw new Error(`probe readings\n${lines.join('\n')}`);
++  });
++});

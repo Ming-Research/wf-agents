@@ -145,8 +145,9 @@ Leaving JSDoc unparsed changed the parse by 1 to 3 in a hundred, inside the swin
 On 2026-12-15, on GitHub's runner of the fast workflow: the store's tests that build a file of an earlier version
 spend nearly all of that build in syncing each statement of the migrations, which their helpers run outside a
 transaction, and one transaction cuts it to about a ninth; the Rust guard of defaults is its scans, which four threads
-make 2.5 times faster with the same scan of every source; the page's guard is the TypeScript parser's time and its
-warming, which neither workers nor leaving JSDoc unparsed shortens.
+make 2.5 times faster with the same scan of every source; the page's guard is the parse (`parseForESLint`) and its
+warming, which neither workers nor leaving JSDoc unparsed shortens. Of that parse, TypeScript's own is a tenth; the rest
+is typescript-estree's tree, its tokens and its scopes (`research/page-guard-and-old-numbering-test-measured.md`).
 
 ## After the change (the work of #1332)
 

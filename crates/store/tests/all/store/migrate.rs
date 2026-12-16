@@ -168,10 +168,17 @@ fn to_the_old_numbering(file: &Connection, done: usize) {
 }
 
 // A file with the version v has done the first v - 1 migrations: opened, it is given those names and no more, so that
-// it is brought to what a new file is by the rest. One given a name too many leaves a migration undone, and one given
-// a name too few does one again, which fails. The same from every version there is, the last among them. One file is
-// brought from the first schema through the versions in turn, and each old file is a copy of it as it stood at its
-// version, so that each migration runs once to make them all.
+// it is brought to what a new file is by the rest, and the copy taken is the file as it was. Two files are opened
+// through the store, because each opening runs every migration the file lacks and costs more with each migration added:
+// one that has done 16, which brings the four migrations that carry a step of the store after the bridge in the
+// opening's one transaction, and so fails where the bridge gives a set other than the names it records; and one that
+// has done 49, the last version of the old numbering and the file the installation had, where the copy is taken at the
+// end of the old numbering. The names each version is given and the version's table taken away, for every version
+// there is, are held by `each_version_of_the_old_numbering_is_given_the_first_names_before_it_and_no_other`; the
+// opening of a file of the first version, its copy and its second opening by
+// `a_file_that_lacks_migrations_is_copied_whole_before_it_is_migrated`; and the way from each migration to the current
+// schema by `a_file_before_each_of_the_migrations_is_brought_to_the_current_one_as_it_is_opened`. One file is brought
+// from the first schema through the versions in turn, and each old file is a copy of it as it stood at its version.
 #[test]
 fn a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_of_that_version_had_done() {
     let new = Db::new();
@@ -179,7 +186,7 @@ fn a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_
     let current = shape(&new.path);
     let through = Db::new();
     let brought = first_schema(&through.path);
-    for done_before in [0, 1, 19, 40, 47, 48, 49] {
+    for done_before in [16, 49] {
         brought_before(&brought, done_before);
         let old = Db::new();
         std::fs::copy(&through.path, &old.path).expect("the file is copied");
@@ -187,8 +194,9 @@ fn a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_
         let before = dump(&old.path);
         old.open();
         assert_eq!(done(&old.path), all_migrations(), "from {done_before} done");
+        let kept = dump(&old.path);
         assert!(
-            !dump(&old.path).contains_key("schema_version"),
+            !kept.contains_key("schema_version"),
             "from {done_before} done the version is still there"
         );
         assert_eq!(shape(&old.path), current, "from {done_before} done");
@@ -203,7 +211,6 @@ fn a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_
         );
         assert_eq!(dump(&copies[0]), before, "from {done_before} done");
         // Opened again it is as it is.
-        let kept = dump(&old.path);
         old.open();
         assert_eq!(dump(&old.path), kept, "from {done_before} done, opened again");
     }

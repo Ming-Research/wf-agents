@@ -1,0 +1,424 @@
+diff --git a/client/src/guard/parse.probe-worker.mjs b/client/src/guard/parse.probe-worker.mjs
+new file mode 100644
+index 0000000000..65ba8c8ba0
+--- /dev/null
++++ b/client/src/guard/parse.probe-worker.mjs
+@@ -0,0 +1,68 @@
++// Measurement only, never merged (work 1350): a worker that loads the guard's parser and rules anew and scans the page's
++// sources as the guard does, by the way it is given, and says how long its loading and its whole took.
++
++import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { parentPort, workerData } from 'node:worker_threads';
++
++const began = performance.now();
++const loads = {};
++const timed = async (name, load) => {
++  const t = performance.now();
++  const module = await load();
++  loads[name] = performance.now() - t;
++  return module;
++};
++
++if (workerData.way === 'load') {
++  await timed('typescript', () => import('typescript'));
++  await timed('eslint', () => import('eslint'));
++  await timed('typescript-eslint', () => import('typescript-eslint'));
++  parentPort.postMessage({ loads, loaded: 0, ms: performance.now() - began, found: 0 });
++} else {
++  const { Linter } = await timed('eslint', () => import('eslint'));
++  let parser;
++  if (workerData.way === 'guard') {
++    parser = (await timed('typescript-eslint', () => import('typescript-eslint'))).default.parser;
++  } else {
++    const { parse } = await timed('typescript-estree', () => import('@typescript-eslint/typescript-estree'));
++    const { visitorKeys } = await timed('visitor-keys', () => import('@typescript-eslint/visitor-keys'));
++    parser = {
++      meta: { name: 'probe-estree' },
++      parseForESLint: (code, options) => ({
++        ast: parse(code, {
++          filePath: options.filePath,
++          jsx: options.ecmaFeatures?.jsx === true,
++          loc: true,
++          range: true,
++          tokens: true,
++          comment: true,
++        }),
++        visitorKeys,
++      }),
++    };
++  }
++  const rules = {
++    'default-reason': (await import(`${workerData.dir}default-reason.ts`)).defaultReason,
++    'words-in-the-catalogue': (await import(`${workerData.dir}words-in-the-catalogue.ts`)).wordsInTheCatalogue,
++    'kept-text-fields': (await import(`${workerData.dir}kept-text-fields.ts`)).keptTextFields,
++  };
++  const loaded = performance.now() - began;
++  const configs = [
++    {
++      files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
++      languageOptions: { parser, parserOptions: { ecmaFeatures: { jsx: true } } },
++      linterOptions: { noInlineConfig: true },
++      plugins: { wf: { rules } },
++      rules: { 'wf/default-reason': 'error' },
++    },
++    { files: ['client/src/**'], ignores: ['client/src/guard/**', ...workerData.left], rules: { 'wf/words-in-the-catalogue': 'error' } },
++    { files: ['client/src/**'], rules: { 'wf/kept-text-fields': 'error' } },
++  ];
++  const linter = new Linter({ configType: 'flat', cwd: workerData.root });
++  let found = 0;
++  for (const path of workerData.files) {
++    found += linter.verify(readFileSync(join(workerData.root, path), 'utf8'), configs, { filename: path }).length;
++  }
++  parentPort.postMessage({ loads, loaded, ms: performance.now() - began, found });
++}
+diff --git a/client/src/guard/parse.probe.test.ts b/client/src/guard/parse.probe.test.ts
+new file mode 100644
+index 0000000000..0e725baa97
+--- /dev/null
++++ b/client/src/guard/parse.probe.test.ts
+@@ -0,0 +1,229 @@
++// Measurement only, never merged (work 1350): where the time of the page's guard goes. The phases of the parse and of the
++// lint over the page's sources, warm in the test's own thread, three rounds each, the ways alternating; the guard cold in
++// a worker of its own, as it is and with a parser object of typescript-estree's `parse` whose scopes ESLint analyses
++// itself; and whether that parser object finds what the guard finds in every script of the page, its tests included,
++// with all three rules on every file. One test, which fails with its readings so that the run's result carries them. It
++// first waits for the page's guard, which a request runs beside it, to end.
++
++import { execFileSync } from 'node:child_process';
++import { readFileSync } from 'node:fs';
++import { dirname, join, resolve } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { Worker } from 'node:worker_threads';
++
++import { parse as estreeParse } from '@typescript-eslint/typescript-estree';
++import { visitorKeys } from '@typescript-eslint/visitor-keys';
++import { Linter } from 'eslint';
++import { analyze } from 'eslint-scope';
++import { parse as toml } from 'smol-toml';
++import ts from 'typescript';
++import tseslint from 'typescript-eslint';
++import { describe, it } from 'vitest';
++
++import { defaultReason } from './default-reason';
++import { keptTextFields } from './kept-text-fields';
++import { wordsInTheCatalogue } from './words-in-the-catalogue';
++
++const RULE = 'wf/default-reason';
++const WORDS = 'wf/words-in-the-catalogue';
++const DRAFTS = 'wf/kept-text-fields';
++const LEFT_BE = [
++  'client/src/words.ts',
++  'client/src/works/words.ts',
++  'client/src/console/mock.ts',
++  'client/src/console/fake.ts',
++  'client/src/console/architect.fixtures.ts',
++  'client/src/console/replies.fixtures.ts',
++  'client/src/system/settings/harness.tsx',
++  'client/src/no-unstubbed-fetch.ts',
++];
++const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
++const EXTENSIONS = ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs'];
++
++function listed(specs: string[]): string[] {
++  const out = execFileSync('git', ['-C', ROOT, 'ls-files', '-z', '--', ...specs], { encoding: 'utf8', maxBuffer: 64 << 20 });
++  return out.split('\0').filter((name) => name !== '');
++}
++
++function guardSources(): string[] {
++  const table = toml(readFileSync(join(ROOT, 'wf-agents.toml'), 'utf8')) as unknown as { tests: { paths: string[] } };
++  const excluding = (spec: string): string => {
++    const open = spec.startsWith(':(') ? spec.indexOf(')') : -1;
++    return open < 0 ? `:(exclude)${spec}` : `:(exclude,${spec.slice(2, open)})${spec.slice(open + 1)}`;
++  };
++  return listed([...EXTENSIONS.map((e) => `:(glob)client/**/*.${e}`), ...table.tests.paths.map(excluding)]);
++}
++
++const RULES = {
++  'default-reason': defaultReason,
++  'words-in-the-catalogue': wordsInTheCatalogue,
++  'kept-text-fields': keptTextFields,
++};
++
++// typescript-estree's `parse`, with the options ESLint gives a parser, and no scope analysis of its own: ESLint analyses
++// the scopes itself with eslint-scope, walking the nodes by the visitor keys given.
++const estreeParser = {
++  meta: { name: 'probe-estree' },
++  parseForESLint: (code: string, options: { filePath?: string; ecmaFeatures?: { jsx?: boolean } }) => ({
++    ast: estreeParse(code, {
++      filePath: options.filePath,
++      jsx: options.ecmaFeatures?.jsx === true,
++      loc: true,
++      range: true,
++      tokens: true,
++      comment: true,
++    }),
++    visitorKeys,
++  }),
++};
++
++const guardParser = tseslint.parser as unknown as Linter.Parser;
++
++// The guard's configuration, with this parser, and with the rules or with none.
++function guardConfigs(parser: Linter.Parser, rules: boolean): Linter.Config[] {
++  return [
++    {
++      files: EXTENSIONS.map((e) => `**/*.${e}`),
++      languageOptions: { parser, parserOptions: { ecmaFeatures: { jsx: true } } },
++      linterOptions: { noInlineConfig: true },
++      plugins: { wf: { rules: RULES } },
++      rules: rules ? { [RULE]: 'error' } : {},
++    },
++    ...(rules
++      ? [
++          { files: ['client/src/**'], ignores: ['client/src/guard/**', ...LEFT_BE], rules: { [WORDS]: 'error' as const } },
++          { files: ['client/src/**'], rules: { [DRAFTS]: 'error' as const } },
++        ]
++      : []),
++  ];
++}
++
++// All three rules on every file, so that the scripts the guard leaves be, the tests, give findings to compare.
++function everyRule(parser: Linter.Parser): Linter.Config[] {
++  return [
++    {
++      files: EXTENSIONS.map((e) => `**/*.${e}`),
++      languageOptions: { parser, parserOptions: { ecmaFeatures: { jsx: true } } },
++      linterOptions: { noInlineConfig: true },
++      plugins: { wf: { rules: RULES } },
++      rules: { [RULE]: 'error', [WORDS]: 'error', [DRAFTS]: 'error' },
++    },
++  ];
++}
++
++function kind(path: string): ts.ScriptKind {
++  if (path.endsWith('.tsx')) return ts.ScriptKind.TSX;
++  if (path.endsWith('.ts')) return ts.ScriptKind.TS;
++  return ts.ScriptKind.JSX;
++}
++
++interface Result { loads: Record<string, number>; loaded: number; ms: number; found: number }
++
++describe('probe', () => {
++  it('where the time of the page guard goes', { timeout: 600_000 }, async () => {
++    await new Promise((done) => setTimeout(done, 8000));
++    const lines: string[] = [`node ${process.version}`];
++    const texts: [string, string][] = guardSources().map((p) => [p, readFileSync(join(ROOT, p), 'utf8')]);
++    lines.push(`guard sources ${texts.length} characters ${texts.reduce((n, [, t]) => n + t.length, 0)}`);
++    const time = (label: string, round: number, run: () => void): void => {
++      const began = performance.now();
++      run();
++      lines.push(`round ${round} ${label} ms ${(performance.now() - began).toFixed(1)}`);
++    };
++    const lint = (configs: Linter.Config[]): number => {
++      const linter = new Linter({ configType: 'flat', cwd: ROOT });
++      let found = 0;
++      for (const [path, text] of texts) found += linter.verify(text, configs, { filename: path }).length;
++      return found;
++    };
++    for (const round of [0, 1, 2]) {
++      time('typescript createSourceFile', round, () => {
++        for (const [path, text] of texts) ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, kind(path));
++      });
++      time('typescript-estree parse with tokens and comments', round, () => {
++        for (const [path, text] of texts) {
++          estreeParse(text, { filePath: path, jsx: true, loc: true, range: true, tokens: true, comment: true });
++        }
++      });
++      time('typescript-estree parse without tokens, with comments', round, () => {
++        for (const [path, text] of texts) {
++          estreeParse(text, { filePath: path, jsx: true, loc: true, range: true, tokens: false, comment: true });
++        }
++      });
++      time('parseForESLint (typescript-estree and its scope manager)', round, () => {
++        for (const [path, text] of texts) {
++          tseslint.parser.parseForESLint(text, {
++            ecmaFeatures: { jsx: true },
++            filePath: path,
++            loc: true,
++            range: true,
++            tokens: true,
++            comment: true,
++            sourceType: 'module',
++            ecmaVersion: 'latest',
++          });
++        }
++      });
++      let scopes = 0;
++      for (const [path, text] of texts) {
++        const ast = estreeParse(text, { filePath: path, jsx: true, loc: true, range: true, tokens: true, comment: true });
++        const began = performance.now();
++        analyze(ast as never, { ecmaVersion: 2022, sourceType: 'module', childVisitorKeys: visitorKeys, fallback: 'iteration' });
++        scopes += performance.now() - began;
++      }
++      lines.push(`round ${round} eslint-scope analyze alone ms ${scopes.toFixed(1)}`);
++      let found = 0;
++      time('Linter no rule, the guard parser', round, () => { found = lint(guardConfigs(guardParser, false)); });
++      time('Linter no rule, estree parser', round, () => { found = lint(guardConfigs(estreeParser, false)); });
++      time('Linter three rules, the guard parser', round, () => { found = lint(guardConfigs(guardParser, true)); });
++      lines.push(`round ${round} found by the guard parser ${found}`);
++      time('Linter three rules, estree parser', round, () => { found = lint(guardConfigs(estreeParser, true)); });
++      lines.push(`round ${round} found by the estree parser ${found}`);
++    }
++
++    const worker = (way: string): Promise<Result> =>
++      new Promise<Result>((done, failed) => {
++        const w = new Worker(new URL('./parse.probe-worker.mjs', import.meta.url), {
++          workerData: { way, files: texts.map(([p]) => p), root: ROOT, dir: new URL('.', import.meta.url).href, left: LEFT_BE },
++        });
++        w.once('message', (r: Result) => done(r));
++        w.once('error', failed);
++      });
++    for (const round of [0, 1, 2]) {
++      for (const way of ['load', 'guard', 'estree']) {
++        const began = performance.now();
++        const r = await worker(way);
++        const loads = Object.entries(r.loads).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(' ');
++        lines.push(
++          `cold round ${round} ${way} ms ${(performance.now() - began).toFixed(1)} loaded ${r.loaded.toFixed(0)} found ${r.found} loads ${loads}`,
++        );
++      }
++    }
++
++    const all = listed(EXTENSIONS.map((e) => `:(glob)client/**/*.${e}`));
++    let differ = 0;
++    let findings = 0;
++    const firsts: string[] = [];
++    const seen = (configs: Linter.Config[], path: string, text: string): string[] =>
++      new Linter({ configType: 'flat', cwd: ROOT })
++        .verify(text, configs, { filename: path })
++        .filter((m) => m.fatal === true || [RULE, WORDS, DRAFTS].includes(m.ruleId ?? ''))
++        .map((m) => `${m.ruleId}:${m.line}:${m.column}:${m.endLine}:${m.endColumn}:${m.fatal === true}:${m.message}`);
++    for (const path of all) {
++      const text = readFileSync(join(ROOT, path), 'utf8');
++      const a = seen(everyRule(guardParser), path, text);
++      const b = seen(everyRule(estreeParser), path, text);
++      findings += a.length;
++      if (JSON.stringify(a) !== JSON.stringify(b)) {
++        differ += 1;
++        if (firsts.length < 10) firsts.push(`${path}: ${a.slice(0, 2).join(' | ')} // ${b.slice(0, 2).join(' | ')}`);
++      }
++    }
++    const broken = ['const x = ;\n', 'export const F = () => <p>;\n'].map(
++      (code) => `${seen(everyRule(guardParser), 'a.tsx', code).join(' ')} // ${seen(everyRule(estreeParser), 'a.tsx', code).join(' ')}`,
++    );
++    lines.push(`equal: scripts ${all.length} findings of the guard parser ${findings} files that differ ${differ}`);
++    lines.push(...firsts, ...broken);
++    throw new Error(`probe readings\n${lines.join('\n')}`);
++  });
++});
+diff --git a/crates/store/tests/all/store/migrate.rs b/crates/store/tests/all/store/migrate.rs
+index aa4d1b9172..f94b1892cb 100644
+--- a/crates/store/tests/all/store/migrate.rs
++++ b/crates/store/tests/all/store/migrate.rs
+@@ -332,3 +332,110 @@ fn the_steps_that_go_with_migrations_are_those_of_four_of_the_first_migrations()
+         .collect();
+     assert_eq!(with_a_step, expected);
+ }
++
++// Measurement only, never merged (work 1350): the phases of the test above, three rounds in one process, with the chain
++// alone (the bridge and the migrations after it, in one transaction, on a second copy) and `VACUUM INTO` alone (of a
++// third) timed beside the store's opening, so that the opening is told apart. Fails with its readings.
++#[test]
++fn probe_phases_of_the_test_of_the_old_numbering() {
++    use std::time::Instant;
++    std::thread::sleep(std::time::Duration::from_secs(3));
++    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
++    let names = [
++        "through",
++        "copy_and_number",
++        "chain_alone",
++        "vacuum_alone",
++        "dump_before",
++        "open",
++        "done",
++        "dump_no_version",
++        "shape",
++        "dump_copy",
++        "dump_kept",
++        "open_again_and_dump",
++    ];
++    let mut lines = vec![format!("migrations {}", all_migrations().len())];
++    for round in 0..3 {
++        let whole = Instant::now();
++        let t = Instant::now();
++        let new = Db::new();
++        new.open();
++        let open_new = ms(t);
++        let t = Instant::now();
++        let current = shape(&new.path);
++        let shape_new = ms(t);
++        let t = Instant::now();
++        let through = Db::new();
++        let brought = first_schema(&through.path);
++        let first = ms(t);
++        lines.push(format!(
++            "round {round} open_new {open_new:.1} shape_new {shape_new:.1} first_schema {first:.1} tables {}",
++            current.len()
++        ));
++        let mut sums = [0.0f64; 12];
++        for done_before in [0, 1, 19, 40, 47, 48, 49] {
++            let mut p = [0.0f64; 12];
++            let t = Instant::now();
++            brought_before(&brought, done_before);
++            p[0] = ms(t);
++            let t = Instant::now();
++            let old = Db::new();
++            std::fs::copy(&through.path, &old.path).expect("the file is copied");
++            to_the_old_numbering(&Connection::open(&old.path).expect("the database opens"), done_before);
++            p[1] = ms(t);
++            let twin = Db::new();
++            std::fs::copy(&old.path, &twin.path).expect("the file is copied");
++            let t = Instant::now();
++            bring_in_one_transaction(&Connection::open(&twin.path).expect("the database opens"), None);
++            p[2] = ms(t);
++            let t = Instant::now();
++            Connection::open(&old.path)
++                .expect("the database opens")
++                .execute(
++                    "VACUUM INTO ?1",
++                    [twin.path.with_file_name("vacuumed.sqlite").to_string_lossy()],
++                )
++                .expect("the copy is taken");
++            p[3] = ms(t);
++            let t = Instant::now();
++            let before = dump(&old.path);
++            p[4] = ms(t);
++            let t = Instant::now();
++            old.open();
++            p[5] = ms(t);
++            let t = Instant::now();
++            assert_eq!(done(&old.path), all_migrations(), "from {done_before} done");
++            p[6] = ms(t);
++            let t = Instant::now();
++            assert!(!dump(&old.path).contains_key("schema_version"));
++            p[7] = ms(t);
++            let t = Instant::now();
++            assert_eq!(shape(&old.path), current, "from {done_before} done");
++            p[8] = ms(t);
++            let t = Instant::now();
++            let copies = before_migration::copies(&before_migration::dir(&old.path)).expect("the copies are listed");
++            assert_eq!(dump(&copies[0]), before, "from {done_before} done");
++            p[9] = ms(t);
++            let t = Instant::now();
++            let kept = dump(&old.path);
++            p[10] = ms(t);
++            let t = Instant::now();
++            old.open();
++            assert_eq!(dump(&old.path), kept, "from {done_before} done, opened again");
++            p[11] = ms(t);
++            let each: Vec<String> = names.iter().zip(p).map(|(n, v)| format!("{n} {v:.1}")).collect();
++            lines.push(format!("round {round} stop {done_before}: {}", each.join(", ")));
++            for (s, v) in sums.iter_mut().zip(p) {
++                *s += v;
++            }
++        }
++        let each: Vec<String> = names.iter().zip(sums).map(|(n, v)| format!("{n} {v:.1}")).collect();
++        lines.push(format!(
++            "round {round} sums: {}; whole {:.1}",
++            each.join(", "),
++            ms(whole)
++        ));
++    }
++    panic!("probe readings\n{}", lines.join("\n"));
++}
