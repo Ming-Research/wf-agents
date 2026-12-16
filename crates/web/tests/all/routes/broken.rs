@@ -21,10 +21,16 @@ use crate::routes::{
     trial_script,
 };
 
-/// A store that gives the first work as the store keeps it, but for the rounds' given texts, which it says were never
-/// kept: the work's rounds then cannot be read into its summary. It changes nothing in what it keeps.
+/// What the store cannot give of the first work's rounds.
+enum MissingRoundData {
+    Given,
+    Times,
+}
+
+/// A store that gives the first work without one part needed to read its rounds.
 struct Unreadable {
     store: Store,
+    missing: MissingRoundData,
 }
 
 impl Storage for Unreadable {
@@ -77,7 +83,10 @@ impl Storage for Unreadable {
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         let mut loaded = self.store.load(work)?;
         if work == WorkNumber(2) {
-            loaded.given.clear();
+            match self.missing {
+                MissingRoundData::Given => loaded.given.clear(),
+                MissingRoundData::Times => loaded.moments.clear(),
+            }
         }
         Ok(loaded)
     }
@@ -459,7 +468,13 @@ fn store_of(unreadable: bool) -> (Box<dyn Storage + Send>, tempfile::TempDir) {
     kept(&path);
     let store = Store::open(&path).unwrap();
     match unreadable {
-        true => (Box::new(Unreadable { store }), dir),
+        true => (
+            Box::new(Unreadable {
+                store,
+                missing: MissingRoundData::Given,
+            }),
+            dir,
+        ),
         false => (Box::new(store), dir),
     }
 }
@@ -470,6 +485,38 @@ async fn items_of(unreadable: bool) -> Value {
     let (store, dir) = store_of(unreadable);
     let running = running_on(store, dir);
     get_json(&running.router, "/api/v1/items").await
+}
+
+/// The first work is held at fault with this reason, and its startup observation also reaches the planner.
+async fn check_held_fault(router: &axum::Router, reason: &str, unreadable: bool) {
+    let items = get_json(router, "/api/v1/items").await;
+    let attention = get_json(router, "/api/v1/attention").await;
+    let work = &items["items"][1]["work"];
+    let now = &work["now"];
+    let lines = attention["lines"].as_array().unwrap();
+    let first_work = |kind: &str| {
+        lines
+            .iter()
+            .find(|line| line["of"]["work"] == 2 && line["kind"] == kind)
+    };
+    let words = now["words"].as_str().unwrap_or_default();
+    assert_eq!(
+        (
+            now["kind"].as_str(),
+            words.contains(reason),
+            work["unreadable"].as_bool().unwrap_or(false),
+            first_work("fault").map(|line| &line["now"]),
+            first_work("observed").and_then(|line| line["title"].as_str()),
+        ),
+        (
+            Some("fault"),
+            true,
+            unreadable,
+            Some(now),
+            Some("A work the engine could not hold")
+        ),
+        "item: {now}; attention: {attention}"
+    );
 }
 
 // The engine holds a work at fault when a round's recorded flow version lacks its cell. The owner's item and the
@@ -507,24 +554,22 @@ async fn a_round_whose_flow_version_lacks_its_cell_is_reported_on_the_item_and_i
     let store = Store::open(path).unwrap();
     let carriers = Scripted::new(trial_script()).carriers(&projects());
     let running = running_flow(Box::new(store), dir, carriers, &source);
-    let items = get_json(&running.router, "/api/v1/items").await;
-    let attention = get_json(&running.router, "/api/v1/attention").await;
-    let item_now = &items["items"][1]["work"]["now"];
-    let line = attention["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|line| line["of"]["work"] == 2 && line["kind"] == "fault");
-    let words = item_now["words"].as_str().unwrap_or_default();
-    assert_eq!(
-        (
-            item_now["kind"].as_str(),
-            words.contains("the cell one of its rounds began on"),
-            line.map(|line| &line["now"]),
-        ),
-        (Some("fault"), true, Some(item_now)),
-        "item: {item_now}; attention: {attention}"
-    );
+    check_held_fault(&running.router, "the cell one of its rounds began on", false).await;
+}
+
+// With the round time missing, the rest of the summary cannot be read. The item and attention can still say why
+// the driver stopped the work.
+#[tokio::test(start_paused = true)]
+async fn a_round_without_its_time_is_reported_as_a_known_fault_on_the_item_and_in_attention() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    kept(&path);
+    let store = Unreadable {
+        store: Store::open(path).unwrap(),
+        missing: MissingRoundData::Times,
+    };
+    let running = running_on(Box::new(store), dir);
+    check_held_fault(&running.router, "the time of one of its rounds", true).await;
 }
 
 // Where the first work's rounds cannot be read, the items are still given: it says its state is broken, unreadable, with
@@ -648,6 +693,7 @@ async fn a_broken_work_is_worked_out_once_until_what_it_is_made_from_changes() {
     kept(&path);
     let store = Unreadable {
         store: Store::open(&path).unwrap(),
+        missing: MissingRoundData::Given,
     };
     let carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     let (running, cache, _) = running_kept(
