@@ -3273,6 +3273,77 @@ fn a_nightly_workflow_that_fails_on_main_tells_the_architect_once() {
     assert_eq!(told(&h, ours), wanted, "told once");
 }
 
+#[test]
+fn adding_a_root_reissues_a_query_once_when_two_notices_reach_the_architect() {
+    let mut db = Db::new();
+    db.results_not_kept.insert("query".into());
+    let mut h = H::with_db(db, vec![project_architect(false)], slots_of(SLOTS), None);
+    let (_, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    assert_eq!(h.round(ours).1, "K1");
+    let calls = h.returns(ours, Came::asks(vec![tool("query")]));
+    let [
+        Todo {
+            effect: Effect::Halt { halt, .. },
+            ..
+        },
+    ] = calls.as_slice()
+    else {
+        panic!("the architect asked one query: {calls:?}");
+    };
+    h.on(
+        ours,
+        Event::Paused {
+            by: Pauser::Person,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+
+    // The result is held in memory. Inspect the driver's replay batches directly.
+    h.checking = false;
+    assert!(h.answer(ours, *halt).is_empty());
+    assert!(h.reopen().is_empty());
+    let now = h.now();
+    let resumed = h
+        .dm()
+        .happened(now, ours, Event::Resumed)
+        .expect("the architect resumes");
+    assert_eq!(resumed, calls);
+
+    let workflows = ["nightly.yml".to_string(), "weekly.yml".to_string()];
+    h.dm().declare_nightly(PROJECT, &workflows);
+    for (workflow, run) in workflows.iter().zip([1, 2]) {
+        assert!(
+            h.dm()
+                .keep_nightly(nightly_failed(workflow, run, now.0))
+                .expect("the reading is kept")
+        );
+    }
+    let now = h.now();
+    let (_, _, todos, _) = h
+        .dm()
+        .add(
+            now,
+            NewItem {
+                flow: "architect".into(),
+                ..root("two")
+            },
+            &Actor::Owner,
+        )
+        .expect("the other project's root is added");
+    assert_eq!(
+        told(&h, ours),
+        [
+            "The nightly workflow nightly.yml failed on main, in the run https://github.example/runs/1.",
+            "The nightly workflow weekly.yml failed on main, in the run https://github.example/runs/2.",
+        ],
+    );
+    assert_eq!(todos, calls, "both notices leave one query to be recovered");
+}
+
 // A run woken by the owner's words has no wait entry in its slice, so its calls are counted at its finish as ever, and
 // the run after it, given a wait that came while its call was out, is tracked: the answer that clears the wait is
 // progress, and ends the one run before it in a row of one, at the result. Fails where the two kinds of run are not

@@ -2038,10 +2038,7 @@ impl Driver {
                     &mut todos,
                 )?;
             }
-            todos.extend(driver.give_away(now)?);
-            // What the opening caused is told to the architect of each project it caused it in, kept with it; what came
-            // before is in the records of what happened already, kept with what caused it.
-            driver.notice(now, &mut todos)?;
+            let todos = driver.finish_todos(now, todos)?;
             if scoped {
                 driver.store.commit_scope().map_err(Fault::Store)?;
             }
@@ -2343,7 +2340,7 @@ impl Driver {
             if let Err(fault) = self.notice(now, &mut todos) {
                 return Err(self.stop(fault, true));
             }
-            return Ok((item, number, todos, crowded));
+            return Ok((item, number, self.coalesce_reissued_calls(todos), crowded));
         }
         // The items it stands under depend on it, as the store keeps them, and say what they wait for now.
         let mut dependencies = BTreeSet::new();
@@ -6960,18 +6957,34 @@ impl Driver {
     /// architect of each project what happened in it since the last call that kept something ([`Driver::notice`]),
     /// adding what is to be done to these todos; where that fails, the driver stops, what was asked having been kept,
     /// and the fault is given.
-    fn filled(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
-        let given = self.give_away(now).and_then(|given| {
-            todos.extend(given);
-            self.notice(now, &mut todos)
-        });
-        match given {
-            Ok(()) => Ok(todos),
+    fn filled(&mut self, now: Time, todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
+        match self.finish_todos(now, todos) {
+            Ok(todos) => Ok(todos),
             Err(fault) => {
                 self.stop(fault.clone(), true);
                 Err(fault)
             }
         }
+    }
+
+    /// Add the scheduler's and architects' todos before giving the batch.
+    fn finish_todos(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
+        todos.extend(self.give_away(now)?);
+        self.notice(now, &mut todos)?;
+        Ok(self.coalesce_reissued_calls(todos))
+    }
+
+    /// A call whose result was lost can be requested by more than one step of a batch.
+    /// Give the first request and reconsider the call in the next batch.
+    fn coalesce_reissued_calls(&self, mut todos: Vec<Todo>) -> Vec<Todo> {
+        let mut seen = BTreeSet::new();
+        todos.retain(|todo| {
+            let Effect::Halt { halt, .. } = &todo.effect else {
+                return true;
+            };
+            self.works[&todo.work].work.records.done_at(*halt).is_none() || seen.insert((todo.work, *halt))
+        });
+        todos
     }
 
     /// The free slots given away after what happened was kept ([`Driver::filled`]), as the driver's calls that take

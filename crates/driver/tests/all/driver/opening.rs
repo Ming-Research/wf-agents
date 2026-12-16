@@ -4,6 +4,8 @@
 use rusqlite::{Connection, params};
 use store::Storage;
 
+use engine::Ask;
+
 use super::*;
 
 /// Opens a driver on the file with these flows, through a store that does not fail.
@@ -429,4 +431,198 @@ fn a_work_at_fault_with_a_round_under_way_is_given_that_round_again_as_the_drive
     let todos = h.reopen();
     assert!(matches!(h.decision(wa), Decision::Fault(_)));
     assert_eq!(todos, given);
+}
+
+#[test]
+fn a_round_that_takes_a_slot_reissues_each_missing_read_once_per_batch() {
+    let mut db = Db::new();
+    db.results_not_kept.insert("query".into());
+    let mut h = H::with_db(db, vec![plain()], slots_of(SLOTS), None);
+    let (_, work) = h.add(new_item("two queries", &[], "plain"));
+    h.let_on(work);
+    let calls = h.returns(
+        work,
+        Came::asks(vec![
+            Ask::Tool {
+                name: "query".into(),
+                input: r#"{"sql":"SELECT 1"}"#.into(),
+            },
+            Ask::Tool {
+                name: "query".into(),
+                input: r#"{"sql":"SELECT 2"}"#.into(),
+            },
+        ]),
+    );
+    let [
+        Todo {
+            effect: Effect::Halt { halt: first, .. },
+            ..
+        },
+        Todo {
+            effect: Effect::Halt { halt: second, .. },
+            ..
+        },
+    ] = calls.as_slice()
+    else {
+        panic!("the work asked for two queries: {calls:?}");
+    };
+    assert_ne!(first, second);
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Person,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+
+    // These results are held in memory, so compare the driver's batches and the saved work directly.
+    h.checking = false;
+    assert!(h.answer(work, *first).is_empty());
+    assert!(h.answer(work, *second).is_empty());
+    assert!(h.reopen().is_empty());
+    let stored = h.reader.load(work).expect("the work loads after opening");
+    for halt in [*first, *second] {
+        assert!(stored.records.done_at(halt).is_some());
+        assert!(!stored.results.contains_key(&halt));
+    }
+    let happened = |h: &mut H, event| {
+        let now = h.now();
+        h.dm().happened(now, work, event).expect("the driver takes the event")
+    };
+    let resumed = happened(&mut h, Event::Resumed);
+    let after_first = happened(
+        &mut h,
+        Event::Done {
+            halt: *first,
+            result: "first query after opening".into(),
+        },
+    );
+    assert_eq!(
+        (resumed.as_slice(), after_first.as_slice()),
+        (calls.as_slice(), &calls[1..]),
+        "resume must give both queries once and the first answer must give only the second query once"
+    );
+    let now = h.now();
+    let after_slots = h
+        .dm()
+        .set_slots(now, PROJECT, SLOTS + 1)
+        .expect("the driver gives away the free slots");
+    assert_eq!(
+        after_slots.as_slice(),
+        &calls[1..],
+        "the scheduler can give the still-missing query on its own"
+    );
+
+    let ready = happened(
+        &mut h,
+        Event::Done {
+            halt: *second,
+            result: "second query after opening".into(),
+        },
+    );
+    let [
+        Todo {
+            work: round_work,
+            effect: Effect::Round {
+                cell, number, given, ..
+            },
+        },
+    ] = ready.as_slice()
+    else {
+        panic!("the last answer starts exactly one round: {ready:?}");
+    };
+    assert_eq!((*round_work, cell.as_str(), *number), (work, "write", 1));
+    assert_eq!(given, &Given::Results(vec![*first, *second]));
+    let restored = h.d().work(work).expect("the work is held");
+    assert_eq!(
+        restored.work.result_text(*first).as_deref(),
+        Some("first query after opening")
+    );
+    assert_eq!(
+        restored.work.result_text(*second).as_deref(),
+        Some("second query after opening")
+    );
+
+    assert!(
+        happened(
+            &mut h,
+            Event::Done {
+                halt: *second,
+                result: "a late answer to the second query".into(),
+            },
+        )
+        .is_empty()
+    );
+    let restored = h.d().work(work).expect("the work is held");
+    assert_eq!(
+        restored.work.result_text(*second).as_deref(),
+        Some("second query after opening")
+    );
+}
+
+#[test]
+fn resuming_two_works_reissues_both_reads_with_the_same_halt_id() {
+    let mut db = Db::new();
+    db.results_not_kept.insert("query".into());
+    let mut h = H::with_db(db, vec![plain()], slots_of(2), None);
+    let mut original = |title, input: &str| {
+        let (_, work) = h.add(new_item(title, &[], "plain"));
+        h.let_on(work);
+        let calls = h.returns(
+            work,
+            Came::asks(vec![Ask::Tool {
+                name: "query".into(),
+                input: input.into(),
+            }]),
+        );
+        let [
+            call @ Todo {
+                effect: Effect::Halt { halt, .. },
+                ..
+            },
+        ] = calls.as_slice()
+        else {
+            panic!("{title} asked for one query: {calls:?}");
+        };
+        assert_eq!(call.work, work);
+        h.on(
+            work,
+            Event::Paused {
+                by: Pauser::Person,
+                why: None,
+                waits_for: Vec::new(),
+                batch: None,
+                waits_on_owner: false,
+            },
+        );
+        (call.clone(), *halt)
+    };
+    let (first, halt) = original("first query", r#"{"sql":"SELECT 1"}"#);
+    let (second, second_halt) = original("second query", r#"{"sql":"SELECT 2"}"#);
+    assert_ne!(first.work, second.work);
+    assert_eq!(halt, second_halt, "halt IDs are local to each work");
+
+    // Work with the driver's batches directly while results are held only in memory.
+    h.checking = false;
+    for work in [first.work, second.work] {
+        assert!(h.answer(work, halt).is_empty());
+    }
+    assert!(h.reopen().is_empty());
+
+    let resume = |h: &mut H, work| {
+        let now = h.now();
+        h.dm().happened(now, work, Event::Resumed).expect("the work resumes")
+    };
+    let _ = resume(&mut h, first.work);
+    let both = resume(&mut h, second.work);
+    // The second work resumes while the first still needs its result. Keep the second work's
+    // query from the resume and the first work's query from the scheduler, in that order.
+    assert_eq!(
+        both,
+        [second, first],
+        "both works need their original query once in this batch"
+    );
 }
