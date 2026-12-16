@@ -87,3 +87,21 @@ fn the_pause_read_before_a_place_is_what_a_copy_of_the_records_before_it_gives()
         );
     }
 }
+
+#[test]
+fn reading_an_owner_hold_does_not_walk_the_ordinary_pauses_above_it() {
+    let mut w = ran();
+    let mark = w.pause_for_owner("Choose a design.");
+    for _ in 0..1024 {
+        w.pause();
+    }
+    w.resume();
+    let before = Seq(w.records.next_place().0 - 1);
+    let _ = owner_hold(&w.records); // Build the index once, as it is kept across reads.
+    let baseline = decide::entries_read();
+    let held = owner_hold_before(&w.records, Some(before));
+    let read = decide::entries_read() - baseline;
+    assert_eq!(held.unwrap().at, mark);
+    assert!(read <= 16, "read {read} entries for one owner hold");
+    assert!(owner_hold(&w.records).is_none());
+}

@@ -348,6 +348,57 @@ fn emptied_in(text: &str, table: &str, key: &str) -> String {
 // read into the flow's words as the compiler reads the file, by its shape alone, so that a key costs no compile of the
 // whole flow.
 #[test]
+fn a_flow_kept_before_owner_wait_withdrawal_passes_the_driver_startup_checks() {
+    let flows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut source = flow::read(&flows.join("engineer")).unwrap();
+    let act = source.files.get_mut("../agents/tools/act.toml").unwrap();
+    *act = act
+        .lines()
+        .filter(|line| !line.starts_with("withdraw_owner_wait = ") && !line.starts_with("owner_wait_reference = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let waits = source.files.get_mut(&flow::waits_file()).unwrap();
+    *waits = waits
+        .lines()
+        .filter(|line| {
+            ![
+                "owner_wait_changed",
+                "cannot_withdraw_owner_wait",
+                "cannot_release_owner_pause",
+            ]
+            .iter()
+            .any(|key| line.starts_with(&format!("{key} = ")))
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let compiled = flow::compile(&source, &has()).unwrap();
+    assert_eq!(driver::faults(&compiled), Vec::<String>::new());
+    flow::agents::keep_owner_wait_compatibility(&mut source).unwrap();
+    let path = "../agents/compat/owner-wait.toml";
+    let kept = flow::compile(&source, &has()).unwrap();
+    assert!(kept.files.iter().any(|(file, _)| file == path));
+    assert!(
+        kept.waits
+            .refused_why
+            .owner_wait_texts()
+            .iter()
+            .all(|(_, text)| text.is_some())
+    );
+    source
+        .files
+        .get_mut(path)
+        .unwrap()
+        .push_str("unknown_word = \"typo\"\n");
+    let refused = flow::compile(&source, &has()).unwrap_err();
+    assert!(
+        refused
+            .iter()
+            .any(|fault| fault.file == path && fault.field == "unknown_word"),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn a_refusal_word_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
     let tables = ["refused_from", "refused_why", "stray_todo", "stray_why", "observed"];
     let flows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");

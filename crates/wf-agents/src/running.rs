@@ -12,7 +12,7 @@
 //! `wf-agents settings check` is the engine's start without the engine: it reads what the start reads, and what the
 //! engine reads of the outside, and changes nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -1297,14 +1297,20 @@ fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
     let mut held = Vec::new();
     let mut flows = Vec::new();
     let mut parsed = Parsed::default();
+    let waits_file = flow::waits_file();
+    let mut waits_faults = BTreeSet::new();
     for dir in dirs {
-        let source = match flow::read(dir) {
+        let mut source = match flow::read(dir) {
             Ok(source) => source,
             Err(e) => {
                 faults.push(format!("{}: {e}", dir.display()));
                 continue;
             }
         };
+        if let Err(why) = flow::agents::keep_owner_wait_compatibility(&mut source) {
+            faults.push(format!("{}: {why}", dir.display()));
+            continue;
+        }
         // What is beside the flows is read from the files the source holds, once for the flows that hold the same, and
         // kept for the start's checks of it ([`beside`]).
         let words = parsed.of_source(dir, &source);
@@ -1312,11 +1318,27 @@ fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
         // the start says why, naming the same files.
         match flow::compile(&source, &crate::has(words.and_then(|words| words.as_ref().ok()))) {
             Ok(compiled) => flows.push(compiled),
-            Err(found) => faults.extend(
-                found
-                    .iter()
-                    .map(|fault| format!("{}/{}", dir.display(), crate::line(fault))),
-            ),
+            Err(found) => {
+                // default: if the shared directory cannot be named, use the path from the flow that read the file.
+                let root = holder(dir).ok();
+                for mut fault in found {
+                    if fault.file == waits_file
+                        && let Some(root) = &root
+                    {
+                        fault.file = root
+                            .join(flow::agents::AGENTS_DIR)
+                            .join(flow::agents::WAITS_FILE)
+                            .display()
+                            .to_string();
+                        let line = crate::line(&fault);
+                        if waits_faults.insert(line.clone()) {
+                            faults.push(line);
+                        }
+                    } else {
+                        faults.push(format!("{}/{}", dir.display(), crate::line(&fault)));
+                    }
+                }
+            }
         }
     }
     let compiled_all = faults.is_empty();
@@ -2008,6 +2030,71 @@ mod tests {
         assert!(said.contains("projects.lacking: held"), "{said}");
         assert!(said.contains("agents: under no account: "), "{said}");
         assert_eq!(checked.wrong.len(), 3, "{said}");
+    }
+
+    #[test]
+    fn startup_reports_a_misspelled_withdrawal_refusal_once_for_shared_files() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let files: Vec<_> = carried::FLOWS
+            .iter()
+            .copied()
+            .filter(|(path, _)| {
+                ["agents/", "data/", "deliver/", "engineer/"]
+                    .iter()
+                    .any(|prefix| path.starts_with(prefix))
+            })
+            .collect();
+        let dirs = carried::take(dir.path(), &files).expect("the carried flows");
+        assert_eq!(dirs.len(), 2);
+        let settings = dir.path().join("install.toml");
+        std::fs::write(&settings, format!("start_check_typo = true\n{SAMPLE}")).unwrap();
+        let waits = dir.path().join(carried::TAKEN_INTO).join("agents/waits.toml");
+        let text = std::fs::read_to_string(&waits).unwrap();
+        let key = "cannot_withdraw_owner_wait";
+        let typo = "cannot_withdraw_owner_waait";
+        assert!(text.contains(key));
+        std::fs::write(&waits, text.replacen(key, typo, 1)).unwrap();
+
+        let check_waits = |bad_file, act_has_unknown_key| {
+            let reading = read(&dirs, &With::Settings(settings.clone()), dir.path());
+            let said = reading.faults.join("\n");
+            for file in ["agents/installation.toml", "agents/session.toml"] {
+                assert_eq!(
+                    said.matches(file).count(),
+                    usize::from(bad_file == Some(file)),
+                    "{said}"
+                );
+            }
+            assert_eq!(
+                said.matches("unknown field `act_typo`").count(),
+                usize::from(act_has_unknown_key),
+                "{said}"
+            );
+            assert_eq!(said.matches(&format!("unknown field `{typo}`")).count(), 1, "{said}");
+            assert_eq!(
+                said.matches(&format!(
+                    "refused_why.{key}: cannot be read: the required wording must not be empty"
+                ))
+                .count(),
+                1,
+                "{said}"
+            );
+            assert_eq!(said.matches("unknown field `start_check_typo`").count(), 1, "{said}");
+            assert!(reading.ready().is_none());
+        };
+        check_waits(None, false);
+        let installation = waits.with_file_name("installation.toml");
+        let original_installation = std::fs::read_to_string(&installation).unwrap();
+        std::fs::write(&installation, "[not_closed\n").unwrap();
+        check_waits(Some("agents/installation.toml"), false);
+
+        let act = waits.parent().unwrap().join("tools/act.toml");
+        let original_act = std::fs::read_to_string(&act).unwrap();
+        std::fs::write(&act, format!("act_typo = true\n{original_act}")).unwrap();
+        check_waits(Some("agents/installation.toml"), true);
+        std::fs::write(installation, original_installation).unwrap();
+        std::fs::write(waits.with_file_name("session.toml"), "[not_closed\n").unwrap();
+        check_waits(Some("agents/session.toml"), true);
     }
 
     // Every unknown key of a settings file is said at once, with its place in the file, beside every fault that follows from

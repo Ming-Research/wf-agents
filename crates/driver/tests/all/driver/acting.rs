@@ -1284,6 +1284,125 @@ fn a_work_paused_for_the_owner_to_decide_is_let_on_by_the_owner_alone_whatever_t
     assert!(!decide::paused(&h.d().work(work).expect("the work").work.records));
 }
 
+#[test]
+fn an_architects_own_wait_stays_with_the_owner_when_the_act_tool_lacks_withdrawal() {
+    let mut h = harness();
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (item, work) = under(&mut h, "Wait for the design", root);
+    let call = asks(&mut h, keeper);
+    let mark = BatchAct::Pause {
+        item: Named::Item(item),
+        why: "Choose a design.".to_string(),
+        waits_for: Vec::new(),
+        waits_on_owner: true,
+    };
+    assert!(h.act_batch(keeper, call, "Wait for a choice.", vec![mark]).made());
+    let kept = h.d().work(work).unwrap();
+    let pause = decide::owner_hold(&kept.work.records).unwrap().at;
+    assert_eq!(
+        h.d()
+            .architect_for_wait(kept, &driver::owner::Ends::OwnerPause { pause }),
+        None
+    );
+}
+
+#[test]
+fn an_architect_withdraws_its_own_wait_without_starting_or_delivering_the_work() {
+    let mut h = H::with_tools(
+        vec![plain(), deliver(), keeper(), super::delivering::engineer()],
+        driver::ToolWords {
+            withdraw_owner_wait: true,
+            ..Default::default()
+        },
+    );
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let ready = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Ready to prepare the worktree", &[], "engineer")
+    });
+    let deliverable = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Ready to deliver", &[], "deliver")
+    });
+    let (foreign_item, foreign) = under(&mut h, "The owner marked this", root);
+    let why = "The owner decides whether to start.";
+    h.on_by(
+        foreign,
+        Event::Paused {
+            by: Pauser::Person,
+            why: Some(why.to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: true,
+        },
+        &work::Actor::Owner,
+    );
+    let at = |h: &H, work| decide::owner_hold(&h.d().work(work).unwrap().work.records).unwrap().at;
+    let can_withdraw = |h: &H, work| {
+        let kept = h.d().work(work).unwrap();
+        let ends = driver::owner::Ends::OwnerPause { pause: at(h, work) };
+        h.d().architect_for_wait(kept, &ends) == Some(PROJECT)
+    };
+    let withdraw = |item, pause| BatchAct::WithdrawOwnerWait(driver::owner::OwnerPauseRef { item, pause });
+    let call = asks(&mut h, keeper);
+    let other_pause = at(&h, foreign);
+    assert!(!can_withdraw(&h, foreign));
+    assert!(
+        !h.act_batch(
+            keeper,
+            call,
+            "Drop the mark.",
+            vec![withdraw(foreign_item, other_pause)]
+        )
+        .made()
+    );
+
+    for (item, work) in [ready, deliverable] {
+        let call = asks(&mut h, keeper);
+        let pause = BatchAct::Pause {
+            item: Named::Item(item),
+            why: why.to_string(),
+            waits_for: Vec::new(),
+            waits_on_owner: true,
+        };
+        assert!(h.act_batch(keeper, call, "Wait.", vec![pause]).made());
+        let mark = at(&h, work);
+        assert!(
+            can_withdraw(&h, work),
+            "the architect can withdraw its own mark with answering off"
+        );
+        let call = asks(&mut h, keeper);
+        let both = vec![
+            withdraw(item, mark),
+            BatchAct::Resume {
+                item: Named::Item(item),
+            },
+        ];
+        let rejected = h.act_batch(keeper, call, "Drop the mark and start.", both);
+        assert_eq!(refusals(&rejected), [out(1, OutOfReach::HeldForOwner(item))]);
+        assert_eq!(at(&h, work), mark);
+        let call = asks(&mut h, keeper);
+        let withdrawn = h.act_batch(keeper, call, "The decision is obsolete.", vec![withdraw(item, mark)]);
+        assert!(withdrawn.made(), "{withdrawn:?}");
+        let kept = h.d().work(work).unwrap();
+        assert!(decide::paused(&kept.work.records));
+        assert!(kept.work.records.started.is_empty());
+        assert!(decide::owner_wait_before(&kept.work.records, None).is_none());
+        assert_eq!(at(&h, work), mark);
+        assert!(kept.planning_pause().is_none());
+        assert!(kept.on.end().is_none());
+    }
+    let (.., work) = ready;
+    let todos = h.let_on(work);
+    assert_eq!(
+        rounds(&todos),
+        [(work, "S1".to_string(), 1)],
+        "an explicit release starts worktree preparation"
+    );
+}
+
 // An item of another project that no item of its own project depends on, as that project's root, would be drawn under
 // the item of this project that came to depend on it, as the store makes the first dependency on an item its main one:
 // the dependency is refused, saying which item would stand under which, and nothing is made. Fails where only a
@@ -1588,12 +1707,7 @@ fn only_the_ordinary_wait_names_the_architect_when_the_merge_hold_also_stands() 
     let waits = driver.waits_on_owner_at(work, &view, driver.held_at(work, &at_once), &at_once);
     let recipients: BTreeMap<_, _> = waits
         .iter()
-        .map(|wait| {
-            (
-                wait.key.as_str(),
-                driver::owner::architect_for_wait(kept, driver.architect_answers(), &wait.ends),
-            )
-        })
+        .map(|wait| (wait.key.as_str(), driver.architect_for_wait(kept, &wait.ends)))
         .collect();
     assert_eq!(recipients.get("answer-hold_before_merge"), Some(&None));
     assert_eq!(recipients.get("answer-ordinary"), Some(&Some(PROJECT)));

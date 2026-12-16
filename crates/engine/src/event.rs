@@ -7,7 +7,8 @@ use decide::{BlockId, CellId, End, HaltId, Heard, Hindrance, Obstacle, Outsider,
 use flow::{Compiled, Kind};
 
 use work::{
-    Ask, Fill, Given, Halt, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Took, Why,
+    Actor, Ask, Fill, Given, Halt, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Took,
+    Why,
 };
 
 use crate::remark::NoRemark;
@@ -86,6 +87,10 @@ pub enum Event {
     /// ended, but where letting go of what it holds failed and waits for the owner, which this lets go of again
     /// ([`Refused::HasEnded`]).
     Resumed,
+    /// The work was let on from the card of this particular owner wait.
+    ResumeOwnerWait { pause: Seq },
+    /// A marked pause's request was withdrawn while the pause continues to hold the work.
+    WithdrewOwnerWait { pause: Seq, by: Actor },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
     /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever
@@ -513,6 +518,12 @@ pub enum Refused {
     /// A pause that waits on the owner is a person's and says what the owner is to decide, in its reason: this one is
     /// the engine's, or says nothing.
     NoReasonForTheOwner,
+    /// The requested occurrence is no longer the current owner wait.
+    OwnerWaitChanged,
+    /// Only its maker, the owner or the overseer can withdraw the owner wait.
+    CannotWithdrawOwnerWait,
+    /// Only the owner or the overseer can release this pause.
+    CannotReleaseOwnerPause,
     /// The work has ended, so a pause of it holds nothing back, a letting on of it lets nothing on, and (where it
     /// merged) a block a person writes to it is read by no cell, ever: what is asked changes nothing.
     HasEnded(decide::End),

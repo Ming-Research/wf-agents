@@ -304,9 +304,14 @@ impl Looking {
                         said.text("exact_wait_open", &[("wait", &reference), ("why", &why)]),
                         None,
                     ),
-                    OwnerWaitStatus::Gone(proof) => {
-                        (said.text("exact_wait_gone", &[("wait", &reference)]), Some(proof))
-                    }
+                    OwnerWaitStatus::Gone(proof) => (
+                        said.text("exact_wait_gone", &[("wait", &reference)]),
+                        checked.delivered.then_some(proof),
+                    ),
+                    OwnerWaitStatus::Withdrawn(proof) => (
+                        said.text("exact_wait_withdrawn", &[("wait", &reference)]),
+                        checked.delivered.then_some(proof),
+                    ),
                     OwnerWaitStatus::Unrecognized => (said.text("exact_wait_unrecognized", &[]), None),
                     OwnerWaitStatus::Undetermined(reason) => (
                         said.unchecked_wait(&reference, reason, current.as_ref().map(|(_, now)| now)),
@@ -314,9 +319,22 @@ impl Looking {
                     ),
                 };
                 if !held_at_fault && let Some((kept, now)) = current {
-                    let state = said.doing_now(kept, &now, pause_actor(kept.work).as_ref(), true);
+                    let paused_by = pause_actor(kept.work);
+                    let state = said.doing_now(kept, &now, paused_by.as_ref(), true);
                     line.push('\n');
                     line.push_str(&said.text("now", &[("now", &state)]));
+                    if driver::owner::OwnerPauseRef::read(&reference).is_some()
+                        && let Some(cell) = now.cell()
+                        && !matches!(now, Now::Paused { .. })
+                        && decide::paused(&kept.work.records)
+                    {
+                        // A blocked decision can describe a question or dependency while a pause also holds the work.
+                        let open = driver.items_paused_for(kept.head.number);
+                        let pause = Now::or_broken(Now::paused(kept.work, &cell.into(), &open));
+                        let state = said.doing_now(kept, &pause, paused_by.as_ref(), true);
+                        line.push('\n');
+                        line.push_str(&said.text("now", &[("now", &state)]));
+                    }
                 }
                 if line.len() > left.min(self.bounds.owner) {
                     return said.text("exact_wait_cut", &[]);
@@ -646,6 +664,19 @@ impl Said<'_> {
         // the engine refused.
         let text = self.tool.texts.get(name).map(String::as_str).unwrap_or_default();
         fill(text, places)
+    }
+
+    fn owner_pause_reference(&self, item: ItemNumber, wait: &crate::works::Wait) -> Option<String> {
+        let project = self.project?;
+        let crate::works::Ends::OwnerPause { pause, .. } = wait.ends else {
+            return None;
+        };
+        if wait.architect.as_deref() != Some(project) {
+            return None;
+        }
+        let reference = driver::owner::OwnerPauseRef::new(item, pause);
+        let text = self.tool.texts.get("owner_pause_reference")?;
+        Some(fill(text, &[("wait", &reference.to_string())]))
     }
 
     fn unchecked_wait(&self, reference: &str, reason: UncheckedWait, now: Option<&Now>) -> String {

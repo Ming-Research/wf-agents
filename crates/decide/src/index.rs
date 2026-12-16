@@ -150,6 +150,8 @@ pub(crate) struct Index {
     unanswered: SharedMap<String, ()>,
     /// The pauses and lettings on, by their positions, in the order of their places.
     pauses: SharedVec<usize>,
+    /// Marked pauses and lettings on, by their positions in the pause list and in record order.
+    owner_pause_changes: SharedVec<usize>,
     /// The place of the last entry that let the work on, including a batch.
     resumed: Option<Seq>,
     /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
@@ -213,6 +215,7 @@ impl Copies for Index {
             questions,
             unanswered,
             pauses,
+            owner_pause_changes,
             resumed: _,
             own_letting_on: _,
             landed: _,
@@ -230,6 +233,7 @@ impl Copies for Index {
             + questions.copies()
             + unanswered.copies()
             + pauses.copies()
+            + owner_pause_changes.copies()
             + everything.copies()
             + marks.copies()
             + marked_unread.copies()
@@ -874,6 +878,12 @@ impl Index {
         index.unanswered = unanswered.into();
         let mut pauses: Vec<usize> = (0..records.pauses.len()).collect();
         pauses.sort_by_key(|&i| records.pauses.at(i).at);
+        index.owner_pause_changes = pauses
+            .iter()
+            .copied()
+            .filter(|&i| is_owner_pause_change(records.pauses.at(i)))
+            .collect::<Vec<_>>()
+            .into();
         index.pauses = pauses.into();
         index.resumed = index.pauses.all().iter().rev().find_map(|&i| {
             let pause = records.pauses.at(i);
@@ -987,6 +997,7 @@ fn orderly(r: &Records, index: &Index) -> bool {
         && in_order(r.answers.tail_from(0), |e| e.at)
         && in_order(r.let_go.tail_from(0), |e| e.at)
         && in_order(r.pauses.tail_from(0), |e| e.at)
+        && in_order(r.owner_wait_withdrawals.tail_from(0), |e| e.at)
         && in_order(r.cancels.tail_from(0), |at| *at)
         && in_order(r.reopens.tail_from(0), |at| *at)
         && in_order(r.outside_merges.tail_from(0), |e| e.at)
@@ -1020,6 +1031,11 @@ impl Index {
     /// list.
     pub(crate) fn pauses(&self) -> Part<'_, usize> {
         self.pauses.all()
+    }
+
+    /// The marked pauses and lettings on, in the order of their places and then their order in the pause list.
+    pub(crate) fn owner_pause_changes(&self) -> Part<'_, usize> {
+        self.owner_pause_changes.all()
     }
 
     /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
@@ -1064,6 +1080,10 @@ impl Index {
     }
 }
 
+fn is_owner_pause_change(pause: &Pause) -> bool {
+    !pause.paused || pause.waits_on_owner
+}
+
 /// Whether the pause at this position of the pauses in the order of their places (`in_order`) is a letting on of the
 /// work's own: a letting on that lifts a pause written in no batch, or that lifts none (the first, of a work added
 /// paused). A letting on lifts the pause just before it, where that is one. Start all, or the owner's switch of a work
@@ -1090,6 +1110,7 @@ impl PartialEq for Index {
             && self.questions == other.questions
             && self.unanswered == other.unanswered
             && self.pauses == other.pauses
+            && self.owner_pause_changes == other.owner_pause_changes
             && self.resumed == other.resumed
             && self.own_letting_on == other.own_letting_on
             && self.landed == other.landed

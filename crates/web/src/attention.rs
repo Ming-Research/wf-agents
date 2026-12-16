@@ -657,7 +657,11 @@ impl Line {
             Line::ForAPerson { waits, .. } => {
                 hash.num(waits.len() as u64);
                 for wait in waits {
-                    hash.text(&wait.key).kind(&wait.ends);
+                    hash.text(&wait.key);
+                    match &wait.ends {
+                        crate::works::Ends::OwnerPause { pause, .. } => hash.text("ownerPause").num(*pause),
+                        ends => hash.kind(ends),
+                    };
                     if let Some(project) = &wait.architect {
                         hash.text(project);
                     }

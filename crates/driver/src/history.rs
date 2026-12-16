@@ -346,6 +346,7 @@ struct ListsRead {
     done: ListRead,
     held: ListRead,
     pauses: ListRead,
+    owner_wait_withdrawals: ListRead,
     abandoned: ListRead,
     filled: ListRead,
     written: ListRead,
@@ -737,6 +738,7 @@ pub struct Detail {
 pub enum ByAPerson {
     Wrote(usize),
     Pause(usize),
+    OwnerWaitWithdrawal(usize),
     LetGo(usize),
     Cancel(usize),
     MergedOutside(usize),
@@ -1337,6 +1339,7 @@ impl Tally {
             && m.done.goes_on(&r.done, |e| e.at)
             && m.held.goes_on(&r.held, |e| e.at)
             && m.pauses.goes_on(&r.pauses, |e| e.at)
+            && m.owner_wait_withdrawals.goes_on(&r.owner_wait_withdrawals, |e| e.at)
             && m.abandoned.goes_on(&r.abandoned, |e| e.at)
             && m.filled.goes_on(&work.filled, |e| e.at)
             && m.written.goes_on(&r.written, |e| e.at)
@@ -1395,6 +1398,7 @@ impl Tally {
             &r.pauses[m.pauses.len..],
             &r.abandoned[m.abandoned.len..],
         );
+        let withdrawals = &r.owner_wait_withdrawals[m.owner_wait_withdrawals.len..];
         let places: Vec<decide::Seq> = (moments.iter().map(|e| e.from))
             .chain(started.iter().map(|e| e.at))
             .chain(rounds.iter().map(|e| e.at))
@@ -1411,6 +1415,7 @@ impl Tally {
             .chain(done.iter().map(|e| e.at))
             .chain(held.iter().map(|e| e.at))
             .chain(pauses.iter().map(|e| e.at))
+            .chain(withdrawals.iter().map(|e| e.at))
             .chain(abandoned.iter().map(|e| e.at))
             .chain(filled.iter().map(|e| e.at))
             .chain(written.iter().map(|e| e.at))
@@ -1596,6 +1601,12 @@ impl Tally {
             }
         }
         let reopened = |at: decide::Seq| self.reopened.binary_search(&at).is_ok();
+        record.extend(
+            withdrawals
+                .iter()
+                .enumerate()
+                .map(|(j, e)| (e.at, ByAPerson::OwnerWaitWithdrawal(m.owner_wait_withdrawals.len + j))),
+        );
         for (j, pause) in pauses.iter().enumerate() {
             if pause_by_a_person(pause, &reopened) {
                 record.push((pause.at, ByAPerson::Pause(m.pauses.len + j)));
@@ -1792,6 +1803,7 @@ impl Tally {
             done: ListRead::of(&r.done, |e| e.at),
             held: ListRead::of(&r.held, |e| e.at),
             pauses: ListRead::of(&r.pauses, |e| e.at),
+            owner_wait_withdrawals: ListRead::of(&r.owner_wait_withdrawals, |e| e.at),
             abandoned: ListRead::of(&r.abandoned, |e| e.at),
             filled: ListRead::of(&work.filled, |e| e.at),
             written: ListRead::of(&r.written, |e| e.at),
@@ -2921,6 +2933,12 @@ pub(crate) fn detail_read(
             detail.engine_pauses.push((time.0, pause.at, j));
         }
     }
+    record.extend(
+        r.owner_wait_withdrawals
+            .iter()
+            .enumerate()
+            .map(|(j, e)| (e.at, ByAPerson::OwnerWaitWithdrawal(j))),
+    );
     record.extend((r.let_go.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::LetGo(j))));
     record.extend((r.cancels.iter().enumerate()).map(|(j, at)| (*at, ByAPerson::Cancel(j))));
     record.extend((r.outside_merges.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::MergedOutside(j))));

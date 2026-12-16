@@ -395,6 +395,7 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         Act::GoOn { halt } => format!("The run of work {work} whose halt {halt} was at its limit goes on."),
         Act::Pause { .. } => format!("Work {work} is paused."),
         Act::Resume { .. } => format!("Work {work} goes on."),
+        Act::WithdrawOwnerWait { .. } => format!("Withdrew the owner wait. Work {work} stays paused."),
         Act::Cancel { .. } => format!("Work {work} is cancelled."),
         Act::Answer {
             question,
@@ -791,12 +792,19 @@ fn waits_said(summary: &web::works::Summary, fit: Fit) -> Vec<String> {
     let mut lines = vec!["Waits for a person:".to_string()];
     for wait in &summary.waits {
         let why = fit.text(&wait.why);
-        let makers = super::attention::wait_makers(wait.architect.as_deref());
-        let said = format!("{} Waiting for {makers}.", sentence(&why));
+        let makers = super::attention::wait_makers_line(wait);
+        let said = format!("{} {makers}", sentence(&why));
         let said = said.trim_start();
         // default: a reason of one line has no lines after it.
         let (first, rest) = said.split_once('\n').unwrap_or((said, ""));
-        lines.push(format!("  {}: {first}", wait.key));
+        let reference = match wait.ends {
+            Ends::OwnerPause { pause, .. } => format!(
+                " ({})",
+                driver::owner::OwnerPauseRef::new(store::ItemNumber(summary.item), pause)
+            ),
+            _ => String::new(),
+        };
+        lines.push(format!("  {}{reference}: {first}", wait.key));
         lines.extend(rest.lines().map(|line| format!("    {line}")));
     }
     lines
@@ -953,6 +961,9 @@ fn history_entries(record: &RecordPart, fit: Fit, held: Option<&Held>) -> Vec<Ve
                         format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref()))
                     }
                 },
+                Step::OwnerWaitWithdrawn { time, actor, .. } => {
+                    format!("  {}: withdrew the owner wait, by {}", utc(*time), who(actor.as_ref()))
+                }
                 Step::Resumed { time, actor, why, .. } => {
                     let why = because(why.as_deref(), fit);
                     format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref()))
@@ -1490,9 +1501,14 @@ mod tests {
         };
         page.summary.waits = serde_json::from_value(serde_json::json!([
             { "key": "answer-hold_before_merge", "why": "May it merge?", "ends": { "kind": "answer", "question": "hold_before_merge", "version": 1 } },
-            { "key": "answer-approach", "why": "Which approach?", "architect": "trial", "ends": { "kind": "answer", "question": "approach", "version": 1 } }
+            { "key": "answer-approach", "why": "Which approach?", "architect": "trial", "ends": { "kind": "answer", "question": "approach", "version": 1 } },
+            { "key": "owner-decides", "why": "Choose a design.", "architect": "trial", "ends": { "kind": "ownerPause", "pause": 17 } }
         ])).unwrap();
         let said = show(&page, &record(0, &[], SHOWN), 0);
+        assert!(
+            said.contains("Choose a design. Waiting for the owner. The architect of trial can withdraw this wait."),
+            "{said}"
+        );
         assert!(said.contains("May it merge? Waiting for the owner."), "{said}");
         assert!(
             said.contains("Which approach? Waiting for the owner or the architect of trial."),

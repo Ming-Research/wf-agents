@@ -812,6 +812,13 @@ pub enum Ends {
     Write { block: String, value: Option<String> },
     /// Lets the work go on, lifting the engine's pause.
     Resume {},
+    /// The two ways the owner can end the request associated with this marked pause.
+    OwnerPause {
+        pause: u64,
+        /// A different reason from the later ordinary pause that release will also lift.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overlaid_why: Option<String>,
+    },
     /// Does what this says, which no control of the page does.
     Outside { what: String },
 }
@@ -832,6 +839,10 @@ impl Wait {
                     value,
                 },
                 EndsOf::Resume => Ends::Resume {},
+                EndsOf::OwnerPause { pause } => Ends::OwnerPause {
+                    pause: pause.0,
+                    overlaid_why: None,
+                },
                 EndsOf::Outside { what } => Ends::Outside { what },
             },
         }
@@ -843,8 +854,22 @@ fn waits_of(driver: &Driver, kept: Kept<'_>, view: &View, held: Option<Holder>, 
         .waits_on_owner_at(kept.head.number, view, held, at_once)
         .into_iter()
         .map(|waiting| {
-            let architect = driver::owner::architect_for_wait(kept, driver.architect_answers(), &waiting.ends);
-            Wait::of(waiting, architect)
+            let architect = driver.architect_for_wait(kept, &waiting.ends);
+            let mut wait = Wait::of(waiting, architect);
+            if let Ends::OwnerPause { pause, overlaid_why } = &mut wait.ends {
+                let records = &kept.work.records;
+                let marked = Seq(*pause);
+                *overlaid_why = decide::pause(records)
+                    .filter(|latest| {
+                        latest.at > marked && latest.by == decide::Pauser::Person && !latest.waits_on_owner
+                    })
+                    .and_then(|latest| latest.why.as_ref())
+                    .filter(|why| {
+                        decide::owner_wait_at(records, marked).and_then(|pause| pause.why.as_ref()) != Some(*why)
+                    })
+                    .cloned();
+            }
+            wait
         })
         .collect()
 }
@@ -2018,6 +2043,14 @@ pub enum Step {
         #[serde(default)]
         why: Option<String>,
     },
+    /// The identified owner wait was withdrawn while the work stayed paused.
+    OwnerWaitWithdrawn {
+        at: u64,
+        time: u64,
+        pause: u64,
+        #[serde(default)]
+        actor: Option<work::Actor>,
+    },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled {
         at: u64,
@@ -2848,8 +2881,16 @@ pub enum Act {
     },
     /// Lets the work on again, saying why where a reason is given: the owner's page gives none.
     Resume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner_wait: Option<u64>,
         #[serde(default)]
         why: Option<String>,
+    },
+    /// Withdraws the request made by the marked pause at this place.
+    WithdrawOwnerWait {
+        pause: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<u64>,
     },
     /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
     Cancel {
@@ -5449,6 +5490,7 @@ enum Entry {
     Wrote(usize),
     LetGo(usize),
     Pause(usize),
+    OwnerWaitWithdrawal(usize),
     Cancel(usize),
     MergedOutside(usize),
     Reopen(usize),
@@ -5637,6 +5679,7 @@ fn named_by(kept: Kept<'_>, part: &[(Seq, Entry)]) -> Named {
             }
             Entry::LetGo(_)
             | Entry::Pause(_)
+            | Entry::OwnerWaitWithdrawal(_)
             | Entry::Cancel(_)
             | Entry::MergedOutside(_)
             | Entry::Reopen(_)
@@ -5776,6 +5819,13 @@ fn part_of_every_step(kept: Kept<'_>, written: &WrittenOf<'_>, cut: Cut) -> Resu
     }
     entries.extend((records.let_go.iter().enumerate()).map(|(i, let_go)| (let_go.at, Entry::LetGo(i))));
     entries.extend((records.pauses.iter().enumerate()).map(|(i, pause)| (pause.at, Entry::Pause(i))));
+    entries.extend(
+        records
+            .owner_wait_withdrawals
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.at, Entry::OwnerWaitWithdrawal(i))),
+    );
     entries.extend((records.cancels.iter().enumerate()).map(|(i, at)| (*at, Entry::Cancel(i))));
     entries.extend((records.outside_merges.iter().enumerate()).map(|(i, merge)| (merge.at, Entry::MergedOutside(i))));
     entries.extend((records.reopens.iter().enumerate()).map(|(i, at)| (*at, Entry::Reopen(i))));
@@ -5806,6 +5856,7 @@ fn part_of_every_step(kept: Kept<'_>, written: &WrittenOf<'_>, cut: Cut) -> Resu
         Entry::Wrote(..)
         | Entry::LetGo(_)
         | Entry::Pause(_)
+        | Entry::OwnerWaitWithdrawal(_)
         | Entry::Cancel(_)
         | Entry::MergedOutside(_)
         | Entry::Reopen(_)
@@ -5912,6 +5963,11 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, written: &WrittenOf<'_>
     sources.extend([
         Source::of(r.let_go.len(), |i| r.let_go[i].at, step(Entry::LetGo)),
         Source::of(r.pauses.len(), |i| r.pauses[i].at, step(Entry::Pause)),
+        Source::of(
+            r.owner_wait_withdrawals.len(),
+            |i| r.owner_wait_withdrawals[i].at,
+            step(Entry::OwnerWaitWithdrawal),
+        ),
         Source::of(r.cancels.len(), |i| r.cancels[i], step(Entry::Cancel)),
         Source::of(
             r.outside_merges.len(),
@@ -6063,6 +6119,15 @@ fn step_of(
                 }
             }
         }
+        Entry::OwnerWaitWithdrawal(i) => {
+            let e = &records.owner_wait_withdrawals[i];
+            Step::OwnerWaitWithdrawn {
+                at: e.at.0,
+                time: time(work, e.at)?,
+                pause: e.pause.0,
+                actor: actor_of(work, e.at),
+            }
+        }
         Entry::Cancel(i) => {
             let at = records.cancels[i];
             Step::Cancelled {
@@ -6118,6 +6183,7 @@ impl Step {
             | Step::LetGo { at, .. }
             | Step::Paused { at, .. }
             | Step::Resumed { at, .. }
+            | Step::OwnerWaitWithdrawn { at, .. }
             | Step::Cancelled { at, .. }
             | Step::MergedOutside { at, .. }
             | Step::Reopened { at, .. }
@@ -6133,6 +6199,7 @@ impl Step {
             | Step::LetGo { time, .. }
             | Step::Paused { time, .. }
             | Step::Resumed { time, .. }
+            | Step::OwnerWaitWithdrawn { time, .. }
             | Step::Cancelled { time, .. }
             | Step::MergedOutside { time, .. }
             | Step::Reopened { time, .. }
@@ -6148,6 +6215,7 @@ pub(crate) fn step_by_a_person(kept: Kept<'_>, blocks: &Versions, by: ByAPerson)
     let entry = match by {
         ByAPerson::Wrote(i) => Entry::Wrote(i),
         ByAPerson::Pause(i) => Entry::Pause(i),
+        ByAPerson::OwnerWaitWithdrawal(i) => Entry::OwnerWaitWithdrawal(i),
         ByAPerson::LetGo(i) => Entry::LetGo(i),
         ByAPerson::Cancel(i) => Entry::Cancel(i),
         ByAPerson::MergedOutside(i) => Entry::MergedOutside(i),
@@ -6307,7 +6375,15 @@ impl Act {
                 waits_for: waits_for.into_iter().map(ItemNumber).collect(),
                 waits_on_owner,
             },
-            Act::Resume { why } => service::Act::Resume { why },
+            Act::Resume { why, owner_wait: None } => service::Act::Resume { why },
+            Act::Resume {
+                why,
+                owner_wait: Some(pause),
+            } => service::Act::ResumeOwnerWait { pause: Seq(pause), why },
+            Act::WithdrawOwnerWait { pause, item } => service::Act::WithdrawOwnerWait {
+                pause: Seq(pause),
+                item: item.map(ItemNumber),
+            },
             Act::Cancel { why } => service::Act::Cancel { why },
             Act::Answer {
                 question,

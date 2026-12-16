@@ -140,6 +140,23 @@ fn a_pause_and_an_add_say_they_wait_on_the_owner_with_the_key_and_no_other_act_t
     assert!(said.contains("`waits_on_owner`"), "{said}");
 }
 
+#[test]
+fn an_architect_can_name_one_owner_pause_wait_to_withdraw() {
+    let withdrawal = request(r##"{"withdraw_owner_wait": "#2/decide/17"}"##);
+    assert_eq!(
+        acts(&withdrawal),
+        [BatchAct::WithdrawOwnerWait(driver::owner::OwnerPauseRef::new(
+            ItemNumber(2),
+            17
+        ))]
+    );
+
+    let question = request(r##"{"withdraw_owner_wait": "#2/question/17"}"##);
+    assert!(refused(&question).contains("withdraw_owner_wait"));
+    let item_only = request(r##"{"withdraw_owner_wait": "#2"}"##);
+    assert!(refused(&item_only).contains("withdraw_owner_wait"));
+}
+
 // An add that waits on the owner says in `until` what they are to decide, as the pause of an item does: without it the
 // batch's own reason would stand as what the owner is to decide. Fails where the add is read with no `until`, and where
 // an add that does not wait on the owner is made to say one.

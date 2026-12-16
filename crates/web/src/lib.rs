@@ -149,10 +149,13 @@ impl Offered {
     /// A definition read and compiled: as the page shows it, what it compiles to when it does, and the version its
     /// files make where they could be read.
     fn compile(&self, read: &Read) -> (Definition, Option<Compiled>, Option<String>) {
-        let source = match read() {
+        let mut source = match read() {
             Ok(source) => source,
             Err(reason) => return (Definition::Unreadable { reason }, None, None),
         };
+        if let Err(reason) = flow::agents::keep_owner_wait_compatibility(&mut source) {
+            return (Definition::Unreadable { reason }, None, None);
+        }
         let version = work::version_of(&source.files()).version;
         match flow::compile(&source, &(self.has)(&source)) {
             Ok(compiled) => (

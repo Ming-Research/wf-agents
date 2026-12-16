@@ -235,7 +235,8 @@ got in the way and what would have helped.
 - An item not to start yet is paused, its pause and its background saying what it waits for, something whose coming
   can be seen: the items the pause waits for merging, the owner's word, or the overseer's answer. A pause for the
   owner's word sets `waits_on_owner` and says in its reason what the owner is to decide: it counts among what waits on
-  the owner, and only the owner lets it on. To take it back, tell the owner in the item's talk, or `tell` the overseer.
+  the owner. Withdraw a mistaken or obsolete mark you made. Leave a valid request with the owner. The pause still
+  holds after withdrawal, and only the owner or overseer can release it.
 - An item that will not be done is cancelled, saying why, never left paused.
 - An item that changes what the owner's page shows or how it looks, where a work cannot find in the code where it goes
   and what it shows, is paused and never let on: the owner and the owner's assistant build it, one at a time, as the

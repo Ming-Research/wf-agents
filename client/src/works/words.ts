@@ -716,11 +716,24 @@ export const ENDS_WORDS = {
     label: 'Resume',
     title: "Lift the engine's pause and let the work go on",
   },
+  ownerPause: {
+    action: 'read the owner wait',
+    label: 'Resume work',
+    title: 'Release the pause so the work can continue',
+  },
   outside: { action: "mend the agents' command line" },
 } as const satisfies Record<
   Ends['kind'],
   { action: string | ((block: string) => string); label?: string; title?: string }
 >;
+
+export const OWNER_PAUSE_WORDS = {
+  withdraw: 'Withdraw wait',
+  withdrawTitle: 'Remove this wait and keep the work paused',
+  consequences: 'Withdrawal keeps the work paused. Resume lets the work continue.',
+  overlaidPause: 'Resume also lifts this pause',
+  resumeFromWait: 'Use Resume work beside the owner wait',
+} as const;
 
 /// What a browser's notification says besides the action of a wait: the title of the installation's wait, which no work
 /// owns; the title of a followed item that merged; and a title that puts the action after the item's number.
@@ -882,6 +895,7 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['new_session', 'Requested a new session for'],
   ['pause', 'Paused'],
   ['resume', 'Let on'],
+  ['withdraw_owner_wait', 'Withdrew the owner wait for'],
   ['go_on', 'Let go on past the limit of'],
   ['cancel', 'Cancelled'],
   ['reopen', 'Reopened'],
@@ -982,7 +996,10 @@ export const projectArchitect = (project: string | null | undefined): string =>
 export const waitMakers = (architect: string | null | undefined): string =>
   architect == null ? actorSaid('Owner') : `${actorSaid('Owner')} or ${projectArchitect(architect)}`;
 
-export const waitMakersLine = (architect: string | null | undefined): string => `Waiting for ${waitMakers(architect)}.`;
+export const waitMakersLine = (architect: string | null | undefined, ends?: Ends): string =>
+  ends?.kind === 'ownerPause' && architect != null
+    ? `Waiting for the owner. ${actorSaid({ Architect: { project: architect } }, true)} can withdraw this wait.`
+    : `Waiting for ${waitMakers(architect)}.`;
 
 /// A person's pause, said with who paused it as the record keeps it, or as someone who was not kept where it kept none.
 /// Only a pause by a person is said so: the engine's pause is what waits on the owner, and names no one.
@@ -1036,6 +1053,8 @@ export function steppedPieces(step: Step): ChangePiece[] | null {
       return step.by === 'owner' ? ['Paused it'] : null;
     case 'resumed':
       return ['Let it on'];
+    case 'ownerWaitWithdrawn':
+      return ['Withdrew the owner wait'];
     case 'cancelled':
       return ['Cancelled it'];
     case 'mergedOutside':
@@ -1557,7 +1576,7 @@ export function stateWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' 
 export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
   const now = s.now;
   const waits = waitsOf(s);
-  const asked = waits.map((w) => `${sentence(firstLine(w.why))} ${waitMakersLine(w.architect)}`.trim()).join(' ');
+  const asked = waits.map((w) => `${sentence(firstLine(w.why))} ${waitMakersLine(w.architect, w.ends)}`.trim()).join(' ');
   const why =
     // A state that cannot be worked out is said whatever else the work waits for.
     now.kind === 'broken'
@@ -2829,6 +2848,7 @@ export const ACT_STEP_WORDS = {
   letGo: 'Let go on',
   paused: 'Paused',
   resumed: 'Resumed',
+  ownerWaitWithdrawn: 'Owner wait withdrawn',
   cancelled: 'Cancelled',
   mergedOutside: 'Merged outside the engine',
   reopened: 'Reopened',
@@ -2896,6 +2916,7 @@ export const STEP_WORDS = {
   noReasonGiven: 'No reason was given',
   actPausedByOwner: 'Only a note to a cell is answered, and a round under way goes on.',
   actResumed: 'Its rounds begin again.',
+  actOwnerWaitWithdrawn: 'The work stayed paused.',
   actCancelled: (why: string): string =>
     `The work's item was cancelled: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${why}`,
   actMergedOutside: (why: string): string =>

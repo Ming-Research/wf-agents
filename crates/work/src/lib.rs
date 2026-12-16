@@ -193,6 +193,23 @@ const NOT_A_SESSION: [&str; 2] = ["owner", "engine"];
 pub const OVERSEER: &str = "overseer";
 
 impl Actor {
+    /// Whether the actor is this project's architect, including its earlier runs and calls.
+    pub fn is_architect_of(&self, project: &str) -> bool {
+        matches!(self, Self::Architect { project: maker, .. } if maker == project)
+    }
+
+    /// Whether this actor can release a pause reserved for the owner.
+    pub fn can_release_owner_pause(&self) -> bool {
+        matches!(self, Self::Owner) || matches!(self, Self::Session(name) if name == OVERSEER)
+    }
+
+    /// Whether this actor can withdraw a marked request made by the recorded actor.
+    pub fn can_withdraw_owner_wait(&self, maker: Option<&Self>) -> bool {
+        self.can_release_owner_pause()
+            || matches!((self, maker), (Self::Session(name), Some(Self::Session(by))) if name == by)
+            || matches!((self, maker), (Self::Architect { project, .. }, Some(maker)) if maker.is_architect_of(project))
+    }
+
     /// The actor a request names: `owner`, or `session:<name>`. A name that is `owner` or the engine's, that is empty,
     /// or that holds a space or a control character, is refused, with why. No request names the architect of a project.
     pub fn named(text: &str) -> Result<Actor, String> {
@@ -550,6 +567,7 @@ impl Work {
             .chain(read.of(&r.answers).iter().map(|e| e.at))
             .chain(read.of(&r.let_go).iter().map(|e| e.at))
             .chain(read.of(&r.pauses).iter().map(|e| e.at))
+            .chain(read.of(&r.owner_wait_withdrawals).iter().map(|e| e.at))
             .chain(read.of(&r.cancels).iter().copied())
             .chain(read.of(&r.reopens).iter().copied())
             .chain(read.of(&r.outside_merges).iter().map(|e| e.at))

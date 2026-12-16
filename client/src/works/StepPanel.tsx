@@ -587,6 +587,7 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_STEP_WORDS } 
         ? STEP_WORDS.actPausedByEngine(plain(sentence(step.why ?? STEP_WORDS.noReasonGiven)))
         : STEP_WORDS.actPausedByOwner,
     resumed: STEP_WORDS.actResumed,
+    ownerWaitWithdrawn: STEP_WORDS.actOwnerWaitWithdrawn,
     cancelled: STEP_WORDS.actCancelled(step.kind === 'cancelled' && step.why ? sentence(step.why) : ''),
     mergedOutside: STEP_WORDS.actMergedOutside(step.kind === 'mergedOutside' && step.why ? sentence(step.why) : ''),
     reopened:

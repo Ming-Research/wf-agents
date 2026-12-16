@@ -1380,7 +1380,10 @@ fn open_with_architect(
         vec![trial.clone(), architect_flow(&path, old, slice)],
         project_slots(10),
         None,
-        driver::ToolWords::default(),
+        driver::ToolWords {
+            withdraw_owner_wait: true,
+            ..Default::default()
+        },
         Time(now),
         driver::Launch::new("test", &["claude"]),
     )
@@ -1576,6 +1579,213 @@ fn enabling_answers_hands_on_even_the_waits_left_out_of_look_owner() {
             .count(),
         names.len() + 1
     );
+}
+
+#[test]
+fn look_finds_and_rechecks_the_architects_own_marks_with_answering_off() {
+    let questions = ["owner-review".to_string()];
+    let trial = asking_trial(&questions);
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
+    let (root, architect) = started_architect(&mut driver);
+    assert!(!driver.architect_answers());
+    let (item, work) = add(&mut driver, ("Choose a part", "trial", "Build a part."), &[root], &[]);
+    let_on(&mut driver, START, work, "Ask the separate question.");
+    finish_round(&mut driver, START, work, asks_all(&questions));
+    engine_paused(&mut driver, START, work, "The engine needs a separate release.");
+    let maker = Actor::Architect {
+        project: "trial".to_string(),
+        work: architect.0,
+        run: decide::RunId(1),
+        call: decide::HaltId(1),
+    };
+    let at = START + S;
+    let pause = |driver: &mut driver::Driver, (item, work), by: &Actor, why: &str, mark: bool| {
+        driver
+            .happened_by(
+                Time(at),
+                work,
+                Some(&Acted::by(by.clone())),
+                engine::Event::Paused {
+                    by: decide::Pauser::Person,
+                    why: Some(why.to_string()),
+                    waits_for: Vec::new(),
+                    batch: None,
+                    waits_on_owner: mark,
+                },
+            )
+            .unwrap();
+        let pause = decide::owner_hold(&driver.work(work).unwrap().work.records).unwrap().at;
+        driver::owner::OwnerPauseRef { item, pause }
+    };
+    let first = pause(&mut driver, (item, work), &maker, "Choose a part.", true);
+    let told_work = add(
+        &mut driver,
+        ("Decide the format", "trial", "Draft the note."),
+        &[root],
+        &[],
+    );
+    let told = pause(&mut driver, told_work, &maker, "Choose the format.", true);
+    driver.set_architect_answers(Time(at), true).unwrap();
+    let query = serde_json::json!([{"owner": 0, "wait": first.to_string()}]).to_string();
+    finish_round(
+        &mut driver,
+        at,
+        architect,
+        engine::Came::asks(vec![engine::Ask::Tool {
+            name: "look".to_string(),
+            input: query.clone(),
+        }]),
+    );
+    let halt = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
+    assert!(
+        driver
+            .check_owner_wait(architect, Some(halt), &first.to_string(), &Default::default())
+            .delivered
+    );
+    driver.set_architect_answers(Time(at), false).unwrap();
+    let second = pause(&mut driver, (item, work), &maker, "Choose a revised part.", true);
+    pause(
+        &mut driver,
+        (item, work),
+        &maker,
+        "Keep it paused for follow-up work.",
+        false,
+    );
+    let other_work = add(
+        &mut driver,
+        ("Choose a priority", "trial", "Plan the order."),
+        &[root],
+        &[],
+    );
+    let foreign = pause(&mut driver, other_work, &Actor::Owner, "Choose a priority.", true);
+    let views = looking(|bounds| bounds.owner = 125);
+    let general = look(&driver, &views, at, "trial", r#"[{"owner":0}]"#);
+    assert!(general.contains("Lines left out"), "{general}");
+    let item_view = look(
+        &driver,
+        &views,
+        at,
+        "trial",
+        &serde_json::json!([{"item": item.0, "part": "now"}]).to_string(),
+    );
+    assert!(item_view.contains(&second.to_string()), "{item_view}");
+    assert!(!item_view.contains(&first.to_string()), "{item_view}");
+
+    let check = |driver: &driver::Driver, reference: driver::owner::OwnerPauseRef| {
+        driver.check_owner_wait(architect, None, &reference.to_string(), &Default::default())
+    };
+    let delivered = driver.check_owner_wait(architect, Some(halt), &first.to_string(), &Default::default());
+    assert!(matches!(delivered.status, driver::OwnerWaitStatus::Gone(_)));
+    assert!(delivered.delivered);
+    assert!(matches!(
+        check(&driver, second).status,
+        driver::OwnerWaitStatus::Waiting(_)
+    ));
+    let unchecked = driver.check_owner_wait(architect, Some(halt), &foreign.to_string(), &Default::default());
+    assert!(matches!(unchecked.status, driver::OwnerWaitStatus::Unrecognized));
+    assert!(!unchecked.delivered && unchecked.current.is_none());
+    for (work, reference) in [(work, second), (told_work.1, told)] {
+        driver
+            .happened_by(
+                Time(at),
+                work,
+                Some(&Acted::by(maker.clone())),
+                engine::Event::WithdrewOwnerWait {
+                    pause: reference.pause,
+                    by: maker.clone(),
+                },
+            )
+            .unwrap();
+    }
+    drop(driver);
+
+    let reopened = open_with_architect(dir.path(), &trial, false, None, at + S);
+    for reference in [first, second] {
+        let checked = check(&reopened, reference);
+        assert!(matches!(
+            (reference == second, checked.status),
+            (true, driver::OwnerWaitStatus::Withdrawn(_)) | (false, driver::OwnerWaitStatus::Gone(_))
+        ));
+        assert!(!checked.delivered);
+        assert_eq!(checked.current.unwrap().0, work);
+    }
+    let kept = reopened.work(work).unwrap();
+    assert!(decide::paused(&kept.work.records));
+    assert!(decide::owner_wait_before(&kept.work.records, None).is_none());
+    assert!(decide::engine_hold(&kept.work.records).is_some());
+    let query = serde_json::json!([
+        {"owner": 0, "wait": first.to_string()},
+        {"owner": 0, "wait": second.to_string()},
+        {"owner": 0, "wait": told.to_string()},
+        {"owner": 0}
+    ])
+    .to_string();
+    let (spoken, proof) = service::Views::look_call(
+        &looking(|_| {}),
+        &reopened,
+        Time(at + S),
+        (architect, Some("trial")),
+        halt,
+        &query,
+        None,
+    );
+    assert!(
+        spoken.contains(&format!("{first} no longer waits on the owner.")),
+        "{spoken}"
+    );
+    assert!(spoken.contains(&format!("{second} was withdrawn.")), "{spoken}");
+    assert!(spoken.contains(&format!("{told} was withdrawn.")), "{spoken}");
+    assert_eq!(
+        spoken.matches("Keep it paused for follow-up work.").count(),
+        2,
+        "{spoken}"
+    );
+    assert!(spoken.contains("owner-review"), "{spoken}");
+    assert!(spoken.contains("The engine needs a separate release."), "{spoken}");
+    assert_eq!(
+        proof,
+        [(work, first), (told_work.1, told)].map(|(work, reference)| decide::records::WaitDisposition {
+            work: work.0,
+            reference: reference.to_string(),
+        })
+    );
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut legacy = flow::read(&root.join("architect")).unwrap();
+    for (tool, keys) in [
+        ("act", ["withdraw_owner_wait", "owner_wait_reference"]),
+        ("look", ["exact_wait_withdrawn", "course_owner_wait_withdrawn"]),
+    ] {
+        let text = legacy.files.get_mut(&format!("../agents/tools/{tool}.toml")).unwrap();
+        *text = text
+            .lines()
+            .filter(|line| !keys.iter().any(|key| line.starts_with(&format!("{key} = "))))
+            .map(|line| format!("{line}\n"))
+            .collect();
+    }
+    flow::agents::keep_owner_wait_compatibility(&mut legacy).unwrap();
+    let held = flow::agents::held_of(&legacy.files());
+    assert!(held.contains_key("agents/compat/owner-wait.toml"));
+    let mut stored = flow::agents::from_files(&root, &held).unwrap();
+    let tool = stored.tools.remove("look").unwrap();
+    let wording = tool.texts["course_owner_wait_withdrawn"].clone();
+    let old = web::look::Looking::new(tool, crate::routes::levels(), Vec::new()).unwrap();
+    let older_view = |input: &str| {
+        service::Views::look_call(
+            &old,
+            &reopened,
+            Time(at + S),
+            (architect, Some("trial")),
+            halt,
+            input,
+            None,
+        )
+    };
+    assert_eq!(older_view(&query), (spoken, proof));
+    let course = serde_json::json!([{"item": item.0, "part": "course"}]).to_string();
+    let (older_course, _) = older_view(&course);
+    assert!(older_course.contains(&wording), "{older_course}");
 }
 
 // A call of `look` for `owner` that names a delivered wait by its reference says whether the wait still waits on the

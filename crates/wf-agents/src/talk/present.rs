@@ -40,7 +40,11 @@ pub(super) fn now_for_show(s: &Summary, fit: Fit) -> String {
             by: Pauser::Engine,
             ran,
             ..
-        } if s.paused.is_some() && s.waits.iter().any(|wait| matches!(wait.ends, Ends::Resume {})) => {
+        } if s.paused.is_some()
+            && s.waits
+                .iter()
+                .any(|wait| matches!(wait.ends, Ends::Resume {} | Ends::OwnerPause { .. })) =>
+        {
             format!("{}paused at {at}", not_started(*ran))
         }
         _ => now_clause(&s.now, fit, naming),

@@ -24,7 +24,7 @@ use store::{Continues, ItemNumber, PullClosing};
 use crate::{Levels, PullClosed, PullClosedSaid};
 
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
-pub const ACTS: [(&str, &[&str]); 16] = [
+pub const ACTS: [(&str, &[&str]); 17] = [
     (
         "add",
         &[
@@ -61,6 +61,7 @@ pub const ACTS: [(&str, &[&str]); 16] = [
     ("new_session", &["line"]),
     ("pause", &["until", "waits_for", "waits_on_owner"]),
     ("resume", &[]),
+    ("withdraw_owner_wait", &[]),
     ("go_on", &[]),
     ("cancel", &[]),
     ("reopen", &[]),
@@ -234,7 +235,9 @@ impl Reader<'_> {
     fn act(&self) -> (&'static str, Result<Vec<BatchAct>, Vec<String>>) {
         let named: Vec<&'static str> = (ACTS.iter())
             .filter(|(name, _)| self.act.contains_key(*name))
-            .filter(|(name, _)| *name != "new_session" || self.acting.tool.act_property(name))
+            .filter(|(name, _)| {
+                !matches!(*name, "new_session" | "withdraw_owner_wait") || self.acting.tool.act_property(name)
+            })
             .map(|(name, _)| *name)
             .collect();
         let name = match named.as_slice() {
@@ -427,6 +430,14 @@ impl Reader<'_> {
                         waits_for,
                         waits_on_owner,
                     });
+                }
+            }
+            "withdraw_owner_wait" => {
+                if let Some(text) = self.text(name, faults) {
+                    match driver::owner::OwnerPauseRef::read(&text) {
+                        Some(reference) => acts.push(BatchAct::WithdrawOwnerWait(reference)),
+                        None => faults.push(self.said("owner_wait_reference", &[("act", name)])),
+                    }
                 }
             }
             "resume" | "go_on" | "cancel" | "reopen" | "follow" => {

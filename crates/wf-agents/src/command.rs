@@ -556,6 +556,13 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// Withdraws an owner wait without releasing the work. Give the reference shown by `wf-agents show`.
+    WithdrawOwnerWait {
+        work: u64,
+        reference: String,
+        #[command(flatten)]
+        at: At,
+    },
     /// Pauses a work: no round of it begins but those of a run that answers a note, a person's words to its cell, and
     /// the one under way ends. The pause may say why it is kept, and the items it waits for to merge or be cancelled:
     /// `wf-agents list`, `show` and `candidates` say them, `wf-agents wait` says once that each has ended, and only

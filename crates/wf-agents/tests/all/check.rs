@@ -83,6 +83,68 @@ fn a_definition_beside_what_cannot_be_read_does_not_pass_unchecked() {
 }
 
 #[test]
+fn a_misspelled_withdrawal_refusal_is_reported_as_unknown_and_missing_once() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let flow = dir.path().join("small");
+    copy_all(&small(), &flow);
+    let agents = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/agents");
+    copy_all(&agents, &dir.path().join("agents"));
+    let waits = dir.path().join("agents/waits.toml");
+    let text = fs::read_to_string(&waits).unwrap();
+    let missing = "cannot_withdraw_owner_wait";
+    let typo = "cannot_withdraw_owner_waait";
+    assert!(text.contains(missing));
+    let misspelled = text.replacen(missing, typo, 1);
+    let messages = [
+        format!("unknown field `{typo}`"),
+        format!("refused_why.{missing}: cannot be read: the required wording must not be empty"),
+    ];
+    let check_waits = |bad_file, act_has_unknown_key| {
+        let out = check(&flow);
+        assert!(!out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        for file in ["agents/installation.toml", "agents/session.toml"] {
+            assert_eq!(
+                said.matches(file).count(),
+                usize::from(bad_file == Some(file)),
+                "{said}"
+            );
+        }
+        assert_eq!(
+            said.matches("unknown field `act_typo`").count(),
+            usize::from(act_has_unknown_key),
+            "{said}"
+        );
+        for message in &messages {
+            assert_eq!(said.matches(message).count(), 1, "Expected {message} once:\n{said}");
+        }
+    };
+    fs::write(&waits, &misspelled).unwrap();
+    check_waits(None, false);
+
+    fs::write(&waits, format!("{text}\n{typo} = \"Typo\"\n")).unwrap();
+    let out = check(&flow);
+    assert!(!out.status.success(), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(said.matches(&format!("unknown field `{typo}`")).count(), 1, "{said}");
+    assert!(!said.contains("must not be empty"), "{said}");
+
+    fs::write(&waits, misspelled).unwrap();
+    let installation = dir.path().join("agents/installation.toml");
+    let original_installation = fs::read_to_string(&installation).unwrap();
+    fs::write(&installation, "[not_closed\n").unwrap();
+    check_waits(Some("agents/installation.toml"), false);
+
+    let act = dir.path().join("agents/tools/act.toml");
+    let original_act = fs::read_to_string(&act).unwrap();
+    fs::write(&act, format!("act_typo = true\n{original_act}")).unwrap();
+    check_waits(Some("agents/installation.toml"), true);
+    fs::write(installation, original_installation).unwrap();
+    fs::write(dir.path().join("agents/session.toml"), "[not_closed\n").unwrap();
+    check_waits(Some("agents/session.toml"), true);
+}
+
+#[test]
 fn a_block_that_names_a_source_the_engine_does_not_have_is_a_fault() {
     let dir = small_with("blocks/main.toml", "from = \"main\"", "from = \"mian\"");
     let out = check(dir.path());

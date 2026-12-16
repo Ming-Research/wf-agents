@@ -303,6 +303,13 @@ fn now(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
     let mut entries = Vec::new();
     if !summary.waits.is_empty() {
         entries.push(format!("{}\n", said.text("waits_on_owner", &[])));
+        let reference = summary
+            .waits
+            .iter()
+            .find_map(|wait| said.owner_pause_reference(kept.item.number, wait));
+        if let Some(reference) = reference {
+            entries.push(format!("{reference}\n"));
+        }
         for wait in &summary.waits {
             entries.push(format!("{}\n", said.text("wait_line", &[("why", &wait.why)])));
         }
@@ -581,6 +588,9 @@ fn course(
             Entry::Step(step) => {
                 let (what, actor, why) = match step {
                     Step::Paused { actor, why, .. } => (said.text("course_paused", &[]), actor, why.as_deref()),
+                    Step::OwnerWaitWithdrawn { actor, .. } => {
+                        (said.text("course_owner_wait_withdrawn", &[]), actor, None)
+                    }
                     Step::Resumed { actor, why, .. } => (said.text("course_resumed", &[]), actor, why.as_deref()),
                     Step::Wrote { block, actor, why, .. } => {
                         (said.text("course_wrote", &[("block", block)]), actor, why.as_deref())
