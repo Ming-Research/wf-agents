@@ -979,33 +979,14 @@ fn handing(real: &Real) -> service::Carriers {
 /// A fork of the work's session at the first round of the run, asking the question, as the loop hands it to the
 /// carriers.
 fn fork_request(real: &Real, work: WorkNumber, run: RunId, question: &str) -> service::Fork {
-    let driver = real.service.driver();
-    let kept = driver.work(work).expect("the work");
-    let outline = Arc::new(kept.on.outline().expect("the version the work is on is kept").clone());
-    let tally = driver.tally(work).expect("the tally");
-    let origin = tally.fork_origin(kept.work, &outline, run, 1);
-    let prices = origin
-        .as_ref()
-        .and_then(|source| source.last.as_ref())
-        .map(|last| tally.fork_prices(&last.on.program))
-        .unwrap_or_default();
-    service::Fork {
-        work,
-        outline,
-        item: kept.item.clone(),
-        origin,
-        results: service::ForkResultFile::of_round(tally, kept.work, run, 1),
-        prices,
-        run,
-        round: 1,
-        question: question.to_string(),
-        into: "code".to_string(),
-        ended: false,
-        accounts: driver.accounts().clone(),
-        limits: driver.limits(),
-        began: service::ForkBegins::to_none(work),
-        cut: tokio::sync::watch::channel(false).1,
-    }
+    service::fork_of(
+        real.service.driver(),
+        (work, run, Some(1)),
+        (question.to_string(), "code".to_string()),
+        (service::ForkBegins::to_none(work), tokio::sync::watch::channel(false).1),
+    )
+    .expect("the work")
+    .expect("the fork request")
 }
 
 /// Lets the work on once its round's cost, not known, has made it wait for the owner, until its run of the cell has

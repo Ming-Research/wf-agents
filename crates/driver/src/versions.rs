@@ -173,7 +173,13 @@ pub struct WasOn<'a> {
     /// none where the outlines passed are not one for each such entry, which a version the store lacks makes (the
     /// opening faults one, `versions::read`), and where what ran before the version the work is on reads as
     /// [`RoundLine::Unreadable`].
-    earlier: Option<Vec<(Seq, BTreeMap<CellId, &'a OutlinedCell>)>>,
+    earlier: Option<Vec<PastVersion<'a>>>,
+}
+
+struct PastVersion<'a> {
+    from: Seq,
+    outline: &'a Outline,
+    cells: BTreeMap<CellId, &'a OutlinedCell>,
 }
 
 /// The line a round ran in, as the version the work was on as the round began puts its cell (principle
@@ -181,7 +187,7 @@ pub struct WasOn<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RoundLine {
     /// The cell is an agent's, on this line.
-    Line(String),
+    Line { name: String, reads_only: Option<bool> },
     /// The cell is an engine's own act, which runs on no line.
     Engine,
     /// The work's records are from before versions were kept, and no version places their cells: it is on none kept, or
@@ -196,7 +202,7 @@ impl RoundLine {
     /// The line of an agent's cell; none for every other.
     pub fn line(&self) -> Option<&str> {
         match self {
-            RoundLine::Line(line) => Some(line),
+            RoundLine::Line { name, .. } => Some(name),
             RoundLine::Engine | RoundLine::BeforeVersions | RoundLine::Unreadable => None,
         }
     }
@@ -204,7 +210,30 @@ impl RoundLine {
     /// The line of a cell a flow places, of the one version, or an engine's act where it has none.
     pub fn of(line: Option<String>) -> RoundLine {
         // default: a cell the outline places on no line is an engine's own act, which is what none says of it.
-        line.map_or(RoundLine::Engine, RoundLine::Line)
+        line.map_or(RoundLine::Engine, |name| RoundLine::Line { name, reads_only: None })
+    }
+
+    /// The read-only rule of this round's line, where its version kept one.
+    pub fn reads_only(&self) -> Option<bool> {
+        match self {
+            RoundLine::Line { reads_only, .. } => *reads_only,
+            _ => None,
+        }
+    }
+
+    /// Places a cell on the line and permissions of the outline that supplied it.
+    pub(crate) fn in_outline(cell: &OutlinedCell, outline: &Outline) -> RoundLine {
+        match &cell.line {
+            Some(name) => RoundLine::Line {
+                name: name.clone(),
+                reads_only: outline
+                    .lines
+                    .iter()
+                    .find(|line| line.name == *name)
+                    .and_then(|line| line.reads_only),
+            },
+            None => RoundLine::Engine,
+        }
     }
 }
 
@@ -224,7 +253,11 @@ impl<'a> WasOn<'a> {
                         let reading = flow::reading(now, was.earlier_ids.len());
                         let cells: BTreeMap<CellId, &OutlinedCell> =
                             (was.cells.iter()).map(|cell| (reading.cell(&cell.id), cell)).collect();
-                        (from, cells)
+                        PastVersion {
+                            from,
+                            outline: was,
+                            cells,
+                        }
                     })
                     .collect(),
             ),
@@ -247,19 +280,20 @@ impl<'a> WasOn<'a> {
         if self.named_from.is_some_and(|from| at <= from) {
             return RoundLine::BeforeVersions;
         }
-        let placed = if self.now_from.is_none_or(|from| from < at) {
-            now.cell(id)
+        let (placed, outline) = if self.now_from.is_none_or(|from| from < at) {
+            (now.cell(id), now)
         } else {
             let Some(earlier) = &self.earlier else {
                 return RoundLine::Unreadable;
             };
-            let Some(latest) = earlier.partition_point(|(from, _)| *from < at).checked_sub(1) else {
+            let Some(latest) = earlier.partition_point(|past| past.from < at).checked_sub(1) else {
                 return RoundLine::Unreadable;
             };
-            earlier[latest].1.get(id).copied()
+            let past = &earlier[latest];
+            (past.cells.get(id).copied(), past.outline)
         };
         match placed {
-            Some(cell) => RoundLine::of(cell.line.clone()),
+            Some(cell) => RoundLine::in_outline(cell, outline),
             None => RoundLine::Unreadable,
         }
     }
@@ -400,7 +434,7 @@ mod tests {
     }
 
     fn line(of: &str) -> RoundLine {
-        RoundLine::Line(of.to_string())
+        RoundLine::of(Some(of.to_string()))
     }
 
     // A round that began before the first version the work was put on, or at its place, ran on none: the work was kept

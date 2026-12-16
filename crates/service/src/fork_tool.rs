@@ -252,6 +252,9 @@ fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
         ForkPreparation::RoundUnavailable => "round_unavailable",
         ForkPreparation::RoundUnderWay => "round_under_way",
         ForkPreparation::SessionUnavailable => "session_unavailable",
+        ForkPreparation::RoundSessionUnreadable => "round_session_unreadable",
+        ForkPreparation::RoundPermissionsUnavailable => "round_permissions_unavailable",
+        ForkPreparation::SessionIdUnavailable => "session_id_unavailable",
         ForkPreparation::EarlierRoundUnsupported { program, run, round } => {
             return said(
                 tool,

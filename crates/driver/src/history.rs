@@ -450,8 +450,6 @@ pub type OfVersion<'a> = (
     &'a dyn Fn(&CellId, decide::Seq) -> RoundLine,
 );
 
-type CurrentLine<'a> = &'a dyn Fn(&CellId) -> Option<String>;
-
 /// The line of a cell at any place, as `line_of` gives it, an engine's act where it gives none: what a work that was on
 /// one version only gives the tally.
 pub fn line_now<'a>(line_of: &'a dyn Fn(&CellId) -> Option<String>) -> impl Fn(&CellId, decide::Seq) -> RoundLine + 'a {
@@ -1041,28 +1039,27 @@ impl Tally {
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) {
-        self.catch_up_on(by, work, of_version, None, now, model_of);
+        self.catch_up_on(by, work, of_version, false, now, model_of);
     }
 
-    /// Also keeps the session records a fork reads by the outline of the work's current version. Starts over when
+    /// Also keeps the historical session records a fork reads. Starts over when
     /// the caller switches whether it needs that index.
     pub(crate) fn catch_up_on(
         &mut self,
         by: (Option<&str>, usize),
         work: &Work,
         of_version: OfVersion<'_>,
-        line_of: Option<CurrentLine<'_>>,
+        indexes_forks: bool,
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) {
         let by = (by.0.map(str::to_string), by.1);
-        let indexes_forks = line_of.is_some();
         if self.by.as_ref() != Some(&by) || self.indexes_forks != indexes_forks || !self.goes_on(work) {
             *self = Tally::default();
         }
-        if !self.read(work, of_version, line_of, now, model_of) {
+        if !self.read(work, of_version, indexes_forks, now, model_of) {
             *self = Tally::default();
-            let anew = self.read(work, of_version, line_of, now, model_of);
+            let anew = self.read(work, of_version, indexes_forks, now, model_of);
             debug_assert!(
                 anew,
                 "a tally read from the first entry has nothing read before to be out of order with"
@@ -1099,13 +1096,16 @@ impl Tally {
 
     /// Catches up a tally for a work read on the same outline throughout, including its fork index.
     pub fn catch_up_outline(&mut self, outline: &flow::Outline, work: &Work, model_of: ModelOf<'_>) {
-        let line_of = |cell: &CellId| outline.cell(cell)?.line.clone();
+        let line_was = |cell: &CellId, _: decide::Seq| match outline.cell(cell) {
+            Some(placed) => RoundLine::in_outline(placed, outline),
+            None => RoundLine::Unreadable,
+        };
         let from = |block: &decide::BlockId| outline.from.get(block).cloned();
         self.catch_up_on(
             (None, work.readings.len()),
             work,
-            (&from, &line_now(&line_of)),
-            Some(&line_of),
+            (&from, &line_was),
+            true,
             &|cell: &CellId| Some(cell.clone()),
             model_of,
         );
@@ -1339,7 +1339,7 @@ impl Tally {
         &mut self,
         work: &Work,
         (from, line_was): OfVersion<'_>,
-        line_of: Option<CurrentLine<'_>>,
+        indexes_forks: bool,
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) -> bool {
@@ -1442,10 +1442,10 @@ impl Tally {
                 if line == RoundLine::Unreadable && self.first_unreadable.is_none() {
                     self.first_unreadable = Some((round.run, number));
                 }
-                if let RoundLine::Line(name) = &line {
+                if let Some(name) = line.line() {
                     self.detail
                         .line_rounds
-                        .entry(name.clone())
+                        .entry(name.to_string())
                         .or_default()
                         .push((round.at, round.run));
                 }
@@ -1468,7 +1468,7 @@ impl Tally {
                 self.run_fault(ended.run, RunPart::Round, number as u64, 1, no_time(ended.at));
             }
             let back = work.back.get(&(ended.run, number)).map(|back| &**back);
-            if line_of.is_some() {
+            if indexes_forks {
                 self.keep_fork_result_round(work, ended.run, number, back);
             }
             let held_back = matches!(
@@ -1555,7 +1555,7 @@ impl Tally {
             .collect();
         self.detail.take_doings(doings_of(work, halted, finished), &ends);
         for (j, s) in sessions.iter().enumerate() {
-            if line_of.is_some() {
+            if indexes_forks {
                 self.fork_session_change(s);
             }
             let kept = self.detail.line_sessions.entry(s.line.clone()).or_default();
@@ -1661,22 +1661,26 @@ impl Tally {
             let line = self.line_of_round(t.run, t.round).map(str::to_string);
             let historical = round.zip(line).map(|(&(position, began), line)| {
                 let session = self.number_at(&line, began);
-                (position, line, session)
+                (position, began, line, session)
             });
-            if let Some(line_of) = line_of {
-                let session = historical.as_ref().map(|(_, line, number)| (line.as_str(), *number));
-                self.fork_try(line_of, t, first + j, first_try, session, model_of);
-            }
-            if let Some((position, line, session)) = historical {
-                let contexts = self.contexts.entry((line, session)).or_default();
+            if let Some((position, began, line, session)) = historical {
+                let key = (line, session);
+                let contexts = self.contexts.entry(key.clone()).or_default();
+                let first_known = contexts.began_on.is_none();
                 if contexts.began_on.is_none_or(|(earliest, _)| position < earliest) {
                     contexts.began_on = Some((position, first_try));
                 }
+                if indexes_forks {
+                    self.fork_try(&key, (t.run, t.round), began, first + j, first_try);
+                    if first_known {
+                        self.fork_pending_pings(work, &key, model_of);
+                    }
+                }
             }
         }
-        if let Some(line_of) = line_of {
+        if indexes_forks {
             for (j, said) in said_sessions.iter().enumerate() {
-                self.fork_said(line_of, said, m.said_sessions.len + j);
+                self.fork_said(said, m.said_sessions.len + j);
             }
         }
         let first = m.measured.len;
@@ -1685,7 +1689,7 @@ impl Tally {
         }
         for ping in pinged {
             if ping.failed.is_none() {
-                if line_of.is_some() {
+                if indexes_forks {
                     self.fork_ping_report(work, ping, model_of);
                 }
                 let called = &mut self
@@ -1736,7 +1740,7 @@ impl Tally {
             self.use_done(work, d.halt, d.at);
         }
         for (i, run, number) in complete {
-            if line_of.is_some() {
+            if indexes_forks {
                 self.fork_round_report(work, (run, number), model_of);
             }
             self.work_out(work, (i, run, number), now, model_of);
@@ -4710,7 +4714,7 @@ mod tests {
             for run in [RunId(1), RunId(length)] {
                 let before = decide::entries_read();
                 let copied = decide::entries_copied();
-                let origin = tally.fork_origin(work, &outline, run, 1).expect("the fork origin");
+                let origin = tally.fork_origin(work, run, 1).expect("the fork origin");
                 let read = decide::entries_read() - before;
                 // A search among the attempts, one or two searches for cache times, and fixed source reads.
                 let clock_searches = if run == RunId(1) { 2 } else { 1 };
@@ -4740,7 +4744,7 @@ mod tests {
         let mut tally = Tally::of_outline(&outline, &grown.work, &as_named);
         let read = |tally: &Tally, work: &Work, run, expected| {
             let before = decide::entries_read();
-            let origin = tally.fork_origin(work, &outline, run, 1).expect("the fork origin");
+            let origin = tally.fork_origin(work, run, 1).expect("the fork origin");
             let reads = decide::entries_read() - before;
             assert_eq!((origin.cache_end, origin.cache_next), expected);
             reads
@@ -4791,7 +4795,7 @@ mod tests {
         let mut tally = Tally::of_installed(&flow, work);
         let installed = tally.id();
         tally.catch_up_outline(&outline, work, &as_named);
-        let origin = |tally: &Tally| tally.fork_origin(work, &outline, RunId(1), 1).expect("the fork origin");
+        let origin = |tally: &Tally| tally.fork_origin(work, RunId(1), 1).expect("the fork origin");
         let fork = origin(&tally);
         assert_eq!(fork.first_later, Some(work.ran[1].at));
         assert_eq!(fork.later.iter().collect::<Vec<_>>(), [(RunId(2), 1)]);
@@ -4811,8 +4815,12 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_reads_attempts_cache_and_ping_prices_by_the_current_outline_after_a_line_move() {
-        let outline = outline_with_agent();
+    fn a_fork_reads_attempts_cache_and_ping_prices_by_the_rounds_line_after_a_flow_move() {
+        let mut outline = outline_with_agent();
+        let mut still_old = outline.cells[0].clone();
+        still_old.id = CellId::from("old-cell");
+        still_old.line = Some("old".to_string());
+        outline.cells.push(still_old);
         let cell = &outline.cells[0];
         let line_of = |id: &CellId| outline.cell(id)?.line.clone();
         let line = cell.line.as_deref().expect("the current line");
@@ -4829,16 +4837,27 @@ mod tests {
         let mut grown = Grown::default();
         grown.start(1, cell.id.as_str());
         grown.round(1, "sonnet", Some(Measures::default()));
-        grown.back(1, Some(spend(3000, 1000, 0)), Some(back_of(true)));
+        grown.back(
+            1,
+            Some(Spent {
+                context_tokens: Some(2_000),
+                ..spend(3_000, 1_000, 0)
+            }),
+            Some(back_of(true)),
+        );
         let moved = grown.place;
-        grown.ping("old", 0, spend(90000, 0, 100000));
-        grown.ping(line, 0, spend(30000, 0, 100000));
+        grown.ping(line, 0, spend(30_000, 0, 100_000));
+        grown.ping("old", 0, spend(90_000, 0, 100_000));
         grown.start(2, cell.id.as_str());
-        grown.round(2, "sonnet", None);
+        grown.round(2, "opus", None);
         grown.back(2, Some(Spent::NOTHING), Some(back_of(true)));
+        grown.session("old", Why::Lost);
+        grown.start(3, "old-cell");
+        grown.round(3, "sonnet", None);
+        grown.back(3, Some(Spent::NOTHING), Some(back_of(true)));
         let line_was = |id: &CellId, at: decide::Seq| {
             if at.0 <= moved {
-                RoundLine::Line("old".to_string())
+                RoundLine::of(Some("old".to_string()))
             } else {
                 RoundLine::of(line_of(id))
             }
@@ -4849,37 +4868,32 @@ mod tests {
             (Some("moved"), 1),
             work,
             (&from_of_block, &line_was),
-            Some(&line_of),
+            true,
             &|cell: &CellId| Some(cell.clone()),
             &as_named,
         );
         assert_eq!(tally.line_of_round(RunId(1), 1), Some("old"));
-        let origin = tally
-            .fork_origin(work, &outline, RunId(1), 1)
-            .expect("the source round");
-        assert_eq!(origin.line, line);
-        assert_eq!(origin.first_later, Some(work.ran[1].at));
+        let origin = tally.fork_origin(work, RunId(1), 1).expect("the source round");
+        assert_eq!(origin.line, "old");
+        assert_eq!(origin.first_later, Some(work.ran[2].at));
+        assert_eq!(origin.later.iter().collect::<Vec<_>>(), [(RunId(3), 1)]);
+        assert_eq!(origin.held, Some(2_000));
+        assert!(origin.lost);
+        let new = tally.fork_origin(work, RunId(2), 1).expect("the intervening round");
+        assert_eq!(new.line, line);
+        assert_eq!((origin.session, new.session), (0, 0));
+        assert!(!new.lost, "the lost session belongs to the old line");
+        assert_eq!(origin.cache_end, work.time_of(work.records.returned[0].at));
         assert_eq!(origin.cache_next, work.time_of(work.pinged[1].at));
         let shape = crate::prices::Shape {
             written: 1.25,
             output: Some(5.0),
             read_most: 0.1,
         };
-        let familiar = crate::prices::learned_all_by(&line_of, work, &as_named, &shape);
-        assert_eq!(
-            familiar.len(),
-            1,
-            "both the round and the ping are needed to fit a price"
-        );
-        let price = &familiar[&("claude".to_string(), "sonnet".to_string())];
-        assert!(
-            (price.read - 0.3).abs() < 1e-12,
-            "the current line's ping sets the price"
-        );
-        assert_eq!(
-            tally.fork_prices("claude").learned_for("claude", ["sonnet"], &shape),
-            familiar
-        );
+        let prices = tally.fork_prices("claude").learned_for("claude", ["sonnet"], &shape);
+        let price = &prices[&("claude".to_string(), "sonnet".to_string())];
+        assert!((price.input - 3.0).abs() < 1e-12);
+        assert!((price.read - 0.9).abs() < 1e-12, "the old line's ping sets the price");
     }
 
     fn outline_with_agent() -> flow::Outline {
@@ -4890,7 +4904,7 @@ mod tests {
     }
 
     #[test]
-    fn a_forks_first_try_on_a_line_restores_its_older_ping_reports_after_a_flow_move() {
+    fn a_fork_prices_a_deferred_ping_when_the_tally_reads_the_sessions_opening_try() {
         let mut outline = outline_with_agent();
         let mut incoming = outline.cells[0].clone();
         incoming.id = CellId::from("R2");
@@ -4907,7 +4921,7 @@ mod tests {
         };
         let mut grown = Grown::default();
         grown.start(1, outline.cells[0].id.as_str());
-        grown.round(1, "sonnet", None);
+        grown.round(1, "opus", None);
         grown.back(1, Some(Spent::NOTHING), Some(back_of(true)));
         grown.ping("engineer", 0, report(30_000, 0, 100_000));
         let moved = grown.place;
@@ -4915,7 +4929,7 @@ mod tests {
         let line_of = |id: &CellId| outline.cell(id)?.line.clone();
         let line_was = |id: &CellId, at: decide::Seq| {
             if at.0 <= moved {
-                RoundLine::Line("engineer".to_string())
+                RoundLine::of(Some("old".to_string()))
             } else {
                 RoundLine::of(line_of(id))
             }
@@ -4925,7 +4939,7 @@ mod tests {
                 (Some("moved"), 0),
                 work,
                 (&from_of_block, &line_was),
-                Some(&line_of),
+                true,
                 &|id: &CellId| Some(id.clone()),
                 &as_named,
             )
@@ -4943,18 +4957,17 @@ mod tests {
             output: Some(5.0),
             read_most: 0.1,
         };
-        let expected = crate::prices::learned_all_by(&line_of, &grown.work, &as_named, &shape);
-        assert_eq!(expected.len(), 1, "the old ping is needed to learn a price");
-        assert_eq!(
-            rebuilt.fork_prices("claude").learned_for("claude", ["sonnet"], &shape),
-            expected
-        );
-        assert_eq!(
-            incremental
+        for tally in [rebuilt, incremental] {
+            let on = tally.began_on(&grown.work, "engineer", 0).expect("the opening try");
+            assert_eq!(on.model, "sonnet");
+            let prices = tally
                 .fork_prices("claude")
-                .learned_for("claude", ["sonnet"], &shape),
-            expected
-        );
+                .learned_for("claude", ["sonnet", "opus"], &shape);
+            assert_eq!(prices.len(), 1);
+            let price = &prices[&("claude".to_string(), "sonnet".to_string())];
+            assert!((price.input - 3.0).abs() < 1e-12);
+            assert!((price.read - 0.3).abs() < 1e-12);
+        }
     }
 
     #[test]
@@ -4968,7 +4981,7 @@ mod tests {
                 (Some("version"), 0),
                 work,
                 (&from_of_block, &line_now(&line_of)),
-                Some(&line_of),
+                true,
                 &|id: &CellId| Some(id.clone()),
                 &as_named,
             );
@@ -4983,7 +4996,7 @@ mod tests {
         grown.work.ran.push(retry.clone());
         grown.back(1, Some(Spent::NOTHING), Some(back_of(true)));
         catch_up(&mut tally, &grown.work);
-        let asked = |tally: &Tally, work: &Work| tally.fork_origin(work, &outline, RunId(1), 1).expect("the origin");
+        let asked = |tally: &Tally, work: &Work| tally.fork_origin(work, RunId(1), 1).expect("the origin");
         assert_eq!(
             asked(&tally, &grown.work).first_later,
             None,
@@ -5022,7 +5035,7 @@ mod tests {
             assert_eq!(origin.later.iter().collect::<Vec<_>>(), [(run, 1)]);
             assert_eq!(origin.cache_next, grown.work.time_of(first_later));
             let last = current
-                .fork_origin(&grown.work, &outline, run, 1)
+                .fork_origin(&grown.work, run, 1)
                 .expect("the old session's last round");
             assert_eq!(last.first_later, None);
             assert_eq!(last.later.iter().next(), None);
@@ -5045,8 +5058,8 @@ mod tests {
         grown.round(1, "opus", Some(measures(3, 500, 2_000)));
         grown.back(1, Some(spent_of(1_000, Some(3_000))), Some(back_of(true)));
         let line_was = |cell: &CellId, at: decide::Seq| match cell.as_str() {
-            "plan" if at.0 <= moved => RoundLine::Line("old".to_string()),
-            "plan" => RoundLine::Line("engineer".to_string()),
+            "plan" if at.0 <= moved => RoundLine::of(Some("old".to_string())),
+            "plan" => RoundLine::of(Some("engineer".to_string())),
             _ => RoundLine::Engine,
         };
         let tally = caught_with(&grown.work, &line_was);

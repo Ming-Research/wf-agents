@@ -529,6 +529,145 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
     assert_eq!(trial.forks.script.lock().expect("the forks").lefts.len(), 1);
 }
 
+#[tokio::test(start_paused = true)]
+async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
+    use decide::Seq;
+    use store::{KeptFlow, Storage, Store};
+
+    let mut trial = Trial::warm();
+    let flow = repo_flows::deliver();
+    let mut outline = flow::Outline::of(&flow);
+    let cell = outline.cells[0].id.clone();
+    outline.cells[0].agent = true;
+    let mut store = Store::open(&trial.path).expect("the store");
+    for line in ["old", "new"] {
+        outline.cells[0].line = Some(line.to_string());
+        store
+            .keep_flow(&KeptFlow {
+                version: line.to_string(),
+                name: flow.name.clone(),
+                files: Default::default(),
+                outline: outline.to_json(),
+            })
+            .expect("the flow version is kept");
+    }
+    let mut kept = work::Work::default();
+    let run = RunId(1);
+    kept.added_on("old".to_string());
+    kept.flows.push(work::OnFlow {
+        at: Seq(10),
+        version: Some("new".to_string()),
+    });
+    kept.moments.push(work::Moment {
+        from: Seq(1),
+        at: START,
+        launch: None,
+    });
+    kept.records.push_started(decide::Started {
+        run,
+        at: Seq(1),
+        cell,
+        because: Vec::new(),
+        basis: Default::default(),
+    });
+    let spent = |usd_micros, uncached_tokens, cached_tokens| work::Spent {
+        took: Took {
+            usd_micros,
+            uncached_tokens,
+            cached_tokens,
+            cache_written_tokens: Some(0),
+            ..Took::NOTHING
+        },
+        ..work::Spent::NOTHING
+    };
+    for (round, at, line, model, input, read) in [
+        (1, 2, "old", "sonnet", 3_000, 30_000),
+        (2, 12, "new", "opus", 6_000, 60_000),
+    ] {
+        kept.records.push_rounds(decide::Round { run, at: Seq(at) });
+        kept.given.insert((run, round), work::Given::Task);
+        let mut on = super::ran_on(None);
+        on.model = model.to_string();
+        kept.ran.push(work::Ran {
+            at: Seq(at + 1),
+            run,
+            round,
+            attempt: 1,
+            on,
+        });
+        kept.measured.push(work::Measured {
+            at: Seq(at + 2),
+            run,
+            round,
+            attempt: 1,
+            measures: Default::default(),
+        });
+        kept.records.push_returned(decide::Returned {
+            run,
+            at: Seq(at + 3),
+            ended: decide::Ending::CameBack,
+            calls_line: None,
+        });
+        kept.spent.insert((run, round), spent(input, 1_000, 0));
+        kept.pinged.push(work::Pinged {
+            at: Seq(at + 4),
+            line: line.to_string(),
+            session: 0,
+            spent: spent(read, 0, 100_000),
+            failed: None,
+        });
+    }
+    kept.fork_began.push(work::ForkBegan {
+        at: Seq(7),
+        run,
+        round: 1,
+        n: 1,
+    });
+    kept.records.push_abandoned(decide::Abandoned {
+        at: Seq(17),
+        run,
+        guarded: false,
+    });
+    kept.records.push_cancels(Seq(18));
+    let (_, number) = store
+        .add(
+            &store::First {
+                title: "Recover a historical fork".to_string(),
+                level: None,
+                project: None,
+                depends_on: Vec::new(),
+                tags: Vec::new(),
+                continues: None,
+            },
+            &flow.name,
+            START,
+            &kept,
+            Default::default(),
+        )
+        .expect("the work is kept");
+    drop(store);
+
+    trial.restart();
+    trial.service.recover_forks().await.expect("the fork is recovered");
+    let recovered = trial.forks.script.lock().expect("the forks");
+    let [left] = recovered.lefts.as_slice() else {
+        panic!("one fork was sent for recovery")
+    };
+    assert_eq!((left.work, left.run, left.round), (number, run, 1));
+    assert_eq!(left.program.as_deref(), Some("claude"));
+    let shape = driver::prices::Shape {
+        written: 1.25,
+        output: Some(5.0),
+        read_most: 0.1,
+    };
+    let prices = left.prices.learned_for("claude", ["sonnet", "opus"], &shape);
+    for (model, input, read) in [("sonnet", 3.0, 0.3), ("opus", 6.0, 0.6)] {
+        let price = &prices[&("claude".to_string(), model.to_string())];
+        assert!((price.input - input).abs() < 1e-12);
+        assert!((price.read - read).abs() < 1e-12);
+    }
+}
+
 // Reads: a fork whose carrier broke after it said it began, so that its task ended without saying what it took, is
 // ended by an entry of what it took not being known, as every fork that began is ended by one; the fork asked after it
 // is ended by its own, and none is left unended. Fails where the broken fork is left with no end, which the next

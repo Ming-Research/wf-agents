@@ -767,14 +767,16 @@ is given are in the data's table above; the page's are in part 2.
   given in. The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
   batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
 - A fork request takes its origin, cache references, tool-result references and pricing reports from the work as it
-  stands when the request is made. The driver's tally finds the next attempted round of that session by a search.
-  The round's start identifies its session. The first later attempt and any qualifying ping determine the cache
+  stands when the request is made. The work history and the fork use the round's starting version to read its line.
+  That version also supplies the line's read-only rule. The driver's tally finds the next attempted round of the
+  historical session by a search. The first later attempt and any qualifying ping determine the cache
   reference, whose time the work finds by searching its moments. The tally indexes earlier rounds that received tool
   results and came back without a recorded failure. The fork reads those rounds of its run and the requested round's
   own inputs. Fork requests share the driver's index. The command line expands the full list of later
-  rounds the fork left out. After the fork ends, the carrier reads historical pricing reports only for models whose
-  calls lack a reported cost. It reads those reports in the original pricing order, so the amount stays reproducible
-  and the read grows with the model's reports.
+  rounds the fork left out. At completion or recovery, the carrier reads historical pricing reports only for models
+  whose calls lack a reported cost. A ping supplies a report for the program and model that opened its recorded
+  session. The carrier reads reports in the original pricing order, so the amount stays reproducible and the read
+  grows with the model's reports.
 - A copy of the work: each round, call, ping and release the engine hands out is given a copy of the work, which
   it holds while it runs. Each text of the work (the content of a version, what a round handed back, the result of a
   call) is held once and shared by the copies, so a copy copies no text. The records and the rest of the work are

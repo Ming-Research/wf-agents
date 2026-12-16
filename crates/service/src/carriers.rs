@@ -189,13 +189,13 @@ pub trait Rounds: Send + Sync {
 }
 
 /// A fork of a round's session. Its origin, results and reports are taken from the work when the question is asked.
-/// It also holds the outline of the work's flow version and the accounts and the usage limits that
+/// It also holds the read-only rule of the requested round and the accounts and the usage limits that
 /// stand as they are, by which the fork runs under its session's account, or the one in use where that one was removed,
 /// the session ran under none, or that one is at its usage limit ([`Accounts::of_session`]).
 #[derive(Clone, Debug)]
 pub struct Fork {
     pub work: WorkNumber,
-    pub outline: Arc<flow::Outline>,
+    pub reads_only: bool,
     pub item: Item,
     pub origin: Option<driver::history::ForkOrigin>,
     pub results: Vec<ForkResultFile>,
@@ -302,13 +302,13 @@ impl ForkBegins {
 }
 
 /// A fork that began and was not recorded as ended, which the engine's process before this one ended before it
-/// recorded: the work as it is kept, the outline of the version of its flow it is on, by which its rounds are placed in
-/// their sessions, and which fork it is ([`work::unended_forks`]).
+/// recorded: which fork it was, its recorded program and the historical price reports for that program
+/// ([`work::unended_forks`]).
 #[derive(Clone, Debug)]
 pub struct ForkLeft {
     pub work: WorkNumber,
-    pub outline: Arc<flow::Outline>,
-    pub kept: Arc<Work>,
+    pub program: Option<String>,
+    pub prices: driver::prices::ForkPrices,
     pub run: RunId,
     pub round: usize,
     pub n: usize,
@@ -399,6 +399,9 @@ pub enum ForkPreparation {
     RoundUnavailable,
     RoundUnderWay,
     SessionUnavailable,
+    RoundSessionUnreadable,
+    RoundPermissionsUnavailable,
+    SessionIdUnavailable,
     /// A later attempt was recorded for the session, and the program can fork only at its end.
     EarlierRoundUnsupported {
         program: String,

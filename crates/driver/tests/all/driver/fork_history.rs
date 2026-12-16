@@ -111,7 +111,7 @@ fn fork_snapshots_survive_round_appends_across_index_mode_switches() {
         launch: None,
     });
     let source = append_run(&mut work, cell, 2, 1, "old");
-    let source_origin = |tally: &Tally, work: &Work| tally.fork_origin(work, &outline, source, 1).expect("the origin");
+    let source_origin = |tally: &Tally, work: &Work| tally.fork_origin(work, source, 1).expect("the origin");
     let mut tally = Tally::of_installed(&flow, &work);
     tally.catch_up_outline(&outline, &work, &model);
     let before_append = (source_origin(&tally, &work), work.clone());
@@ -155,7 +155,7 @@ fn fork_snapshots_survive_round_appends_across_index_mode_switches() {
     check_origin(&after_switch, &work, source);
     assert!(after_switch.lost);
     assert_eq!(after_switch.session_id.as_deref(), Some("recreated"));
-    let new_session = tally.fork_origin(&work, &outline, new, 1).expect("the new session");
+    let new_session = tally.fork_origin(&work, new, 1).expect("the new session");
     assert!(!new_session.lost);
     assert_eq!(new_session.session_id.as_deref(), Some("new"));
     check_origin(&before_append.0, &before_append.1, source);

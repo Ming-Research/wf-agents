@@ -741,22 +741,21 @@ impl Inner {
         driver::prices::learned_all(flow, work, &model_of, &crate::settings::shape(program.price_shape()))
     }
 
-    /// What the tokens of each model cost, as [`Inner::learned`] tells it, for a work read by the version of its flow it
-    /// is on, whose cells the outline of that version places in their lines: a fork of a work that ended on an earlier
-    /// version has no compiled flow of it to read by, and the installed one may lack its cells.
-    fn learned_in(&self, outline: &flow::Outline, work: &Work, program: &dyn Program) -> BTreeMap<Priced, Prices> {
-        if let Some(given) = self.given_prices(program) {
-            return given;
-        }
-        let model_of =
-            |program: &str, model: &str| crate::settings::model_id(self.programs.registered(), program, model);
-        let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
-        driver::prices::learned_all_by(
-            &line_of,
-            work,
-            &model_of,
-            &crate::settings::shape(program.price_shape()),
-        )
+    /// Prices only the fork calls whose streams need a price, at completion or recovery.
+    fn fork_prices(
+        &self,
+        program: &dyn Program,
+        reports: &driver::prices::ForkPrices,
+        stream: &cli::Stream,
+    ) -> BTreeMap<Priced, Prices> {
+        // default: a program that reports costs needs learned prices only for calls it left without a reported cost.
+        self.given_prices(program).unwrap_or_else(|| {
+            reports.learned_for(
+                program.name(),
+                stream.models_without_reported_cost(),
+                &crate::settings::shape(program.price_shape()),
+            )
+        })
     }
 
     /// The prices of each model of a program that reports no cost, which has no reports to learn from, as its own table
@@ -1734,7 +1733,7 @@ impl Inner {
 
     /// What a fork took that began and was not recorded as ended: what the streams of its starts say, each kept as it came
     /// beside the round's, the hook's lines for calls it did not take among them, as a round's stream is read where the
-    /// engine ended on it ([`left_try`]), and priced by the work's own reports by the version of its flow the work is on.
+    /// engine ended on it ([`left_try`]), and priced by the work's historical session reports.
     /// A fork has the files of each of its starts, one after another from the number it began at, so that one that ran
     /// again under another account counts both. Nothing where no start of it had begun its files, its program not having
     /// been started; not known where what it kept cannot be read, no record of its round names the program it ran with, or
@@ -1743,11 +1742,7 @@ impl Inner {
         let base = kept::base(&self.data, left.work, left.run, left.round);
         // default: a base path always has a file name, which only shapes the names of the files beside it.
         let name = base.file_name().unwrap_or_default().to_string_lossy().to_string();
-        // The program the fork's session was begun with, as its last round recorded: the fork ran with it.
-        let ran_with = (left.kept.ran.iter())
-            .rfind(|r| r.run == left.run && r.round == left.round)
-            .map(|r| r.on.program.as_str());
-        let Some(ran_with) = ran_with else {
+        let Some(ran_with) = left.program.as_deref() else {
             engine_log::say!(
                 "{}: what the fork took was not read: no start of it names its program",
                 left.work
@@ -1761,7 +1756,6 @@ impl Inner {
                 return Took::not_known();
             }
         };
-        let learned = self.learned_in(&left.outline, &left.kept, program.as_ref());
         let mut took = None;
         for n in left.n.. {
             let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
@@ -1777,7 +1771,6 @@ impl Inner {
                 }
             };
             let mut stream = cli::Stream::of(&program);
-            stream.learned = learned.clone();
             let lines = || printed.split(|b| *b == b'\n').filter(|line| !line.is_empty());
             for line in lines() {
                 stream.line(line);
@@ -1801,6 +1794,7 @@ impl Inner {
                     stream.line(&call);
                 }
             }
+            stream.learned = self.fork_prices(program.as_ref(), &left.prices, &stream);
             if let Some(spent) = stream.fork_took() {
                 // default: with no fork counted before, this fork's spend is the whole so far.
                 took = Some(took.map_or(spent, |earlier| plus(earlier, spent)));
@@ -2406,28 +2400,27 @@ impl Inner {
         };
         // Held until the fork has ended, and what it stood in is taken away.
         let mut holding = Some(turn);
-        let reads_only = (fork.outline.lines.iter())
-            .find(|l| l.name == *line)
-            .and_then(|l| l.reads_only)
-            .ok_or_else(|| {
-                no_session(
-                    "The version of the flow the work is on does not say whether the line's agents only read."
-                        .to_string(),
-                )
-            })?;
         let last = origin
             .last
             .as_ref()
             .ok_or_else(|| no_session("No round of the session ran.".to_string()))?;
         let session = session::session(self.installation, fork.work, line, origin.session);
         let made = self
-            .session_command(reads_only, fork.work, session, last, of, || origin.session_id.clone())
+            .session_command(fork.reads_only, fork.work, session, last, of, || {
+                origin.session_id.clone()
+            })
             .map_err(|no| {
                 no_session(match no {
                     NoLine::Round => "No round of the session ran.".to_string(),
                     NoLine::System(why) => format!("What the session began with was not kept: {why}."),
                 })
             })?;
+        if made.id.as_deref().is_none_or(|id| id.trim().is_empty()) {
+            return Err(ForkFailed::before_start(
+                "The agents' program did not report an ID for the requested session.",
+                ForkPreparation::SessionIdUnavailable,
+            ));
+        }
         // The round's message named the files that hold its results whole. Restore the cut results the work held
         // when the fork was requested. A result of `version` needs the compiled flow, which the fork is not given.
         let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
@@ -2797,14 +2790,7 @@ impl Inner {
         let mut cut = crate::held::Stop::told_by(fork.cut.clone());
         let ran = process::streamed(command, Some(start.stdin), None, &mut cut, Some(got_enough), &mut each).await;
         calls_in(&mut stream, &mut lines, &mut unread);
-        // default: a program that reports costs needs learned prices only for calls it left without a reported cost.
-        stream.learned = self.given_prices(using.program.as_ref()).unwrap_or_else(|| {
-            fork.prices.learned_for(
-                using.program.name(),
-                stream.models_without_reported_cost(),
-                &crate::settings::shape(using.program.price_shape()),
-            )
-        });
+        stream.learned = self.fork_prices(using.program.as_ref(), &fork.prices, &stream);
         for file in [&compacted, &words.waiting, &calls_at] {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
             let _ = tokio::fs::remove_file(file).await;
@@ -5396,7 +5382,7 @@ mod tests {
     }
 
     fn forking_with(data: &Path, project: Project, settings: Settings, registered: Registry) -> (Agents, Fork) {
-        let (flow, beside) = engineer();
+        let beside = repo_flows::beside();
         let declaration = declared(&beside);
         let of = Of::new(&settings, project, beside, declaration, "refs/heads/main".to_string());
         // The tokens of the accounts `work` and `home`.
@@ -5427,7 +5413,7 @@ mod tests {
         };
         let fork = Fork {
             work: WorkNumber(3),
-            outline: Arc::new(flow::Outline::of(&flow)),
+            reads_only: false,
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             origin: None,
             results: Vec::new(),
@@ -5485,10 +5471,12 @@ mod tests {
     }
 
     fn fork_with_records(agents: &Agents, fork: &Fork, work: &Work) -> Fork {
+        static OUTLINE: std::sync::OnceLock<flow::Outline> = std::sync::OnceLock::new();
+        let outline = OUTLINE.get_or_init(|| flow::Outline::of(&engineer().0));
         let model_of =
             |program: &str, model: &str| crate::settings::model_id(agents.inner.programs.registered(), program, model);
-        let tally = driver::history::Tally::of_outline(&fork.outline, work, &model_of);
-        let origin = tally.fork_origin(work, &fork.outline, fork.run, fork.round);
+        let tally = driver::history::Tally::of_outline(outline, work, &model_of);
+        let origin = tally.fork_origin(work, fork.run, fork.round);
         let prices = origin
             .as_ref()
             .and_then(|source| source.last.as_ref())
@@ -5499,6 +5487,21 @@ mod tests {
             results: service::ForkResultFile::of_round(&tally, work, fork.run, fork.round),
             prices,
             ..fork.clone()
+        }
+    }
+
+    fn fork_left_from(fork: &Fork, n: usize) -> ForkLeft {
+        ForkLeft {
+            work: fork.work,
+            program: fork
+                .origin
+                .as_ref()
+                .and_then(|origin| origin.last.as_ref())
+                .map(|last| last.on.program.clone()),
+            prices: fork.prices.clone(),
+            run: fork.run,
+            round: fork.round,
+            n,
         }
     }
 
@@ -6307,6 +6310,20 @@ mod tests {
             "{args:?}"
         );
         assert!(!args.contains(&"Edit(./**)"), "{args:?}");
+        let refused_edits = |args: &[&str]| {
+            let refused = args
+                .iter()
+                .position(|arg| *arg == "--disallowedTools")
+                .expect("the refused rules");
+            let tools = &args[refused + 1..];
+            ["Edit", "Write"].map(|tool| {
+                tools
+                    .iter()
+                    .take_while(|arg| !arg.starts_with("--"))
+                    .any(|arg| *arg == tool)
+            })
+        };
+        assert_eq!(refused_edits(&args), [false, false]);
         let cwd = std::fs::read_to_string(data.join("cwd")).expect("where it ran");
         let worktree = std::fs::canonicalize(&place.dir).expect("the worktree");
         assert_eq!(std::fs::canonicalize(cwd.trim()).expect("a directory"), worktree);
@@ -6353,8 +6370,13 @@ mod tests {
             spent: spent(50_000, None),
             failed: None,
         });
-        let again = fork_with_records(&agents, &fork, &paid);
+        let again = Fork {
+            reads_only: true,
+            ..fork_with_records(&agents, &fork, &paid)
+        };
         let forked = agents.inner.fork(&again).await.expect("asked again");
+        let args = std::fs::read_to_string(data.join("args")).expect("the read-only fork's arguments");
+        assert_eq!(refused_edits(&args.lines().collect::<Vec<_>>()), [true, true]);
         assert_eq!(forked.took.usd_micros, 500_000);
         assert_eq!(forked.held, Some(10_000));
         assert_eq!(forked.expired, Some(6));
@@ -6409,17 +6431,7 @@ mod tests {
         write_program(&data, &[FORK_STREAM[0], FORK_STREAM[3], SECOND_CALL, &question]);
         let forked = agents.inner.fork(&fork).await.expect("the question was answered");
         assert!(forked.answer.is_some());
-        let recovered = agents
-            .inner
-            .fork_spent(&ForkLeft {
-                work: fork.work,
-                outline: fork.outline,
-                kept: Arc::new(fork_records()),
-                run: fork.run,
-                round: fork.round,
-                n: 1,
-            })
-            .await;
+        let recovered = agents.inner.fork_spent(&fork_left_from(&fork, 1)).await;
         assert_eq!(
             (
                 recovered.uncached_tokens,
@@ -6742,16 +6754,9 @@ mod tests {
         let name = base.file_name().expect("a name").to_string_lossy().to_string();
         std::fs::create_dir_all(base.parent().expect("a directory")).expect("made");
         let at = |n: usize, what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
-        let left = || ForkLeft {
-            work: WorkNumber(3),
-            outline: fork.outline.clone(),
-            kept: Arc::new(fork_records()),
-            run: RunId(7),
-            round: 1,
-            n: 2,
-        };
+        let left = fork_left_from(&fork, 2);
         // None of the starts of fork 2 was begun: nothing.
-        assert_eq!(agents.inner.fork_spent(&left()).await, Took::NOTHING);
+        assert_eq!(agents.inner.fork_spent(&left).await, Took::NOTHING);
         // Its first start was stopped after the first message's call.
         std::fs::write(at(2, "message.md"), "Why?").unwrap();
         std::fs::write(at(2, "stream.jsonl"), format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0])).unwrap();
@@ -6764,7 +6769,7 @@ mod tests {
         // number has none: the fork before it, 1, is none of it.
         std::fs::write(at(1, "message.md"), "Before?").unwrap();
         std::fs::write(at(1, "stream.jsonl"), format!("{}\n{SECOND_CALL}\n", FORK_STREAM[0])).unwrap();
-        let took = agents.inner.fork_spent(&left()).await;
+        let took = agents.inner.fork_spent(&left).await;
         assert_eq!(
             (took.uncached_tokens, took.cached_tokens, took.output_tokens),
             (100 + 20, 9000 + 9100, 10 + 20)
@@ -6787,17 +6792,16 @@ mod tests {
         let at = |what: &str| base.with_file_name(format!("{name}.fork.1.{what}"));
         std::fs::write(at("message.md"), "Why?").unwrap();
         std::fs::write(at("stream.jsonl"), format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0])).unwrap();
-        let left = |kept: Arc<Work>| ForkLeft {
-            work: WorkNumber(3),
-            outline: fork.outline.clone(),
-            kept,
-            run: RunId(7),
-            round: 1,
-            n: 1,
-        };
-        let none = agents.inner.fork_spent(&left(Arc::new(Work::default()))).await;
+        let left = fork_left_from(&fork, 1);
+        let none = agents
+            .inner
+            .fork_spent(&ForkLeft {
+                program: None,
+                ..left.clone()
+            })
+            .await;
         assert_eq!(none, Took::not_known());
-        let recorded = agents.inner.fork_spent(&left(Arc::new(fork_records()))).await;
+        let recorded = agents.inner.fork_spent(&left).await;
         assert_eq!(
             (recorded.uncached_tokens, recorded.cached_tokens, recorded.output_tokens),
             (100, 9000, 10)
@@ -6806,8 +6810,8 @@ mod tests {
 
     // What a fork the engine ended on took is priced as a fork's calls are, by the prices the reports of the work it was
     // asked in tell of the model of each call, and its cost is not known where the work's reports tell none: the same
-    // stream, read for a work that reported two rounds of the model, costs 3 * (100 + 5 * 10) + 0.3 * 9000 millionths of
-    // a dollar and is wholly known, and for one with no report costs nothing counted and is said not to be known. Fails
+    // stream, read for a work that reported an uncached round and a keep-warm ping of the model, costs
+    // 3 * (100 + 5 * 10) + 0.3 * 9000 millionths of a dollar. With only the uncached report the price is unknown. Fails
     // where the stream is read at no prices, or at prices of the work by another reading. Milliseconds, nothing run.
     #[tokio::test]
     async fn a_fork_the_engine_ended_on_is_priced_by_the_reports_of_its_work_and_not_known_where_it_has_none() {
@@ -6820,15 +6824,19 @@ mod tests {
         let at = |what: &str| base.with_file_name(format!("{name}.fork.1.{what}"));
         std::fs::write(at("message.md"), "Why?").unwrap();
         std::fs::write(at("stream.jsonl"), format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0])).unwrap();
-        let left = |kept: Work| ForkLeft {
-            work: WorkNumber(3),
-            outline: fork.outline.clone(),
-            kept: Arc::new(kept),
-            run: RunId(7),
-            round: 1,
-            n: 1,
-        };
-        let priced = agents.inner.fork_spent(&left(with_reports(fork_records()))).await;
+        let left = |kept: Work| fork_left_from(&fork_with_records(&agents, &fork, &kept), 1);
+        let mut reports = with_reports(fork_records());
+        let spent = reports.spent.remove(&(RunId(8), 2)).expect("the cache read report");
+        let unknown = agents.inner.fork_spent(&left(reports.clone())).await;
+        assert_eq!((unknown.usd_micros, unknown.unpriced), (0, true));
+        reports.pinged.push(work::Pinged {
+            at: Seq(30),
+            line: "engineer".to_string(),
+            session: 1,
+            spent,
+            failed: None,
+        });
+        let priced = agents.inner.fork_spent(&left(reports)).await;
         assert_eq!(
             (priced.uncached_tokens, priced.cached_tokens, priced.output_tokens),
             (100, 9000, 10)
@@ -6837,8 +6845,6 @@ mod tests {
             (priced.usd_micros, priced.unpriced),
             (3 * (100 + 5 * 10) + 9000 * 3 / 10, false)
         );
-        let unknown = agents.inner.fork_spent(&left(fork_records())).await;
-        assert_eq!((unknown.usd_micros, unknown.unpriced), (0, true));
     }
 
     // A fork asked again under the account in use, as its session's was at its limit, says it began once, with the number
@@ -6895,14 +6901,7 @@ mod tests {
         let at = |n: usize, what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
         assert!(at(1, "stream.jsonl").exists() && at(2, "stream.jsonl").exists());
         assert!(!at(3, "message.md").exists(), "two starts");
-        let left = ForkLeft {
-            work: WorkNumber(3),
-            outline: fork.outline.clone(),
-            kept: Arc::new(fork_records()),
-            run: RunId(7),
-            round: 1,
-            n: 1,
-        };
+        let left = fork_left_from(&fork, 1);
         let took = agents.inner.fork_spent(&left).await;
         assert_eq!(
             (took.uncached_tokens, took.cached_tokens, took.output_tokens),
@@ -7033,6 +7032,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_fork_of_a_program_named_session_with_no_reported_id_is_refused() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (settings, registered) = settings_with_codex();
+        let mut project = settings.projects["example"].clone();
+        project.repo = data.join("repo");
+        let (agents, mut fork) = forking_with(&data, project, settings, registered);
+        let mut work = fork_records();
+        work.ran[0].on.program = "codex".to_string();
+        work.ran[0].on.model = "gpt-6.1-terra".to_string();
+        let mut accounts = accounts(&[("work", AccountAct::Added), ("work", AccountAct::Taken)]);
+        accounts[0].program = Some("codex".to_string());
+        fork.accounts = driver::Accounts::new(accounts, &["codex"]);
+        let tool = &repo_flows::beside().tools["fork"];
+        for id in [None, Some("")] {
+            if let Some(id) = id {
+                work.said_sessions.push(work::SaidSession {
+                    at: Seq(4),
+                    run: fork.run,
+                    round: fork.round,
+                    attempt: 1,
+                    id: id.to_string(),
+                });
+            }
+            let asked = fork_with_records(&agents, &fork, &work);
+            assert_eq!(
+                asked
+                    .origin
+                    .as_ref()
+                    .expect("the historical session")
+                    .session_id
+                    .as_deref(),
+                id
+            );
+            let failed = agents
+                .inner
+                .fork(&asked)
+                .await
+                .expect_err("the session has no usable ID");
+            assert_eq!(
+                failed.why,
+                "The agents' program did not report an ID for the requested session."
+            );
+            assert_eq!(
+                failed.diagnostic.attempt,
+                ForkAttempt::NotStarted(ForkPreparation::SessionIdUnavailable)
+            );
+            assert!(failed.took.is_none());
+            assert_eq!(
+                service::fork_tool_result(tool, "found", &Ok(Err(failed))),
+                "The fork's program did not start. The program did not report a usable session ID."
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_fork_of_an_earlier_codex_round_gives_the_reason_it_cannot_start() {
         let dir = tempfile::tempdir().expect("a directory");
         let data = std::path::absolute(dir.path()).expect("absolute");
@@ -7046,6 +7101,13 @@ mod tests {
             tried.on.model = "gpt-6.1-terra".to_string();
             tried.on.account = Some("work".to_string());
         }
+        work.said_sessions.push(work::SaidSession {
+            at: Seq(12),
+            run: RunId(8),
+            round: 1,
+            attempt: 1,
+            id: "codex-session".to_string(),
+        });
         assert!(
             !work::sessions::wrote_into(&work, RunId(8), 1),
             "delivery is unconfirmed"
@@ -7190,7 +7252,7 @@ mod tests {
                 version: "earlier".to_string(),
                 name: flow.name.clone(),
                 files: BTreeMap::new(),
-                outline: serde_json::to_string(&fixture.outline).expect("the outline"),
+                outline: flow::Outline::of(&flow).to_json(),
             })
             .expect("the outline is kept");
         let first = store::First {

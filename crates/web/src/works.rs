@@ -13005,11 +13005,11 @@ pub(crate) mod tests {
         let as_named = |_: &str, model: &str| model.to_string();
         let mut tally = Tally::of_outline(&outline, &work, &as_named);
         let before_append = tally.id();
-        let later = tally.fork_origin(&work, &outline, run, 1).expect("the origin").later;
+        let later = tally.fork_origin(&work, run, 1).expect("the origin").later;
         add_round(&mut work, another, 2, 16);
         tally.catch_up_outline(&outline, &work, &as_named);
         assert_eq!(tally.id(), before_append, "the fork index caught up without rebuilding");
-        let current = tally.fork_origin(&work, &outline, run, 1).expect("the origin");
+        let current = tally.fork_origin(&work, run, 1).expect("the origin");
         assert_eq!(
             current.later.iter().collect::<Vec<_>>(),
             [(another, 1), (run, 2), (another, 2)]

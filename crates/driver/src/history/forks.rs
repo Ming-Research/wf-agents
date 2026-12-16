@@ -1,11 +1,11 @@
-//! The session records a fork reads from the work's current outline.
+//! The historical session records a fork reads.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use decide::shared::Part;
-use decide::{CellId, RunId, Seq, SharedMap, SharedVec, count_read};
-use work::{Back, Given, Ran, SaidSession, Session, Why, Work};
+use decide::{RunId, Seq, SharedMap, SharedVec, count_read};
+use work::{Back, Given, Ran, SaidSession, Session, Took, Why, Work};
 
 use super::Tally;
 use crate::prices::{ForkPrices, ModelOf};
@@ -87,15 +87,15 @@ pub(super) struct Forks {
     tries: BTreeMap<(String, u32), SessionTries>,
     lost: BTreeMap<String, Vec<Seq>>,
     prices: BTreeMap<String, ForkPrices>,
-    /// The current outline can leave a session's pings without a first try to price them against.
-    pending_pings: BTreeMap<(String, u32), Vec<(Seq, work::Took)>>,
+    /// Reported pings whose session's opening try has yet to be read.
+    pending_pings: BTreeMap<(String, u32), Vec<(Seq, Took)>>,
     /// The rounds of each run given results that came back without a recorded failure, in round order.
     result_rounds: SharedMap<RunId, SharedVec<usize>>,
 }
 
 /// The recorded start of a round determines its session, even if its first try comes after a new session record.
-fn of_round(tally: &Tally, line_of: &dyn Fn(&CellId) -> Option<String>, round: Round) -> Option<(String, Seq)> {
-    let line = line_of(tally.cell_of(round.0)?)?;
+fn of_round(tally: &Tally, round: Round) -> Option<(&str, Seq)> {
+    let line = tally.line_of_round(round.0, round.1)?;
     let began = tally.began_at(round.0, round.1)?;
     Some((line, began))
 }
@@ -149,48 +149,18 @@ impl Tally {
         u32::try_from(number).unwrap_or(u32::MAX)
     }
 
-    pub(super) fn fork_try(
-        &mut self,
-        line_of: &dyn Fn(&CellId) -> Option<String>,
-        ran: &Ran,
-        position: usize,
-        first: usize,
-        historical: Option<(&str, u32)>,
-        model_of: ModelOf<'_>,
-    ) {
-        let round = (ran.run, ran.round);
-        if let Some((line, began)) = of_round(self, line_of, round) {
-            let same_line = historical.filter(|(old, _)| *old == line);
-            // default: if the flow versions give different lines, the fork counts sessions on the current line.
-            let number = same_line.map_or_else(|| self.number_at(&line, began), |(_, number)| number);
-            let key = (line, number);
-            if first == position
-                && let Some(pending) = self.forks.pending_pings.remove(&key)
-            {
-                let on = &ran.on;
-                let model = model_of(&on.program, &on.model);
-                let prices = self.forks.prices.entry(on.program.clone()).or_default();
-                for (at, took) in pending {
-                    prices.ping(model.clone(), at, took);
-                }
-            }
-            let session = self.forks.tries.entry(key).or_default();
-            if first == position {
-                session.attempted.push(Attempted { round, began, first });
-            }
-            session.last = Some(position);
+    pub(super) fn fork_try(&mut self, key: &(String, u32), round: Round, began: Seq, position: usize, first: usize) {
+        let session = self.forks.tries.entry(key.clone()).or_default();
+        if first == position {
+            session.attempted.push(Attempted { round, began, first });
         }
+        session.last = Some(position);
     }
 
-    pub(super) fn fork_said(
-        &mut self,
-        line_of: &dyn Fn(&CellId) -> Option<String>,
-        said: &SaidSession,
-        position: usize,
-    ) {
-        if let Some((line, began)) = of_round(self, line_of, (said.run, said.round)) {
-            let session = self.number_at(&line, began);
-            self.forks.tries.entry((line, session)).or_default().said = Some(position);
+    pub(super) fn fork_said(&mut self, said: &SaidSession, position: usize) {
+        if let Some((line, began)) = of_round(self, (said.run, said.round)) {
+            let key = (line.to_string(), self.number_at(line, began));
+            self.forks.tries.entry(key).or_default().said = Some(position);
         }
     }
 
@@ -225,14 +195,12 @@ impl Tally {
             return;
         }
         let key = (ping.line.clone(), ping.session);
-        if let Some(first) = self.forks.tries.get(&key).and_then(|session| session.attempted.first()) {
-            let on = &work.ran[first.first].on;
-            let model = model_of(&on.program, &on.model);
-            self.forks
-                .prices
-                .entry(on.program.clone())
-                .or_default()
-                .ping(model, ping.at, ping.spent.took);
+        if let Some(on) = self.began_on(work, &ping.line, ping.session) {
+            self.forks.prices.entry(on.program.clone()).or_default().ping(
+                model_of(&on.program, &on.model),
+                ping.at,
+                ping.spent.took,
+            );
         } else {
             self.forks
                 .pending_pings
@@ -242,15 +210,28 @@ impl Tally {
         }
     }
 
+    pub(super) fn fork_pending_pings(&mut self, work: &Work, key: &(String, u32), model_of: ModelOf<'_>) {
+        if let Some(pending) = self.forks.pending_pings.remove(key) {
+            let on = self
+                .began_on(work, &key.0, key.1)
+                .expect("the opening try was just indexed");
+            let model = model_of(&on.program, &on.model);
+            let prices = self.forks.prices.entry(on.program.clone()).or_default();
+            for (at, took) in pending {
+                prices.ping(model.clone(), at, took);
+            }
+        }
+    }
+
     pub fn fork_prices(&self, program: &str) -> ForkPrices {
         // default: a program that has no reports has no learned prices.
         self.forks.prices.get(program).cloned().unwrap_or_default()
     }
 
-    pub fn fork_origin(&self, work: &Work, outline: &flow::Outline, run: RunId, round: usize) -> Option<ForkOrigin> {
-        let line_of = |cell: &CellId| outline.cell(cell)?.line.clone();
-        let (line, began) = of_round(self, &line_of, (run, round))?;
-        let session = self.fork_number_at(&line, began);
+    pub fn fork_origin(&self, work: &Work, run: RunId, round: usize) -> Option<ForkOrigin> {
+        let (line, began) = of_round(self, (run, round))?;
+        let session = self.fork_number_at(line, began);
+        let line = line.to_string();
         let key = (line.clone(), session);
         let mut later = LaterRounds::default();
         let mut last = None;
@@ -327,6 +308,6 @@ impl Tally {
     }
 }
 
-fn priced_report(took: &work::Took) -> bool {
+fn priced_report(took: &Took) -> bool {
     took.usd_micros != 0 && !took.unpriced && took.cache_written_tokens.is_some()
 }

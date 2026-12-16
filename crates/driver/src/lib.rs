@@ -7486,12 +7486,10 @@ impl Held {
         )
     }
 
-    /// Catches the tally of the work's rounds up with its records ([`history::Tally`]): each round's line as the
-    /// version the work is on tells it, its cell as it is on the flow installed, through the renumberings since for a
-    /// work on an earlier version, and none for a work on no version kept, whose rounds are history of the flow's alone;
-    /// its model by the name the policy gives it. The policy is set only as the driver opens, so the names it gives do
-    /// not change under a tally. The words of its words blocks and what is new on its card are caught up with it
-    /// ([`news::Words`], [`news::Card`]).
+    /// Catches up the work's tally with its records ([`history::Tally`]). The flow version at the start of each round
+    /// gives its session line. To report a cell on the installed version, [`cell_now`] maps its ID through renumberings
+    /// since the work's current version. The policy set when the driver opens supplies the model names. This also
+    /// catches up the work's words and card news ([`news::Words`], [`news::Card`]).
     fn tally_up(&mut self, policy: Option<&Policy>) {
         tally_up(
             &mut self.tally,
@@ -8124,9 +8122,14 @@ fn tally_up(
     // round's line and the usage's sessions are read by.
     let was_on = versions::WasOn::of(work, on.outline(), passed);
     let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at);
-    let line_of = |cell: &CellId| on.outline()?.cell(cell)?.line.clone();
-    let current = on.outline().map(|_| &line_of as &dyn Fn(&CellId) -> Option<String>);
-    tally.catch_up_on(by, work, (&from, &line_was), current, &now, model_of(policy));
+    tally.catch_up_on(
+        by,
+        work,
+        (&from, &line_was),
+        on.outline().is_some(),
+        &now,
+        model_of(policy),
+    );
 }
 
 /// What follows from outside a work on the installed version as a step reads it, before the walk ([`engine::handle_then`]):

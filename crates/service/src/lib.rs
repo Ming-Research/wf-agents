@@ -966,28 +966,29 @@ impl Service {
             if open.is_empty() {
                 continue;
             }
-            let outline = fork_outline(&kept);
-            let held = Arc::new(kept.work.clone());
+            let tally = self.driver.tally(kept.head.number);
             for began in open {
-                let left = outline.clone().map(|outline| ForkLeft {
+                let program = tally
+                    .and_then(|tally| tally.last_try(kept.work, began.run, began.round))
+                    .map(|last| last.on.program.clone());
+                let prices = tally
+                    .zip(program.as_deref())
+                    .map(|(tally, program)| tally.fork_prices(program));
+                // default: with no recorded program the carrier reports unknown spend.
+                let prices = prices.unwrap_or_default();
+                lefts.push(ForkLeft {
                     work: kept.head.number,
-                    outline,
-                    kept: held.clone(),
+                    program,
+                    prices,
                     run: began.run,
                     round: began.round,
                     n: began.n,
                 });
-                lefts.push((kept.head.number, began.run, began.round, left));
             }
         }
-        for (number, run, round, left) in lefts {
-            let took = match left {
-                Ok(left) => self.carriers.agents.fork_left(left).await,
-                Err(why) => {
-                    engine_log::say!("{number}: what a fork the engine ended on took is not known: {why}");
-                    work::Took::not_known()
-                }
-            };
+        for left in lefts {
+            let (number, run, round) = (left.work, left.run, left.round);
+            let took = self.carriers.agents.fork_left(left).await;
             let now = self.now()?;
             let todos = self.give_event(now, number, Event::Forked { run, round, took })?;
             self.hand(now, todos)?;
@@ -3888,18 +3889,6 @@ impl Drop for CutOnDrop {
     }
 }
 
-/// What a fork of a round of the work reads which session the round ran in by: the outline of the version the work is
-/// on. A work on none kept has none, and the fork is refused, with why.
-fn fork_outline(kept: &driver::Kept<'_>) -> Result<Arc<flow::Outline>, String> {
-    let outline = kept.on.outline().ok_or_else(|| {
-        format!(
-            "The version of the flow {} ran on was not kept: which session its round ran in is not known.",
-            kept.head.number
-        )
-    })?;
-    Ok(Arc::new(outline.clone()))
-}
-
 /// Runs a fork in a task of its own, so that what it took is kept with the work whether or not whoever asked is still
 /// there to be answered: what it answered or why it could not be asked, and where its task ended without saying what it
 /// took, why. A fork that ran took what it cost, whether or not it answered, and may have left processes running, which
@@ -4024,22 +4013,40 @@ pub fn fork_of(
             ForkPreparation::SessionUnavailable,
         );
     }
-    let outline = match fork_outline(&kept) {
-        Ok(outline) => outline,
-        Err(why) => return refuse(why, ForkPreparation::SessionUnavailable),
+    let placement = tally.round_line(run, round);
+    let Some(origin) = tally.fork_origin(kept.work, run, round) else {
+        let (why, problem) = match placement {
+            Some(driver::versions::RoundLine::Engine) => (
+                "The round's cell runs in no session.".to_string(),
+                ForkPreparation::SessionUnavailable,
+            ),
+            Some(driver::versions::RoundLine::BeforeVersions) => (
+                format!(
+                    "The version of the flow {work} ran on was not kept: which session its round ran in is not known."
+                ),
+                ForkPreparation::RoundSessionUnreadable,
+            ),
+            _ => (
+                "The round's line could not be read from the version of the flow it began on.".to_string(),
+                ForkPreparation::RoundSessionUnreadable,
+            ),
+        };
+        return refuse(why, problem);
     };
-    let origin = tally.fork_origin(kept.work, &outline, run, round);
-    let prices = origin
-        .as_ref()
-        .and_then(|origin| origin.last.as_ref())
-        .map(|last| tally.fork_prices(&last.on.program));
+    let Some(reads_only) = placement.and_then(driver::versions::RoundLine::reads_only) else {
+        return refuse(
+            "The version of the flow the round began on does not say whether the line's agents only read.".to_string(),
+            ForkPreparation::RoundPermissionsUnavailable,
+        );
+    };
+    let prices = origin.last.as_ref().map(|last| tally.fork_prices(&last.on.program));
     // default: without a recorded session program there is no price view to take.
     let prices = prices.unwrap_or_default();
     Some(Ok(Fork {
         work,
-        outline,
+        reads_only,
         item: kept.item.clone(),
-        origin,
+        origin: Some(origin),
         results: carriers::ForkResultFile::of_round(tally, kept.work, run, round),
         prices,
         run,
@@ -4291,28 +4298,47 @@ mod tests {
         assert!(agent.is_empty());
     }
 
-    // A fork reads which session a round ran in by the outline of the version the work is on, and is refused for a
-    // work on none kept.
     #[test]
-    fn a_fork_reads_the_outline_of_the_version_the_work_is_on_and_is_refused_for_a_work_on_none_kept() {
-        let stored = Stored::new();
-        let earlier = stored.earlier();
-        assert_eq!(fork_outline(&stored.kept(&earlier)).as_deref(), Ok(&stored.outline));
-        let none = driver::On::NotKept { end: End::Cancelled };
+    fn a_fork_is_refused_when_the_version_the_round_ran_on_was_not_kept() {
+        let mut stored = fork_history_records(1, false, 1);
+        stored.work.flows = Default::default();
+        let (driver, number) = open_fork_history(stored, None);
+        let failed = fork_of(
+            &driver,
+            (number, RunId(1), Some(1)),
+            ("Why?".to_string(), "found".to_string()),
+            (ForkBegins::to_none(number), watch::channel(false).1),
+        )
+        .expect("the work exists")
+        .expect_err("the version was not kept");
         assert_eq!(
-            fork_outline(&stored.kept(&none)),
-            Err(
-                "The version of the flow W1 ran on was not kept: which session its round ran in is not known."
-                    .to_string()
-            )
+            failed.why,
+            "The version of the flow W1 ran on was not kept: which session its round ran in is not known."
+        );
+        let tool = &repo_flows::beside().tools["fork"];
+        assert_eq!(
+            fork_tool::failure(tool, "found", &failed),
+            "The fork's program did not start. The round's flow version could not identify its session."
+        );
+        assert_eq!(
+            failed.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::RoundSessionUnreadable)
         );
     }
 
     /// A completed work with one growing session, or with the first two attempts in an earlier session.
     /// The final run may retry its task before the requested round.
-    fn fork_history(length: u64, another_session: bool, last_run_rounds: usize) -> (Driver, WorkNumber) {
+    fn fork_history_records(length: u64, another_session: bool, last_run_rounds: usize) -> Stored {
         let mut stored = Stored::new();
         stored.outline = flow::Outline::of(&stored.installed);
+        stored
+            .outline
+            .lines
+            .extend(["engineer", "plan_reviewer"].map(|name| flow::outline::OutlinedLine {
+                name: name.to_string(),
+                reads_only: Some(false),
+                anew_at_limit: false,
+            }));
         let cell = &mut stored.outline.cells[0];
         cell.agent = true;
         cell.line = Some("engineer".to_string());
@@ -4417,15 +4443,23 @@ mod tests {
             });
         }
         work.records.push_cancels(Seq(at - 2));
+        stored
+    }
+
+    fn open_fork_history(stored: Stored, later: Option<flow::Outline>) -> (Driver, WorkNumber) {
         let mut store = store::Store::in_memory().expect("the store");
-        store
-            .keep_flow(&store::KeptFlow {
-                version: "earlier".to_string(),
-                name: stored.head.flow.clone(),
-                files: BTreeMap::new(),
-                outline: serde_json::to_string(&stored.outline).expect("the outline"),
-            })
-            .expect("the outline is kept");
+        for (version, outline) in [("earlier", Some(stored.outline)), ("later", later)] {
+            if let Some(outline) = outline {
+                store
+                    .keep_flow(&store::KeptFlow {
+                        version: version.to_string(),
+                        name: stored.head.flow.clone(),
+                        files: BTreeMap::new(),
+                        outline: outline.to_json(),
+                    })
+                    .expect("the outline is kept");
+            }
+        }
         let first = First {
             title: stored.item.title.clone(),
             level: None,
@@ -4435,7 +4469,7 @@ mod tests {
             continues: None,
         };
         let (_, number) = store
-            .add(&first, &stored.head.flow, Time(0), work, Default::default())
+            .add(&first, &stored.head.flow, Time(0), &stored.work, Default::default())
             .expect("the work is kept");
         let (driver, _) = Driver::open(
             Box::new(store),
@@ -4448,6 +4482,118 @@ mod tests {
         )
         .expect("the driver opens");
         (driver, number)
+    }
+
+    fn fork_history(length: u64, another_session: bool, last_run_rounds: usize) -> (Driver, WorkNumber) {
+        open_fork_history(fork_history_records(length, another_session, last_run_rounds), None)
+    }
+
+    #[test]
+    fn a_fork_uses_the_session_of_the_flow_version_its_round_began_on() {
+        for old_id in [Some("review-session"), None] {
+            check_forks_across_a_flow_move(old_id);
+        }
+    }
+
+    fn check_forks_across_a_flow_move(old_id: Option<&str>) {
+        let mut stored = fork_history_records(1, false, 2);
+        let later = stored.outline.clone();
+        stored.outline.cells[0].line = Some("plan_reviewer".to_string());
+        let work = &mut stored.work;
+        let first_report = Seq(work.records.returned[0].at.0 + 1);
+        work.flows.push(work::OnFlow {
+            at: Seq(first_report.0 + 1),
+            version: Some("later".to_string()),
+        });
+        let run = RunId(1);
+        let second_report = Seq(work.ran[1].at.0 + 1);
+        for (round, at, id) in [(1, first_report, old_id), (2, second_report, Some("engineer-session"))] {
+            if let Some(id) = id {
+                work.said_sessions.push(work::SaidSession {
+                    at,
+                    run,
+                    round,
+                    attempt: 1,
+                    id: id.to_string(),
+                });
+            }
+        }
+        let (driver, number) = open_fork_history(stored, Some(later));
+        let tally = driver.tally(number).expect("the work history");
+        for (round, line, id) in [(1, "plan_reviewer", old_id), (2, "engineer", Some("engineer-session"))] {
+            assert_eq!(tally.line_of_round(run, round), Some(line));
+            let fork = fork_of(
+                &driver,
+                (number, run, Some(round)),
+                ("Why?".to_string(), "found".to_string()),
+                (ForkBegins::to_none(number), watch::channel(false).1),
+            )
+            .expect("the work exists")
+            .expect("the request");
+            let origin = fork.origin.expect("the round's session");
+            assert_eq!(
+                (origin.line.as_str(), origin.session_id.as_deref(), origin.first_later),
+                (line, id, None),
+                "the fork's session for round {round}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fork_uses_historical_permissions_when_a_line_changes_or_is_removed() {
+        for (kept_rule, same_line) in [(Some(true), true), (Some(true), false), (None, true)] {
+            let mut stored = fork_history_records(1, false, 2);
+            let line = if same_line { "engineer" } else { "plan_reviewer" };
+            let mut later = stored.outline.clone();
+            if !same_line {
+                later.lines.retain(|l| l.name != line);
+                let old_id = later.cells[0].id.clone();
+                let new_id = CellId::from("V9");
+                later.cells[0].id = new_id.clone();
+                later.earlier_ids.push(flow::outline::Renumbering {
+                    ids: [(old_id, new_id.clone())].into(),
+                    taken_out: Vec::new(),
+                });
+                stored.installed.cells[0].id = new_id;
+                stored.installed.earlier_ids.clone_from(&later.earlier_ids);
+            }
+            stored.outline.cells[0].line = Some(line.to_string());
+            stored
+                .outline
+                .lines
+                .iter_mut()
+                .find(|l| l.name == line)
+                .unwrap()
+                .reads_only = kept_rule;
+            let work = &mut stored.work;
+            work.flows.push(work::OnFlow {
+                at: Seq(work.records.returned[0].at.0 + 1),
+                version: Some("later".to_string()),
+            });
+            let (driver, number) = open_fork_history(stored, Some(later));
+            let request = fork_of(
+                &driver,
+                (number, RunId(1), Some(1)),
+                ("Why?".to_string(), "found".to_string()),
+                (ForkBegins::to_none(number), watch::channel(false).1),
+            )
+            .expect("the work exists");
+            if let Some(reads_only) = kept_rule {
+                let fork = request.expect("the request");
+                assert_eq!(fork.reads_only, reads_only);
+            } else {
+                let failed = request.expect_err("no historical permission");
+                let tool = &repo_flows::beside().tools["fork"];
+                assert_eq!(
+                    fork_tool::failure(tool, "found", &failed),
+                    "The fork's program did not start. The round's flow version did not say whether the line was read-only."
+                );
+                assert_eq!(
+                    failed.diagnostic.attempt,
+                    ForkAttempt::NotStarted(ForkPreparation::RoundPermissionsUnavailable)
+                );
+            }
+        }
     }
 
     #[test]

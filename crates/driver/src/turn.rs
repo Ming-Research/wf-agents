@@ -497,10 +497,7 @@ mod tests {
     fn a_round_of_an_agents_cell_is_on_the_line_its_version_puts_the_cell_on() {
         let held = holding();
         let run = held.work.records.rounds.first().expect("the writer's round began").run;
-        assert_eq!(
-            held.tally.round_line(run, 1),
-            Some(&crate::versions::RoundLine::Line("main".to_string()))
-        );
+        assert_eq!(held.tally.line_of_round(run, 1), Some("main"));
     }
 
     // A work with a round whose cell the version the work is on has none of is no history the engine can read: it is
