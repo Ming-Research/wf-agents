@@ -21,17 +21,18 @@ use crate::routes::{
     trial_script,
 };
 
-/// What the store cannot give of the first work's rounds.
-enum MissingRoundData {
+/// What the store cannot give of the first work's history.
+enum MissingWorkData {
     Given,
     Times,
     TimesBefore(Time),
+    RemarkTime,
 }
 
-/// A store that gives the first work without one part needed to read its rounds.
+/// A store that gives the first work without one part needed to read its history.
 struct Unreadable {
     store: Store,
-    missing: MissingRoundData,
+    missing: MissingWorkData,
 }
 
 impl Storage for Unreadable {
@@ -85,9 +86,13 @@ impl Storage for Unreadable {
         let mut loaded = self.store.load(work)?;
         if work == WorkNumber(2) {
             match self.missing {
-                MissingRoundData::Given => loaded.given.clear(),
-                MissingRoundData::Times => loaded.moments.clear(),
-                MissingRoundData::TimesBefore(kept) => loaded.moments.retain(|moment| moment.at >= kept),
+                MissingWorkData::Given => loaded.given.clear(),
+                MissingWorkData::Times => loaded.moments.clear(),
+                MissingWorkData::TimesBefore(kept) => loaded.moments.retain(|moment| moment.at >= kept),
+                MissingWorkData::RemarkTime => {
+                    // Put only the remark outside the times the work keeps.
+                    loaded.remarks[0].at = decide::Seq(loaded.moments[0].from.0 - 1);
+                }
             }
         }
         Ok(loaded)
@@ -392,8 +397,12 @@ impl Storage for Unreadable {
 /// own: the first, W2, ran its plan as the owner paused it, and stands paused at the next cell; the second, W4, was added
 /// and not let on.
 fn kept(path: &Path, pauser: Pauser) -> driver::Driver {
-    let at = |ms: u64| Time(START - 10_000 + ms);
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
+    kept_on(path, pauser, flow, Vec::new())
+}
+
+fn kept_on(path: &Path, pauser: Pauser, flow: flow::Compiled, questions: Vec<engine::Question>) -> driver::Driver {
+    let at = |ms: u64| Time(START - 10_000 + ms);
     let store = Store::open(path).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
@@ -451,7 +460,8 @@ fn kept(path: &Path, pauser: Pauser) -> driver::Driver {
         matters: true,
         value: None,
     };
-    let came = Came::hands_in(vec![handed]);
+    let mut came = Came::hands_in(vec![handed]);
+    came.said.questions = questions;
     let spent = work::Spent::NOTHING;
     driver
         .happened(at(2000), first, Event::Returned { run: plan, came, spent })
@@ -466,6 +476,10 @@ fn kept(path: &Path, pauser: Pauser) -> driver::Driver {
 
 fn cancel_first(path: &Path, at: u64) {
     let mut driver = kept(path, Pauser::Person);
+    cancel(&mut driver, at);
+}
+
+fn cancel(driver: &mut driver::Driver, at: u64) {
     driver
         .change(
             Time(at),
@@ -486,7 +500,7 @@ fn store_of(unreadable: bool) -> (Box<dyn Storage + Send>, tempfile::TempDir) {
         true => (
             Box::new(Unreadable {
                 store,
-                missing: MissingRoundData::Given,
+                missing: MissingWorkData::Given,
             }),
             dir,
         ),
@@ -655,7 +669,7 @@ async fn an_untimed_history_leaves_the_cancelled_work_detail_and_its_saved_outli
     assert!(plan.contains("A newer plan"));
     let store = Unreadable {
         store: Store::open(path).unwrap(),
-        missing: MissingRoundData::TimesBefore(Time(cancelled)),
+        missing: MissingWorkData::TimesBefore(Time(cancelled)),
     };
     let carriers = Scripted::new(trial_script()).carriers(&projects());
     let running = running_flow(Box::new(store), dir, carriers, &source);
@@ -683,6 +697,75 @@ async fn an_untimed_history_leaves_the_cancelled_work_detail_and_its_saved_outli
     assert_eq!(plan["title"], "Plan");
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_untimed_question_remark_leaves_the_cancelled_work_detail_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let (flow, script) = super::acts::trial_with_words();
+    let cancelled = START - 7000;
+    {
+        let question = super::remarks::asked("scope", true);
+        let mut driver = kept_on(&path, Pauser::Person, flow.clone(), vec![question]);
+        driver
+            .happened(
+                Time(cancelled - 250),
+                WorkNumber(2),
+                Event::Remarked {
+                    question: "scope".to_string(),
+                    version: 1,
+                    text: "Keep the shorter plan.".to_string(),
+                },
+            )
+            .unwrap();
+        cancel(&mut driver, cancelled);
+    }
+    let store = Unreadable {
+        store: Store::open(path).unwrap(),
+        missing: MissingWorkData::RemarkTime,
+    };
+    let carriers = Scripted::new(script).carriers(&projects());
+    let (running, _, _) = crate::routes::running_compiled(
+        Box::new(store),
+        dir,
+        carriers,
+        flow,
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let items = get_json(router, "/api/v1/items").await;
+    let summary = &items["items"][1]["work"];
+    assert_eq!(summary["now"], json!({"kind":"cancelled","time":cancelled}));
+    assert_eq!(summary["unreadable"], true);
+
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(page["summary"]["now"], summary["now"]);
+    assert_eq!(page["summary"]["unreadable"], true);
+    assert_eq!(page["flow"], Value::Null);
+    assert_eq!(page["outline"]["kept"], true);
+    assert!(
+        page["outline"]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cell| cell["title"] == "Plan")
+    );
+    assert_eq!(page["questions"], json!([]));
+    assert!(page["record"].as_u64().is_some());
+    assert!(
+        page["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|step| step["kind"] == "run")
+    );
+    let error = page["historyFailed"].as_str().expect("the page reports the read error");
+    assert!(
+        error.contains("the work has no time its remark on the question scope was written at"),
+        "{error}"
+    );
+}
+
 // With the round time missing, the rest of the summary cannot be read. The item and attention can still say why
 // the driver stopped the work.
 #[tokio::test(start_paused = true)]
@@ -692,7 +775,7 @@ async fn a_round_without_its_time_is_reported_as_a_known_fault_on_the_item_and_i
     kept(&path, Pauser::Person);
     let store = Unreadable {
         store: Store::open(path).unwrap(),
-        missing: MissingRoundData::Times,
+        missing: MissingWorkData::Times,
     };
     let running = running_on(Box::new(store), dir);
     check_held_fault(&running.router, "the time of one of its rounds", true).await;
@@ -719,7 +802,7 @@ fn look_says_why_the_driver_stopped_a_work_with_an_untimed_round() {
     kept(&path, Pauser::Person);
     let store = Unreadable {
         store: Store::open(path).unwrap(),
-        missing: MissingRoundData::Times,
+        missing: MissingWorkData::Times,
     };
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let (driver, _) = driver::Driver::open(
@@ -875,7 +958,7 @@ async fn a_broken_work_is_worked_out_once_until_what_it_is_made_from_changes() {
     kept(&path, Pauser::Engine);
     let store = Unreadable {
         store: Store::open(&path).unwrap(),
-        missing: MissingRoundData::Given,
+        missing: MissingWorkData::Given,
     };
     let carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     let (running, cache, _) = running_kept(

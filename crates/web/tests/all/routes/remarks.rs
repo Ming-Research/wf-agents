@@ -18,7 +18,7 @@ use crate::routes::{Running, START, add_item, get_json, levels, pass, post, post
 const ACTS: &str = "/api/v1/works/2/acts";
 
 /// A question, which the plan waits for or not, with two options, the first recommended.
-fn asked(name: &str, waits: bool) -> Question {
+pub(super) fn asked(name: &str, waits: bool) -> Question {
     let way = |does: &str| Way {
         does: does.to_string(),
         follows: "it takes less".to_string(),
