@@ -43,6 +43,10 @@ read.
 
 A name of letters, digits, `_` and `::` that no program holds is said, and nothing is run or written for it: the
 engine reads a name with no result as one that no test has. A name of another form is no Rust test's, and is said so.
+For each name of the first kind the tool also looks for the tests of the sources that have the closest names, up to 3
+(`near_names`), and writes them with the name to `rust-not-found.xml`, as the root element's properties: `unfound` with
+the name as its value, then one `near` with a test's name as its value for each test found. The engine says them to
+whoever asked for the name. A name that has an `unfound` and no `near` after it is one the sources hold nothing close to.
 A name that two programs hold runs in each, and is said: nothing else in the name tells them apart.
 
 How the tests are built and run (principle 1). The programs are put in as few runs of nextest as Cargo's options
@@ -488,6 +492,55 @@ def read_names(lines) -> list:
         if name and name not in names:
             names.append(name)
     return names
+
+
+NEAREST = 3
+# The least share of the words of a name's last part that a test's last part must have for it to be close to it.
+CLOSE = 0.5
+
+
+def words_of(text: str) -> set:
+    """The words of a name's last part: runs of letters and digits, `_` between them."""
+    return set(re.findall(r"[^\W_]+", text))
+
+
+def near_names(asked: str, held, separator: str = "::") -> list:
+    """The names in `held` closest to `asked`, at most `NEAREST`. First those that equal it or differ from it only by
+    parts before it, as a test moved into a module or out of one: the one with the fewest parts of difference first,
+    then by name. Where there are none, those whose last part shares at least `CLOSE` of its words with the last part of
+    `asked`, taking the words as a share of all the words of either: the closest first, then by name."""
+    parts = asked.split(separator)
+
+    def tail_of(other: list, whole: list) -> bool:
+        return whole[len(whole) - len(other):] == other
+
+    by_path = []
+    for name in set(held):
+        mine = name.split(separator)
+        if tail_of(parts, mine) or tail_of(mine, parts):
+            by_path.append((abs(len(mine) - len(parts)), name))
+    if by_path:
+        return [name for _, name in sorted(by_path)[:NEAREST]]
+    wanted = words_of(parts[-1])
+    by_words = []
+    for name in set(held):
+        words = words_of(name.split(separator)[-1])
+        share = len(wanted & words) / len(wanted | words) if wanted | words else 0.0
+        if share >= CLOSE:
+            by_words.append((-share, name))
+    return [name for _, name in sorted(by_words)[:NEAREST]]
+
+
+def not_found_xml(entries: list) -> str:
+    """The JUnit file of the names that no test has, each with the names closest to it: `entries` holds a name and its
+    near names, and the root element's properties hold, for each, an `unfound` and then a `near` for each near name."""
+    suites = ET.Element("testsuites")
+    properties = ET.SubElement(suites, "properties")
+    for asked, near in entries:
+        ET.SubElement(properties, "property", name="unfound", value=asked)
+        for name in near:
+            ET.SubElement(properties, "property", name="near", value=name)
+    return ET.tostring(suites, encoding="unicode") + "\n"
 
 
 class Request:
@@ -1100,6 +1153,17 @@ def answer(options, root: Path, names: list, results: Path, logs: Path, added: l
     finding = own_seconds()
 
     results.mkdir(parents=True, exist_ok=True)
+    if request.unheld:
+        # The sources are read for every name only where a name is held by no program, so a request that names only tests
+        # there are costs nothing.
+        every = {name for program in programs for name in reader.every_test(program)}
+        near = [(name, near_names(name, every)) for name in request.unheld]
+        for name, close in near:
+            print(f"  closest to {name}: {', '.join(close) if close else 'none'}")
+        try:
+            (results / "rust-not-found.xml").write_text(not_found_xml(near), encoding="utf-8")
+        except OSError as why:
+            raise Failure(f"the names that no test has cannot be written to {results / 'rust-not-found.xml'}: {why}")
     session = None
     done = Answer(None, options, results, None, [])
     prepared = 0.0

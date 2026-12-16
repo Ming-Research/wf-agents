@@ -1,7 +1,7 @@
 //! What a run of a project's workflow reports of its tests, read from the JUnit XML files of the artifact the project's
 //! declaration names (`ci.fast.results`, `ci.full.results`): each test it reported, with what became of it, how long
 //! it took and what it said, and each unit it did not build; and what became of each test an agent named. The workflow
-//! and the engine hold to six conventions:
+//! and the engine hold to these conventions:
 //!
 //! - The results are JUnit XML: the artifact holds one or more files ending in `.xml`. Each `testsuite` is a unit (a
 //!   test binary, a test file), named by its `name`; each `testcase` in it is a test, named by its `name`. A testcase
@@ -22,6 +22,12 @@
 //!   ran on in its file: the root element holds `<properties><property name="machine" value="..."/></properties>`, the
 //!   value naming the machine's model and its image, so that a change of either is a machine of another name. Every
 //!   test of the file is of that machine; a file with none says none.
+//! - A runner that is asked for a name no test of its sources has may say the nearest names it has, so that the one who
+//!   asked is told: the root element's properties hold, for each such name, a `<property name="unfound" value="...">`
+//!   with the name as its value, and after it a `<property name="near" value="...">` for each of up to three tests of
+//!   the sources, with its name as its value. An `unfound` with no `near` after it says the runner looked and holds
+//!   nothing close; a `near` before any `unfound` refuses the file. The properties of the files of a run are read
+//!   together ([`Run::unfound`]).
 //! - A fast run given a budget for its tests (`ci.fast.budget_input`) says a test it stopped as the budget ran out
 //!   as an error whose message begins [`STOPPED`], and a test it did not start, the budget used up, as skipped with a
 //!   message that begins [`NOT_STARTED`]; a failure with the same message is read as an error. Neither passed or
@@ -155,6 +161,10 @@ pub struct Run {
     pub reported: Vec<String>,
     /// The tests the artifact says the project runs in its whole check on main, from the files that list them.
     pub night: Night,
+    /// The names a runner says no test of its sources has, each with the names of the tests it says are the nearest
+    /// (none where it holds nothing close), from the properties of the root elements of the files. Two runners that say
+    /// the same name are read as one; a name a runner says none of its sources has may be a test of another runner.
+    pub unfound: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// The job that reported a file, by its path in the artifact: where the file is in a directory, the directory's name, the first part of its path;
@@ -201,6 +211,36 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string);
+        let mut asked: Option<&str> = None;
+        let properties = (root.children().find(|c| c.has_tag_name("properties"))).into_iter();
+        for property in properties
+            .flat_map(|p| p.children())
+            .filter(|c| c.has_tag_name("property"))
+        {
+            let Some(kind @ ("unfound" | "near")) = property.attribute("name") else {
+                continue;
+            };
+            let Some(value) = property.attribute("value").map(str::trim).filter(|v| !v.is_empty()) else {
+                return Err(format!("{path}: a property `{kind}` has no value"));
+            };
+            match kind {
+                "unfound" => {
+                    run.unfound.entry(value.to_string()).or_default();
+                    asked = Some(value);
+                }
+                _ => {
+                    let Some(of) = asked else {
+                        return Err(format!(
+                            "{path}: the property `near` {value} comes before any property `unfound` to be near to"
+                        ));
+                    };
+                    let near = run.unfound.entry(of.to_string()).or_default();
+                    if !near.iter().any(|n| n == value) {
+                        near.push(value.to_string());
+                    }
+                }
+            }
+        }
         for case in root.descendants().filter(|n| n.has_tag_name("testcase")) {
             // A testcase that names no test may be a failed one: no test is read as passed for it.
             let Some(name) = case.attribute("name") else {
@@ -539,6 +579,8 @@ pub fn rows<'a>(tests: &'a [String], run: &'a Run) -> Vec<Row<'a>> {
             let matched: Vec<&Case> = (run.cases.iter()).filter(|c| c.test.name == named.trim()).collect();
             let any = |outcome: Outcome| matched.iter().any(|c| c.outcome == outcome);
             let became = match () {
+                // A name a runner found in none of its sources is in no unit, built or not.
+                () if matched.is_empty() && run.unfound.contains_key(named.trim()) => Became::NotRun,
                 () if matched.is_empty() && !run.unbuilt.is_empty() => Became::NotBuilt,
                 () if matched.is_empty() => Became::NotRun,
                 () if any(Outcome::Failed) => Became::Failed,
@@ -1230,6 +1272,89 @@ AssertionError: expected 1 to be 2 // Object.is equality
                 ("d", "other", None),
             ]
         );
+    }
+
+    // Reference: the convention in this file's header: a runner says, in its root element's properties, each name no test of
+    // its sources has as `unfound` and after it each of up to three nearest tests as `near`; the files of a run are read
+    // together. Fails where the names are taken from a file's test suites, or one file's names replace another's, or a
+    // `near` is given to the name before it, or the order of the names is lost, or `machine` is no longer read beside them.
+    #[test]
+    fn the_names_no_test_has_are_read_with_their_nearest_tests_from_the_root_properties_of_every_file() {
+        let rust = r#"<testsuites><properties>
+  <property name="unfound" value="runouts::a"/>
+  <property name="near" value="driver::runouts::a"/>
+  <property name="near" value="driver::runouts::a2"/>
+  <property name="unfound" value="gone::b"/>
+  <property name="unfound" value="shared"/>
+  <property name="near" value="x::shared"/>
+</properties></testsuites>"#;
+        let page = r#"<testsuites><properties>
+  <property name="unfound" value="shared"/>
+  <property name="near" value="a &gt; shared"/>
+  <property name="near" value="x::shared"/>
+  <property name="unfound" value="a page &gt; row"/>
+</properties></testsuites>"#;
+        let tests = r#"<testsuites><properties><property name="machine" value="m"/><property name="other" value="x"/></properties>
+<testsuite name="u"><testcase name="t"/></testsuite></testsuites>"#;
+        let run = read(&[
+            file("test/page-not-found.xml", page),
+            file("test/rust-not-found.xml", rust),
+            file("test/rust.xml", tests),
+        ])
+        .unwrap();
+        let said: Vec<(&str, Vec<&str>)> = (run.unfound.iter())
+            .map(|(name, near)| (name.as_str(), near.iter().map(String::as_str).collect()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("a page > row", vec![]),
+                ("gone::b", vec![]),
+                ("runouts::a", vec!["driver::runouts::a", "driver::runouts::a2"]),
+                ("shared", vec!["a > shared", "x::shared"]),
+            ]
+        );
+        assert_eq!(run.cases[0].machine.as_deref(), Some("m"));
+        assert!(read(&[file("test/rust.xml", tests)]).unwrap().unfound.is_empty());
+    }
+
+    // Reference: the header's convention: a `near` before any `unfound` refuses the file, and so does a name with no value.
+    #[test]
+    fn a_near_test_before_any_name_or_a_name_with_no_value_refuses_the_file() {
+        let before = r#"<testsuites><properties><property name="near" value="a::b"/></properties></testsuites>"#;
+        let Err(refused) = read(&[file("test/rust-not-found.xml", before)]) else {
+            panic!("a near name before any name is refused");
+        };
+        assert!(
+            refused.contains("test/rust-not-found.xml") && refused.contains("a::b") && refused.contains("near"),
+            "{refused}"
+        );
+        let empty = r#"<testsuites><properties><property name="unfound" value=" "/></properties></testsuites>"#;
+        let Err(refused) = read(&[file("test/page-not-found.xml", empty)]) else {
+            panic!("a name with no value is refused");
+        };
+        assert!(
+            refused.contains("test/page-not-found.xml") && refused.contains("unfound"),
+            "{refused}"
+        );
+    }
+
+    // Reference: the header's convention that a name a runner found in none of its sources is in no unit: a unit not built
+    // does not make it a test that may be in the unit. Fails where it is told as not built, and where the other name beside
+    // it, which no runner said, is told as not run.
+    #[test]
+    fn a_name_a_runner_found_in_no_source_is_not_run_beside_a_unit_not_built() {
+        let unbuilt = r#"<testsuites><testsuite name="db::rounds" tests="0" errors="1"><error message="not built">error[E0599]</error></testsuite></testsuites>"#;
+        let said = r#"<testsuites><properties><property name="unfound" value="runouts::a"/></properties></testsuites>"#;
+        let run = read(&[
+            file("test/rust-unbuilt.xml", unbuilt),
+            file("test/rust-not-found.xml", said),
+        ])
+        .unwrap();
+        let named = names(&["runouts::a", " runouts::a ", "elsewhere::b"]);
+        let became: Vec<Became> = rows(&named, &run).iter().map(|r| r.became).collect();
+        assert_eq!(became, [Became::NotRun, Became::NotRun, Became::NotBuilt]);
+        assert_eq!(run.unbuilt.len(), 1, "the unit is still said not built");
     }
 
     fn csv(path: &str, text: &str) -> (String, Vec<u8>) {

@@ -114,6 +114,12 @@ verdict_jobs = "The jobs of the full workflows, each with how it ended and its w
 unit_not_built = "{unit}: {why}"
 no_such_test = "no test in the run has this name: a name is a test's name exactly as the results give it, with nothing added"
 no_such_test_unbuilt = "no test in the run has this name, but these units were not built, so it may be in one of them: {units}"
+# Beneath the line of a name no test of the run has, from what the runner said of it (`ci.fast.results`): `{names}` the
+# nearest tests of the commit it found, joined by a comma; or that it found none close; or, where it said nothing of the
+# name, that.
+nearest_in_commit = "  This commit holds these tests of a close name: {names}."
+none_near_in_commit = "  This commit holds no test of a close name."
+no_near_said = "  The project's test runner did not say any close name for it."
 all_skipped = "each test it names was skipped"
 # The tests the budget of a fast run did not let finish, said apart from those that did not pass: one the run stopped as
 # the budget ran out, and one it did not start, the budget used up.

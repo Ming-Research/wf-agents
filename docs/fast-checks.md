@@ -126,7 +126,10 @@ These facts of Rust and Cargo decide the cost:
    such a crate; the reason is found and removed, or written down.
 8. **Nothing is built, loaded or started in order to find a test.** The command finds the test program of a named
    test by reading the sources: the modules in the test's name lead to the file that holds it. A test of another
-   kind, such as a test of the web page, is found in the same way, by reading the test files for its name.
+   kind, such as a test of the web page, is found in the same way, by reading the test files for its name. Where a
+   name is held by no test, the same reading gives the tests of the commit that have the closest names, up to three,
+   which the command writes into its results as the root element's properties (`unfound`, then a `near` for each), in
+   a file of its own, `rust-not-found.xml` or `page-not-found.xml`, so that the engine says them to whoever asked.
 9. **The numbers are held by measuring.** Each night the project measures the whole rebuild at each commit main took
    since the last run that measured, and compares each step with its own history; a few recorded requests are to be held
    the same way. A merge that makes one of them grow is named, with the piece that grew.

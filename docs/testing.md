@@ -72,7 +72,9 @@ of each part.
    `nightly_tests`: it is the only record of how long the tests of the groups take in a week no merge touched them, and
    it is what tells the tests main has now, which the view `tests_on_main` gives, from the names `tests_ever_reported`
    keeps for ever, runs of the works' branches included; a name for `run_tests` is taken from the view (decision
-   the-names-of-tests-that-are-gone-stay-and-the-latest-nightly-list-tells-the-tests-main-has). A run that left a unit
+   the-names-of-tests-that-are-gone-stay-and-the-latest-nightly-list-tells-the-tests-main-has). A name an engineer
+   gives that no test of the commit has is answered, beneath its line, with the closest names of the commit's own
+   tests, which the runners write (decision a-runner-says-the-near-names-of-a-name-it-has-no-test-of). A run that left a unit
    unbuilt, or a job red with no test to say why, has no list; the whole rebuild's cases are measurements and no list.
    Nightly seconds are kept apart from `timed_tests`, whose times the limit above is drawn from.
 

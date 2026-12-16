@@ -80,6 +80,10 @@ A project's tests meet one contract: JUnit results, one name each, fast and full
 - replaced: A declaration that names one runner for each workflow (`runner`) was on main; the owner changed it, because the engine picks among machines, so each workflow names those it may run on in order (`runners`) and takes the one picked as an input.
 - rejected: an agent proposed also reading the old `runner` key as a list of one while projects change; the owner rejected it, because it would be a second way to write the same thing, which someone must remember to remove.
 
+### decision a-runner-says-the-near-names-of-a-name-it-has-no-test-of
+A runner may write, in the root properties of a results file, the nearest names of the commit's tests to each requested name it holds none of; the engine says them beneath that name's not-run line.
+- rejected: an agent proposed that the engine find the near names in `tests_on_main`; the architect rejected it for the owner, because a work's own new, moved or renamed tests are not on main, so the case that started the item would still lose rounds.
+
 ### decision a-steps-budgets-are-given-in-a-file-of-their-own-beside-the-seconds
 A project gives its steps' budgets in files ending `.budgets.csv` beside its files of seconds; the engine compares them and says a step over its budget in an observation, holding no work.
 - rejected: an agent proposed a fifth column, the budget, in the files of seconds, the four-column header no longer read; the architect rejected it for the owner, because a project still writing four columns, this repository included, would have every run's results unread until its scripts changed.

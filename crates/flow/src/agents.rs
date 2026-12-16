@@ -3165,6 +3165,11 @@ pub struct ResultWords {
     /// in it: `{units}` them.
     pub no_such_test: String,
     pub no_such_test_unbuilt: String,
+    /// Said beneath a name no test of the run has, where the run's runner said the tests of the commit that have the
+    /// closest names (`{names}`, joined by a comma), that it holds none close, or nothing of the name.
+    pub nearest_in_commit: String,
+    pub none_near_in_commit: String,
+    pub no_near_said: String,
     /// Each test a name has was skipped.
     pub all_skipped: String,
     /// The title of the tests the budget of a fast run did not let run to their end, apart from those that did not

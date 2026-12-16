@@ -598,6 +598,134 @@ fn junit_in_the_directory_of_the_job(unbuilt: bool) -> Vec<(String, Vec<u8>)> {
     files
 }
 
+/// The files of a run whose runner said, in its own file, the names it holds no test of: one with two close tests, one
+/// with none; `later` it said nothing of. With `unbuilt`, a unit that did not build is said beside them.
+fn junit_with_names_no_test_has(unbuilt: bool) -> Vec<(String, Vec<u8>)> {
+    let said = r#"<testsuites><properties>
+  <property name="unfound" value="runouts::a"/>
+  <property name="near" value="driver::runouts::a"/>
+  <property name="near" value="driver::runouts::a_second"/>
+  <property name="unfound" value="gone::b"/>
+</properties></testsuites>"#;
+    let mut files = junit_in_the_directory_of_the_job(unbuilt);
+    files.push(("test/rust-not-found.xml".to_string(), said.as_bytes().to_vec()));
+    files
+}
+
+// Where a name has no test in the run, the tests of the commit that the runner says are the closest are said beneath its
+// line; where the runner says it found none, that; where the runner said nothing of the name, that, not "none". A test
+// that ran has no such line. The one test of the three lines. Milliseconds alone, a repository on disk and GitHub in
+// memory.
+#[tokio::test]
+async fn a_name_no_test_has_is_said_with_the_nearest_tests_the_runner_said_or_that_it_said_none_or_nothing() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let test = job("test", Outcome::Failed("failure".into()), 5);
+    hub.github().fast(
+        &head,
+        vec![test],
+        Some(("test-results", junit_with_names_no_test_has(false))),
+    );
+    let said = hub
+        .named_check(&named(&["runouts::a", "gone::b", "later", "tools::tests::a"], &[]))
+        .await
+        .unwrap()
+        .expect("run");
+    let not_run = "not run: no test in the run has this name: a name is a test's name exactly as the results give it, \
+                   with nothing added";
+    for line in [
+        format!(
+            "- runouts::a: {not_run}\n  This commit holds these tests of a close name: driver::runouts::a, \
+             driver::runouts::a_second."
+        ),
+        format!("- gone::b: {not_run}\n  This commit holds no test of a close name."),
+        format!("- later: {not_run}\n  The project's test runner did not say any close name for it."),
+    ] {
+        assert!(said.contains(&line), "{line}\n\n{said}");
+    }
+    assert_eq!(
+        said.matches("close name").count(),
+        3,
+        "a test that ran has none: {said}"
+    );
+}
+
+// A name the runner found in no source is not run even where a unit was not built, and the unit is still said among what
+// did not pass, once. Fails where the unit's words take the place of the near tests, or the unit is lost.
+#[tokio::test]
+async fn a_name_the_runner_found_in_no_source_is_not_run_beside_a_unit_not_built_and_the_unit_is_said() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let test = job("test", Outcome::Failed("failure".into()), 5);
+    hub.github().fast(
+        &head,
+        vec![test],
+        Some(("test-results", junit_with_names_no_test_has(true))),
+    );
+    hub.github().logged(5, &clippy_log());
+    let said = hub
+        .named_check(&named(&["runouts::a"], &[]))
+        .await
+        .unwrap()
+        .expect("run");
+    assert!(
+        said.contains("- runouts::a: not run: no test in the run has this name: a name is a test's name exactly"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "  This commit holds these tests of a close name: driver::runouts::a, driver::runouts::a_second."
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("these units were not built"), "{said}");
+    assert_eq!(
+        said.matches("soak: error[E0432]").count(),
+        1,
+        "the unit is said once\n\n{said}"
+    );
+}
+
+// The near tests are said only beneath a name the runner found in no source: a name it said nothing of, whose unit was not
+// built, is told as not built and has none of the three lines, though a name beside it has. Fails where the line is
+// said beneath a name that may be in the unit not built.
+#[tokio::test]
+async fn a_name_that_may_be_in_a_unit_not_built_has_no_line_of_near_tests_beside_one_that_has() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let test = job("test", Outcome::Failed("failure".into()), 5);
+    hub.github().fast(
+        &head,
+        vec![test],
+        Some(("test-results", junit_with_names_no_test_has(true))),
+    );
+    hub.github().logged(5, &clippy_log());
+    let said = hub
+        .named_check(&named(&["runouts::a", "later"], &[]))
+        .await
+        .unwrap()
+        .expect("run");
+    assert!(
+        said.contains("- later: not built: no test in the run has this name, but these units were not built"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- runouts::a: not run: no test in the run has this name: a name is a test's name exactly"),
+        "{said}"
+    );
+    assert_eq!(
+        said.matches("close name").count(),
+        1,
+        "only the name the runner found in no source has the line: {said}"
+    );
+    assert!(
+        said.contains(
+            "with nothing added\n  This commit holds these tests of a close name: driver::runouts::a, driver::runouts::a_second."
+        ),
+        "the one line is beneath the name the runner found in no source: {said}"
+    );
+}
+
 // The fast workflow's job `test` uploads its files in a directory of its own name, and a failed test of one of them says
 // why the job failed: the log of that job is not read, while the log of a job with no test of its own, as the lint, is.
 // Well under a second alone, a repository on disk and GitHub in memory.

@@ -13,8 +13,8 @@ project it runs in: it reads Vitest's own conventions, and Vitest's configuratio
                       test: they are run, and reported, where at least one name given is a test of the page, and not
                       otherwise; a name given that is also here runs once. A name here that no page test has is a
                       fault of the file and stops the tool
-    --results DIR     the directory the JUnit file `page.xml` is written to; it is made where missing, and must not
-                      hold a `page.xml` already
+    --results DIR     the directory the JUnit file `page.xml` (and `page-not-found.xml`) is written to; it is made where
+                      missing, and must hold neither already
     --root DIR        the directory Vitest runs in, which holds its configuration and `node_modules/vitest`; by
                       default the nearest directory from the current one up that holds `node_modules/vitest`
     --list            prints every test the sources hold, with its file, the kind of its name and the name, and runs
@@ -42,7 +42,11 @@ Each test then has a name, or a pattern of names where the name is built as the 
 
 A name that a test of a file has as written, or that a test's pattern matches, has that file. A name no test of any file
 has or matches is said, and nothing is run or written for it: the engine reads a name with no result as one that no test
-has. What the reading cannot see: a test whose call is in a file that is not a test file (a helper the test file
+has. The tool also looks, among the names the sources write out in full, for the closest to it, up to 3
+(`near_names`), and writes them with the name to `page-not-found.xml`, as the root element's properties: `unfound` with
+the name as its value, then one `near` with a test's name as its value for each test found. The engine says them to
+whoever asked for the name. A name that has an `unfound` and no `near` after it is one the sources hold nothing close to.
+What the reading cannot see: a test whose call is in a file that is not a test file (a helper the test file
 imports), a call through another name than those above, and a project whose `include` names files outside Vitest's
 default pattern. `--list --against` shows what it misses.
 
@@ -801,6 +805,55 @@ def read_names(lines) -> list:
     return names
 
 
+NEAREST = 3
+# The least share of the words of a name's last part that a test's last part must have for it to be close to it.
+CLOSE = 0.5
+
+
+def words_of(text: str) -> set:
+    """The words of a name's last part: runs of letters and digits, `_` between them."""
+    return set(re.findall(r"[^\W_]+", text))
+
+
+def near_names(asked: str, held, separator: str = SEPARATOR) -> list:
+    """The names in `held` closest to `asked`, at most `NEAREST`. First those that equal it or differ from it only by
+    parts before it, as a test moved into a describe or out of one: the one with the fewest parts of difference first,
+    then by name. Where there are none, those whose last part shares at least `CLOSE` of its words with the last part of
+    `asked`, taking the words as a share of all the words of either: the closest first, then by name."""
+    parts = asked.split(separator)
+
+    def tail_of(other: list, whole: list) -> bool:
+        return whole[len(whole) - len(other):] == other
+
+    by_path = []
+    for name in set(held):
+        mine = name.split(separator)
+        if tail_of(parts, mine) or tail_of(mine, parts):
+            by_path.append((abs(len(mine) - len(parts)), name))
+    if by_path:
+        return [name for _, name in sorted(by_path)[:NEAREST]]
+    wanted = words_of(parts[-1])
+    by_words = []
+    for name in set(held):
+        words = words_of(name.split(separator)[-1])
+        share = len(wanted & words) / len(wanted | words) if wanted | words else 0.0
+        if share >= CLOSE:
+            by_words.append((-share, name))
+    return [name for _, name in sorted(by_words)[:NEAREST]]
+
+
+def not_found_xml(entries: list) -> str:
+    """The JUnit file of the names that no test has, each with the names closest to it: `entries` holds a name and its
+    near names, and the root element's properties hold, for each, an `unfound` and then a `near` for each near name."""
+    suites = ET.Element("testsuites")
+    properties = ET.SubElement(suites, "properties")
+    for asked, near in entries:
+        ET.SubElement(properties, "property", name="unfound", value=asked)
+        for name in near:
+            ET.SubElement(properties, "property", name="near", value=name)
+    return ET.tostring(suites, encoding="unicode") + "\n"
+
+
 def vitest_root(start: Path) -> Path:
     for directory in [start, *start.parents]:
         if (directory / "node_modules" / "vitest" / "vitest.mjs").is_file():
@@ -832,6 +885,17 @@ def answer(root: Path, names: list, results: Path, logs: Path, added: list = (),
 
     results.mkdir(parents=True, exist_ok=True)
     page = results / "page.xml"
+    if request.unheld:
+        # Every name the sources write out is read for a name only where no test has it, so a request that names only
+        # tests there are costs nothing.
+        every = {t.name for t in tests if t.name is not None}
+        near = [(name, near_names(name, every)) for name in request.unheld]
+        for name, close in near:
+            print(f"  closest to {name}: {', '.join(close) if close else 'none'}")
+        try:
+            (results / "page-not-found.xml").write_text(not_found_xml(near), encoding="utf-8")
+        except OSError as why:
+            raise Failure(f"the names that no test has cannot be written to {results / 'page-not-found.xml'}: {why}")
     files = request.every_file()
     records, vitest, unloaded, bad, left = [], "", [], False, 0
     if files:
@@ -951,8 +1015,9 @@ def main(argv=None) -> int:
         if not options.results:
             raise Failure("--results names no directory to write the results to")
         results = Path(options.results)
-        if (results / "page.xml").exists():
-            raise Failure(f"{results / 'page.xml'} is there already, and would be read as this request's")
+        for written in ("page.xml", "page-not-found.xml"):
+            if (results / written).exists():
+                raise Failure(f"{results / written} is there already, and would be read as this request's")
         lines = list(options.names)
         if options.tests == "-":
             lines += sys.stdin.read().splitlines()

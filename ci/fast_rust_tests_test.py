@@ -33,6 +33,19 @@ def write(root: Path, files: dict):
         path.write_text(text, encoding="utf-8")
 
 
+def not_found(results: Path) -> list:
+    """What `rust-not-found.xml` says as the engine reads it: each `unfound` property of the root element with the
+    `near` properties after it, in order."""
+    found = []
+    for property in ET.parse(results / "rust-not-found.xml").getroot().find("properties"):
+        if property.get("name") == "unfound":
+            found.append((property.get("value"), []))
+        else:
+            assert property.get("name") == "near", property.attrib
+            found[-1][1].append(property.get("value"))
+    return found
+
+
 def executable(path: Path, text: str) -> Path:
     """A Python program at `path`, with `text` as its source, which runs as a program does."""
     path.write_text(f"#!{sys.executable} -I\n{text}")
@@ -267,8 +280,12 @@ class Requests(unittest.TestCase):
             self.assertEqual(others.read_text(), "a page > row\nno::such\n")
             # The seconds file is written as for every request; this one built and ran nothing, so it holds the two steps
             # every request takes and no compile, link or preparing step.
-            self.assertEqual(sorted(p.name for p in results.iterdir()), ["rust.seconds.csv", "rust.xml"])
+            self.assertEqual(
+                sorted(p.name for p in results.iterdir()), ["rust-not-found.xml", "rust.seconds.csv", "rust.xml"]
+            )
             self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
+            # The name no program holds is said to the engine with no near name, as the sources hold none close to it.
+            self.assertEqual(not_found(results), [("no::such", [])])
             rows = (results / "rust.seconds.csv").read_text().splitlines()
             self.assertEqual(rows[0], "command,step,unit,seconds")
             self.assertEqual([row.split(",")[1] for row in rows[1:]], ["finding", "own"])
@@ -296,6 +313,8 @@ class Requests(unittest.TestCase):
             unbuilt = ET.parse(results / "rust-unbuilt.xml").getroot()
             self.assertEqual(sorted(s.get("name") for s in unbuilt.iter("testsuite")), ["lower", "lower::all", "upper"])
             self.assertIn("failed with 3 before it; nothing is built", out.getvalue())
+            # Every name is held, so no file says a name has no test.
+            self.assertFalse((results / "rust-not-found.xml").exists())
             # A request that names no test of a program runs no preparing command.
             log.unlink()
             with contextlib.redirect_stdout(io.StringIO()):
@@ -422,6 +441,74 @@ class NextestSettings(unittest.TestCase):
         self.assertEqual(fr.target_directory(root, {"CARGO_TARGET_DIR": "/t"}, configs), Path("/t"))
         self.assertEqual(fr.target_directory(root, {}, configs), Path("/w/out"))
         self.assertEqual(fr.target_directory(root, {}, []), Path("/w/target"))
+
+
+class NearNames(unittest.TestCase):
+    HELD = [
+        "driver::runouts::a_window_a_quota_does_not_lapse_at_is_not_judged",
+        "driver::runouts::a_window_on_pace_to_run_out_is_kept_once_for_its_cycle",
+        "driver::acting::a_batch_adds_items_named_by_their_place",
+        "store::opening::a_file_of_version_20_is_migrated_keeping_every_row_it_holds",
+        "git::tests::a_file_is_added_to_the_index",
+        "tests::a_file_is_added",
+        "a_file_is_added",
+    ]
+
+    def test_a_name_that_lost_its_leading_modules_gets_the_name_it_has_now(self):
+        self.assertEqual(
+            fr.near_names("runouts::a_window_a_quota_does_not_lapse_at_is_not_judged", self.HELD),
+            ["driver::runouts::a_window_a_quota_does_not_lapse_at_is_not_judged"],
+        )
+
+    def test_a_name_that_gained_modules_gets_the_shorter_name_it_has_now(self):
+        self.assertEqual(
+            fr.near_names("old::tests::a_file_is_added", ["tests::a_file_is_added", "other::a_file_is_added"]),
+            ["tests::a_file_is_added"],
+        )
+
+    def test_the_names_that_differ_by_the_fewest_parts_come_first_and_no_more_than_three_are_given(self):
+        held = self.HELD + ["x::y::z::a_file_is_added", "w::tests::a_file_is_added"]
+        self.assertEqual(
+            fr.near_names("a_file_is_added", held),
+            ["a_file_is_added", "tests::a_file_is_added", "w::tests::a_file_is_added"],
+        )
+
+    def test_with_no_name_that_differs_only_by_its_modules_the_names_that_share_half_their_words_are_given(self):
+        # Four of the seven words of the held name are the asked name's; the other has none.
+        self.assertEqual(
+            fr.near_names("moved::a_file_is_added", ["git::tests::a_file_is_added_to_the_index", "x::b_other_thing"]),
+            ["git::tests::a_file_is_added_to_the_index"],
+        )
+
+    def test_a_name_gone_from_the_sources_with_no_close_name_gets_none(self):
+        self.assertEqual(
+            fr.near_names("opening::a_file_of_every_earlier_version_is_brought_to_this_one_as_it_is_opened", self.HELD),
+            [],
+        )
+
+    def test_the_closer_words_come_first_and_a_share_of_half_still_counts(self):
+        held = ["z::a_b_c_d_e", "y::a_b_c_d", "x::a_b_c_f_g", "w::a_b_h_i_j"]
+        self.assertEqual(fr.near_names("q::a_b_c_d", held), ["y::a_b_c_d", "z::a_b_c_d_e", "x::a_b_c_f_g"])
+
+    def test_a_name_held_by_two_programs_is_given_once(self):
+        self.assertEqual(
+            fr.near_names("runouts::a", ["driver::runouts::a", "driver::runouts::a"]), ["driver::runouts::a"]
+        )
+
+    def test_a_request_writes_the_near_names_of_a_name_no_program_holds_beside_its_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "w", Path(tmp) / "results"
+            workspace(root)
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = fr.main(["--root", str(root), "--results", str(results),
+                                "every_history_ends", "no::such", "a page > row"])
+            self.assertEqual(code, 0)
+            self.assertEqual(
+                not_found(results), [("every_history_ends", ["histories::every_history_ends"]), ("no::such", [])]
+            )
+            # It is no test program's result: the engine reads the properties, and a test's outcome is read from the
+            # files of programs only.
+            self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
 
 
 class Results(unittest.TestCase):

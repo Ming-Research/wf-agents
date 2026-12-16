@@ -30,6 +30,19 @@ def write(root: Path, files: dict):
         path.write_text(text, encoding="utf-8")
 
 
+def not_found(results: Path) -> list:
+    """What `page-not-found.xml` says as the engine reads it: each `unfound` property of the root element with the
+    `near` properties after it, in order."""
+    found = []
+    for property in ET.parse(results / "page-not-found.xml").getroot().find("properties"):
+        if property.get("name") == "unfound":
+            found.append((property.get("value"), []))
+        else:
+            assert property.get("name") == "near", property.attrib
+            found[-1][1].append(property.get("value"))
+    return found
+
+
 def names(source: str, file: str = "a.test.tsx") -> list:
     """Each test of `source` as the reading gives it: its kind and its name or pattern."""
     return [(t.kind, t.shown()) for t in fp.tests_of(source, file)]
@@ -180,6 +193,28 @@ class Requests(unittest.TestCase):
             fp.name_pattern(["a > b (c) [d] 1.5 * $x / y", "e"]),
             r"^(?:a b \(c\) \[d\] 1\.5 \* \$x \/ y|e)$",
         )
+
+
+class NearNames(unittest.TestCase):
+    HELD = ["a > one", "a > two", "b > c > one", "the page's list > shows a row of the table", "one"]
+
+    def test_a_name_that_lost_its_describes_gets_the_names_it_has_now_the_fewest_parts_away_first(self):
+        self.assertEqual(fp.near_names("two", self.HELD), ["a > two"])
+        self.assertEqual(fp.near_names("one", self.HELD), ["one", "a > one", "b > c > one"])
+
+    def test_a_name_that_gained_describes_gets_the_shorter_name_it_has_now(self):
+        self.assertEqual(fp.near_names("old > a > two", self.HELD), ["a > two"])
+
+    def test_with_no_name_that_differs_only_by_its_describes_names_that_share_half_their_words_are_given(self):
+        self.assertEqual(
+            fp.near_names("list > shows a row of a table", self.HELD),
+            ["the page's list > shows a row of the table"],
+        )
+        self.assertEqual(fp.near_names("list > hides it", self.HELD), [])
+
+    def test_no_more_than_three_names_are_given(self):
+        held = [f"{x} > one" for x in "abcde"]
+        self.assertEqual(fp.near_names("one", held), ["a > one", "b > one", "c > one"])
 
 
 class Results(unittest.TestCase):
@@ -336,6 +371,8 @@ class Request(unittest.TestCase):
             self.assertIn("  no > such: no page test has it", out)
             self.assertIn("No page test has this name: no > such", out)
             self.assertEqual(fp.outcomes(results / "page.xml")["a > two"], [("src/a.test.ts", "skipped")])
+            # The name no test has is said to the engine, with no near name: no test of the sources is close to it.
+            self.assertEqual(not_found(results), [("no > such", [])])
             # The stand-in and the child it stopped with SIGTERM each recorded its time; on Linux, the time of the
             # program left behind is counted too.
             self.assertIn("Node processes that recorded their time: 2.", out)
@@ -359,6 +396,34 @@ class Request(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual((results / "page.xml").read_text(), "<testsuites/>\n")
             self.assertIn("tests::a_rust_test: no page test has it", out)
+            # A page name that lost its describe is told the name it has now; one built as the tests run is no name to
+            # give.
+            code, out = self.run_main(["--root", str(root), "--results", str(Path(tmp) / "again"), "two", "per light"])
+            self.assertEqual(code, 0)
+            self.assertEqual(not_found(Path(tmp) / "again"), [("two", ["a > two"]), ("per light", [])])
+            self.assertIn("  closest to two: a > two", out)
+
+    def test_a_request_whose_names_every_test_has_says_no_name_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "client", Path(tmp) / "results"
+            self.tree(root)
+            os.environ.update(FAST_PAGE_TESTS_STAND_IN=str(Path(tmp) / "given.json"), FAST_PAGE_TESTS_PYTHON=sys.executable)
+            try:
+                code, _ = self.run_main(["--root", str(root), "--results", str(results), "a > one"])
+            finally:
+                del os.environ["FAST_PAGE_TESTS_STAND_IN"], os.environ["FAST_PAGE_TESTS_PYTHON"]
+            self.assertEqual(code, 0)
+            self.assertFalse((results / "page-not-found.xml").exists())
+
+    def test_the_results_of_an_earlier_request_that_only_said_names_missing_are_never_taken_for_this_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "client", Path(tmp) / "results"
+            self.tree(root)
+            results.mkdir()
+            (results / "page-not-found.xml").write_text("<testsuites/>\n")
+            code, _ = self.run_main(["--root", str(root), "--results", str(results), "a > one"])
+            self.assertEqual(code, 2)
+            self.assertFalse((results / "page.xml").exists())
 
     def test_names_to_run_beside_a_request_run_once_and_only_where_the_request_names_a_page_test(self):
         with tempfile.TemporaryDirectory() as tmp:

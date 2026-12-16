@@ -5854,6 +5854,17 @@ fn unnamed_lines(
     (red, kept)
 }
 
+/// What is said beneath the line of a name no test of the run has: the tests of the commit a runner says have the
+/// closest names, that it holds nothing close, or that it said nothing of the name, so that a runner that does not say
+/// is not taken for one that looked and found none.
+fn near_line(words: &ResultWords, named: &str, run: &results::Run) -> String {
+    match run.unfound.get(named.trim()) {
+        Some(near) if !near.is_empty() => fill(&words.nearest_in_commit, &[("names", &near.join(", "))]),
+        Some(_) => words.none_near_in_commit.clone(),
+        None => words.no_near_said.clone(),
+    }
+}
+
 /// A test an agent named, as the lines of the tests of the run it names, or of why none is.
 fn test_lines(
     words: &ResultWords,
@@ -5885,6 +5896,9 @@ fn test_lines(
                 &words.test,
                 &[("name", row.named), ("became", &became), ("time", "")],
             ));
+            if row.became == Became::NotRun {
+                lines.push(near_line(words, row.named, run));
+            }
         }
         Became::Skipped => {
             let became = fill(&words.not_run, &[("why", &words.all_skipped)]);
