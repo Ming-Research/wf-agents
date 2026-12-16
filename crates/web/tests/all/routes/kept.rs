@@ -654,21 +654,37 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
 // and time bar read that same wait, with the turn on each side of the shared wait.
 #[tokio::test(start_paused = true)]
 async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
-    let taking = edit(
-        trial_flow(),
-        "cells/plan.toml",
-        "kind = \"agent\"",
-        "kind = \"agent\"\ntakes_turn = true",
-    );
+    shared_wait_on_the_work_page("turn", 'q').await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_work_page_shows_the_shared_wait_during_a_wait_for_a_slot() {
+    shared_wait_on_the_work_page("slot", 's').await;
+}
+
+async fn shared_wait_on_the_work_page(queue: &str, mark: char) {
     let mut script = trial_script();
+    let flow = match queue {
+        "turn" => edit(
+            trial_flow(),
+            "cells/plan.toml",
+            "kind = \"agent\"",
+            "kind = \"agent\"\ntakes_turn = true",
+        ),
+        "slot" => {
+            script.slots = Some(1);
+            trial_flow()
+        }
+        _ => panic!("unexpected scheduling wait {queue}"),
+    };
     let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
     rounds[0].fails = Some("the agent's service is unavailable".to_string());
     rounds[0].failure = Some(Failure::Unavailable);
     rounds[1].took.ms = Some(10_000);
     rounds[2].took.ms = Some(60_000);
-    let (running, _, _, _) = kept_on(script, BOUND_MS, None, &taking);
+    let (running, _, _, _) = kept_on(script, BOUND_MS, None, &flow);
     let router = &running.router;
-    for title in ["Holds the turn", "Waits for the turn"] {
+    for title in ["Goes first", "Waits behind it"] {
         assert_eq!(
             add_item(router, &item(title, json!([]), "trial")).await.0,
             StatusCode::OK
@@ -697,12 +713,12 @@ async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
     let after = get_json(router, path).await;
 
     let wait = |page: &Value| page["summary"]["now"]["on"][0].clone();
-    assert_eq!(wait(&before)["kind"], "turn");
+    assert_eq!(wait(&before)["kind"], queue);
     assert_eq!(wait(&during)["kind"], "agents");
     assert_eq!(wait(&during)["outage"]["failure"], "unavailable");
     assert_eq!(wait(&retry)["kind"], "agents");
     assert_eq!(wait(&retry)["outage"]["first"], 2);
-    assert_eq!(wait(&after)["kind"], "turn");
+    assert_eq!(wait(&after)["kind"], queue);
     assert_eq!(wait(&before), wait(&after));
 
     let bar = |page: &Value| {
@@ -710,12 +726,16 @@ async fn the_work_page_shows_the_shared_wait_during_a_wait_for_the_turn() {
         cells.dedup();
         cells.into_iter().collect::<String>()
     };
-    assert_eq!(bar(&before), "q");
     assert_eq!(
-        (bar(&during), bar(&after)),
-        ("qu".to_string(), "quq".to_string()),
+        [&before, &during, &retry, &after].map(bar),
+        [
+            mark.to_string(),
+            format!("{mark}u"),
+            format!("{mark}u"),
+            format!("{mark}u{mark}")
+        ],
         "{}",
-        json!({ "retry": wait(&retry), "barDuringRetry": bar(&retry) })
+        wait(&retry)
     );
 }
 
