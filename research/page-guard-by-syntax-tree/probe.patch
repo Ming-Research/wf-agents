@@ -1,0 +1,383 @@
+diff --git a/client/src/guard/old-and-new.probe-worker.mjs b/client/src/guard/old-and-new.probe-worker.mjs
+new file mode 100644
+index 0000000000..0150b5823a
+--- /dev/null
++++ b/client/src/guard/old-and-new.probe-worker.mjs
+@@ -0,0 +1,63 @@
++// Measurement only, never merged (work 1356): a worker that loads the guard's parser and rules anew, by the way it is given,
++// scans the page's sources as the guard does, and says how long its loading and its whole took and how many findings it made.
++
++import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { parentPort, workerData } from 'node:worker_threads';
++
++const began = performance.now();
++const loads = {};
++const timed = async (name, load) => {
++  const t = performance.now();
++  const module = await load();
++  loads[name] = performance.now() - t;
++  return module;
++};
++
++const words = (path) => path.startsWith('client/src/') && !path.startsWith('client/src/guard/') && !workerData.left.includes(path);
++const drafts = (path) => path.startsWith('client/src/');
++
++let found = 0;
++let loaded = 0;
++if (workerData.way === 'old') {
++  const { Linter } = await timed('eslint', () => import('eslint'));
++  const parser = (await timed('typescript-eslint', () => import('typescript-eslint'))).default.parser;
++  const rules = {
++    'default-reason': (await import(`${workerData.dir}probe-old/default-reason.ts`)).defaultReason,
++    'words-in-the-catalogue': (await import(`${workerData.dir}probe-old/words-in-the-catalogue.ts`)).wordsInTheCatalogue,
++    'kept-text-fields': (await import(`${workerData.dir}probe-old/kept-text-fields.ts`)).keptTextFields,
++  };
++  loaded = performance.now() - began;
++  const configs = [
++    {
++      files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
++      languageOptions: { parser, parserOptions: { ecmaFeatures: { jsx: true } } },
++      linterOptions: { noInlineConfig: true },
++      plugins: { wf: { rules } },
++      rules: { 'wf/default-reason': 'error' },
++    },
++    { files: ['client/src/**'], ignores: ['client/src/guard/**', ...workerData.left], rules: { 'wf/words-in-the-catalogue': 'error' } },
++    { files: ['client/src/**'], rules: { 'wf/kept-text-fields': 'error' } },
++  ];
++  const linter = new Linter({ configType: 'flat', cwd: workerData.root });
++  for (const path of workerData.files) {
++    found += linter
++      .verify(readFileSync(join(workerData.root, path), 'utf8'), configs, { filename: path })
++      .filter((m) => m.fatal === true || m.ruleId !== null).length;
++  }
++} else {
++  globalThis.probeLazy = workerData.lazy;
++  const { check } = await timed('syntax-tree', () => import(`${workerData.dir}probe-new/syntax-tree.ts`));
++  const { defaultReason } = await import(`${workerData.dir}probe-new/default-reason.ts`);
++  const { wordsInTheCatalogue } = await import(`${workerData.dir}probe-new/words-in-the-catalogue.ts`);
++  const { keptTextFields } = await import(`${workerData.dir}probe-new/kept-text-fields.ts`);
++  loaded = performance.now() - began;
++  for (const path of workerData.files) {
++    const makers = [defaultReason];
++    if (words(path)) makers.push(wordsInTheCatalogue);
++    if (drafts(path)) makers.push(keptTextFields);
++    const checked = check(path, readFileSync(join(workerData.root, path), 'utf8'), makers);
++    found += checked.unreadable === undefined ? checked.findings.reduce((n, list) => n + list.length, 0) : 1;
++  }
++}
++parentPort.postMessage({ loads, loaded, ms: performance.now() - began, found });
+diff --git a/client/src/guard/old-and-new.probe.test.ts b/client/src/guard/old-and-new.probe.test.ts
+new file mode 100644
+index 0000000000..65e943b6e5
+--- /dev/null
++++ b/client/src/guard/old-and-new.probe.test.ts
+@@ -0,0 +1,301 @@
++// Measurement only, never merged (work 1356): the page's guard as it was (ESLint's `Linter` with the three rules, in
++// `probe-old/`, which are the files of commit f8f128e196) against the guard as the work leaves it (`syntax-tree.ts` and the
++// three rules). First, whether they find the same in every script of the page and in the extra sources below, with every
++// rule on every file; then how long each takes cold, in a worker of its own that loads its modules anew, alternating,
++// with comments found at the end of the walk or on first use. The comparison and timing tests fail with their readings.
++
++import { execFileSync } from 'node:child_process';
++import { readFileSync } from 'node:fs';
++import { dirname, join, resolve } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { Worker } from 'node:worker_threads';
++
++import { ESLint, Linter } from 'eslint';
++import { parse as toml } from 'smol-toml';
++import ts from 'typescript';
++import tseslint from 'typescript-eslint';
++import { describe, expect, it } from 'vitest';
++
++import { defaultReason } from './default-reason';
++import { keptTextFields } from './kept-text-fields';
++import { defaultReason as oldDefaults } from './probe-old/default-reason';
++import { keptTextFields as oldKept } from './probe-old/kept-text-fields';
++import { wordsInTheCatalogue as oldWords } from './probe-old/words-in-the-catalogue';
++import { check } from './syntax-tree';
++import { wordsInTheCatalogue } from './words-in-the-catalogue';
++
++const LEFT_BE = [
++  'client/src/words.ts',
++  'client/src/works/words.ts',
++  'client/src/console/mock.ts',
++  'client/src/console/fake.ts',
++  'client/src/console/architect.fixtures.ts',
++  'client/src/console/replies.fixtures.ts',
++  'client/src/system/settings/harness.tsx',
++  'client/src/no-unstubbed-fetch.ts',
++];
++const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
++const EXTENSIONS = ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs'];
++const NAMES = ['wf/default-reason', 'wf/words-in-the-catalogue', 'wf/kept-text-fields'];
++const LS = String.fromCharCode(0x2028);
++
++function listed(specs: string[]): string[] {
++  const out = execFileSync('git', ['-C', ROOT, 'ls-files', '-z', '--', ...specs], { encoding: 'utf8', maxBuffer: 64 << 20 });
++  return out.split('\0').filter((name) =>
++    name !== '' && !name.startsWith('client/src/guard/probe-') && !name.startsWith('client/src/guard/old-and-new.probe'));
++}
++
++function guardSources(): string[] {
++  const table = toml(readFileSync(join(ROOT, 'wf-agents.toml'), 'utf8')) as unknown as { tests: { paths: string[] } };
++  const excluding = (spec: string): string => {
++    const open = spec.startsWith(':(') ? spec.indexOf(')') : -1;
++    return open < 0 ? `:(exclude)${spec}` : `:(exclude,${spec.slice(2, open)})${spec.slice(open + 1)}`;
++  };
++  return listed([...EXTENSIONS.map((e) => `:(glob)client/**/*.${e}`), ...table.tests.paths.map(excluding)]);
++}
++
++const oldConfigs: Linter.Config[] = [
++  {
++    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
++    languageOptions: { parser: tseslint.parser as unknown as Linter.Parser, parserOptions: { ecmaFeatures: { jsx: true } } },
++    linterOptions: { noInlineConfig: true },
++    plugins: { wf: { rules: { 'default-reason': oldDefaults, 'words-in-the-catalogue': oldWords, 'kept-text-fields': oldKept } } },
++    rules: { [NAMES[0]]: 'error', [NAMES[1]]: 'error', [NAMES[2]]: 'error' },
++  },
++];
++
++// What each guard says of a source, every rule on it: `fatal`, or the lines and messages of each rule.
++function oldVerdict(path: string, text: string): string[] {
++  const found: string[][] = NAMES.map(() => []);
++  let fatal = false;
++  for (const m of new Linter({ configType: 'flat', cwd: ROOT }).verify(text, oldConfigs, { filename: path })) {
++    // A comment that switches a rule off is told to have no effect, by a message of no rule: the guard ignores it.
++    if (m.fatal === true) fatal = true;
++    else if (NAMES.includes(m.ruleId ?? '')) found[NAMES.indexOf(m.ruleId ?? '')].push(`${m.line}: ${m.message}`);
++  }
++  return fatal ? ['fatal'] : found.map((list, i) => `${NAMES[i]} ${list.length}: ${list.join(' | ')}`);
++}
++
++function newVerdict(path: string, text: string): string[] {
++  const checked = check(path, text, [defaultReason, wordsInTheCatalogue, keptTextFields]);
++  if (checked.unreadable !== undefined) return ['fatal'];
++  return checked.findings.map((list, i) => `${NAMES[i]} ${list.length}: ${list.map((f) => `${f.line}: ${f.message}`).join(' | ')}`);
++}
++
++const around = (statement: string): string => `function f(a: number | undefined, b: () => void) {\n  ${statement}\n}\n`;
++const inClass = (statement: string): string =>
++  `class C {\n  #catch(f: () => void): void { f(); }\n  #then(f: () => void, g: () => void): void { f(); g(); }\n  run(a: () => void): void {\n    ${statement}\n  }\n}\n`;
++
++// Sources that are not the page's: those the new samples of the work are made of, and two that do not parse.
++const EXTRA: [string, string][] = [
++  ['client/src/a.tsx', around('(p?.catch)?.(() => 0);')],
++  ['client/src/a.tsx', around("((p?.['catch']))(() => 0);")],
++  ['client/src/a.tsx', around('p?.catch(() => 0);')],
++  ['client/src/a.tsx', around("p?.['catch']?.(() => 0);")],
++  ['client/src/a.tsx', 'const a = (el?.closest)?.("main section");\n'],
++  ['client/src/a.tsx', 'const a = ((el?.[closest]))("main section");\n'],
++  ['client/src/a.tsx', 'const a = el?.closest("main section");\n'],
++  ['client/src/a.tsx', 'const a = el?.[closest]?.("main section");\n'],
++  ['client/src/a.mjs', `${String.fromCharCode(0xfeff)}#!/usr/bin/env node // shebang\n// default: none is an empty value\nconst x = value ?? '';\nconst y = other ?? '';\n`],
++  ['client/src/a.tsx', 'export const a = ("Show changes");\n'],
++  ['client/src/a.tsx', 'export const a = 1;\n"two words";\n'],
++  ['client/src/a.tsx', '("two words");\nexport const a = 1;\n'],
++  ['client/src/a.tsx', 'export function f() {\n  const a = 1;\n  "two words";\n  return a;\n}\n'],
++  ['client/src/a.tsx', 'export function f() {\n  "two words";\n  return 1;\n}\n'],
++  ['client/src/a.tsx', 'export const F = () => <T label="Show&nbsp;changes" />;\n'],
++  ['client/src/a.tsx', 'export const F = () => <p>&eacute;</p>;\n'],
++  ['client/src/a.tsx', 'export const F = () => <p>Show &amp; tell</p>;\n'],
++  ['client/src/a.tsx', 'export const F = () => <p>&nosuch;</p>;\n'],
++  ['client/src/a.tsx', 'export const F = () => <p>&nbsp;</p>;\n'],
++  ['client/src/a.tsx', 'export const F = () => <p>&middot;&#183;&#xB7;</p>;\n'],
++  ['client/src/a.tsx', 'export const F = () => <p>&#183;&#xB7;&#xb7;&#X70;</p>;\n'],
++  ['client/src/a.tsx', 'export const a = "Show&nbsp;changes";\n'],
++  ['client/src/a.tsx', 'export class C {\n  #closest(s: string): void { void s; }\n  run(): void {\n    this.#closest("Show the changes");\n  }\n}\n'],
++  ['client/src/a.tsx', 'export const f = (x: string) => { switch (x) { case ("two words"): return 1; default: return 0; } };\n'],
++  ['client/src/a.tsx', 'export const f = (x: string) => x === ("two words");\n'],
++  ['client/src/a.tsx', 'export const a = (el: Element) => el.closest(("a > b"));\n'],
++  ['client/src/a.tsx', 'export class C {\n  "two words" = 1;\n  "more words"(): void {}\n}\n'],
++  ['client/src/a.tsx', 'export abstract class C {\n  abstract "two words": string;\n}\n'],
++  ['client/src/a.tsx', 'export const f = ({ "two words": a }: Record<string, number>) => a;\n'],
++  ['client/src/a.tsx', 'export const a = (el: Element) => el[closest]("main section");\n'],
++  ['client/src/a.tsx', 'export const a = (el: Element) => (el.closest)("main section");\n'],
++  ['client/src/a.tsx', 'export class C { static { "two words"; } }\n'],
++  ['client/src/a.tsx', 'export abstract class C { abstract "more words"(): void; accessor "hidden words" = 1; }\n'],
++  ['client/src/a.tsx', 'export const e = <p>\n  // not a comment\n  Show changes</p>;\n'],
++  ['client/src/a.ts', 'switch (1) { default: break; default: break; }\n'],
++  ['client/src/a.js', 'switch (1) { default: break; default: break; }\n'],
++  ['client/src/a.ts', 'try {} catch (e = 1) { throw e; }\n'],
++  ['client/src/a.ts', 'export const x = ++1;\n'],
++  ['client/src/a.mjs', 'export const x = ++1;\n'],
++  ['client/src/a.tsx', 'export const F = () => <input type="&#112;assword" />;\n'],
++  ['client/src/a.tsx', 'export const F = () => <div contentEditable="&#102;alse" />;\n'],
++  ['client/src/a.tsx', 'export const F = () => <input type="&#116;ext" />;\n'],
++  ['client/src/a.tsx', 'export const F = () => <div contentEditable={"&#102;alse"} />;\n'],
++  ['client/src/a.tsx', 'export const F = () => <div contentEditable />;\n'],
++  ['client/src/a.tsx', 'export const F = () => <div contentEditable>x</div>;\n'],
++  ['client/src/a.tsx', 'export const F = (type: string) => <input {...{ type }} />;\n'],
++  ['client/src/a.tsx', "export const F = () => <input {...{ 'type': 'checkbox' }} />;\n"],
++  ['client/src/a.tsx', "export const F = () => <input {...{ ['type']: 'checkbox' }} />;\n"],
++  ['client/src/a.tsx', "export const F = (k: string) => <input type=\"checkbox\" {...{ [k]: 'text' }} />;\n"],
++  ['client/src/a.tsx', 'export const F = () => <input {...({ type: "text" } as object)} />;\n'],
++  ['client/src/a.tsx', 'export const F = () => <input {...(null as unknown as object)} type="password" />;\n'],
++  ['client/src/a.tsx', around('const x = a || (0);')],
++  ['client/src/a.tsx', around('const x = a || ((-1));')],
++  ['client/src/a.tsx', around('const x = a || (true);')],
++  ['client/src/a.tsx', around('const x = a || -true;')],
++  ['client/src/a.tsx', around('const x = a || `t`;')],
++  ['client/src/a.tsx', around('const x = a || void f(1);')],
++  ['client/src/a.tsx', around('(Promise.resolve().catch)(() => 0);')],
++  ['client/src/a.tsx', around("Promise.resolve()[('catch')](() => 0);")],
++  ['client/src/a.tsx', around('Promise.resolve().catch(((e) => { throw e; }));')],
++  ['client/src/a.tsx', around('Promise.resolve().catch();')],
++  ['client/src/a.tsx', around('Promise.resolve()[`catch`](() => 0);')],
++  ['client/src/a.tsx', around('Promise.resolve().catch!(() => 0);')],
++  ['client/src/a.tsx', inClass('this.#catch(() => 0);')],
++  ['client/src/a.tsx', inClass('this.#then(a, a);')],
++  ['client/src/a.tsx', 'try {\n  a();\n}\ncatch {\n  b();\n}\n'],
++  ['client/src/a.tsx', `// one${LS}const x = (1 as number | undefined) ?? 0;\n`],
++  ['client/src/a.tsx', '#!/usr/bin/env node\n// default: yes\nconst x = (1 as number | undefined) ?? 0;\n'],
++  ['client/src/a.tsx', 'const t = `// default: no ${1 as number} // x`; const x = (1 as number | undefined) ?? 0;\n'],
++  ['client/src/a.tsx', 'const x = (1 as number | undefined) ?? 0; /* default: here */ const y = (1 as number | undefined) ?? 1;\n'],
++  ['client/src/a.tsx', 'const a = 1 as number | undefined;\nconst b = <number>a;\n'],
++  ['client/src/a.ts', 'const a = 1 as number | undefined;\nconst b = <number>a;\nconst x = a ?? 0;\n'],
++  ['client/src/a.mjs', 'const a = process.argv[2];\nconst x = a || "none";\n'],
++  ['client/src/a.js', 'export const e = <p>Show changes</p>;\n'],
++  ['client/src/a.tsx', 'const x = ;\n'],
++  ['client/src/a.tsx', 'export const F = () => <p>;\n'],
++  ['client/src/a.tsx', 'export function f() {\n  return 1 +;\n}\n'],
++  ['client/src/a.ts', 'let x: number = 1; let x = 2;\n'],
++  ['client/src/a.ts', 'class C { static static a = 1; }\n'],
++  ['client/src/a.ts', 'function f() { await 1; }\n'],
++  ['client/src/a.ts', 'const o = { get a(x) { return 1; } };\n'],
++  ['client/src/a.ts', 'class C { constructor(public a = 1) {} get x() { return 1; } set x() {} }\n'],
++];
++
++interface Result {
++  loads: Record<string, number>;
++  loaded: number;
++  ms: number;
++  found: number;
++}
++
++const median = (values: number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
++
++describe('the guard as it was and as it is', () => {
++  it('find which page checks read an unimported JSX file', async () => {
++    const project = join(ROOT, 'client');
++    const relative = 'src/guard/probe-grammar.jsx';
++    const path = join(project, relative);
++    const text = readFileSync(path, 'utf8');
++    expect(oldVerdict('client/' + relative, text)).toEqual(['fatal']);
++    expect(check(relative, text, [defaultReason]).unreadable).toBeUndefined();
++    const lint = new ESLint({ cwd: project });
++    expect(await lint.isPathIgnored(relative)).toBe(true);
++    for (const name of ['tsconfig.sources.json', 'tsconfig.tests.json']) {
++      const parsed = ts.getParsedCommandLineOfConfigFile(join(project, name), {}, {
++        ...ts.sys,
++        onUnRecoverableConfigFileDiagnostic: (d) => { throw new Error(ts.flattenDiagnosticMessageText(d.messageText, '\n')); },
++      });
++      expect(parsed?.options.allowJs).toBeUndefined();
++      expect(parsed?.fileNames).not.toContain(path);
++    }
++  });
++
++  it('give the same lines for string separators and syntax errors in scripts', () => {
++    const linter = new Linter({ configType: 'flat', cwd: ROOT });
++    const path = 'client/src/a.ts';
++    for (const kind of [0x2028, 0x2029]) {
++      const text = `const text = "one${String.fromCharCode(kind)}two"; const x = value ?? 0;\n`;
++      const before = linter.verify(text, oldConfigs, { filename: path });
++      expect(before.filter((message) => message.fatal === true)).toEqual([]);
++      expect(before.filter((message) => message.ruleId === NAMES[0]).map((message) => message.line)).toEqual([2]);
++      expect(newVerdict(path, text)).toEqual(oldVerdict(path, text));
++    }
++    for (const ext of ['ts', 'tsx', 'jsx', 'js', 'mjs', 'cjs']) {
++      const script = `client/src/a.${ext}`;
++      const text = 'const a = 1;\nconst x = ;\n';
++      const before = linter.verify(text, oldConfigs, { filename: script });
++      expect(before.find((message) => message.fatal === true)?.line, script).toBe(2);
++      expect(check(script, text, [defaultReason]).unreadable?.line, script).toBe(2);
++    }
++  });
++
++  it('find the same in every script of the page and in the extra sources', { timeout: 600_000 }, () => {
++    const lines: string[] = [];
++    const all = listed(EXTENSIONS.map((e) => `:(glob)client/**/*.${e}`));
++    // Every script as it is, and again with each reason `// default:` unmasked, so that the guard of defaults has places to find.
++    const corpus: [string, string, string][] = [];
++    for (const path of all) {
++      const text = readFileSync(join(ROOT, path), 'utf8');
++      corpus.push([path, text, 'as written']);
++      corpus.push([path, text.replaceAll('default:', 'dflt:'), 'reasons unmasked']);
++    }
++    for (const [path, text] of EXTRA) corpus.push([path, text, 'extra']);
++    let findings = 0;
++    const differ: string[] = [];
++    for (const [path, text, kind] of corpus) {
++      const a = oldVerdict(path, text);
++      const b = newVerdict(path, text);
++      findings += a.reduce((n, line) => n + Number(/ (\d+):/.exec(line)?.[1] ?? 0), 0);
++      if (JSON.stringify(a) !== JSON.stringify(b)) {
++        let reports = '';
++        if (a[0] === 'fatal' && b[0] !== 'fatal') {
++          const old = new Linter({ configType: 'flat', cwd: ROOT }).verify(text, oldConfigs, { filename: path }).find((m) => m.fatal);
++          if (path.endsWith('.ts')) {
++            const host = ts.createCompilerHost({ noLib: true, noEmit: true });
++            const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
++            host.getSourceFile = (name) => name === path ? file : undefined;
++            const program = ts.createProgram([path], { noLib: true, noEmit: true }, host);
++            const checker = program.getSemanticDiagnostics(file).map((d) => `TS${d.code} ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`);
++            reports = `\n  old parser: ${old?.message}; typecheck: ${checker.join(', ')}`;
++          } else {
++            const lint = new Linter({ configType: 'flat', cwd: ROOT }).verify(text, [], { filename: path }).find((m) => m.fatal);
++            reports = `\n  old parser: ${old?.message}; plain JS lint: ${lint?.message}`;
++          }
++        }
++        differ.push(`${kind} ${path}: ${JSON.stringify(text).slice(0, 250)}${reports}\n  old ${a.join('\n      ').slice(0, 900)}\n  new ${b.join('\n      ').slice(0, 900)}`);
++      }
++    }
++    lines.push(`sources ${all.length} read ${corpus.length} times (as written, reasons unmasked, extra ${EXTRA.length})`);
++    lines.push(`findings of the old guard ${findings}; sources that differ ${differ.length}`);
++    lines.push(...differ.slice(0, 40));
++    throw new Error(`probe readings\n${lines.join('\n')}`);
++  });
++
++  it('take this long, cold, each in a worker of its own', { timeout: 900_000 }, async () => {
++    await new Promise((done) => setTimeout(done, 8000));
++    const files = guardSources();
++    const lines: string[] = [`guard sources ${files.length}`];
++    const ways = [
++      ['old', { way: 'old' }],
++      ['new', { way: 'new', lazy: false }],
++      ['new with comments on first use', { way: 'new', lazy: true }],
++    ] as const;
++    const worker = (data: object): Promise<Result> =>
++      new Promise<Result>((done, failed) => {
++        const w = new Worker(new URL('./old-and-new.probe-worker.mjs', import.meta.url), {
++          workerData: { ...data, files, root: ROOT, dir: new URL('.', import.meta.url).href, left: LEFT_BE },
++        });
++        w.once('message', (r: Result) => done(r));
++        w.once('error', failed);
++      });
++    const times: Record<string, number[]> = {};
++    const founds: Record<string, number> = {};
++    for (let round = 0; round < 3; round += 1) {
++      for (const [name, data] of ways) {
++        const began = performance.now();
++        const r = await worker(data);
++        const elapsed = performance.now() - began;
++        (times[name] ??= []).push(elapsed);
++        founds[name] = r.found;
++        const loads = Object.entries(r.loads).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(' ');
++        lines.push(`round ${round} ${name}: ${elapsed.toFixed(1)} ms, loaded ${r.loaded.toFixed(0)}, in the worker ${r.ms.toFixed(1)}, found ${r.found}, loads ${loads}`);
++      }
++    }
++    for (const [name] of ways) {
++      const t = times[name];
++      lines.push(`${name}: median ${median(t).toFixed(1)} min ${Math.min(...t).toFixed(1)} max ${Math.max(...t).toFixed(1)} found ${founds[name]}`);
++    }
++    throw new Error(`probe readings\n${lines.join('\n')}`);
++  });
++});
+diff --git a/client/src/guard/probe-grammar.jsx b/client/src/guard/probe-grammar.jsx
+new file mode 100644
+index 0000000000..203c75ece1
+--- /dev/null
++++ b/client/src/guard/probe-grammar.jsx
+@@ -0,0 +1 @@
++switch (1) { default: break; default: break; }

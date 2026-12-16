@@ -16,38 +16,17 @@
 // names before a block is read as a sentence); and the argument of a call that reads CSS (`querySelector`,
 // `querySelectorAll`, `closest`, `matches`, `matchMedia`).
 //
+// The text of an element and the string of an attribute are read as JSX reads them, with the entities in them decoded
+// (`jsx-entities.ts`): `&nbsp;` is a mark and not a word, and `Show&nbsp;changes` says two. Parentheses round a text change
+// nothing.
+//
 // What it cannot find: a single word that is passed on through a variable, an array or an object and shown elsewhere.
 // Such a word is moved by hand to the catalogue where it is read.
 
-import type { Rule } from 'eslint';
+import ts from 'typescript';
 
-interface Position {
-  line: number;
-  column: number;
-}
-
-interface Node {
-  type: string;
-  loc: { start: Position; end: Position };
-  value?: unknown;
-  operator?: string;
-  computed?: boolean;
-  key?: Node;
-  source?: Node;
-  test?: Node;
-  directive?: string;
-  // Of a call: the function called, and its arguments.
-  callee?: { type: string; property?: { type: string; name?: string } };
-  arguments?: Node[];
-  quasis?: { value: { cooked?: string | null; raw: string } }[];
-  // The name of a JSX attribute: an identifier, or a namespace and a name.
-  name?: { type: string; name?: string | { name: string }; namespace?: { name: string } };
-}
-
-interface Context {
-  sourceCode: { getAncestors(node: Node): Node[] };
-  report(problem: { loc: Position; message: string }): void;
-}
+import { decodeJsxText } from './jsx-entities';
+import { type Finding, type MakeRule, memberCallee, unparenthesized } from './syntax-tree';
 
 /// The attributes whose text is read by the owner, of any length.
 const TEXT_ATTRIBUTES = new Set(['title', 'aria-label', 'placeholder', 'alt']);
@@ -91,8 +70,6 @@ const CSS_FUNCTIONS = new Set([
 
 /// The methods whose first argument is CSS: a selector, or a media query.
 const CSS_CALLS = new Set(['querySelector', 'querySelectorAll', 'closest', 'matches', 'matchMedia']);
-
-const COMPARISONS = new Set(['===', '!==', '==', '!=', 'in', 'instanceof']);
 
 const hasLetter = (text: string): boolean => /\p{L}/u.test(text);
 
@@ -187,90 +164,134 @@ function isCssRules(text: string): boolean {
 }
 
 /// The name of a JSX attribute as written, with a namespace before it.
-function attributeName(attribute: Node): string {
+function attributeName(attribute: ts.JsxAttribute): string {
   const name = attribute.name;
-  if (name === undefined) return '';
-  if (name.type === 'JSXNamespacedName') {
-    const inner = name.name;
-    // default: a namespace or a name the parser does not give is no text, which no attribute list names.
-    return `${name.namespace?.name ?? ''}:${typeof inner === 'object' ? inner.name : (inner ?? '')}`;
-  }
-  return typeof name.name === 'string' ? name.name : '';
+  return ts.isJsxNamespacedName(name) ? `${name.namespace.text}:${name.name.text}` : name.text;
 }
 
-/// Whether the place of a text, by its nearest ancestors, is one that holds no word of the page.
-function nowhereToRead(node: Node, parent: Node | undefined): boolean {
-  if (parent === undefined) return false;
-  switch (parent.type) {
-    case 'ImportDeclaration':
-    case 'ExportAllDeclaration':
-    case 'ExportNamedDeclaration':
-    case 'ImportAttribute':
-    case 'TSLiteralType':
-    case 'TSEnumMember':
-    case 'TSExternalModuleReference':
-    case 'TSImportType':
-    case 'TSModuleDeclaration':
-      return true;
-    case 'SwitchCase':
-      return parent.test === node;
-    case 'BinaryExpression':
-      return parent.operator !== undefined && COMPARISONS.has(parent.operator);
-    case 'ExpressionStatement':
-      return parent.directive !== undefined;
-    case 'CallExpression':
-      return (
-        parent.arguments?.[0] === node &&
-        parent.callee?.type === 'MemberExpression' &&
-        parent.callee.property?.name !== undefined &&
-        CSS_CALLS.has(parent.callee.property.name)
-      );
-    case 'Property':
-    case 'PropertyDefinition':
-    case 'MethodDefinition':
-    case 'TSPropertySignature':
-    case 'TSMethodSignature':
-      return parent.key === node && parent.computed !== true;
-    default:
-      return false;
+/// The names of the members whose own name is a text: `{ "two words": 1 }`, a class's field or method, a type's property.
+const NAMED_MEMBERS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.PropertyAssignment,
+  ts.SyntaxKind.PropertyDeclaration,
+  ts.SyntaxKind.MethodDeclaration,
+  ts.SyntaxKind.GetAccessor,
+  ts.SyntaxKind.SetAccessor,
+  ts.SyntaxKind.PropertySignature,
+  ts.SyntaxKind.MethodSignature,
+]);
+
+/// The parents under which a string is no word of the page whichever place it stands in: an import, an export, an
+/// attribute of an import, a type's literal, a member of an enum, `require(..)` and a module's name.
+const NO_WORDS_UNDER = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.ImportDeclaration,
+  ts.SyntaxKind.ExportDeclaration,
+  ts.SyntaxKind.ImportAttribute,
+  ts.SyntaxKind.LiteralType,
+  ts.SyntaxKind.EnumMember,
+  ts.SyntaxKind.ExternalModuleReference,
+  ts.SyntaxKind.ModuleDeclaration,
+]);
+
+const COMPARISON_TOKENS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.InKeyword,
+  ts.SyntaxKind.InstanceOfKeyword,
+]);
+
+/// Whether a statement is a directive (`"use strict"`): a string on a statement of its own, among the first of a file, a
+/// function's body, a module's block or a class's static block.
+function isDirective(statement: ts.ExpressionStatement): boolean {
+  if (!ts.isStringLiteral(statement.expression)) return false;
+  const container = statement.parent;
+  let statements: readonly ts.Statement[] | undefined;
+  if (ts.isSourceFile(container) || ts.isModuleBlock(container)) statements = container.statements;
+  else if (ts.isBlock(container) && (ts.isFunctionLike(container.parent) || ts.isClassStaticBlockDeclaration(container.parent))) {
+    statements = container.statements;
   }
+  if (statements === undefined) return false;
+  for (const each of statements) {
+    if (each === statement) return true;
+    if (!ts.isExpressionStatement(each) || !ts.isStringLiteral(each.expression)) return false;
+  }
+  return false;
 }
 
-export const wordsInTheCatalogue = {
-  meta: { type: 'problem', schema: [] },
-  create(context: Context) {
-    const { sourceCode } = context;
-    const say = (node: Node): void =>
-      context.report({
-        loc: node.loc.start,
-        message: 'the page says its own words from the catalogue (`works/words.ts`, `words.ts`): move this text there and use it here',
-      });
-    /// A text of a string or a template: what the nearest attribute that holds it asks, else whether it says words.
-    const text = (node: Node, said: string): void => {
-      const above = sourceCode.getAncestors(node);
-      if (nowhereToRead(node, above.at(-1))) return;
-      const attribute = [...above].reverse().find((a) => a.type === 'JSXAttribute');
-      const name = attribute === undefined ? '' : attributeName(attribute).toLowerCase();
-      if (TEXT_ATTRIBUTES.has(name)) {
-        if (hasLetter(said)) say(node);
-      } else if (OTHER_ATTRIBUTES.has(name) || name.startsWith('data-')) {
-        // An attribute that is no text of the page.
-      } else if (saysWords(said) && !isFontList(said) && !isCssCalls(said) && !isCssRules(said)) {
-        say(node);
+/// Whether the place of a text, by its nearest ancestors, is one that holds no word of the page. `child` is the text with
+/// the parentheses round it.
+function nowhereToRead(child: ts.Node): boolean {
+  const parent = child.parent;
+  if (NO_WORDS_UNDER.has(parent.kind)) return true;
+  if (ts.isCaseClause(parent)) return parent.expression === child;
+  if (ts.isBinaryExpression(parent)) return COMPARISON_TOKENS.has(parent.operatorToken.kind);
+  if (ts.isExpressionStatement(parent)) return isDirective(parent);
+  if (ts.isCallExpression(parent) && parent.arguments[0] === child) {
+    const callee = memberCallee(parent);
+    if (callee === undefined) return false;
+    const name = ts.isPropertyAccessExpression(callee) ? callee.name : unparenthesized(callee.argumentExpression);
+    return ts.isIdentifier(name) && CSS_CALLS.has(name.text);
+  }
+  if (NAMED_MEMBERS.has(parent.kind)) return (parent as ts.NamedDeclaration).name === child;
+  if (ts.isBindingElement(parent)) return parent.propertyName === child;
+  return false;
+}
+
+// TypeScript keeps the scanner's invalid-escape bit on each part. Its public types omit both fields.
+const invalidTemplateEscape = (ts as unknown as { TokenFlags?: { ContainsInvalidEscape?: number } })
+  .TokenFlags?.ContainsInvalidEscape;
+
+// A tagged part with no cooked value is read as written. The raw value normalizes CRLF and CR to LF.
+function templateText(node: ts.TemplateLiteralToken, tagged: boolean): string {
+  if (!tagged) return node.text;
+  const flags = (node as ts.TemplateLiteralToken & { templateFlags?: number }).templateFlags;
+  if (typeof flags !== 'number' || typeof invalidTemplateEscape !== 'number' || node.rawText === undefined) {
+    throw new Error('TypeScript did not provide the flags and raw text of a tagged template part');
+  }
+  return (flags & invalidTemplateEscape) === 0 ? node.text : node.rawText.replace(/\r\n?/g, '\n');
+}
+
+export const wordsInTheCatalogue: MakeRule = (source) => {
+  const findings: Finding[] = [];
+  const say = (pos: number): void => {
+    findings.push({
+      line: source.lineOf(pos),
+      pos,
+      message: 'the page says its own words from the catalogue (`works/words.ts`, `words.ts`): move this text there and use it here',
+    });
+  };
+  /// A text of a string or a template: what the nearest attribute that holds it asks, else whether it says words.
+  const text = (node: ts.Node, said: string): void => {
+    let child = node;
+    while (ts.isParenthesizedExpression(child.parent)) child = child.parent;
+    if (nowhereToRead(child)) return;
+    let above = child.parent as ts.Node | undefined;
+    while (above !== undefined && !ts.isJsxAttribute(above)) above = above.parent;
+    const name = above === undefined ? '' : attributeName(above).toLowerCase();
+    if (TEXT_ATTRIBUTES.has(name)) {
+      if (hasLetter(said)) say(node.getStart(source.file));
+    } else if (OTHER_ATTRIBUTES.has(name) || name.startsWith('data-')) {
+      // An attribute that is no text of the page.
+    } else if (saysWords(said) && !isFontList(said) && !isCssCalls(said) && !isCssRules(said)) {
+      say(node.getStart(source.file));
+    }
+  };
+  return {
+    visit(node) {
+      if (ts.isJsxText(node)) {
+        // The text of an element is read as the owner reads it, entities decoded.
+        if (hasLetter(decodeJsxText(node.text))) say(node.pos);
+      } else if (ts.isStringLiteral(node)) {
+        const inAttribute = ts.isJsxAttribute(node.parent) && node.parent.initializer === node;
+        text(node, inAttribute ? decodeJsxText(node.text) : node.text);
+      } else if (ts.isNoSubstitutionTemplateLiteral(node)) {
+        text(node, templateText(node, ts.isTaggedTemplateExpression(node.parent)));
+      } else if (ts.isTemplateExpression(node)) {
+        const tagged = ts.isTaggedTemplateExpression(node.parent);
+        text(node, templateText(node.head, tagged) + node.templateSpans.map((span) => templateText(span.literal, tagged)).join(''));
       }
-    };
-    return {
-      JSXText(node: Node) {
-        if (typeof node.value === 'string' && hasLetter(node.value)) say(node);
-      },
-      Literal(node: Node) {
-        if (typeof node.value === 'string') text(node, node.value);
-      },
-      TemplateLiteral(node: Node) {
-        // default: the parser gives a template its parts, so the empty list only stands for a field the type marks optional;
-        // a part with no cooked text, which an invalid escape leaves, is read as written.
-        text(node, (node.quasis ?? []).map((q) => q.value.cooked ?? q.value.raw).join(''));
-      },
-    };
-  },
-} as unknown as Rule.RuleModule;
+    },
+    finish: () => findings,
+  };
+};

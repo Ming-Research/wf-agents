@@ -1,5 +1,6 @@
 // The guard of the page's sources: what the page's code is read for as text, not for what it does. Its rules read every
-// source the project's declaration does not name as tests, in one pass of one `Linter`, so that each file is parsed once:
+// source the project's declaration does not name as tests, in one walk of the syntax tree TypeScript itself gives each
+// source (`syntax-tree.ts`), so that each file is parsed once:
 //
 // - `default-reason.ts` (principle nothing-passes-for-normal): no source takes a missing value or a failure for another
 //   without a comment `// default: <why>` beside it.
@@ -12,31 +13,29 @@
 //
 // The other half of the guard of defaults, for Rust, is `crates/repo_rules/src/silent.rs`.
 //
-// The rules run through ESLint's `Linter` here, with comments that switch rules off ignored, and not only in
-// `npm run lint`: a `/* eslint-disable */` cannot hide a place from them. Which files are tests is the declaration's
-// `[tests].paths` of `wf-agents.toml`, read here and handed to `git ls-files` as the engine reads it, never a list
-// kept beside it. A declaration or a listing that cannot be read, a source that does not parse and no source at all stop
-// the guard. Each rule has its own tests of what it finds and its own test of the page; the scan the page's tests read is
-// made once, by the first of them that runs, in this one file's process.
+// The rules read the tree and nothing else, so a comment such as `/* eslint-disable */` cannot hide a place from them.
+// Which files are tests is the declaration's `[tests].paths` of `wf-agents.toml`, read here and handed to `git ls-files`
+// as the engine reads it, never a list kept beside it. A declaration or a listing that cannot be read, a source that
+// TypeScript's parser finds an error in and no source at all stop the guard. Each rule has its own tests of what it finds
+// and its own test of the page; the scan the page's tests read is made once, by the first of them that runs, in this one
+// file's process.
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Linter } from 'eslint';
 import { parse } from 'smol-toml';
-import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 
 import { defaultReason } from './default-reason';
 import { keptTextFields } from './kept-text-fields';
+import { check, type MakeRule } from './syntax-tree';
 import { wordsInTheCatalogue } from './words-in-the-catalogue';
 
 const RULE = 'wf/default-reason';
 const WORDS = 'wf/words-in-the-catalogue';
-const DRAFTS = 'wf/kept-text-fields';
 
 // The sources the words rule leaves be, besides tests and `client/src/guard/`, each with why.
 // The two files that are the catalogue.
@@ -60,20 +59,11 @@ interface Problem {
 
 // What the rule, and nothing else, finds in a source: the lines of its reports, or the failure to read it.
 function problems(code: string, file = 'source.tsx'): Problem[] {
-  const config: Linter.Config = {
-    files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
-    languageOptions: {
-      parser: tseslint.parser as unknown as Linter.Parser,
-      parserOptions: { ecmaFeatures: { jsx: true } },
-    },
-    linterOptions: { noInlineConfig: true },
-    plugins: { wf: { rules: { 'default-reason': defaultReason } } },
-    rules: { [RULE]: 'error' },
-  };
-  return new Linter({ configType: 'flat' })
-    .verify(code, [config], { filename: file })
-    .filter((m) => m.fatal === true || m.ruleId === RULE)
-    .map((m) => ({ line: m.line, fatal: m.fatal === true, message: m.message }));
+  const checked = check(file, code, [defaultReason]);
+  if (checked.unreadable !== undefined) {
+    return [{ line: checked.unreadable.line, fatal: true, message: checked.unreadable.message }];
+  }
+  return checked.findings[0].map((f) => ({ line: f.line, fatal: false, message: f.message }));
 }
 
 const lines = (code: string): number[] => problems(code).map((p) => p.line);
@@ -179,6 +169,32 @@ describe('the reason must stand on the line or in the comments that end directly
   });
 });
 
+describe('the rule of defaults distinguishes comment markers from literal text', () => {
+  // ECMAScript's lexical grammar and JSX Strings say which of these slashes start comments.
+  it('reports a default beside each marker written inside a literal', () => {
+    const code = [
+      'const a = "// default: string"; const first = value ?? 0;',
+      "const b = '/* default: string */'; const second = value ?? 0;",
+      'const c = /[// default: regex]/; const third = value ?? 0;',
+      'const d = <p>// default: JSX text</p>; const fourth = value ?? 0;',
+      'const e = <p title="/* default: JSX attribute */" />; const fifth = value ?? 0;',
+      'const f = `head ${`middle ${1} // default: nested template`} tail`; const sixth = value ?? 0;',
+    ].join('\n');
+    expect(problems(code).map(({ line, fatal }) => [line, fatal])).toEqual(
+      [1, 2, 3, 4, 5, 6].map((line) => [line, false]),
+    );
+  });
+
+  it('accepts real reasons in a template substitution and after a regular expression', () => {
+    const code = [
+      'const a = `// default: text ${value ?? 0 /* default: zero means none */} /* template tail */`;',
+      'const b = /[/* default: regex]/; const second = value ?? 0; // default: zero means none',
+      'const third = value ?? 0;',
+    ].join('\n');
+    expect(problems(code).map(({ line, fatal }) => [line, fatal])).toEqual([[3, false]]);
+  });
+});
+
 describe('the rule cannot be switched off from the source it reads', () => {
   it('by a comment that disables all rules, or this one by name', () => {
     expect(lines('/* eslint-disable */\nconst a = 1 as number | undefined;\nconst x = a ?? 0;\n')).toEqual([3]);
@@ -196,13 +212,42 @@ describe('a source that does not parse stops the guard', () => {
   });
 });
 
-// The lines the guard of words finds in a source, as the page's scan configures it, or `fatal` where it does not parse.
+// The lines the guard of words finds in a source, as the page's scan applies it, or `fatal` where it does not parse.
 function wordsFound(code: string, file = 'client/src/view.tsx'): (number | 'fatal')[] {
-  return new Linter({ configType: 'flat', cwd: ROOT })
-    .verify(code, pageConfigs(), { filename: file })
-    .filter((m) => m.fatal === true || m.ruleId === WORDS)
-    .map((m) => (m.fatal === true ? 'fatal' : m.line));
+  const checked = check(file, code, rulesFor(file).words ? [wordsInTheCatalogue] : []);
+  if (checked.unreadable !== undefined) return ['fatal'];
+  return checked.findings.flatMap((found) => found.map((f) => f.line));
 }
+
+describe('the rule of words handles escapes in JSX and templates', () => {
+  it('leaves an unknown reference spelled like a JavaScript object property as written', () => {
+    // JSX takes named references from HTML 4. `constructor` is absent, so the attribute contains one word.
+    expect(wordsFound('const e = <p label="Show&constructor;changes" />;\n')).toEqual([]);
+  });
+
+  it('reads an invalid hexadecimal escape as raw text in only its own tagged template part', () => {
+    // ECMAScript TV is undefined for the part containing the invalid escape. The valid tail still cooks its space.
+    const code = [
+      'const a = tag`Show\\x20changes\\x`;',
+      'const b = tag`Show\\x${value}\\x20changes`;',
+    ].join('\n');
+    expect(wordsFound(code)).toEqual([2]);
+  });
+
+  it('cooks a tagged template with an escaped backslash before x', () => {
+    // ECMAScript TV sees a backslash escape, then an ordinary x. The hexadecimal space still separates the words.
+    expect(wordsFound('const a = tag`Show\\x20changes\\\\x`;\n')).toEqual([1]);
+  });
+
+  it('uses raw text for tagged parts with invalid decimal and braced Unicode escapes', () => {
+    // ECMAScript TV is undefined for the entire part, including the part's otherwise valid space escape.
+    const code = [
+      'const a = tag`Show\\x20changes\\8`;',
+      'const b = tag`Show${value}\\x20changes\\u{110000}`;',
+    ].join('\n');
+    expect(wordsFound(code)).toEqual([]);
+  });
+});
 
 // What the rule of words finds, each as the language of the source says it is a text of the page: the text of an element,
 // a word of a title or an aria-label however short, and a sentence in a string or a template anywhere else. Each of these
@@ -345,6 +390,85 @@ describe('the rule of words at the edges of what it leaves be', () => {
   }
 });
 
+// What the language and JSX say a text is, where ESLint's tree and TypeScript's differ: parentheses are a node of
+// TypeScript's, the entities of an element's text and an attribute's string are decoded by JSX and not in a string of the
+// code, and a private name is no other name. Each verdict is from ECMAScript, JSX and the HTML 4.01 list of entities.
+describe('the rule of words reads a text as the language and JSX say it is', () => {
+  const found: [string, string, number[]][] = [
+    ['a sentence in parentheses', 'export const a = ("Show changes");\n', [1]],
+    ['a string statement after code, which is no directive', 'export const a = 1;\n"two words";\n', [2]],
+    ['a parenthesized string statement, which is no directive', '("two words");\nexport const a = 1;\n', [1]],
+    ['a string statement after code in a function, which is no directive', 'export function f() {\n  const a = 1;\n  "two words";\n  return a;\n}\n', [3]],
+    ['one word and a no-break space in an attribute, which make two', 'export const F = () => <T label="Show&nbsp;changes" />;\n', [1]],
+    ['a letter given by an entity in an element', 'export const F = () => <p>&eacute;</p>;\n', [1]],
+    ['words round an entity in an element', 'export const F = () => <p>Show &amp; tell</p>;\n', [1]],
+    ['a name that is no entity of JSX, which is text', 'export const F = () => <p>&nosuch;</p>;\n', [1]],
+    ['a sentence as the argument of a private method, which is no `closest`', 'export class C {\n  #closest(s: string): void { void s; }\n  run(): void {\n    this.#closest("Show the changes");\n  }\n}\n', [4]],
+  ];
+  for (const [title, code, expected] of found) {
+    it(`finds ${title}`, () => {
+      expect(wordsFound(code)).toEqual(expected);
+    });
+  }
+
+  const left: [string, string][] = [
+    ['a case in parentheses', 'export const f = (x: string) => { switch (x) { case ("two words"): return 1; default: return 0; } };\n'],
+    ['an operand of a comparison in parentheses', 'export const f = (x: string) => x === ("two words");\n'],
+    ['the argument of a call that reads CSS, in parentheses', 'export const a = (el: Element) => el.closest(("a > b"));\n'],
+    ['a CSS callee in parentheses', 'export const a = (el: Element) => (el.closest)("main section");\n'],
+    ['a CSS callee named by an identifier in brackets', 'export const a = (el: Element, closest: "closest") => el[closest]("main section");\n'],
+    ['a directive at the start of a function', 'export function f() {\n  "two words";\n  return 1;\n}\n'],
+    ['a directive at the start of a static block', 'export class C {\n  static { "two words"; }\n}\n'],
+    ['a no-break space in an element', 'export const F = () => <p>&nbsp;</p>;\n'],
+    ['a middle dot, by name and by number, in an element', 'export const F = () => <p>&middot;&#183;&#xB7;</p>;\n'],
+    ['an entity in a string of the code, which is not decoded', 'export const a = "Show&nbsp;changes";\n'],
+    ['the names of a class’s field and method that hold words', 'export class C {\n  "two words" = 1;\n  "more words"(): void {}\n}\n'],
+    ['the names of abstract members and auto-accessors', 'export abstract class C {\n  abstract "two words": string;\n  abstract "more words"(): void;\n  accessor "hidden words" = 1;\n}\n'],
+    ['a key of a pattern that holds words', 'export const f = ({ "two words": a }: Record<string, number>) => a;\n'],
+  ];
+  for (const [title, code] of left) {
+    it(`leaves be ${title}`, () => {
+      expect(wordsFound(code)).toEqual([]);
+    });
+  }
+
+  it('checks the text of a call outside a parenthesized optional chain', () => {
+    expect(wordsFound('const a = (el?.closest)?.("main section");\n')).toEqual([1]);
+    expect(wordsFound('const a = ((el?.[closest]))("main section");\n')).toEqual([1]);
+    expect(wordsFound('const a = el?.closest("main section");\n')).toEqual([]);
+    expect(wordsFound('const a = el?.[closest]?.("main section");\n')).toEqual([]);
+  });
+});
+
+describe('the rule of text fields reads the entities of an attribute as JSX does', () => {
+  const draftLines = (code: string): number[] => check('client/src/parts.tsx', code, [keptTextFields]).findings[0].map((f) => f.line);
+
+  it('an input of type "&#112;assword" is a secret and an element of contentEditable "&#102;alse" is not editable', () => {
+    expect(draftLines('export const F = () => <input type="&#112;assword" />;\n')).toEqual([]);
+    expect(draftLines('export const F = () => <div contentEditable="&#102;alse" />;\n')).toEqual([]);
+  });
+
+  it('an input of type "&#116;ext" takes text', () => {
+    expect(draftLines('export const F = () => <input type="&#116;ext" />;\n')).toEqual([1]);
+  });
+
+  it('a string in a container is no entity, so "&#102;alse" there is editable', () => {
+    expect(draftLines('export const F = () => <div contentEditable={"&#102;alse"} />;\n')).toEqual([1]);
+  });
+
+  it('an element with no value for contentEditable is editable, and a self-closing one is read as an opening one', () => {
+    expect(draftLines('export const F = () => <div contentEditable />;\n')).toEqual([1]);
+    expect(draftLines('export const F = () => <div contentEditable>x</div>;\n')).toEqual([1]);
+  });
+
+  it('a member of an object given by a name, a method or a text key is read as one named so', () => {
+    expect(draftLines("export const F = (type: string) => <input {...{ type }} />;\n")).toEqual([1]);
+    expect(draftLines("export const F = () => <input {...{ 'type': 'checkbox' }} />;\n")).toEqual([]);
+    expect(draftLines("export const F = () => <input {...{ ['type']: 'checkbox' }} />;\n")).toEqual([]);
+    expect(draftLines("export const F = (k: string) => <input type=\"checkbox\" {...{ [k]: 'text' }} />;\n")).toEqual([1]);
+  });
+});
+
 // The paths of the project's tests that its declaration names, or why they cannot be read.
 function declaredTests(declaration: string): string[] {
   const table = parse(declaration) as unknown as { tests?: { paths?: unknown } };
@@ -438,27 +562,12 @@ describe('the declaration and the listing the guard reads', () => {
   });
 });
 
-// The rules' configuration: the guard of defaults on every file, and the guard of words on the page's own sources but its
-// guard, its catalogue and the files it leaves be. A file is read as the kind its extension says it is, so that a `.ts` source is not read as JSX.
-function pageConfigs(): Linter.Config[] {
-  return [
-    {
-      files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
-      languageOptions: {
-        parser: tseslint.parser as unknown as Linter.Parser,
-        parserOptions: { ecmaFeatures: { jsx: true } },
-      },
-      linterOptions: { noInlineConfig: true },
-      plugins: { wf: { rules: {
-        'default-reason': defaultReason,
-        'words-in-the-catalogue': wordsInTheCatalogue,
-        'kept-text-fields': keptTextFields,
-      } } },
-      rules: { [RULE]: 'error' },
-    },
-    { files: ['client/src/**'], ignores: ['client/src/guard/**', ...LEFT_BE], rules: { [WORDS]: 'error' } },
-    { files: ['client/src/**'], rules: { [DRAFTS]: 'error' } },
-  ];
+// The rules that apply to a source: the guard of defaults on every file, and the guard of words on the page's own sources
+// but its guard, its catalogue and the files it leaves be. A file is read as the kind its extension says it is, so that a
+// `.ts` source is not read as JSX.
+function rulesFor(path: string): { words: boolean; drafts: boolean } {
+  const page = path.startsWith('client/src/');
+  return { words: page && !path.startsWith('client/src/guard/') && !LEFT_BE.includes(path), drafts: page };
 }
 
 interface Scan {
@@ -471,22 +580,48 @@ interface Scan {
 
 // Each problem names its file under `root` and the line it stands on. A file is read and parsed once for all rules.
 function scan(root: string, files: string[]): Scan {
-  const linter = new Linter({ configType: 'flat', cwd: root });
-  const configs = pageConfigs();
   const found: Scan = { defaults: [], words: [], drafts: [] };
   for (const file of files) {
     const path = file.slice(root.length + 1);
-    for (const m of linter.verify(readFileSync(file, 'utf8'), configs, { filename: path })) {
-      if (m.fatal === true) found.defaults.push(`${path}:${m.line}: does not parse: ${m.message}`);
-      else if (m.ruleId === RULE) found.defaults.push(`${path}:${m.line}: ${m.message}`);
-      else if (m.ruleId === WORDS) found.words.push(`${path}:${m.line}: ${m.message}`);
-      else if (m.ruleId === DRAFTS) found.drafts.push(`${path}:${m.line}: ${m.message}`);
+    const applies = rulesFor(path);
+    const makers: MakeRule[] = [defaultReason];
+    const into = [found.defaults];
+    if (applies.words) {
+      makers.push(wordsInTheCatalogue);
+      into.push(found.words);
     }
+    if (applies.drafts) {
+      makers.push(keptTextFields);
+      into.push(found.drafts);
+    }
+    const checked = check(path, readFileSync(file, 'utf8'), makers);
+    if (checked.unreadable !== undefined) {
+      found.defaults.push(`${path}:${checked.unreadable.line}: does not parse: ${checked.unreadable.message}`);
+      continue;
+    }
+    checked.findings.forEach((list, i) => {
+      for (const f of list) into[i].push(`${path}:${f.line}: ${f.message}`);
+    });
   }
   return found;
 }
 
 describe('the scan of the sources', () => {
+  function scanExamples(sources: Record<string, string>): Scan {
+    const dir = mkdtempSync(join(tmpdir(), 'page-sources-'));
+    try {
+      const files = Object.entries(sources).map(([name, code]) => {
+        const file = join(dir, name);
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, code);
+        return file;
+      });
+      return scan(dir, files);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   it('finds unkept single line, multiline and editable fields in shared parts', () => {
     const path = 'client/src/parts.tsx';
     const source = `function Fields({ type, other, editing, overrides }) {
@@ -519,38 +654,38 @@ describe('the scan of the sources', () => {
     <div {...(overrides || { contentEditable: true })} contentEditable={false} />
   </>;
 }`;
-    const problems = new Linter({ configType: 'flat', cwd: ROOT })
-      .verify(source, pageConfigs(), { filename: path })
-      .filter((problem) => problem.ruleId === DRAFTS)
-      .map((problem) => `${path}:${problem.line}: ${problem.message}`);
+    const problems = scanExamples({ [path]: source }).drafts;
     expect(problems).toEqual([3, 4, 5, 6, 7, 11, 12, 13, 14, 18, 19, 20, 23, 25, 26]
       .map((line) => `${path}:${line}: Use a draft field for text that the owner can edit`));
   });
 
+  it('gives the path and line of text outside the catalogue', () => {
+    const found = scanExamples({ 'client/src/heading.tsx': 'export const title = (\n  <h1>Show changes</h1>\n);\n' });
+    expect(found.words).toEqual([
+      'client/src/heading.tsx:2: the page says its own words from the catalogue (`works/words.ts`, `words.ts`): move this text there and use it here',
+    ]);
+  });
+
+  it('gives the path and line of a parser error in the defaults results', () => {
+    const found = scanExamples({ 'client/src/broken.ts': 'const a = 1;\nconst x = ;\n' });
+    expect(found.defaults).toEqual(['client/src/broken.ts:2: does not parse: Expression expected.']);
+  });
+
   it('reads each file as its kind and gives the path and line of each place', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'default-reason-'));
-    try {
-      const write = (name: string, code: string): string => {
-        writeFileSync(join(dir, name), code);
-        return join(dir, name);
-      };
-      const files = [
-        // An angle-bracket assertion parses in a `.ts` source and not in a JSX one.
-        write('assertion.ts', 'const a = 1 as number | undefined;\nconst b = <number>a;\nconst x = a ?? 0;\n'),
-        write('view.tsx', 'export const F = ({ a }: { a?: string }) => (\n  <p>{a ?? ""}</p>\n);\n'),
-        write('script.mjs', "const a = process.argv[2];\nconst x = a || 'none';\n"),
-        write('clean.ts', 'export const k = 1;\n'),
-        write('last.js', 'const a = process.argv[2];\nconst x = a ?? 0;\n'),
-      ];
-      expect(scan(dir, files).defaults.map((f) => f.split(': ')[0])).toEqual([
-        'assertion.ts:3',
-        'view.tsx:2',
-        'script.mjs:2',
-        'last.js:2',
-      ]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const found = scanExamples({
+      // An angle-bracket assertion parses in a `.ts` source and not in a JSX one.
+      'assertion.ts': 'const a = 1 as number | undefined;\nconst b = <number>a;\nconst x = a ?? 0;\n',
+      'view.tsx': 'export const F = ({ a }: { a?: string }) => (\n  <p>{a ?? ""}</p>\n);\n',
+      'script.mjs': "const a = process.argv[2];\nconst x = a || 'none';\n",
+      'clean.ts': 'export const k = 1;\n',
+      'last.js': 'const a = process.argv[2];\nconst x = a ?? 0;\n',
+    });
+    expect(found.defaults.map((f) => f.split(': ')[0])).toEqual([
+      'assertion.ts:3',
+      'view.tsx:2',
+      'script.mjs:2',
+      'last.js:2',
+    ]);
   });
 });
 
@@ -563,14 +698,12 @@ function pageScan(): Scan {
 
 describe('the page’s sources that are not tests', () => {
   // The scan parses every source of the page, so its time grows with the page's code and stretches when the runner is
-  // busy with other jobs: 0.9 to 1.7 s on the fast workflow's runner, 2.3 s and 5.6 s on the full workflow's, where the
-  // five seconds the other tests of the unit project are given made it fail. A test that has read every file ends, so
-  // a minute, as the Rust tests and the browser project are given, costs nothing when it holds. Parsing is 0.50 to
-  // 0.66 s of it, and a `Linter` and configuration shared by the files took as long as a new one for each. The second
-  // and third rules run in the same pass, so a file is parsed once. This file is the page file of the nightly group
-  // `page-sources` (`.config/nightly.toml`): it runs every night and before a merge where the change touches `client/`
-  // or `wf-agents.toml`, which is all that can change what the scan finds, and the limit for a test new to the project
-  // does not judge it.
+  // busy with other jobs, and the full workflow's runner is busier than the fast one's: a limit of five seconds, as the
+  // other tests of the unit project are given, failed it there. A test that has read every file ends, so a minute, as the
+  // Rust tests and the browser project are given, costs nothing when it holds. The three rules run in one walk of one parse
+  // of each file. The fast workflow measured 0.95 s cold (`research/page-guard-by-syntax-tree.md`). This file belongs to
+  // the nightly group `page-sources` (`.config/nightly.toml`). It runs every week and before a merge where the change
+  // touches `client/` or `wf-agents.toml`, which hold all the inputs to the scan. The group's own schedule applies.
   it('take no missing value or failure for another without saying why beside the code', { timeout: 60_000 }, () => {
     const found = pageScan().defaults;
     expect(found, `${found.length} places:\n${found.join('\n')}`).toEqual([]);

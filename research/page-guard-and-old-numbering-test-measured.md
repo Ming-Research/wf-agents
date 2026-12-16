@@ -4,10 +4,9 @@ For: the work of item #1350, which makes the store's test
 `a_file_with_a_version_of_the_old_numbering_is_given_the_names_the_migrations_of_that_version_had_done` faster; the
 work of item #1356, which makes the page's guard of its sources (`client/src/guard/page-sources.test.ts`) read
 TypeScript's own tree; and their reviewers.
-Kept: while the guard reads the page through ESLint; the readings of the test are of the test as it was, opening seven
-old files, and its readings after the change of item #1350 are at the end. Each of the two works adds its readings
-after its change here, under its question below, and a later work that changes either again deletes the file or
-measures again.
+Keep the ESLint phase readings while the testing decision about the page guard cites them. The comparison with
+the implemented TypeScript reader is in [The page's source guard reads TypeScript's tree](page-guard-by-syntax-tree.md).
+The store test's readings before and after its change are recorded here.
 Written: 2026-12-15.
 
 ## What was measured, and how

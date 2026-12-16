@@ -1,49 +1,23 @@
 // Tests of the page's guard of defaults (`default-reason.ts`) at the edges of what it reads as a default, a failure that is
-// dropped, and a reason. Each case takes its verdict from the language, not from the rule's own output: ESTree and
-// ECMAScript say what `-1`, a template literal, `x['catch']` and a comment are, and the guard's own documents (`docs/testing.md`
+// dropped, and a reason. Each case takes its verdict from the language, not from the rule's own output: ECMAScript and
+// TypeScript's grammar say what `-1`, a template literal, `x['catch']` and a comment are, and the guard's own documents (`docs/testing.md`
 // item 3 and the head of `default-reason.ts`) say a reason is a comment, and that a doc comment is not one, as it is
 // not on the Rust side.
 
-import { Linter } from 'eslint';
-import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 
 import { defaultReason } from './default-reason';
-
-const RULE = 'wf/default-reason';
+import { check } from './syntax-tree';
 
 // The lines of what the rule, and nothing else, finds in a source, or `fatal` where the source does not parse.
 function lines(code: string, file = 'source.tsx'): (number | 'fatal')[] {
-  const config: Linter.Config = {
-    files: ['**/*.ts', '**/*.tsx'],
-    languageOptions: {
-      parser: tseslint.parser as unknown as Linter.Parser,
-      parserOptions: { ecmaFeatures: { jsx: true } },
-    },
-    linterOptions: { noInlineConfig: true },
-    plugins: { wf: { rules: { 'default-reason': defaultReason } } },
-    rules: { [RULE]: 'error' },
-  };
-  return new Linter({ configType: 'flat' })
-    .verify(code, [config], { filename: file })
-    .filter((m) => m.fatal === true || m.ruleId === RULE)
-    .map((m) => (m.fatal === true ? 'fatal' : m.line));
+  const checked = check(file, code, [defaultReason]);
+  if (checked.unreadable !== undefined) return ['fatal'];
+  return checked.findings[0].map((f) => f.line);
 }
 
-// The same for a source that is plain script, read with ESLint's own parser.
-function scriptLines(code: string, file: string): (number | 'fatal')[] {
-  const config: Linter.Config = {
-    files: ['**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
-    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
-    linterOptions: { noInlineConfig: true },
-    plugins: { wf: { rules: { 'default-reason': defaultReason } } },
-    rules: { [RULE]: 'error' },
-  };
-  return new Linter({ configType: 'flat' })
-    .verify(code, [config], { filename: file })
-    .filter((m) => m.fatal === true || m.ruleId === RULE)
-    .map((m) => (m.fatal === true ? 'fatal' : m.line));
-}
+// The same for a source that is plain script, read as the sources are.
+const scriptLines = lines;
 
 const around = (statement: string): string => `function f(a: number | undefined, b: () => void) {\n  ${statement}\n}\n`;
 
@@ -141,5 +115,35 @@ describe('the scripts of the page that are not TypeScript', () => {
     expect(scriptLines('const x = a ?? 0;\n', 'tool.mjs')).toEqual([1]);
     expect(scriptLines('// default: none is no count\nconst x = a ?? 0;\n', 'tool.js')).toEqual([]);
     expect(scriptLines('try { a(); } catch {}\n', 'tool.cjs')).toEqual([1]);
+  });
+});
+
+describe('the language says what a method of a promise is, and parentheses and private names are part of it', () => {
+  it('parentheses round an operand, a callee, a handler or a name change nothing', () => {
+    expect(lines(around('const x = a || (0);'))).toEqual([2]);
+    expect(lines(around('const x = a || ((-1));'))).toEqual([2]);
+    expect(lines(around('const x = a || (true);'))).toEqual([]);
+    expect(lines(around('(Promise.resolve().catch)(() => 0);'))).toEqual([2]);
+    expect(lines(around("Promise.resolve()[('catch')](() => 0);"))).toEqual([2]);
+    expect(lines(around('Promise.resolve().catch(((e) => { throw e; }));'))).toEqual([]);
+  });
+
+  it('treats a call as part of an optional chain only when the chain continues through it', () => {
+    expect(lines(around('(p?.catch)?.(() => 0);'))).toEqual([]);
+    expect(lines(around("((p?.['catch']))(() => 0);"))).toEqual([]);
+    expect(lines(around('p?.catch(() => 0);'))).toEqual([2]);
+    expect(lines(around("p?.['catch']?.(() => 0);"))).toEqual([2]);
+  });
+
+  it('a private name `#catch` or `#then` is no method of a promise, and a text in a template is no name', () => {
+    const inClass = (statement: string): string =>
+      `class C {\n  #catch(f: () => void): void { f(); }\n  #then(f: () => void, g: () => void): void { f(); g(); }\n  run(a: () => void): void {\n    ${statement}\n  }\n}\n`;
+    expect(lines(inClass('this.#catch(() => 0);'))).toEqual([]);
+    expect(lines(inClass('this.#then(a, a);'))).toEqual([]);
+    expect(lines(around('Promise.resolve()[`catch`](() => 0);'))).toEqual([]);
+  });
+
+  it('a catch clause is found on the line of the word `catch`', () => {
+    expect(lines('try {\n  a();\n}\ncatch {\n  b();\n}\n')).toEqual([4]);
   });
 });

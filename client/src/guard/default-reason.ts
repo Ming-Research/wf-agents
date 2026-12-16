@@ -7,59 +7,15 @@
 // What needs the reason: `??` and `??=`; `||` and `||=` whose right side is a literal, a signed number, a template
 // without a substitution, an array, an object, a `new`, `void 0` or `undefined`, which is how a default is written
 // with `||`; a `catch` whose body does not end in a `throw`; a `.catch` whose handler does not end in a `throw`, written `.catch` or
-// `['catch']`; a `.then` given two handlers. `?.` gives no value of its own and needs nothing.
+// `['catch']`; a `.then` given two handlers. `?.` gives no value of its own and needs nothing. Parentheses round an
+// operand or a handler change nothing, and a private name `#catch` is no `catch`.
 //
 // The comment above the code stands alone on its lines, or is the only thing in a JSX container, `{/* default: .. */}`,
 // which is how a comment is written among the children of an element.
 
-import type { Rule } from 'eslint';
+import ts from 'typescript';
 
-interface Position {
-  line: number;
-  column: number;
-}
-
-interface Location {
-  start: Position;
-  end: Position;
-}
-
-interface Comment {
-  value: string;
-  loc: Location;
-}
-
-interface Token {
-  value: string;
-  loc: Location;
-}
-
-interface Node {
-  type: string;
-  loc: Location;
-  operator?: string;
-  left?: Node;
-  right?: Node;
-  callee?: Node;
-  property?: Node;
-  computed?: boolean;
-  arguments?: Node[];
-  expressions?: Node[];
-  argument?: Node;
-  value?: unknown;
-  name?: string;
-  // The statements of a block, or the one body of a function or a catch clause.
-  body?: Node | Node[];
-}
-
-interface Context {
-  sourceCode: {
-    lines: string[];
-    getAllComments(): Comment[];
-    getTokenAfter(node: Node, options: { filter: (token: Token) => boolean }): Token | null;
-  };
-  report(problem: { loc: Position; message: string }): void;
-}
+import { type Comment, type Finding, type MakeRule, memberCallee, unparenthesized } from './syntax-tree';
 
 const MARKER = 'default:';
 
@@ -68,110 +24,132 @@ const reasonIn = (text: string): boolean => {
   return body.startsWith(MARKER) && body.slice(MARKER.length).trim() !== '';
 };
 
-// Whether a comment is alone where it stands, or is the whole of a JSX container: nothing but `{` before it and `}`
-// after it.
-const alone = (comment: Comment, lines: string[]): boolean => {
-  const before = lines[comment.loc.start.line - 1].slice(0, comment.loc.start.column).trim();
-  const after = lines[comment.loc.end.line - 1].slice(comment.loc.end.column).trim();
-  return (before === '' || before === '{') && (after === '' || after === '}');
-};
+/// What a literal of ECMAScript is: a number, a text, a regular expression, `null`, `true` and `false`.
+const LITERALS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.NumericLiteral,
+  ts.SyntaxKind.BigIntLiteral,
+  ts.SyntaxKind.StringLiteral,
+  ts.SyntaxKind.RegularExpressionLiteral,
+  ts.SyntaxKind.NullKeyword,
+  ts.SyntaxKind.TrueKeyword,
+  ts.SyntaxKind.FalseKeyword,
+]);
 
-// Whether the code on a line (counted from one) has its reason beside it: in a comment that ends on that line, or in the
-// run of comments, each alone on its lines, that ends on the line above.
-const reasoned = (comments: Comment[], lines: string[], line: number): boolean => {
-  if (comments.some((c) => c.loc.end.line === line && reasonIn(c.value))) return true;
-  let above = line - 1;
-  for (;;) {
-    const found = comments.find((c) => c.loc.end.line === above && alone(c, lines));
-    if (found === undefined) return false;
-    if (reasonIn(found.value)) return true;
-    above = found.loc.start.line - 1;
-  }
-};
-
-const isFunction = (node: Node): boolean =>
-  node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression';
-
-// Whether a block, or the body of a function or of a catch clause, ends in a `throw`: the failure is refused.
-const endsInThrow = (node: Node | undefined): boolean => {
-  if (node === undefined) return false;
-  const body = isFunction(node) || node.type === 'CatchClause' ? node.body : node;
-  if (body === undefined || Array.isArray(body) || body.type !== 'BlockStatement') return false;
-  const statements = body.body;
-  return Array.isArray(statements) && statements.at(-1)?.type === 'ThrowStatement';
-};
+/// What stands on the right of an `||` that is written as a default: any literal but `true` and `false`, a template
+/// without a substitution, an array, an object, a `new` and `void`.
+const DEFAULTS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.NumericLiteral,
+  ts.SyntaxKind.BigIntLiteral,
+  ts.SyntaxKind.StringLiteral,
+  ts.SyntaxKind.RegularExpressionLiteral,
+  ts.SyntaxKind.NullKeyword,
+  ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+  ts.SyntaxKind.ArrayLiteralExpression,
+  ts.SyntaxKind.ObjectLiteralExpression,
+  ts.SyntaxKind.NewExpression,
+  // `void 0` is how `undefined` is written without the name.
+  ts.SyntaxKind.VoidExpression,
+]);
 
 // Whether the right side of an `||` is what a default is written as.
-const literalDefault = (node: Node | undefined): boolean => {
-  if (node === undefined) return false;
-  if (node.type === 'Literal') return typeof node.value !== 'boolean';
-  if (node.type === 'TemplateLiteral') return node.expressions?.length === 0;
+const literalDefault = (expression: ts.Expression): boolean => {
+  const node = unparenthesized(expression);
+  if (DEFAULTS.has(node.kind)) return true;
+  if (ts.isIdentifier(node)) return node.text === 'undefined';
   // A negative number is the operator `-` on a number.
-  // `void 0` is how `undefined` is written without the name.
-  if (node.type === 'UnaryExpression') {
-    if (node.operator === 'void') return true;
-    return (node.operator === '-' || node.operator === '+') && node.argument?.type === 'Literal';
+  if (ts.isPrefixUnaryExpression(node)) {
+    const signed = node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.PlusToken;
+    return signed && LITERALS.has(unparenthesized(node.operand).kind);
   }
-  return (
-    node.type === 'ArrayExpression' ||
-    node.type === 'ObjectExpression' ||
-    node.type === 'NewExpression' ||
-    (node.type === 'Identifier' && node.name === 'undefined')
-  );
+  return false;
 };
 
-// The name a method is called by: `catch` in `p.catch` and in `p['catch']`.
-const methodName = (callee: Node): string | undefined => {
-  const property = callee.property;
-  if (property === undefined) return undefined;
-  if (callee.computed !== true) return property.name;
-  return property.type === 'Literal' && typeof property.value === 'string' ? property.value : undefined;
+// Whether a block ends in a `throw`: the failure is refused.
+const endsInThrow = (block: ts.Node | undefined): boolean =>
+  block !== undefined && ts.isBlock(block) && block.statements.at(-1)?.kind === ts.SyntaxKind.ThrowStatement;
+
+// Whether the handler of a failure is a function whose body ends in a `throw`.
+const refuses = (handler: ts.Expression | undefined): boolean => {
+  if (handler === undefined) return false;
+  const fn = unparenthesized(handler);
+  return (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && endsInThrow(fn.body);
 };
 
-export const defaultReason = {
-  meta: { type: 'problem', schema: [] },
-  create(context: Context) {
-    const { sourceCode } = context;
-    const comments = sourceCode.getAllComments();
-    const check = (at: Position, what: string): void => {
-      if (reasoned(comments, sourceCode.lines, at.line)) return;
-      context.report({
-        loc: at,
-        message: `${what}: say why the value is right in a comment \`// default: ..\` on this line or directly above it, or refuse the case`,
-      });
-    };
-    const operatorAt = (node: Node): Position => {
-      const operator = node.operator;
-      if (node.left === undefined) return node.loc.start;
-      const token = sourceCode.getTokenAfter(node.left, { filter: (t) => t.value === operator });
-      return token === null ? node.loc.start : token.loc.start;
-    };
-    const operation = (node: Node): void => {
-      const operator = node.operator;
-      if (operator === '??' || operator === '??=') {
-        check(operatorAt(node), `\`${operator}\` takes a value for what is missing`);
-      } else if ((operator === '||' || operator === '||=') && literalDefault(node.right)) {
-        check(operatorAt(node), `\`${operator}\` with a literal takes a value for what is missing`);
-      }
-    };
-    return {
-      LogicalExpression: operation,
-      AssignmentExpression: operation,
-      CatchClause(node: Node) {
-        if (!endsInThrow(node)) check(node.loc.start, 'a `catch` that does not end in a `throw` drops the failure');
-      },
-      CallExpression(node: Node) {
-        const callee = node.callee;
-        if (callee?.type !== 'MemberExpression' || callee.property === undefined) return;
-        const method = methodName(callee);
-        // default: the parser gives every call its list of arguments, so the empty list only stands for a field the type marks optional.
-        const args = node.arguments ?? [];
-        if (method === 'catch' && !endsInThrow(args[0])) {
-          check(callee.property.loc.start, 'a `.catch` whose handler does not end in a `throw` drops the failure');
-        } else if (method === 'then' && args.length >= 2) {
-          check(callee.property.loc.start, 'a `.then` with a handler for the failure takes a value for it');
+export const defaultReason: MakeRule = (source) => {
+  const places: { pos: number; what: string }[] = [];
+  const place = (pos: number, what: string): void => {
+    places.push({ pos, what });
+  };
+  return {
+    visit(node) {
+      if (ts.isBinaryExpression(node)) {
+        const kind = node.operatorToken.kind;
+        const at = node.operatorToken.getStart(source.file);
+        const operator = source.text.slice(at, node.operatorToken.end);
+        if (kind === ts.SyntaxKind.QuestionQuestionToken || kind === ts.SyntaxKind.QuestionQuestionEqualsToken) {
+          place(at, `\`${operator}\` takes a value for what is missing`);
+        } else if (
+          (kind === ts.SyntaxKind.BarBarToken || kind === ts.SyntaxKind.BarBarEqualsToken) &&
+          literalDefault(node.right)
+        ) {
+          place(at, `\`${operator}\` with a literal takes a value for what is missing`);
         }
-      },
-    };
-  },
-} as unknown as Rule.RuleModule;
+      } else if (ts.isCatchClause(node)) {
+        if (!endsInThrow(node.block)) {
+          place(node.getStart(source.file), 'a `catch` that does not end in a `throw` drops the failure');
+        }
+      } else if (ts.isCallExpression(node)) {
+        const callee = memberCallee(node);
+        if (callee === undefined) return;
+        let method: string | undefined;
+        let at: number;
+        if (ts.isPropertyAccessExpression(callee)) {
+          method = ts.isIdentifier(callee.name) ? callee.name.text : undefined;
+          at = callee.name.getStart(source.file);
+        } else {
+          const key = unparenthesized(callee.argumentExpression);
+          method = ts.isStringLiteral(key) ? key.text : undefined;
+          at = key.getStart(source.file);
+        }
+        if (method === 'catch' && !refuses(node.arguments.at(0))) {
+          place(at, 'a `.catch` whose handler does not end in a `throw` drops the failure');
+        } else if (method === 'then' && node.arguments.length >= 2) {
+          place(at, 'a `.then` with a handler for the failure takes a value for it');
+        }
+      }
+    },
+    finish() {
+      if (places.length === 0) return [];
+      // The comments by the line they end on.
+      const ending = new Map<number, Comment[]>();
+      for (const comment of source.comments()) {
+        const list = ending.get(comment.endLine);
+        if (list === undefined) ending.set(comment.endLine, [comment]);
+        else list.push(comment);
+      }
+      // Whether the code on a line has its reason beside it: in a comment that ends on that line, or in the run of
+      // comments, each alone on its lines, that ends on the line above.
+      const reasoned = (line: number): boolean => {
+        if (ending.get(line)?.some((c) => reasonIn(c.value)) === true) return true;
+        let above = line - 1;
+        for (;;) {
+          const found = ending.get(above)?.find((c) => source.alone(c));
+          if (found === undefined) return false;
+          if (reasonIn(found.value)) return true;
+          above = found.startLine - 1;
+        }
+      };
+      const findings: Finding[] = [];
+      for (const { pos, what } of places) {
+        const line = source.lineOf(pos);
+        if (reasoned(line)) continue;
+        findings.push({
+          line,
+          pos,
+          message: `${what}: say why the value is right in a comment \`// default: ..\` on this line or directly above it, or refuse the case`,
+        });
+      }
+      return findings;
+    },
+  };
+};

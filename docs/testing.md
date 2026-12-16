@@ -93,13 +93,13 @@ of each part.
    Two tests read the source itself, not what it does (principle nothing-passes-for-normal): no source that is not a
    test takes a missing or failed value for another without saying why beside the code. For Rust it is the test
    `silent` of the crate `repo_rules`, which parses each source with `syn`; for the page it is the test
-   `page-sources.test.ts`, which runs the rule of `default-reason.ts` through ESLint's `Linter` with the comments
-   that switch rules off ignored, so that none can hide a place. Both find `unwrap_or`, `unwrap_or_default`,
+   `page-sources.test.ts`, which runs the rule of `default-reason.ts` on the syntax tree TypeScript itself gives
+   each source (`syntax-tree.ts`). A comment cannot switch off a rule. The Rust guard finds `unwrap_or`, `unwrap_or_default`,
    `unwrap_or_else`, `map_or`, `map_or_else`, any `.ok()` (also written `Option::unwrap_or(..)`,
    `<Option<u8>>::unwrap_or(..)` or `Result::ok`, called or handed on), `let _ =`, `_ =` and the side of an error that
    carries on (an `Err(_)` arm, the `_` arm beside an `Ok(..)` arm, `if let Err(_)`, the `else` of `if let Ok(..)`,
    `while let Ok(..)`, the `else` of `let Ok(..) = .. else`; an `Ok(..)` inside a tuple or `Some(..)` counts as one)
-   in Rust, in the arguments of a macro too; and `??`, `??=`, `||` with a literal, a signed number, a template without
+   in the arguments of a macro too. The page guard finds `??`, `??=`, `||` with a literal, a signed number, a template without
    a substitution, an array, an object, a `new` or `void 0` on its right, a `catch` or a `.catch(..)` that does not
    end in a `throw`, and a `.then` given two handlers on the page, in its scripts (`.js`, `.mjs`) as in its
    TypeScript. A place that ends in `panic!`, `unreachable!`, `todo!`, `unimplemented!`, `std::process::exit` or a new
@@ -107,9 +107,11 @@ of each part.
    <why this value is right>` on its line or in the comment lines that end directly above it, and an empty reason, a
    doc comment or a blank line between does not count. Which sources are tests is read from `[tests].paths` of
    `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read, a source
-   that the default check cannot parse, a source with a `cfg` of more than twelve atoms, and no source at all, fail the
-   guard, and no file or
-   function is exempt by name. The checks of the four guards of the repository (defaults, names, third-party crates
+   that the default check cannot parse, a source with a `cfg` of more than twelve atoms, and no source at all fail the
+   guard. Every file and function in scope is checked. The page guard reports the first error from TypeScript's parser
+   with its line. The page's `typecheck` and `lint` apply additional grammar checks to the sources each covers. Both
+   checks omit `.jsx`, which the guard reads.
+   The checks of the four guards of the repository (defaults, names, third-party crates
    and test programs) are the non-test code of the crate `repo_rules`, which no test path names, so a change that
    only tests may make cannot change a guard; its `tests.rs` files run each check on the repository and on small
    samples, and the engine's own test `names` gives the guard of names what the engine declares. The silent test,
@@ -164,7 +166,7 @@ of each part.
 
    A third check reads the page's source in the same test file (principle one-catalogue-of-words): no source of
    `client/src` says the page's own words outside the catalogue, `client/src/words.ts` and `client/src/works/words.ts`.
-   Its rule is `words-in-the-catalogue.ts`; it runs in the one pass of the one `Linter` that the guard of defaults
+   Its rule is `words-in-the-catalogue.ts`; it runs in the one walk of the one tree that the guard of defaults
    runs in, so each file is parsed once. It finds the text of a JSX element and any text of a `title`, `aria-label`,
    `placeholder` or `alt` that has a letter, however short, and a string or a template anywhere else that says two or
    more words (a word has two letters or more, so an SVG path is none). It leaves be an import's or an export's source, a
@@ -185,7 +187,8 @@ of each part.
    which keep nothing. Each rule has edge tests and a test on the page's sources. The test file is the page file of the
    nightly group
    `page-sources`: it runs every week and, before a merge, where the change touches `client/` or `wf-agents.toml`; its
-   test of defaults also runs beside a fast request that names a page test.
+   test of defaults also runs beside a fast request that names a page test. The small reader tests in
+   `syntax-tree.test.ts` run before every merge.
 
    Where the engine starts programs is held by the compiler, not by a guard that reads the sources. A start of a
    program costs milliseconds, and a command of git that a repository's configuration can make run a program (a

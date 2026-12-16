@@ -12,6 +12,12 @@ A fast request that names a Rust or a page test also runs the guard of defaults 
 - replaced: A fast request running only the tests and checks it names was on main; the architect changed it for the owner, because the mistake is found during the work, so the extra round at the merge check goes away, at about 1.2 or 1.5 seconds a request (up to about 17 seconds a work).
 - rejected: an agent proposed a separate check the engineer names, like lint; the architect rejected it for the owner, because a request runs only what it names, but only whoever names it gets it (about 47% of works run lint), so most extra rounds stay, and a separate job costs 40 seconds or more.
 
+### decision the-pages-source-guard-reads-typescripts-own-syntax-tree
+The page's source guard is a page test whose three rules share one walk of the syntax tree TypeScript parses for each script.
+- replaced: Running the three rules through ESLint was on main; the architect changed it for the owner, because turning the tree into ESLint's and analysing scopes took most of the time (data: `research/page-guard-and-old-numbering-test-measured.md`).
+- rejected: an agent proposed a faster parser behind ESLint; the architect rejected it for the owner, because the guard would still pay for ESLint's tree and scope analysis (data: `research/page-guard-and-old-numbering-test-measured.md`).
+- rejected: an agent proposed a Rust rewrite; the architect rejected it for the owner, because it would add Rust dependencies and fast requests that name only page tests would stop running the guard.
+
 ### decision a-new-test-over-the-line-in-three-readings-fails-the-merge-check
 The check before a merge runs again by name, twice, each test new to the project that took longer than the declared limit in the full workflows, and fails the work where all three readings are over.
 - replaced: Judging no single test's time before the merge was on main; the owner changed it, because the tests' time rose 66% in a week, and four of the works that added the most had nothing before the merge to stop them (data: `research/new-tests-over-the-line-measured.md`).
