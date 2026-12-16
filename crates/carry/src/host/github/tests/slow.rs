@@ -576,16 +576,19 @@ async fn a_commit_the_full_workflows_failed_by_a_job_run_again_by_none_lists_eac
     );
 }
 
-// A test failed beside it, so that the checks are run again too, and the run again has no job of the lint: the check was not
-// run again, the commit fails before the test that took long is judged, and it is listed as above.
+// A check and a test failed beside the slow test. The retry lacks the failed check, so it cannot judge the commit
+// or the time of the slow test.
 #[tokio::test]
 async fn a_check_the_run_again_did_not_run_beside_a_failed_test_lists_each_slow_test_as_not_judged_yet() {
     let hub = Hub::limited();
     let head = hub.committed().await;
-    full(
-        &hub,
+    let original: &[Case] = &[("carry", "tools::tests::b", false, 30), ("carry", SLOW, true, 300)];
+    let failed = Outcome::Failed("failure".into());
+    hub.github().of_workflow(
+        "ci.yml",
         &head,
-        &[("carry", "tools::tests::b", false, 30), ("carry", SLOW, true, 300)],
+        vec![check("lint", failed.clone()), check("test", failed)],
+        Some(("test-results", junit_of("test.xml", original))),
     );
     let again: &[Case] = &[("carry", "tools::tests::b", true, 30), ("carry", SLOW, true, 280)];
     hub.github().of_workflow(
@@ -627,9 +630,9 @@ async fn a_slow_test_run_again_alone_is_run_with_no_check_and_a_red_lint_there_d
     );
 }
 
-// Where a test failed too, the checks are run again beside both.
+// Where a test failed too, the retry names both tests and leaves the passed check alone.
 #[tokio::test]
-async fn a_slow_test_run_again_beside_a_failed_test_is_run_with_the_check() {
+async fn a_slow_test_run_again_beside_a_failed_test_leaves_the_passed_check_alone() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     full(
@@ -646,8 +649,8 @@ async fn a_slow_test_run_again_beside_a_failed_test_is_run_with_the_check() {
     let checks: Vec<_> = (runs(&hub).into_iter()).map(|(_, _, _, k)| k).collect();
     assert_eq!(
         checks,
-        ["", "[\"lint\"]"],
-        "the run again beside a failed test names the check"
+        ["", ""],
+        "the run again beside a failed test does not name the passed check"
     );
 }
 

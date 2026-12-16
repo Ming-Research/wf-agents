@@ -148,7 +148,7 @@ async fn a_job_that_fails_a_test_when_run_again_is_judged_by_that_test() {
     let ran = [
         ("ci.yml", head.as_str(), "", ""),
         ("ci.yml", head.as_str(), "", ""),
-        ("fast.yml", head.as_str(), "tools::tests::b\n", "[\"lint\"]"),
+        ("fast.yml", head.as_str(), "tools::tests::b\n", ""),
     ];
     let ran: Vec<_> = (ran.iter())
         .map(|(w, c, t, k)| (w.to_string(), c.to_string(), t.to_string(), k.to_string()))

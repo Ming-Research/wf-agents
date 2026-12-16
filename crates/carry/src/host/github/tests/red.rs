@@ -1,6 +1,6 @@
 //! The check before a merge on the GitHub host where the full workflows failed tests and checks run by name and nothing
-//! else: what failed is run again by the fast workflow on the commit, beside every check it runs by name, and what fails
-//! again there is run on main's head, unless a reading of it on that head is known already. A test or a check that
+//! else: what failed is run again by the fast workflow on the commit, and what fails again there is run on main's head,
+//! unless a reading of it on that head is known already. A test or a check that
 //! passes again passes the commit and is observed as maybe flaky; one that fails on main's head as well holds the
 //! commit; one that fails on the commit alone, or that could not be run again, fails it, and so does a run again that
 //! judged nothing. Each test here runs in well under a second alone, a repository on disk and GitHub in memory, and is
@@ -182,12 +182,56 @@ async fn a_failed_test_that_passes_when_the_commit_is_run_again_passes_it_and_is
     assert_eq!(verdict.observations, [flaky]);
     let ran = [
         ("ci.yml", head.as_str(), "", ""),
-        ("fast.yml", head.as_str(), "tools::tests::b\n", "[\"lint\"]"),
+        ("fast.yml", head.as_str(), "tools::tests::b\n", ""),
     ];
     let ran: Vec<_> = (ran.iter())
         .map(|(w, c, t, k)| (w.to_string(), c.to_string(), t.to_string(), k.to_string()))
         .collect();
     assert_eq!(runs(&hub), ran);
+}
+
+// A passing change lint does not stand in for the workspace lint, even when both are available by name.
+#[tokio::test]
+async fn a_failed_workspace_check_needs_a_result_of_its_own() {
+    let workspace = "rust-workspace-lint";
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().unwrap().fast.checks.push(workspace.to_string());
+    });
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![check(workspace, red()), passed("test")],
+        Some(("test-results", fast::junit_green())),
+    );
+    for (at, outcome) in [Some(Outcome::Passed), Some(Outcome::Skipped), None]
+        .into_iter()
+        .enumerate()
+    {
+        let workspace_passed = outcome == Some(Outcome::Passed);
+        let mut jobs = vec![passed("lint")];
+        jobs.extend(outcome.map(|outcome| check(workspace, outcome)));
+        hub.github().of_workflow("fast.yml", &head, jobs, None);
+
+        let verdict = hub.verdict_of(&head, hub.round()).await.expect("judged");
+        assert_eq!(verdict.failed.is_none(), workspace_passed, "{verdict:?}");
+        assert!(verdict.held.is_none(), "{verdict:?}");
+        if workspace_passed {
+            let [observation] = verdict.observations.as_slice() else {
+                panic!("one observation for the passing workspace check: {verdict:?}");
+            };
+            assert!(
+                observation.starts_with(&format!("The check `{workspace}` failed")),
+                "{observation}"
+            );
+            assert!(observation.ends_with("it may be flaky."), "{observation}");
+        } else {
+            assert!(verdict.observations.is_empty(), "{verdict:?}");
+        }
+        let ran = runs(&hub);
+        assert_eq!(ran.len(), 2 * (at + 1), "{ran:?}");
+        assert_eq!(ran.last().unwrap().3, "[\"rust-workspace-lint\"]");
+    }
 }
 
 // The test fails again on the commit, and on main's head too: the commit is held, not failed, saying which test fails
@@ -208,7 +252,7 @@ async fn a_test_that_fails_again_and_on_mains_head_holds_the_commit() {
     );
     assert!(held.starts_with(&says), "{held}");
     for part in [
-        "The fast workflow ran what failed again on the commit, together with every check it runs by name:",
+        "The fast workflow ran again on the commit:",
         &format!(
             "What failed again was run on the head of main, {main}:\n\nThe fast workflow ran on the commit {main}"
         ),
@@ -386,7 +430,7 @@ async fn a_red_lint_beside_a_failed_test_fails_the_commit_when_it_is_red_again_a
     // What the run again found is said after what the full workflows found: its jobs, the lint red again, with what its
     // log says, here none to be read, and the test's job passed.
     let again = failed
-        .split("The fast workflow ran what failed again on the commit")
+        .split("The fast workflow ran again on the commit")
         .nth(1)
         .expect("the run again is said");
     assert!(
@@ -411,26 +455,29 @@ async fn a_red_lint_beside_a_failed_test_fails_the_commit_when_it_is_red_again_a
     );
 }
 
-// Where the full workflows found a check red and nothing else, as `lint` here, the check is run again on the commit, and
-// on main's head where it is red again: it holds the commit where it is red on main's head as well, which the change did
-// not make, and fails it where it passes there. Before, it failed the commit at once, so that every work was sent back
-// while main's lint was red. Well under a second alone each way; no other test holds a red check with no failed test.
+// Where the workspace lint alone failed, compare that check on the commit and on main. A prior change lint pass on
+// main gives no workspace result. The commit is held where the workspace lint also fails on main.
 #[tokio::test]
 async fn a_check_that_fails_alone_holds_the_commit_only_where_it_fails_on_mains_head_too() {
+    let workspace = "rust-workspace-lint";
     for red_on_main in [true, false] {
-        let hub = Hub::new();
+        let hub = Hub::new().with(|config| {
+            config.ci.as_mut().unwrap().fast.checks.push(workspace.to_string());
+        });
         let head = hub.committed().await;
-        let jobs = vec![check("lint", red()), passed("test")];
+        let jobs = vec![check(workspace, red()), passed("test")];
         hub.github()
             .of_workflow("ci.yml", &head, jobs, Some(("test-results", fast::junit_green())));
         let main = hub.main_on_github();
         let on_main = if red_on_main { red() } else { Outcome::Passed };
         // A run of checks alone uploads no results.
         hub.github()
-            .of_workflow("fast.yml", &head, vec![check("lint", red())], None);
+            .of_workflow("fast.yml", &head, vec![check(workspace, red())], None);
         hub.github()
-            .of_workflow("fast.yml", &main, vec![check("lint", on_main)], None);
-        let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+            .of_workflow("fast.yml", &main, vec![check(workspace, on_main)], None);
+        let verdict = hub
+            .verdict_knowing(&head, vec![known_of(&main, &[], &[("lint", true)])])
+            .await;
         assert!(verdict.observations.is_empty(), "{verdict:?}");
         if red_on_main {
             assert_eq!(verdict.failed, None, "{verdict:?}");
@@ -438,7 +485,7 @@ async fn a_check_that_fails_alone_holds_the_commit_only_where_it_fails_on_mains_
             assert!(
                 held.starts_with(&format!(
                     "These failed on the commit, failed again when they were run again, and also failed on the head \
-                     of main, {main}: `lint`.\n\nThe full workflows ran on the commit {head}"
+                     of main, {main}: `{workspace}`.\n\nThe full workflows ran on the commit {head}"
                 )),
                 "{held}"
             );
@@ -446,14 +493,16 @@ async fn a_check_that_fails_alone_holds_the_commit_only_where_it_fails_on_mains_
             assert_eq!(verdict.held, None, "{verdict:?}");
             let failed = verdict.failed.expect("failed");
             assert!(
-                failed.ends_with("These failed again on the commit, but not on the head of main: `lint`."),
+                failed.ends_with(&format!(
+                    "These failed again on the commit, but not on the head of main: `{workspace}`."
+                )),
                 "{failed}"
             );
         }
         let ran = [
             ("ci.yml", head.as_str(), "", ""),
-            ("fast.yml", head.as_str(), "", "[\"lint\"]"),
-            ("fast.yml", main.as_str(), "", "[\"lint\"]"),
+            ("fast.yml", head.as_str(), "", "[\"rust-workspace-lint\"]"),
+            ("fast.yml", main.as_str(), "", "[\"rust-workspace-lint\"]"),
         ];
         let ran: Vec<_> = (ran.iter())
             .map(|(w, c, t, k)| (w.to_string(), c.to_string(), t.to_string(), k.to_string()))
@@ -462,14 +511,14 @@ async fn a_check_that_fails_alone_holds_the_commit_only_where_it_fails_on_mains_
     }
 }
 
-// A lot whose last commit changes from failing the check `lint` to failing the check `proof`, tried again in three rounds
-// on a prefix of two works, runs `proof` on main and on the prefix's last commit as well, and the third round asks for
-// no run. It runs in the nightly group `lot-retries` (`.config/nightly.toml`): each round pushes a branch for every
-// commit it judges, and its three rounds pass the limit for one test.
+// The workspace lint on a lot's prefix fails after ordinary lint passed there. Its new result moves the first failure
+// to the prefix, and the third round reuses that result. The test runs in the nightly group `lot-retries` because it
+// pushes a branch for each commit it judges in three rounds.
 #[tokio::test]
 async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix() {
+    let workspace = "rust-workspace-lint";
     let hub = Hub::new().with(|config| {
-        config.ci.as_mut().unwrap().fast.checks.push("proof".to_string());
+        config.ci.as_mut().unwrap().fast.checks.push(workspace.to_string());
     });
     let first = hub.committed().await;
     let place = hub.place();
@@ -477,7 +526,7 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
     let old_tail = commit(&place.dir, "old.txt", "The old tail.\n");
     let new_tail = commit(&place.dir, "new.txt", "The new tail.\n");
     let main = hub.main_on_github();
-    for (tail, name, other) in [(&old_tail, "lint", "proof"), (&new_tail, "proof", "lint")] {
+    for (tail, name) in [(&old_tail, "lint"), (&new_tail, workspace)] {
         hub.github().of_workflow(
             "ci.yml",
             tail,
@@ -485,15 +534,20 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
             Some(("test-results", fast::junit_green())),
         );
         hub.github()
-            .of_workflow("fast.yml", tail, vec![check(name, red()), passed(other)], None);
+            .of_workflow("fast.yml", tail, vec![check(name, red())], None);
     }
-    for compared in [&main, &second] {
-        hub.github().of_workflow_in_turn(
-            "fast.yml",
-            compared,
-            vec![(vec![passed("lint")], None), (vec![passed("proof")], None)],
-        );
-    }
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &main,
+        vec![(vec![passed("lint")], None), (vec![passed(workspace)], None)],
+    );
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &second,
+        vec![(vec![passed("lint")], None), (vec![check(workspace, red())], None)],
+    );
+    hub.github()
+        .of_workflow("fast.yml", &first, vec![passed(workspace)], None);
     for (round, tail) in [(1, old_tail), (2, new_tail.clone()), (3, new_tail)] {
         let lot = [first.clone(), second.clone(), tail];
         let judged = super::lots::lot_judged(&hub, &lot, Asking::Round(RunId(1), round)).await;
@@ -507,7 +561,7 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
                 })
                 .collect::<Vec<_>>()
         };
-        let expected = ["[\"lint\"]", "[\"proof\"]"];
+        let expected = ["[\"lint\"]", "[\"rust-workspace-lint\"]"];
         let count = if round == 1 { 1 } else { 2 };
         assert_eq!(selected(&main), expected[..count], "main, round {round}: {judged:?}");
         assert_eq!(
@@ -515,7 +569,12 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
             expected[..count],
             "prefix, round {round}: {judged:?}"
         );
-        assert_eq!(judged.red.map(|(at, _)| at), Some(2));
+        assert_eq!(
+            selected(&first),
+            &expected[1..count],
+            "first work, round {round}: {judged:?}"
+        );
+        assert_eq!(judged.red.map(|(at, _)| at), Some(if round == 1 { 2 } else { 1 }));
     }
 }
 
@@ -790,7 +849,7 @@ async fn nothing_is_run_again_where_more_than_tests_failed_or_nothing_can_run_th
             .of_workflow("ci.yml", &head, jobs, Some(("test-results", junit)));
         let verdict = hub.verdict(&head).await.unwrap().expect("judged");
         let failed = verdict.failed.expect("failed");
-        assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
+        assert!(!failed.contains("The fast workflow ran again"), "{failed}");
         assert!(failed.contains("of `ci.yml` did not pass on the commit"), "{failed}");
         assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
     }
@@ -842,7 +901,7 @@ async fn a_job_red_with_no_failed_test_of_its_own_fails_the_commit_beside_a_test
         let verdict = hub.verdict(&head).await.unwrap().expect("judged");
         assert_eq!((&verdict.held, verdict.observations.len()), (&None, 0), "{verdict:?}");
         let failed = verdict.failed.expect("failed");
-        assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
+        assert!(!failed.contains("The fast workflow ran again"), "{failed}");
         assert!(failed.contains("- page: failed (failure)"), "{failed}");
         assert!(
             failed.ends_with(&format!(
@@ -883,7 +942,7 @@ async fn a_design_tree_check_that_failed_fails_the_commit_by_its_step_and_runs_n
     let verdict = hub.verdict(&head).await.unwrap().expect("judged");
     assert_eq!((&verdict.held, verdict.observations.len()), (&None, 0), "{verdict:?}");
     let failed = verdict.failed.expect("failed");
-    assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
+    assert!(!failed.contains("The fast workflow ran again"), "{failed}");
     assert!(failed.contains("- tree: failed (failure)"), "{failed}");
     assert!(
         failed.contains("tree: the step Citations of the documents of the job failed"),
@@ -926,7 +985,7 @@ async fn a_red_job_that_left_no_results_of_its_own_fails_the_commit_unless_the_r
     .await;
     let failed = verdict.failed.expect("the docs fail it");
     assert!(
-        failed.contains("- docs: failed (failure)") && !failed.contains("The fast workflow ran what failed again"),
+        failed.contains("- docs: failed (failure)") && !failed.contains("The fast workflow ran again"),
         "{failed}"
     );
     assert_eq!(
@@ -975,7 +1034,7 @@ async fn a_run_again_on_the_commit_or_on_mains_head_that_judged_nothing_fails_th
         "{failed}"
     );
     let again = failed
-        .split("The fast workflow ran what failed again on the commit")
+        .split("The fast workflow ran again on the commit")
         .nth(1)
         .expect("the run again is said");
     assert!(
@@ -1029,7 +1088,7 @@ async fn a_test_the_run_again_did_not_run_fails_the_commit_and_is_never_said_to_
         assert_eq!(verdict.held, None, "{verdict:?}");
         let failed = verdict.failed.expect("failed");
         let again = failed
-            .split("The fast workflow ran what failed again on the commit")
+            .split("The fast workflow ran again on the commit")
             .nth(1)
             .expect("the run again is said");
         assert!(
@@ -1094,7 +1153,7 @@ async fn a_red_check_beside_the_red_job_that_sums_the_others_up_is_the_only_red_
                 assert_eq!(verdict.held, None, "{verdict:?}");
                 let failed = verdict.failed.expect("failed");
                 assert!(failed.contains("- page: failed"), "{failed}");
-                assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
+                assert!(!failed.contains("The fast workflow ran again"), "{failed}");
                 assert_eq!(
                     runs(&hub),
                     full_and_main(&head, &main),
@@ -1105,7 +1164,7 @@ async fn a_red_check_beside_the_red_job_that_sums_the_others_up_is_the_only_red_
                 assert_eq!(verdict.held, None, "{verdict:?}");
                 let failed = verdict.failed.expect("failed: the summing job alone is red");
                 assert!(failed.contains("- check: failed"), "{failed}");
-                assert!(!failed.contains("The fast workflow ran what failed again"), "{failed}");
+                assert!(!failed.contains("The fast workflow ran again"), "{failed}");
                 // The job that sums the others up is run again in its own run, not the workflow: asked for once, then
                 // on main's head.
                 assert_eq!(

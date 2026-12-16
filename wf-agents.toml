@@ -59,7 +59,8 @@ test_too_long = "200ms"
 workflow = "fast.yml"
 # Each job restores its build from the default branch on a fresh GitHub runner.
 runners = ["github"]
-checks = ["lint"]
+# The workspace check has the same scope and name in the fast and full workflows.
+checks = ["lint", "rust-workspace-lint"]
 # A run not complete by then is cancelled, and said as what it found. Its time waiting for a runner does not count, so
 # this fits a job of at most 20 minutes and the jobs before and after it.
 too_long = "25m"

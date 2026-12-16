@@ -3589,12 +3589,10 @@ impl<A: Api> GitHub<A> {
     }
 
     /// Runs again by the fast workflow the tests and the checks run by name the full workflows failed, they alone having
-    /// failed, and the tests new to the project that took longer than its limit there ([`Slow`]): on the commit, beside
-    /// every check the fast workflow runs by name where something failed, so that what else the full workflows found red
-    /// is found red again; and what failed again there, on the head of main `main`, where no reading of it on that head
-    /// is known already, from the records the round was given or from the checks of other works that waited on the same
-    /// head ([`GitHub::flight`]). A test or a check that passed on the commit again, having failed, may be flaky, and is
-    /// said so.
+    /// failed, and the tests new to the project that took longer than its limit there ([`Slow`]). What failed again
+    /// runs on the head of `main` where no reading on that head is known from the records or from other works waiting
+    /// on the same head ([`GitHub::flight`]). A test or check that failed and then passed on the commit is said to be
+    /// possibly flaky.
     ///
     /// A test new to the project that took longer than the limit again is run once more, on the commit, and one that
     /// took longer in all three runs is too slow; one that took the limit or less in either is not, and nothing more is
@@ -3620,21 +3618,13 @@ impl<A: Api> GitHub<A> {
         let Failing {
             first,
             tests,
-            checks: failed_checks,
+            checks,
             urls,
             of_first,
         } = failing;
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
-        let given = request.given;
-        let ci = given.ci.as_ref();
-        // The checks the fast workflow runs by name are run again beside what failed, so that what else the full workflows
-        // found red is found red again; where nothing failed, and only tests that took long are read again, the full
-        // workflows have just passed them and they are not run.
-        let checks = match tests.is_empty() && failed_checks.is_empty() {
-            true => Vec::new(),
-            false => Self::fast_checks(given),
-        };
+        let ci = request.given.ci.as_ref();
         // The tests run again: those that failed, then the candidates that are not among them, each name once.
         let mut names = tests.clone();
         for candidate in &slow.candidates {
@@ -3701,7 +3691,7 @@ impl<A: Api> GitHub<A> {
                 fill(&check.flaky, &slots)
             });
         let flaky_checks = (came.iter())
-            .filter(|(name, came)| *came == CheckCame::Passed && failed_checks.iter().any(|f| f.as_str() == *name))
+            .filter(|(_, came)| *came == CheckCame::Passed)
             .map(|(name, _)| {
                 let slots = [
                     ("check", *name),

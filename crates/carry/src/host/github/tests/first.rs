@@ -232,11 +232,15 @@ fn lint_first_in(given: &mut Given) {
 // or where the full workflow is found again by the call of the cancelled run.
 #[tokio::test]
 async fn a_first_check_that_passes_when_run_again_has_the_cancelled_full_run_asked_for_anew_and_is_observed() {
-    let hub = Hub::new().with(lint_first);
+    let hub = Hub::new().with(lint_first).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.checks.push("proof".to_string());
+        ci.full.first_checks.push("proof".to_string());
+    });
     let head = hub.committed().await;
     hub.first_on(
         &head,
-        vec![vec![check("lint", red())], vec![passed("lint")]],
+        vec![vec![check("lint", red()), passed("proof")], vec![passed("lint")]],
         vec![passed("lint")],
     );
     hub.github().runs_go_on();
@@ -251,6 +255,12 @@ async fn a_first_check_that_passes_when_run_again_has_the_cancelled_full_run_ask
         verdict = hub.verdict_of(&head, hub.round()) => verdict.expect("judged"),
         () = finishing => unreachable!("the finishing never ends"),
     };
+    let checks: Vec<_> = runs(&hub)
+        .into_iter()
+        .filter(|(workflow, ..)| workflow == "fast.yml")
+        .map(|(_, _, _, checks)| checks)
+        .collect();
+    assert_eq!(checks, ["[\"lint\",\"proof\"]", "[\"lint\"]"]);
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
     assert_eq!(cancelled(&hub), [numbers_of(&hub, "ci.yml")[0]]);
     let full = calls_of(&hub, "ci.yml");

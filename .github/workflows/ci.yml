@@ -21,8 +21,8 @@ name: ci
 # `page tests` leave their tests out. The nightly run (nightly.yml) calls this workflow with `nightly: true`, which leaves
 # no group out, and with no limit on the time of the jobs that run the tests but the 2 hours they are given.
 #
-# Where every file a change touches is in the design tree (design/), the jobs of the code (`page`, `page tests`, `lint`
-# and `test`) do not run, as `scope` says, and `tree` and `check` alone judge the run: `tree` runs the
+# Where every file a change touches is in the design tree (design/), the jobs of the code (`page`, `page tests`,
+# `rust-workspace-lint` and `test`) do not run, as `scope` says, and `tree` and `check` alone judge the run: `tree` runs the
 # citations of the documents, which a change of the tree's files can fail. The forms of the tree's files are not judged
 # here: the engine checks them before it merges a work (`crates/carry/src/tree/forms.rs`), and a test of the code reads
 # this repository's own tree. Where `scope` cannot tell, every job runs.
@@ -397,6 +397,7 @@ jobs:
 
   # The Rust format and clippy with warnings as errors, beside the tests.
   lint:
+    name: rust-workspace-lint
     needs: scope
     runs-on: ubuntu-24.04
     # As for `page`.
@@ -410,24 +411,22 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
-      - name: Supply the setup action for a commit that predates it
-        if: hashFiles('.github/actions/hosted/action.yml') == ''
+      - name: Supply lint actions for a commit that predates them
+        if: hashFiles('.github/actions/hosted/action.yml') == '' || hashFiles('.github/actions/rust-workspace-lint/action.yml') == ''
         env:
           WORKFLOW: ${{ github.workflow_sha }}
         run: |
           git fetch --depth=1 --no-tags origin "$WORKFLOW"
-          git restore --source=FETCH_HEAD --worktree -- :/.github/actions/hosted
+          for action in hosted rust-workspace-lint; do
+            if [[ ! -f .github/actions/$action/action.yml ]]; then
+              git restore --source=FETCH_HEAD --worktree -- ":/.github/actions/$action"
+            fi
+          done
       - uses: ./.github/actions/hosted
         id: tools
         with:
           role: lint
-      - name: Format
-        run: cargo fmt --all --check
-      # Rust embeds the page. Its own job still builds it from scratch.
-      - name: Build the page
-        run: python3 -I ci/fast_lint.py --page-for page
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - uses: ./.github/actions/rust-workspace-lint
 
   test:
     needs: scope
@@ -609,7 +608,7 @@ jobs:
           TREE_ONLY: ${{ needs.scope.outputs.tree_only }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo "scope $SCOPE, tree $TREE, page $PAGE, page tests $PAGE_TESTS, lint $LINT, test $TEST; only the design tree changed: ${TREE_ONLY:-not said}"
+          echo "scope $SCOPE, tree $TREE, page $PAGE, page tests $PAGE_TESTS, rust-workspace-lint $LINT, test $TEST; only the design tree changed: ${TREE_ONLY:-not said}"
           red=false
           for r in "$SCOPE" "$TREE"; do [ "$r" = success ] || red=true; done
           # The jobs that compile and test the code do not run where only the design tree changed, and passed nothing and
@@ -623,7 +622,7 @@ jobs:
           # what follows the last ` / `.
           mapfile -t not_passed < <(gh api --paginate "$jobs" --jq '.jobs[]
             | (.name | sub("^.* / "; "")) as $job
-            | select($job == "scope" or $job == "tree" or $job == "page" or $job == "page tests" or $job == "lint" or $job == "test")
+            | select($job == "scope" or $job == "tree" or $job == "page" or $job == "page tests" or $job == "rust-workspace-lint" or $job == "test")
             | select(.conclusion != "success" and ((.conclusion == "skipped" and env.TREE_ONLY == "true") | not))
             | "\(.id)\t\(.name)\t\(.conclusion // .status)"')
           stop="stop-$(cat /proc/sys/kernel/random/uuid)"

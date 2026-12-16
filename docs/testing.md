@@ -47,7 +47,10 @@ of each part.
    A fast run does only what the request needs (`docs/fast-checks.md`). The command `ci/fast_rust_tests.py` builds only
    the programs holding named Rust tests. The workflow installs Chromium only for names passed on to
    `ci/fast_page_tests.py`. The command `ci/fast_lint.py` checks changes against the restored whole lint's commit
-   where git can read it, or checks everything when it cannot. Beside the tests a request names, the workflow runs the
+   where git can read it, or checks everything when it cannot. The full workflow and its fast recheck share
+   `rust-workspace-lint`, which checks Rust formatting and runs Clippy across the workspace with its page build ready.
+   The ordinary `lint` job keeps its change-based scope. A merge check runs again the named checks that failed and
+   uses the same names on main and on earlier commits of a lot. Beside the tests a request names, the workflow runs the
    tests the groups of `.config/nightly.toml` list under `requests`: the guard of defaults of the Rust sources where a
    Rust test is named, and that of the page where a page test is named, each given to its command by the option
    `--also` and only where the commit has the option and the script of the groups has the command that lists them

@@ -138,6 +138,47 @@ fn the_full_workflow_keeps_the_checks_a_merge_waits_for() {
     }
 }
 
+#[test]
+fn the_whole_rust_lint_and_the_change_lint_have_distinct_check_names() {
+    let full = workflow("ci.yml");
+    let full_jobs = block(&full, "jobs");
+    let full_lint = under(&full_jobs, "lint");
+    assert!(!full_lint.is_empty(), "the full workflow has no Rust lint job");
+    let whole_name = full_lint
+        .iter()
+        .find_map(|line| line.strip_prefix("    name: "))
+        .unwrap_or("lint");
+
+    let fast = workflow("fast.yml");
+    let fast_jobs = block(&fast, "jobs");
+    let change_lint = under(&fast_jobs, "lint");
+    assert!(!change_lint.is_empty(), "the fast workflow has no change lint job");
+    let change_name = change_lint
+        .iter()
+        .find_map(|line| line.strip_prefix("    name: "))
+        .unwrap_or("lint");
+
+    assert_ne!(whole_name, change_name, "the engine matches checks by name");
+    let declaration: toml::Table = read(&root().join("wf-agents.toml")).parse().expect("a declaration");
+    let declared = declaration["ci"]["fast"]["checks"].as_array().expect("named checks");
+    let dispatch = under(&block(&fast, "on"), "workflow_dispatch");
+    assert!(under(&dispatch, "checks").contains(&"        default: '[]'"));
+    for name in [change_name, whole_name] {
+        assert!(
+            declared.iter().any(|check| check.as_str() == Some(name)),
+            "missing {name}"
+        );
+        let job = under(&fast_jobs, name);
+        let displayed = job
+            .iter()
+            .find_map(|line| line.strip_prefix("    name: "))
+            .unwrap_or(name);
+        assert_eq!(displayed, name, "the engine reads the displayed job name");
+        let condition = format!("    if: ${{{{ contains(fromJSON(inputs.checks || '[]'), '{name}') }}}}");
+        assert!(job.contains(&condition.as_str()), "{name}: {job:?}");
+    }
+}
+
 // `scope` says only the design tree changed where GitHub lists at least one file of the change, fewer than the 300 it
 // stops at, and every file and every old path of a renamed file is under `design/`; where the answer is missing, not what
 // it should be, or lists a file outside, it says not, and every job runs. The script of the step that says it is run
@@ -316,7 +357,7 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
         {"id":2,"name":"tree","conclusion":"success"},
         {"id":3,"name":"page","conclusion":"skipped"},
         {"id":4,"name":"page tests","conclusion":null,"status":"queued"},
-        {"id":5,"name":"lint","conclusion":"skipped"},
+        {"id":5,"name":"rust-workspace-lint","conclusion":"skipped"},
         {"id":6,"name":"test","conclusion":"failure"},
         {"id":7,"name":"check","conclusion":null,"status":"in_progress"}]}"#;
     std::fs::write(dir.path().join("jobs.json"), jobs).unwrap();
@@ -363,12 +404,12 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
     );
     assert_eq!(
         run("false", "success", "skipped"),
-        "Did not pass: page, page tests, lint, test.",
+        "Did not pass: page, page tests, rust-workspace-lint, test.",
         "the code changed: a skipped job is one that did not pass"
     );
     assert_eq!(
         run("", "success", "skipped"),
-        "Did not pass: page, page tests, lint, test.",
+        "Did not pass: page, page tests, rust-workspace-lint, test.",
         "`scope` said nothing"
     );
 }
@@ -540,17 +581,25 @@ fn hosted_checks_read_the_build_of_their_role_and_only_the_warm_workflow_saves_i
             assert!(text.contains("cargo nextest run --workspace --locked --cargo-profile ci --profile ci --no-run"));
         } else {
             assert!(!text.contains("actions/cache/save@"));
-            for role in ["lint", "test"] {
-                let job = under(&jobs, role).join("\n");
+            let mut roles = vec![("lint", "lint"), ("test", "test")];
+            if file == "fast.yml" {
+                roles.push(("rust-workspace-lint", "lint"));
+            }
+            for (name, role) in roles {
+                let job = under(&jobs, name).join("\n");
                 assert!(job.contains("ref: ${{ inputs.commit }}") && job.contains("uses: ./.github/actions/hosted"));
-                assert!(job.contains(&format!("role: {role}")), "{file}: {role}");
-                if file == "ci.yml" {
+                assert!(job.contains(&format!("role: {role}")), "{file}: {name}");
+                if (file == "ci.yml" && role == "lint") || name == "rust-workspace-lint" {
+                    assert!(
+                        job.contains("uses: ./.github/actions/rust-workspace-lint"),
+                        "{file}: {name}"
+                    );
+                } else if file == "ci.yml" {
                     assert!(job.contains("ci/fast_lint.py --page-for page"), "{file}: {role}");
                 }
             }
         }
     }
-    assert!(workflow("ci.yml").contains("cargo clippy --workspace --all-targets --locked -- -D warnings"));
     assert!(script_of("fast.yml", "ci/fast_rust_tests.py").contains(" --cargo-profile ci "));
 }
 
@@ -732,6 +781,164 @@ fn the_lint_job_uploads_the_seconds_of_its_steps_in_an_artifact_of_its_own_under
     );
 }
 
+#[test]
+fn workspace_lint_uploads_step_seconds_under_its_own_job_even_on_failure() {
+    let text = workflow("fast.yml");
+    let jobs = block(&text, "jobs");
+    let job = under(&jobs, "rust-workspace-lint");
+    let action_step = |name: &str| {
+        let at = job
+            .iter()
+            .position(|line| {
+                (line.strip_prefix("      - uses: "))
+                    .and_then(|uses| uses.split_whitespace().next())
+                    .is_some_and(|uses| uses.split('@').next() == Some(name))
+            })
+            .unwrap_or_else(|| panic!("missing action step {name}"));
+        let next = job[at + 1..].iter().position(|line| line.starts_with("      - "));
+        &job[at..next.map_or(job.len(), |next| at + 1 + next)]
+    };
+    let lint = action_step("./.github/actions/rust-workspace-lint");
+    assert!(
+        under(lint, "with")
+            .contains(&"          results: ${{ runner.temp }}/workspace-lint-results/rust-workspace-lint")
+    );
+    let upload = action_step("actions/upload-artifact");
+    assert!(upload.contains(&"        if: ${{ !cancelled() }}"), "{upload:?}");
+    let inputs = under(upload, "with");
+    assert!(
+        inputs.contains(&"          name: test-results-rust-workspace-lint"),
+        "{inputs:?}"
+    );
+    assert!(
+        inputs.contains(&"          path: ${{ runner.temp }}/workspace-lint-results"),
+        "{inputs:?}"
+    );
+}
+
+// The shared action keeps the results of the steps it reached and the exit status of the step that stopped it.
+#[test]
+fn workspace_lint_checks_the_whole_workspace_and_reports_the_steps_it_ran() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let action = root().join(".github/actions/rust-workspace-lint");
+    let action_text = read(&action.join("action.yml"));
+    let scripts = scripts(&action_text);
+    let [(_, script)] = scripts.as_slice() else {
+        panic!("one script for the shared check: {scripts:?}");
+    };
+    assert_eq!(script, "python3 -I \"$GITHUB_ACTION_PATH/lint.py\"");
+    assert!(action_text.contains("LINT_RESULTS: ${{ inputs.results }}"));
+
+    let dir = tempfile::tempdir().expect("a checkout");
+    let checkout = dir.path().join("checkout");
+    for path in ["ci", "client", "crates/page/src", "crates/support/src"] {
+        std::fs::create_dir_all(checkout.join(path)).expect("a directory");
+    }
+    std::fs::copy(root().join("ci/fast_lint.py"), checkout.join("ci/fast_lint.py")).expect("the page helper");
+    std::fs::write(
+        checkout.join("Cargo.toml"),
+        "[workspace]\nmembers = ['crates/page', 'crates/support']\n",
+    )
+    .unwrap();
+    for name in ["page", "support"] {
+        let member = checkout.join("crates").join(name);
+        std::fs::write(
+            member.join("Cargo.toml"),
+            format!("[package]\nname = '{name}'\nversion = '0.1.0'\n"),
+        )
+        .unwrap();
+        std::fs::write(member.join("src/lib.rs"), "pub const VERSION: u8 = 1;\n").unwrap();
+    }
+    let changed = "crates/support/src/lib.rs";
+    git_in(&checkout, &["init", "-q"]);
+    git_in(&checkout, &["add", "."]);
+    git_in(&checkout, &["commit", "-qm", "Base"]);
+    let base = git_in(&checkout, &["rev-parse", "HEAD"]);
+    std::fs::write(checkout.join(changed), "pub const VERSION: u8 = 2;\n").unwrap();
+    git_in(&checkout, &["commit", "-qam", "Change the support crate"]);
+    assert_eq!(git_in(&checkout, &["diff", "--name-only", &base, "--"]), changed);
+
+    let tool = r#"#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$CALLS"
+if [ "$1" = "$FAIL_STEP" ]; then exit 7; fi
+"#;
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for name in ["cargo", "npm"] {
+        let path = bin.join(name);
+        std::fs::write(&path, tool).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("a PATH"));
+    let cases = [("pass", 0, 3), ("fmt", 7, 1), ("run", 1, 2), ("clippy", 7, 3)];
+    // Run the action's entry point for each case in one interpreter. Each case has its own output and exit status.
+    let exercise = r#"
+import os
+import runpy
+import sys
+from pathlib import Path
+
+action = Path(os.environ["GITHUB_ACTION_PATH"]) / "lint.py"
+temp = Path(os.environ["RUNNER_TEMP"])
+for case in sys.argv[1:]:
+    output = temp / case
+    output.mkdir()
+    os.environ["FAIL_STEP"] = case
+    os.environ["CALLS"] = str(output / "calls")
+    os.environ["LINT_RESULTS"] = str(output / "rust-workspace-lint")
+    try:
+        runpy.run_path(str(action), run_name="__main__")
+    except SystemExit as ended:
+        (output / "status").write_text(str(ended.code), encoding="utf-8")
+"#;
+    let ended = Command::new("python3")
+        .args(["-I", "-c", exercise])
+        .args(cases.iter().map(|(case, ..)| *case))
+        .current_dir(&checkout)
+        .env("GITHUB_ACTION_PATH", &action)
+        .env("RUNNER_TEMP", dir.path())
+        .env("PATH", &path)
+        .env("LINT_BASE", &base)
+        .output()
+        .expect("the action runs");
+    assert!(ended.status.success(), "{ended:?}");
+
+    let expected = [
+        ("format", "cargo fmt --all --check"),
+        ("page build", "npm run build"),
+        (
+            "clippy",
+            "cargo clippy --workspace --all-targets --locked -- -D warnings",
+        ),
+    ];
+    for (case, status, count) in cases {
+        let output = dir.path().join(case);
+        assert_eq!(read(&output.join("status")), status.to_string(), "{case}: {ended:?}");
+        let calls = read(&output.join("calls"));
+        assert_eq!(
+            calls.lines().collect::<Vec<_>>(),
+            expected[..count].iter().map(|(_, call)| *call).collect::<Vec<_>>()
+        );
+        let report = read(&output.join("rust-workspace-lint/rust-workspace-lint.seconds.csv"));
+        let mut rows = report.lines();
+        assert_eq!(rows.next(), Some("command,step,unit,seconds"));
+        for (step, _) in &expected[..count] {
+            let row = rows.next().expect("a row for the step");
+            let seconds = row
+                .strip_prefix(&format!("rust-workspace-lint,{step},,"))
+                .expect("the command and step");
+            assert!(
+                seconds
+                    .parse::<f64>()
+                    .is_ok_and(|seconds| seconds.is_finite() && seconds >= 0.0)
+            );
+        }
+        assert_eq!(rows.next(), None, "only the steps that ran");
+    }
+}
+
 /// Where a job of ci.yml names its results (`RESULTS`, in the step that names them) and the path its upload takes.
 fn results_and_upload(text: &str, job: &str, artifact: &str) -> (String, String) {
     let jobs = block(text, "jobs");
@@ -884,6 +1091,19 @@ fn run_script(script: &str, dir: &Path, env: &[(&str, &str)]) -> String {
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let ended = Command::new("git")
+        .args(["-c", "user.name=Someone", "-c", "user.email=someone@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git starts");
+    let said = String::from_utf8_lossy(&ended.stderr);
+    assert!(ended.status.success(), "git {args:?}: {said}");
+    String::from_utf8_lossy(&ended.stdout).trim().to_string()
 }
 
 // Every name given goes to the command that runs the Rust tests, which says which are no Rust test's for the page's
@@ -1609,6 +1829,7 @@ fn every_script_of_the_workflows_parses() {
         ("build.yml", 4),
         ("work-builds.yml", 1),
         ("../actions/hosted/action.yml", 4),
+        ("../actions/rust-workspace-lint/action.yml", 1),
     ];
     for (file, least) in counts {
         let found = scripts(&workflow(file));
@@ -1650,18 +1871,7 @@ fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
     std::fs::create_dir_all(dir.join("harness/ci")).expect("a directory");
     let harness = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ci/measure.py");
     std::fs::copy(&harness, dir.join("harness/ci/measure.py")).expect("the harness");
-    let git = |args: &[&str]| {
-        let ended = Command::new("git")
-            .args(["-c", "user.name=Someone", "-c", "user.email=someone@example.com"])
-            .args(["-c", "commit.gpgsign=false"])
-            .args(args)
-            .current_dir(&candidate)
-            .output()
-            .expect("git starts");
-        let said = String::from_utf8_lossy(&ended.stderr);
-        assert!(ended.status.success(), "git {args:?}: {said}");
-        String::from_utf8_lossy(&ended.stdout).trim().to_string()
-    };
+    let git = |args: &[&str]| git_in(&candidate, args);
     git(&["init", "-q", "-b", "main"]);
     let writes = |name: &str| {
         format!(
@@ -2628,19 +2838,22 @@ fn check_names_the_jobs_that_did_not_pass_whether_or_not_the_callers_name_stands
         {{"id":2,"name":"{prefix}tree","conclusion":"success"}},
         {{"id":3,"name":"{prefix}page","conclusion":"success"}},
         {{"id":4,"name":"{prefix}page tests","conclusion":"cancelled"}},
-        {{"id":5,"name":"{prefix}lint","conclusion":"success"}},
+        {{"id":5,"name":"{prefix}rust-workspace-lint","conclusion":"failure"}},
         {{"id":6,"name":"{prefix}test","conclusion":"failure"}},
         {{"id":7,"name":"{prefix}check","conclusion":null,"status":"in_progress"}}]}}"#
         )
     };
-    for (prefix, shown) in [("", "page tests, test"), ("ci / ", "ci / page tests, ci / test")] {
+    for (prefix, shown) in [
+        ("", "page tests, rust-workspace-lint, test"),
+        ("ci / ", "ci / page tests, ci / rust-workspace-lint, ci / test"),
+    ] {
         std::fs::write(dir.path().join("jobs.json"), list(prefix)).unwrap();
         let env = [
             ("SCOPE", "success"),
             ("TREE", "success"),
             ("PAGE", "success"),
             ("PAGE_TESTS", "success"),
-            ("LINT", "success"),
+            ("LINT", "failure"),
             ("TEST", "failure"),
             ("TREE_ONLY", "false"),
             ("BASH_ENV", gh.to_str().unwrap()),

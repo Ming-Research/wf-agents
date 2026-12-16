@@ -420,6 +420,51 @@ async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check
     }
 }
 
+// A change lint pass leaves the lot's search step unjudged when it needs the workspace lint result.
+#[tokio::test]
+async fn a_search_missing_the_failed_workspace_check_runs_the_full_workflow() {
+    let workspace = "rust-workspace-lint";
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().unwrap().fast.checks.push(workspace.to_string());
+    });
+    let first = hub.committed().await;
+    let tail = commit(&hub.place().dir, "two.txt", "Two.\n");
+    let green = || Some(("test-results", fast::junit_green()));
+    hub.github()
+        .of_workflow("ci.yml", &tail, vec![check(workspace, red()), passed("test")], green());
+    hub.github()
+        .of_workflow("fast.yml", &tail, vec![check(workspace, red())], None);
+    hub.github()
+        .of_workflow("fast.yml", &hub.main_on_github(), vec![passed(workspace)], None);
+    hub.github().of_workflow(
+        "fast.yml",
+        &first,
+        vec![passed("lint"), check(workspace, Outcome::Skipped)],
+        None,
+    );
+    hub.github()
+        .of_workflow("ci.yml", &first, vec![passed(workspace), passed("test")], green());
+
+    let judged = lot_judged(&hub, &[first.clone(), tail], hub.round()).await;
+    assert_eq!(judged.red.map(|(at, _)| at), Some(1));
+    let on_first: Vec<_> = runs(&hub)
+        .into_iter()
+        .filter(|(_, head, ..)| head == &first)
+        .map(|(workflow, _, tests, checks)| (workflow, tests, checks))
+        .collect();
+    assert_eq!(
+        on_first,
+        [
+            (
+                "fast.yml".to_string(),
+                String::new(),
+                "[\"rust-workspace-lint\"]".to_string()
+            ),
+            ("ci.yml".to_string(), String::new(), String::new()),
+        ]
+    );
+}
+
 // A lot of four whose last commit fails by the full workflow `slow.yml` alone, a job of it red with nothing of its own
 // to explain it, red again when run again, and green on main's head: each commit the search judges runs `slow.yml`
 // alone, run again where it is red again, and never `ci.yml`, which passed. Fails where a step runs a workflow that did
@@ -632,15 +677,13 @@ async fn the_whole_check_judges_a_step_whose_run_gave(results: &str) {
             call_of(&hub, asking, &commits[0], runs, workflow, named),
         )
     };
-    // The run again of the whole check runs the test that failed beside the checks the fast workflow runs by name, which
-    // the project declares as `lint`; the step's own run names the test alone.
-    let lint = ["lint"];
+    // The search and the retry both name only the failed test, under separate calls.
     assert_eq!(
         on_first,
         [
             call(Runs::Search, "fast.yml", Some(fast::named(&["tools::tests::b"], &[]))),
             call(Runs::Own, "ci.yml", None),
-            call(Runs::Own, "fast.yml", Some(fast::named(&["tools::tests::b"], &lint)))
+            call(Runs::Own, "fast.yml", Some(fast::named(&["tools::tests::b"], &[])))
         ]
     );
     // What those runs were asked to run, read from the dispatches themselves and not from the call's own builder.
@@ -654,7 +697,7 @@ async fn the_whole_check_judges_a_step_whose_run_gave(results: &str) {
         [
             ("fast.yml".to_string(), b.clone(), String::new()),
             ("ci.yml".to_string(), String::new(), String::new()),
-            ("fast.yml".to_string(), b, "[\"lint\"]".to_string()),
+            ("fast.yml".to_string(), b, String::new()),
         ]
     );
 }

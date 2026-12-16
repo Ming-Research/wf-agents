@@ -441,6 +441,10 @@ A step that the commands got by taking one count of processor time from another 
 the kernel counts in ticks; it is written as nothing, because the engine refuses a file with a number under nothing as a
 whole, and a step that ran is not left out for it.
 
+The fast `rust-workspace-lint` job reports its steps in `rust-workspace-lint/rust-workspace-lint.seconds.csv`
+in `test-results-rust-workspace-lint`. It includes the steps that ran before the job ended and uses
+`rust-workspace-lint` as its command name so the workspace and change-based lint have separate histories.
+
 Requests differ in what they change and which tests they name, so a request's total is not what finds the merge that made a step slower (the next section says what it is compared for). Only a step whose
 seconds do not depend on the tests named is written (the run of the tests themselves is each test's own time, in the
 JUnit), and it is compared with the same step of the same project on the same machine, for the compiling and the linking
@@ -477,9 +481,9 @@ the command, the commit of main each was measured at. Each commit is a reading o
 time and the work whose merge made it, in the table of the runs, beside those of the works but with no work (a reading of
 main); the machine is the one the job that reported it ran on. A step is judged by the one history of the same project,
 machine, command, step and unit, of whichever kind of run read it, so that the readings of `whole-rebuild` and those of
-`rust`, `page` and `lint` share none. A rise at a commit no work merged is said too, with no work, and `wait` lists it. A
-workflow whose run failed after it measured some commits keeps the rows it uploaded, since what was measured is kept
-whatever the red says of the rest, and a run whose seconds cannot be read is said by the reading of the workflow, which names
+`rust`, `page`, `lint` and `rust-workspace-lint` share none. A rise at a commit no work merged is said too, with no work,
+and `wait` lists it. A workflow whose run failed after it measured some commits keeps the rows it uploaded, since what
+was measured is kept whatever the red says of the rest, and a run whose seconds cannot be read is said by the reading of the workflow, which names
 the run and why, until a later run is read.
 
 This is not measured yet: no request has been read in this way. The groups may hold too few requests for their median to

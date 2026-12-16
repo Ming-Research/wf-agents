@@ -1,0 +1,17 @@
+name: Rust workspace lint
+description: Check Rust formatting and Clippy for the whole workspace
+
+inputs:
+  results:
+    description: Directory for the step seconds, when the fast workflow asks for them
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Check the Rust workspace
+      shell: bash
+      env:
+        LINT_RESULTS: ${{ inputs.results }}
+      run: python3 -I "$GITHUB_ACTION_PATH/lint.py"

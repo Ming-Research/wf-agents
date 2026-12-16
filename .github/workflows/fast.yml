@@ -21,15 +21,14 @@ name: fast
 # given to the two commands by their option `--also`, and only where the commit has the option and the script of the
 # groups the command that lists them (the workflow of main runs older commits too); the engine says of such a test, as
 # of any test the run reports that no name names, what did not pass. The lint, when named, is `ci/fast_lint.py`, which
-# checks only what the change needs.
+# checks only what the change needs. `rust-workspace-lint` runs the same checks as the full workflow's job of that name.
 #
 # The tests job uploads what became of each test it ran as JUnit XML, in the artifact `test-results`, which the engine
 # reads (crates/carry/src/host/github/results.rs): each test with its name, its outcome, its time and what a failed one
 # said.
 # Beside the JUnit, each command writes the single-thread seconds of each step it took into a file ending
-# `.seconds.csv` in the directory of its job (`test/rust.seconds.csv`, `test/page.seconds.csv`), and the lint job uploads
-# its own (`lint/lint.seconds.csv`) as the artifact `test-results-lint`, since an artifact is written by one job; the
-# engine reads them all, whichever job wrote them, to judge each step by the history of the same step.
+# `.seconds.csv` in the directory of its job (`test/rust.seconds.csv`, `test/page.seconds.csv`). Each lint job uploads
+# its own file as `test-results-<job>`; the engine reads them with the test artifact.
 # A test program that did not compile is in the JUnit too, as a testsuite with no testcase and an error, and the tests of
 # the other programs still run. The files are in a directory of the artifact named by the job, `test`, so that the
 # engine reads each as the job's: a failed job whose own tests say why is not given the end of its log.
@@ -81,7 +80,7 @@ permissions:
 # request must not cancel.
 
 jobs:
-  # Only when named: the full CI runs it once, at the merge, and a work runs it here while it fixes what that found.
+  # A work asks for this lint while it changes the code.
   lint:
     if: ${{ contains(fromJSON(inputs.checks || '[]'), 'lint') }}
     runs-on: ubuntu-24.04
@@ -117,6 +116,41 @@ jobs:
         with:
           name: test-results-lint
           path: ${{ runner.temp }}/lint-results
+          if-no-files-found: ignore
+
+  rust-workspace-lint:
+    if: ${{ contains(fromJSON(inputs.checks || '[]'), 'rust-workspace-lint') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Supply lint actions for a commit that predates them
+        if: hashFiles('.github/actions/hosted/action.yml') == '' || hashFiles('.github/actions/rust-workspace-lint/action.yml') == ''
+        env:
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          git fetch --depth=1 --no-tags origin "$WORKFLOW"
+          for action in hosted rust-workspace-lint; do
+            if [[ ! -f .github/actions/$action/action.yml ]]; then
+              git restore --source=FETCH_HEAD --worktree -- ":/.github/actions/$action"
+            fi
+          done
+      - uses: ./.github/actions/hosted
+        with:
+          role: lint
+      - uses: ./.github/actions/rust-workspace-lint
+        with:
+          results: ${{ runner.temp }}/workspace-lint-results/rust-workspace-lint
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: test-results-rust-workspace-lint
+          path: ${{ runner.temp }}/workspace-lint-results
           if-no-files-found: ignore
 
   test:
