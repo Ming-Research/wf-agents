@@ -62,6 +62,8 @@ export function actOf(ends: Ends): Act | null {
       return { kind: 'letGo', cell: ends.cell };
     case 'resume':
       return { kind: 'resume' };
+    case 'ownerPause':
+      return { kind: 'resume', ownerWait: ends.pause };
     case 'answer':
     case 'write':
     case 'outside':

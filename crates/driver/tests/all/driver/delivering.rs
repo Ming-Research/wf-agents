@@ -12,7 +12,7 @@ use flow::{Compiled, Has};
 use super::*;
 
 /// The engineer's flow as the repository defines it (`flow/engineer`), compiled against what the engine has for it.
-fn engineer() -> Compiled {
+pub(super) fn engineer() -> Compiled {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
     let source = flow::read(&dir).expect("the engineer's flow is read");
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();

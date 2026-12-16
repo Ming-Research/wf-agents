@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -97,6 +98,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "main_failure_not_current",
             "held_by_engine",
             "held_for_owner",
+            "owner_wait_reference",
             "not_at_limit",
             "limit_removed",
             "limit_removed_many",
@@ -309,6 +311,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "or",
             "waits_on_owner",
             "wait_line",
+            "owner_pause_reference",
             "card",
             "datum",
             "card_empty",
@@ -334,6 +337,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "course_added",
             "course_paused",
             "course_resumed",
+            "course_owner_wait_withdrawn",
             "course_wrote",
             "course_cancelled",
             "course_merged",
@@ -445,6 +449,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "owner_none",
             "exact_wait_open",
             "exact_wait_gone",
+            "exact_wait_withdrawn",
             "exact_wait_unrecognized",
             "exact_wait_unknown",
             "exact_wait_no_state",
@@ -570,6 +575,88 @@ pub const NUMBER_PLACES: &[&str] = &["work", "item", "items", "last"];
 /// engine's deciding and showing read the words of the flow a work runs on.
 pub const WAITS_FILE: &str = "waits.toml";
 
+/// The compatibility snapshot kept with a flow installed from files that predate owner wait withdrawal.
+pub(crate) const OWNER_WAIT_COMPATIBILITY: &str = "agents/compat/owner-wait.toml";
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct OwnerWaitCompatibility {
+    exact_wait_withdrawn: String,
+    course_owner_wait_withdrawn: String,
+    owner_wait_changed: String,
+    cannot_withdraw_owner_wait: String,
+    cannot_release_owner_pause: String,
+}
+
+impl OwnerWaitCompatibility {
+    pub(crate) fn fill_waits(self, waits: &mut Waits) {
+        let refused = &mut waits.refused_why;
+        refused.owner_wait_changed.get_or_insert(self.owner_wait_changed);
+        refused
+            .cannot_withdraw_owner_wait
+            .get_or_insert(self.cannot_withdraw_owner_wait);
+        refused
+            .cannot_release_owner_pause
+            .get_or_insert(self.cannot_release_owner_pause);
+    }
+
+    fn fill_look(self, look: &mut Tool) {
+        look.texts
+            .entry("exact_wait_withdrawn".to_string())
+            .or_insert(self.exact_wait_withdrawn);
+        look.texts
+            .entry("course_owner_wait_withdrawn".to_string())
+            .or_insert(self.course_owner_wait_withdrawn);
+    }
+}
+
+/// Supplies missing compatibility words once, before compiling and keeping an installed flow. A saved flow reads its
+/// snapshot through the same strict readers as its other files and does not consult the binary's shipped copy again.
+pub fn keep_owner_wait_compatibility(source: &mut crate::Source) -> Result<(), String> {
+    let path = format!("../{OWNER_WAIT_COMPATIBILITY}");
+    if source.files.contains_key(&path) {
+        return Ok(());
+    }
+    let lacks_waits = source.files.get(&crate::waits_file()).is_some_and(|text| {
+        crate::strict::text::<Waits>(text).value.is_some_and(|waits| {
+            waits
+                .refused_why
+                .owner_wait_texts()
+                .iter()
+                .any(|(_, text)| text.is_none())
+        })
+    });
+    let lacks_look = source.files.get("../agents/tools/look.toml").is_some_and(|text| {
+        crate::strict::text::<Tool>(text).value.is_some_and(|look| {
+            !look.texts.contains_key("exact_wait_withdrawn") || !look.texts.contains_key("course_owner_wait_withdrawn")
+        })
+    });
+    if lacks_waits || lacks_look {
+        static SHIPPED: LazyLock<Result<String, String>> = LazyLock::new(|| {
+            let waits = crate::strict::text::<Waits>(include_str!("../../../flow/agents/waits.toml"))
+                .whole("shipped agents/waits.toml")?;
+            let mut look = crate::strict::text::<Tool>(include_str!("../../../flow/agents/tools/look.toml"))
+                .whole("shipped agents/tools/look.toml")?;
+            let mut look_text = |key| {
+                look.texts
+                    .remove(key)
+                    .ok_or_else(|| format!("shipped look lacks {key}"))
+            };
+            let refusal = |text: Option<String>, key| text.ok_or_else(|| format!("shipped waits lacks {key}"));
+            let refused = waits.refused_why;
+            let compatibility = OwnerWaitCompatibility {
+                exact_wait_withdrawn: look_text("exact_wait_withdrawn")?,
+                course_owner_wait_withdrawn: look_text("course_owner_wait_withdrawn")?,
+                owner_wait_changed: refusal(refused.owner_wait_changed, "owner_wait_changed")?,
+                cannot_withdraw_owner_wait: refusal(refused.cannot_withdraw_owner_wait, "cannot_withdraw_owner_wait")?,
+                cannot_release_owner_pause: refusal(refused.cannot_release_owner_pause, "cannot_release_owner_pause")?,
+            };
+            toml::to_string(&compatibility).map_err(|why| why.to_string())
+        });
+        source.files.insert(path, SHIPPED.clone()?);
+    }
+    Ok(())
+}
+
 /// `agents/waits.toml`: why a work waits on the owner, and why the engine paused a work as a round of it failed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Waits {
@@ -635,6 +722,9 @@ pub struct RefusedWhy {
     pub no_such_line: String,
     pub not_to_release: String,
     pub not_paused: String,
+    pub owner_wait_changed: Option<String>,
+    pub cannot_withdraw_owner_wait: Option<String>,
+    pub cannot_release_owner_pause: Option<String>,
     pub no_reason_for_the_owner: String,
     pub has_ended_cancelled: String,
     pub has_ended_merged: String,
@@ -664,6 +754,23 @@ pub struct RefusedWhy {
     pub no_one_skipped: String,
     pub not_installed: String,
     pub without_end: String,
+}
+
+impl RefusedWhy {
+    /// The refusal clauses for marked pauses. A flow from before withdrawal may omit them.
+    pub fn owner_wait_texts(&self) -> [(&'static str, Option<&str>); 3] {
+        [
+            ("refused_why.owner_wait_changed", self.owner_wait_changed.as_deref()),
+            (
+                "refused_why.cannot_withdraw_owner_wait",
+                self.cannot_withdraw_owner_wait.as_deref(),
+            ),
+            (
+                "refused_why.cannot_release_owner_pause",
+                self.cannot_release_owner_pause.as_deref(),
+            ),
+        ]
+    }
 }
 
 /// What the engine handed out for a work that the work lacks: `{todo}` of [`PausedWords::stray`].
@@ -4434,10 +4541,20 @@ pub fn read(root: &Path) -> Result<Agents, String> {
 /// from; or says which file is not among them or cannot be read, and why.
 pub fn from_files(root: &Path, held: &Held) -> Result<Agents, String> {
     let from = Reading { root, held };
-    let mut unknown = Vec::new();
-    let read = agents_of(&from, &mut unknown);
-    said_with(unknown, read)
+    let mut faults = Vec::new();
+    // The waits check uses the act declaration even if another agents file cannot be read. Keep its faults here
+    // before those other reads and pass the value on so the tools are read without reporting the act twice.
+    let act = held.get(ACT_TOOL_FILE).and_then(|text| {
+        let read = crate::strict::text::<Tool>(text);
+        faults.extend(read.lines(&root.join(ACT_TOOL_FILE).display().to_string()));
+        read.value
+    });
+    let read = agents_of(&from, act, &mut faults);
+    said_with(faults, read)
 }
+
+/// The act tool's file, relative to the directory holding the flows.
+pub(crate) const ACT_TOOL_FILE: &str = "agents/tools/act.toml";
 
 /// The files a read takes its text from.
 struct Reading<'a> {
@@ -4480,8 +4597,13 @@ impl Reading<'_> {
         }
     }
 
-    /// Each `.toml` file directly in a directory, read into its shape, by its name without `.toml`.
-    fn each<T: DeserializeOwned>(&self, dir: &Path, unknown: &mut Vec<String>) -> Result<BTreeMap<String, T>, String> {
+    /// Each `.toml` file directly in a directory, by its name without `.toml`, except the one already read.
+    fn each<T: DeserializeOwned>(
+        &self,
+        dir: &Path,
+        already_read: Option<&str>,
+        unknown: &mut Vec<String>,
+    ) -> Result<BTreeMap<String, T>, String> {
         let within = self.held_name(dir)?;
         let before = format!("{within}/");
         let names: Vec<&str> = (self.held.keys())
@@ -4496,7 +4618,7 @@ impl Reading<'_> {
             ));
         }
         let mut out = BTreeMap::new();
-        for name in names {
+        for name in names.into_iter().filter(|name| Some(*name) != already_read) {
             out.insert(name.to_string(), self.file(&dir.join(format!("{name}.toml")), unknown)?);
         }
         Ok(out)
@@ -4505,7 +4627,7 @@ impl Reading<'_> {
 
 /// What [`from_files`] reads: every key of a file that its shape does not have goes into `unknown`, and the read goes on
 /// past it, so that the keys of every file are said at once (principle report-all-at-once).
-fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String> {
+fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Result<Agents, String> {
     let root = from.root;
     let at = root.join(AGENTS_DIR);
     let session_file = at.join("session.toml");
@@ -4527,7 +4649,7 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
     }
     let return_file = at.join("return").join("return.toml");
     let returns: Return = from.file(&return_file, unknown)?;
-    let fields: BTreeMap<String, Field> = from.each(&at.join("return").join("fields"), unknown)?;
+    let fields: BTreeMap<String, Field> = from.each(&at.join("return").join("fields"), None, unknown)?;
     let named = (returns.form.outcome.iter())
         .chain(&returns.how_you_return.listed)
         .chain(&returns.how_you_return.reads);
@@ -4537,21 +4659,40 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
             return Err(format!("{}: {what}", return_file.display()));
         }
     }
-    let tools: BTreeMap<String, Tool> = from.each(&at.join("tools"), unknown)?;
+    let mut tools: BTreeMap<String, Tool> = from.each(&at.join("tools"), Some("act"), unknown)?;
+    tools.extend(act.map(|act| ("act".to_string(), act)));
     let act_has = |property| tools.get("act").is_some_and(|act| act.act_property(property));
+    let withdraws_owner_wait = act_has("withdraw_owner_wait");
     for (name, known) in TOOL_TEXTS {
         let Some(tool) = tools.get(*name) else { continue };
         let file = at.join("tools").join(format!("{name}.toml"));
+        let withdrawal_text = |key| {
+            matches!(
+                (*name, key),
+                ("act", "owner_wait_reference")
+                    | (
+                        "look",
+                        "owner_pause_reference" | "course_owner_wait_withdrawn" | "exact_wait_withdrawn"
+                    )
+            )
+        };
         let required = |key| match (*name, key) {
             ("act", "controls_off") => ["account", "hold_before_merge", "new_session"].into_iter().any(act_has),
             ("act", "merge_check_started" | "hold_set_by_someone_else") => act_has("hold_before_merge"),
             ("look", "course_new_session") => act_has("new_session"),
+            _ if withdrawal_text(key) => withdraws_owner_wait,
             _ => true,
         };
         let lacks: Vec<&str> = known
             .iter()
             .copied()
-            .filter(|&key| required(key) && !tool.texts.contains_key(key))
+            .filter(|&key| {
+                required(key)
+                    && tool
+                        .texts
+                        .get(key)
+                        .is_none_or(|text| withdrawal_text(key) && text.trim().is_empty())
+            })
             .collect();
         // A set, so that each text the file gives is looked up in the time of one name, not of all the names.
         let known: BTreeSet<&str> = known.iter().copied().collect();
@@ -4562,6 +4703,13 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
             let (lacks, more) = (lacks.join(", "), more.join(", "));
             let what = format!("[texts] lacks: {lacks}; has what the engine does not say: {more}");
             return Err(format!("{}: {what}", file.display()));
+        }
+    }
+    if from.held.contains_key(OWNER_WAIT_COMPATIBILITY) {
+        let path = root.join(OWNER_WAIT_COMPATIBILITY);
+        let words: OwnerWaitCompatibility = from.file(&path, unknown)?;
+        if let Some(look) = tools.get_mut("look") {
+            words.fill_look(look);
         }
     }
     for (name, tool) in &tools {
@@ -4921,12 +5069,11 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
     })
 }
 
-/// The result of a read of these files, with every unknown key found before it said first: a file that read and had
-/// such keys makes the read fail with all of them, and a fault of another kind is said after them.
-fn said_with<T>(unknown: Vec<String>, read: Result<T, String>) -> Result<T, String> {
-    match (unknown.is_empty(), read) {
+/// The result of a read of these files, with faults found along the way reported before a fault that stopped the read.
+fn said_with<T>(faults: Vec<String>, read: Result<T, String>) -> Result<T, String> {
+    match (faults.is_empty(), read) {
         (true, read) => read,
-        (false, Ok(_)) => Err(unknown.join("; ")),
-        (false, Err(why)) => Err(format!("{}; {why}", unknown.join("; "))),
+        (false, Ok(_)) => Err(faults.join("; ")),
+        (false, Err(why)) => Err(format!("{}; {why}", faults.join("; "))),
     }
 }

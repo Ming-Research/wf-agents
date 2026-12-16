@@ -4,7 +4,7 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::routes::{add_item, get_json, pass, post, running};
+use crate::routes::{add_item, get_json, pass, post, post_as, running, running_on};
 
 /// An item of the trial flow, added paused, depending on none. Added with [`add_item`], it stands under a home of its own,
 /// which has the number before it: the first item is #2, the second #4.
@@ -177,12 +177,14 @@ async fn a_pause_that_waits_on_the_owner_is_one_of_the_works_waits_until_the_own
         post(router, "/api/v1/works/2/acts", &pause).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
+    let record = get_json(router, "/api/v1/works/2/record").await;
+    let pause_at = record["steps"].as_array().unwrap().last().unwrap()["at"].clone();
     assert_eq!(
         waits(&get_json(router, "/api/v1/works/2").await),
         json!([{
             "key": "owner-decides",
             "why": "You paused the work until you decide. Release it after the review?",
-            "ends": { "kind": "resume" },
+            "ends": { "kind": "ownerPause", "pause": pause_at },
         }])
     );
     assert_eq!(
@@ -190,6 +192,221 @@ async fn a_pause_that_waits_on_the_owner_is_one_of_the_works_waits_until_the_own
         (StatusCode::NO_CONTENT, Value::Null)
     );
     assert_eq!(waits(&get_json(router, "/api/v1/works/2").await), json!([]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_overseer_withdraws_the_owner_wait_without_resuming_the_work() {
+    let running = running_on(
+        Box::new(store::Store::in_memory().unwrap()),
+        tempfile::tempdir().unwrap(),
+    );
+    let router = &running.router;
+    add_item(router, &item("Decide which part to build")).await;
+    let acts = "/api/v1/works/2/acts";
+    let page = "/api/v1/works/2";
+    let record = "/api/v1/works/2/record";
+    let attention = |answer: &Value| {
+        answer["lines"].as_array().unwrap().iter().any(|line| {
+            line["kind"] == "forAPerson"
+                && line["of"]["work"] == 2
+                && line["waits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|wait| wait["key"] == "owner-decides")
+        })
+    };
+
+    let asking = json!({ "kind": "pause", "why": "Which part should we build?", "waitsOnOwner": true });
+    assert_eq!(post(router, acts, &asking).await.0, StatusCode::NO_CONTENT);
+    let seen = get_json(router, "/api/v1/attention").await;
+    assert!(attention(&seen));
+    let since = format!("/api/v1/attention?since={}", seen["mark"].as_str().unwrap());
+    let before = get_json(router, record).await;
+    let pause = before["steps"].as_array().unwrap().last().unwrap()["at"]
+        .as_u64()
+        .unwrap();
+    let plain = json!({ "kind": "pause", "why": "Keep it paused until the follow-up work is added." });
+    assert_eq!(post(router, acts, &plain).await.0, StatusCode::NO_CONTENT);
+    let overlaid = get_json(router, page).await;
+    assert_eq!(overlaid["summary"]["waits"][0]["key"], "owner-decides");
+    assert_eq!(overlaid["summary"]["waits"][0]["ends"]["overlaidWhy"], plain["why"]);
+    assert_eq!(overlaid["summary"]["now"]["why"], plain["why"]);
+    assert!(attention(&get_json(router, "/api/v1/attention").await));
+    let unchanged = get_json(router, &since).await;
+    assert!(
+        !attention(&unchanged),
+        "the same marked wait was reported again: {unchanged}"
+    );
+
+    let withdraw = json!({ "kind": "withdrawOwnerWait", "pause": pause });
+    let (status, _) = post_as(router, acts, &withdraw, Some("session:other")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        get_json(router, page).await["summary"]["waits"],
+        overlaid["summary"]["waits"]
+    );
+    let (status, body) = post_as(router, acts, &withdraw, Some("session:overseer")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+    let after = get_json(router, page).await;
+    assert_eq!(after["summary"]["waits"], json!([]));
+    assert_eq!(after["summary"]["paused"], overlaid["summary"]["paused"]);
+    assert_eq!(after["summary"]["now"], overlaid["summary"]["now"]);
+    assert_eq!(after["summary"]["from"], Value::Null);
+    assert!(!attention(&get_json(router, "/api/v1/attention").await));
+    let history = get_json(router, record).await;
+    let steps = history["steps"].as_array().unwrap();
+    assert!(steps.iter().all(|step| step["kind"] != "resumed"));
+    let withdrew = steps.last().unwrap();
+    assert_eq!(withdrew["kind"], "ownerWaitWithdrawn");
+    assert_eq!(withdrew["pause"], pause);
+    assert_eq!(withdrew["actor"], json!({ "Session": "overseer" }));
+    let (status, _) = post_as(router, acts, &json!({ "kind": "resume" }), Some("session:other")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(post(router, acts, &withdraw).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(get_json(router, record).await, history);
+    assert!(
+        history["steps"]
+            .as_array()
+            .unwrap()
+            .contains(before["steps"].as_array().unwrap().last().unwrap())
+    );
+    let (status, body) = post_as(router, acts, &json!({ "kind": "resume" }), Some("session:overseer")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(get_json(router, page).await["summary"]["paused"], Value::Null);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_old_owner_wait_card_cannot_withdraw_or_resume_a_new_wait() {
+    let running = running_on(
+        Box::new(store::Store::in_memory().unwrap()),
+        tempfile::tempdir().unwrap(),
+    );
+    let router = &running.router;
+    add_item(router, &item("Choose the first part")).await;
+    let acts = "/api/v1/works/2/acts";
+    let page = "/api/v1/works/2";
+    let mark = |why: &str| json!({ "kind": "pause", "why": why, "waitsOnOwner": true });
+    assert_eq!(
+        post(router, acts, &mark("Choose the first part.")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let old = get_json(router, page).await["summary"]["waits"][0]["ends"]["pause"].clone();
+    assert!(old.is_u64());
+    let seen = get_json(router, "/api/v1/attention").await;
+    assert_eq!(
+        post_as(
+            router,
+            acts,
+            &mark("Choose the revised first part."),
+            Some("session:planner")
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let newer = get_json(router, page).await["summary"].clone();
+    assert_ne!(old, newer["waits"][0]["ends"]["pause"]);
+    let since = format!("/api/v1/attention?since={}", seen["mark"].as_str().unwrap());
+    let changed = get_json(router, &since).await;
+    assert!(
+        changed["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| { line["of"]["work"] == 2 && line["waits"] == newer["waits"] }),
+        "the replacement mark was not reported: {changed}"
+    );
+    for act in [
+        json!({ "kind": "resume", "ownerWait": old }),
+        json!({ "kind": "withdrawOwnerWait", "pause": old }),
+    ] {
+        assert_eq!(post(router, acts, &act).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(get_json(router, page).await["summary"], newer);
+    }
+
+    let current = newer["waits"][0]["ends"]["pause"].clone();
+    assert_eq!(
+        post(router, acts, &json!({ "kind": "withdrawOwnerWait", "pause": current }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let held = get_json(router, page).await;
+    assert_eq!(held["summary"]["waits"], json!([]));
+    assert_eq!(held["summary"]["paused"], newer["paused"]);
+    assert_eq!(
+        post(router, acts, &mark("Check the final choice.")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let current = get_json(router, page).await["summary"]["waits"][0]["ends"]["pause"].clone();
+    assert_eq!(
+        post(router, acts, &json!({ "kind": "resume", "ownerWait": current }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let resumed = get_json(router, page).await;
+    assert_eq!(resumed["summary"]["waits"], json!([]));
+    assert_eq!(resumed["summary"]["paused"], Value::Null);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pause_reference_belongs_to_its_item_even_when_two_marks_share_a_place() {
+    let running = running_on(
+        Box::new(store::Store::in_memory().unwrap()),
+        tempfile::tempdir().unwrap(),
+    );
+    let router = &running.router;
+    add_item(router, &item("Choose the wording")).await;
+    add_item(router, &item("Choose the title")).await;
+    let mark = json!({ "kind": "pause", "why": "Choose the draft.", "waitsOnOwner": true });
+    let maker = Some("session:planner");
+    let mut places = Vec::new();
+    for work in ["/api/v1/works/2", "/api/v1/works/4"] {
+        assert_eq!(
+            post_as(router, &format!("{work}/acts"), &mark, maker).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let record = get_json(router, &format!("{work}/record")).await;
+        let pause = record["steps"].as_array().unwrap().last().unwrap();
+        assert_eq!(pause["kind"], "paused");
+        places.push(pause["at"].as_u64().expect("the pause has a recorded place"));
+    }
+    let pause = places[0];
+    assert_eq!(pause, places[1]);
+    let first = get_json(router, "/api/v1/works/2").await;
+    let second = get_json(router, "/api/v1/works/4").await;
+
+    let withdrawal = json!({ "kind": "withdrawOwnerWait", "pause": pause, "item": 2 });
+    let (status, body) = post_as(router, "/api/v1/works/2/acts", &withdrawal, maker).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "the maker can withdraw its own mark: {body}"
+    );
+    let (status, body) = post_as(router, "/api/v1/works/4/acts", &withdrawal, maker).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "cross-item withdrawal: {body}"
+    );
+    assert_eq!(
+        body["error"],
+        "The owner wait reference is for item #2. This work is for item #4."
+    );
+    assert_eq!(get_json(router, "/api/v1/works/4").await["summary"], second["summary"]);
+
+    let old_card = json!({ "kind": "resume", "ownerWait": pause });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &old_card).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let withdrawn = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(withdrawn["summary"]["waits"], json!([]));
+    assert_eq!(withdrawn["summary"]["paused"], first["summary"]["paused"]);
+    assert_eq!(withdrawn["summary"]["now"], first["summary"]["now"]);
 }
 
 // A pause waits for an item until that item has merged or been cancelled. An item cancelled and then reopened has not

@@ -1300,24 +1300,79 @@ pub fn engine_hold_before(records: &Records, before: Option<Seq>) -> Option<&Pau
     Some(records.pauses.at(held))
 }
 
-/// The pause that waits on the owner and holds the work, beneath any pause made after it: of the pauses since the work
-/// was last let on, the latest that waits on the owner ([`Pause::waits_on_owner`]). None where none does since. As with
-/// the engine's hold, a letting on lifts every pause that stands, so a pause made over this one does not lift it.
+/// The latest marked pause since release. It reserves release to the owner or overseer, even after its request was
+/// withdrawn. For a request that still stands, use [`owner_wait_before`].
 pub fn owner_hold(records: &Records) -> Option<&Pause> {
     owner_hold_before(records, None)
 }
 
-/// The pause that waits on the owner and holds the work ([`owner_hold`]), on the records as they stood before the place
-/// `before`, or as they stand where none is given: read back from the latest pause before it, as far as the last
-/// letting on, through the index kept of the records.
-/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
+/// The marked pause that reserves release ([`owner_hold`]), as of a historical boundary or the latest entry. The index
+/// holds only marked pauses and releases for this lookup, so ordinary pauses over the mark are never read here.
 pub fn owner_hold_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
-    let held = records.with_index(|index, _, _| {
-        let read = pauses_read(records, index, before);
-        let mut since = (read.iter().rev().copied()).take_while(|&i| records.pauses.at(i).paused);
-        since.find(|&i| records.pauses.at(i).waits_on_owner)
+    let position = records.with_index(|index, _, _| {
+        let changes = index.owner_pause_changes();
+        let end = match before {
+            Some(before) => changes.partition_point(|&i| records.pauses[i].at < before),
+            None => changes.len(),
+        };
+        changes.get(end.checked_sub(1)?).copied()
     })?;
-    Some(records.pauses.at(held))
+    let latest = &records.pauses[position];
+    latest.paused.then_some(latest)
+}
+
+/// The marked pause containing the current request, read at a historical boundary when one is given.
+pub fn owner_wait_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
+    let marked = owner_hold_before(records, before)?;
+    last_owner_wait_withdrawal(records, before)
+        .is_none_or(|e| e.pause < marked.at)
+        .then_some(marked)
+}
+
+/// The recorded marked pause at this place, including a mark that no longer stands.
+pub fn owner_wait_at(records: &Records, at: Seq) -> Option<&Pause> {
+    let position = records.with_index(|index, _, _| {
+        let pauses = index.pauses();
+        pauses
+            .get(pauses.partition_point(|&i| records.pauses.at(i).at < at))
+            .copied()
+    })?;
+    let pause = records.pauses.at(position);
+    (pause.at == at && pause.waits_on_owner).then_some(pause)
+}
+
+/// Whether the recorded withdrawal names this particular request.
+pub fn owner_wait_was_withdrawn(records: &Records, at: Seq) -> bool {
+    let entries = &records.owner_wait_withdrawals;
+    // Each withdrawal ends the current request. The next request must be marked at a later place.
+    entries
+        .get(entries.partition_point(|e| e.pause < at))
+        .is_some_and(|e| e.pause == at)
+}
+
+/// Whether a marked request ended by resume, replacement or withdrawal.
+pub fn owner_wait_ended(records: &Records, at: Seq) -> bool {
+    records.resumed_at().is_some_and(|resumed| resumed > at)
+        || owner_hold(records).is_some_and(|marked| marked.at > at)
+        || last_owner_wait_withdrawal(records, None).is_some_and(|e| e.pause >= at)
+}
+
+fn last_owner_wait_withdrawal(records: &Records, before: Option<Seq>) -> Option<&crate::records::OwnerWaitWithdrawal> {
+    let entries = &records.owner_wait_withdrawals;
+    if entries.is_empty() {
+        return None;
+    }
+    if records.with_index(|index, _, _| index.orderly()) {
+        let end = match before {
+            Some(before) => entries.partition_point(|e| e.at < before),
+            None => entries.len(),
+        };
+        return entries.get(end.checked_sub(1)?);
+    }
+    entries
+        .iter()
+        .filter(|e| before.is_none_or(|before| e.at < before))
+        .max_by_key(|e| e.at)
 }
 
 /// The positions of the pauses and lettings on before the place `before`, or of them all where none is given, in the

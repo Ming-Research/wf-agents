@@ -16,7 +16,7 @@ use decide::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{AskOption, Asks, RuleSetFile, Tree, Waits};
+use crate::agents::{AskOption, Asks, RuleSetFile, Tool, Tree, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, BlockPage, CELLS_DIR, CardFileEntry, CardPart, CellFile, ChangedBy, DATA_DIR,
@@ -1503,6 +1503,46 @@ fn stem(path: &str) -> &str {
     name.strip_suffix(".toml").unwrap_or(name)
 }
 
+/// Faults of the shared waits file, checked even when the files needed for the system prompt cannot be read.
+pub fn waits_faults(source: &Source) -> Vec<Fault> {
+    let mut faults = Vec::new();
+    let _words = read_waits(&source.files, &mut faults);
+    faults
+}
+
+/// Checks the wording in a waits file before compatibility words are filled in. The driver refuses to run a flow
+/// whose entire waits file is absent.
+fn read_waits(files: &BTreeMap<String, String>, faults: &mut Vec<Fault>) -> Option<Waits> {
+    let file = waits_file();
+    let text = files.get(&file)?;
+    let waits: Waits = shape(&file, text, faults)?;
+    let mut missing = waits
+        .refused_why
+        .owner_wait_texts()
+        .map(|(key, text)| text.is_none_or(|text| text.trim().is_empty()).then_some(key))
+        .into_iter()
+        .flatten()
+        .peekable();
+    if missing.peek().is_some() && declares_owner_wait_withdrawal(files) {
+        for key in missing {
+            let what = FaultKind::Unreadable {
+                message: "the required wording must not be empty".to_string(),
+            };
+            faults.push(fault(&file, key, what));
+        }
+    }
+    Some(waits)
+}
+
+/// The declaration in the same source as the waits file. The agents reader records the act file's faults before
+/// reading the other agents files, so it reports them even when one of those files cannot be read.
+fn declares_owner_wait_withdrawal(files: &BTreeMap<String, String>) -> bool {
+    files
+        .get(&format!("../{}", crate::agents::ACT_TOOL_FILE))
+        .and_then(|text| crate::strict::text::<Tool>(text).value)
+        .is_some_and(|act| act.act_property("withdraw_owner_wait"))
+}
+
 /// The files of a flow but `flow.toml` and its cells', and those beside the flows it may use, each read into its
 /// shape, with its path, in the order of the paths.
 #[derive(Default)]
@@ -1545,8 +1585,6 @@ impl Files {
                 read.rule_sets = shape(&path, text, faults);
             } else if path == tree_file() {
                 read.tree = shape(&path, text, faults);
-            } else if path == waits_file() {
-                read.waits = shape(&path, text, faults);
             } else if path == asks_file() {
                 read.asks = shape(&path, text, faults);
             } else if let Some(act) = acted_by(&path)
@@ -1554,6 +1592,14 @@ impl Files {
             {
                 read.ending.insert(act.to_string());
             }
+        }
+        read.waits = read_waits(files, faults);
+        let compatibility = format!("../{}", crate::agents::OWNER_WAIT_COMPATIBILITY);
+        if let Some(text) = files.get(&compatibility)
+            && let Some(words) = shape::<crate::agents::OwnerWaitCompatibility>(&compatibility, text, faults)
+            && let Some(waits) = &mut read.waits
+        {
+            words.fill_waits(waits);
         }
         read
     }

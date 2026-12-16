@@ -409,7 +409,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
 | `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The host is read once for the request that asks, off the loop, before its views are worked out: the open pull requests and the branches (one `git ls-remote --heads`) side by side | 16 KB |
 | `main` | Main's head and verdict. The tests, checks and workflows currently failing, with an ID for each failure. The range of merges between the last passing head and the first failing one, and the works waiting for main. Each nightly workflow's latest run and result, including failed jobs, or whether it is turned off on GitHub or not yet due | 16 KB |
-| `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, works paused for the owner to decide, protected changes, cells at their limits, works held after a restart. Given `wait`, checks that exact reference from the waits delivered to the calling run. It says the wait stands, the records confirm it ended, the reference was not delivered, or it cannot yet be checked and why. It includes the current state of the work where it can read it. | 16 KB |
+| `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, works paused for the owner to decide, protected changes, cells at their limits, works held after a restart. The architect's own pause marks include their withdrawal references. The item's `now` part gives its reference when the project list is cut. Given `wait`, checks a delivered reference or a pause mark made by this architect. It says whether that reference still stands, was withdrawn, or otherwise ended, with the current work state and any pause that also holds it. Only a delivered reference counts as progress for the calling run. | 16 KB |
 | `accounts` | The accounts the agents' programs run under, of every program and every project: for each one, its name and the program it was added for, whether it is the one in use, whether the engine may move to it at a usage limit, whether it is at a usage limit and until when, and each window of its usage (how much is used, when it resets, whether calls are refused in it); a program that says no usage is said so, not shown as empty. Read by the Settings page's own function. No credential, and not what kind of credential an account has. The head says which is in use and whether the engine may move at a limit | 16 KB |
 
 The exact owner wait and item views of one request share the engine's reading of what holds work. A write reference
@@ -427,7 +427,7 @@ view's byte limit. When text remains, the view gives only the notice if the shor
 with either the remaining text or one complete character and a continuation. A continuation gives the next byte to
 read.
 
-The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
+The acts, each by name: `add`, `change`, `pause`, `withdraw_owner_wait`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
 `talk`, `observe`, `observations`, `tell`, `close_pull`.
 
 - `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may say what
@@ -497,8 +497,10 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `
   meaning. These are let-ons, not answers: the batch's reason says what the architect saw of the work's progress, and
   the engine tells K1 in `owner_waits` of each work that waits at a limit or an engine pause, or in `happened` while
   the switch is off. A pause that waits on the owner (`pause` or `add` with `waits_on_owner`, its `until` saying what
-  the owner is to decide) is none of these: it counts among what waits on the owner, only the owner or the overseer
-  lets it on, and a `resume` of it in a batch is refused, whatever the switch says. The engine
+  the owner is to decide) counts among what waits on the owner, and its pause is released by the owner or overseer.
+  An architect can withdraw its own obsolete mark with `withdraw_owner_wait` and the reference from `look`, with
+  answering on or off. Withdrawal keeps the pause in force and the item's record shows who withdrew it. A valid
+  decision stays with the owner. The engine
   puts no count on let-ons: the architect may let the same work on each time the engine stops it, and the reasons it
   gives are what the owner reads afterwards to judge whether the spend was worth it.
   A provider safety refusal pauses the work on the first refusal, as any failed round that trying again cannot mend

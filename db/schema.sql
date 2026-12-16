@@ -503,6 +503,18 @@ CREATE TABLE pauses (
     PRIMARY KEY (work, at)
 );
 
+-- A request for the owner to decide was withdrawn, without lifting the pause that made it.
+-- `pause` identifies the marked pause. The actor and time are kept in `acted` and `moments`.
+CREATE TABLE owner_wait_withdrawals (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    pause INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
+    UNIQUE (work, pause),
+    CHECK (at > pause),
+    FOREIGN KEY (work, pause) REFERENCES pauses (work, at)
+);
+
 -- The pause of the work at this place waits for the item of this number to merge or be cancelled: the owner's pause
 -- says the items it is made for, and the work waits no more once each has ended. A pause with no row waits for no item.
 CREATE TABLE pause_waits (

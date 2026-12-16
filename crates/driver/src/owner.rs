@@ -26,9 +26,10 @@ use decide::run::Limit;
 use decide::{BlockId, CellId, Condition, Decision, End, HaltId, Holder, Maker, Records, Seq, TestKind, Waited};
 use flow::Kind;
 use flow::agents::{OwnerWords, fill, sentence};
+use store::ItemNumber;
 use work::{Actor, Halt};
 
-use crate::Kept;
+use crate::{Driver, Kept};
 
 /// The key of the engine's pause.
 pub const PAUSE: &str = "pause";
@@ -40,6 +41,37 @@ pub const LIMIT: &str = "limit";
 pub const AGENTS: &str = "agents";
 /// The key of the engine's pause of the works that were going on as it started, the one wait of the installation.
 pub const BATCH: &str = "batch";
+
+/// The reference of one request made by a marked pause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnerPauseRef {
+    pub item: ItemNumber,
+    pub pause: Seq,
+}
+
+impl std::fmt::Display for OwnerPauseRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/decide/{}", self.item, self.pause.0)
+    }
+}
+
+impl OwnerPauseRef {
+    /// A reference to a marked pause, using the place read by the caller.
+    pub fn new(item: ItemNumber, pause: u64) -> Self {
+        Self {
+            item,
+            pause: Seq(pause),
+        }
+    }
+
+    /// Reads a marked pause reference.
+    pub fn read(text: &str) -> Option<Self> {
+        let (item, pause) = text.split_once("/decide/")?;
+        // default: a place that cannot be read makes this an invalid reference.
+        let pause = pause.parse().ok()?;
+        Some(Self::new(ItemNumber::from_written(item)?, pause))
+    }
+}
 
 /// One thing a work waits on the owner for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +102,8 @@ pub enum Ends {
     /// Lets the work go on, lifting the engine's pause; of the installation's wait, lets every work paused in a batch
     /// go on.
     Resume,
+    /// The owner can resume the work from this pause or withdraw the request that it made.
+    OwnerPause { pause: Seq },
     /// Does what this says, which no control of the page does; the engine sees it done by itself.
     Outside { what: String },
 }
@@ -106,19 +140,28 @@ impl Reach {
 }
 
 /// What an act of the architect can do to this wait of the work, where `answers` says whether the owner has switched on
-/// that the architect answers. Defined here once: [`architect_for_wait`] and the check of a return read it.
-pub(crate) fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
-    if kept.item.project.is_none() || kept.on.stands_at_root() {
+/// that the architect answers, and `withdraws` says whether `act` offers withdrawal.
+fn reach(kept: Kept<'_>, answers: bool, withdraws: bool, ends: &Ends) -> Reach {
+    let Some(project) = kept.item.project.as_deref().filter(|_| !kept.on.stands_at_root()) else {
         return Reach::Untouched;
-    }
+    };
     match ends {
         Ends::Answer { question, .. } => match architect_answer(kept.flow, answers, question) {
             Ok(()) => Reach::Clear,
             Err(AnswerRefusal::OwnersOnly) => Reach::Leave,
             Err(AnswerRefusal::SwitchOff) => Reach::Untouched,
         },
-        // A pause that waits on the owner is theirs alone to lift, and lifting it lifts every pause that holds the work,
-        // the engine's too.
+        // The architect may withdraw its own mark or explain why the owner still needs to decide.
+        Ends::OwnerPause { pause }
+            if withdraws
+                && kept
+                    .work
+                    .acted_for(*pause)
+                    .is_some_and(|acted| acted.by.is_architect_of(project)) =>
+        {
+            Reach::ClearOrLeave
+        }
+        Ends::OwnerPause { .. } => Reach::Untouched,
         Ends::Resume if decide::owner_hold(&kept.work.records).is_some() => Reach::Untouched,
         Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume if answers => Reach::ClearOrLeave,
         Ends::Write { block, .. } if kept.flow.blocks.get(block).is_some_and(flow::Block::architect_writes) => {
@@ -130,10 +173,21 @@ pub(crate) fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
     }
 }
 
-/// The project's architect can end this wait if it can act on the work and the act follows the flow and switch.
-pub fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, ends: &Ends) -> Option<&'a str> {
+impl Driver {
+    /// What the active tool and answering switch let the architect do to this wait.
+    pub(crate) fn owner_wait_reach(&self, kept: Kept<'_>, ends: &Ends) -> Reach {
+        reach(kept, self.architect_answers(), self.withdraw_owner_wait, ends)
+    }
+
+    /// The owner-facing name of the project's architect where the architect can end this wait.
+    pub fn architect_for_wait<'a>(&self, kept: Kept<'a>, ends: &Ends) -> Option<&'a str> {
+        architect_for_wait(kept, self.architect_answers(), self.withdraw_owner_wait, ends)
+    }
+}
+
+fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, withdraws: bool, ends: &Ends) -> Option<&'a str> {
     let project = kept.item.project.as_deref()?;
-    reach(kept, answers, ends).ends().then_some(project)
+    reach(kept, answers, withdraws, ends).ends().then_some(project)
 }
 
 /// Why the project's architect cannot answer this question. The flow names both exceptions to the switch.
@@ -279,7 +333,7 @@ pub fn waits(
     // the owner is to decide, and who made it is said as the record keeps it.
     if pause_holds
         && ended.is_none()
-        && let Some(pause) = decide::owner_hold_before(records, before)
+        && let Some(pause) = decide::owner_wait_before(records, before)
     {
         let by = match kept.work.acted_for(pause.at).map(|acted| &acted.by) {
             Some(Actor::Owner) => words.by_owner.clone(),
@@ -291,7 +345,12 @@ pub fn waits(
         // so a record that has none says what it has, which is nothing beside who paused it.
         let reason = sentence(pause.why.as_deref().unwrap_or_default());
         let why = fill(&words.owner_pause, &[("by", &by), ("reason", &reason)]);
-        push(&mut waits, DECIDES.to_string(), why, Ends::Resume);
+        push(
+            &mut waits,
+            DECIDES.to_string(),
+            why,
+            Ends::OwnerPause { pause: pause.at },
+        );
     }
     if ended.is_some() {
         return waits;
@@ -1146,7 +1205,8 @@ mod tests {
                 waits[0].why,
                 format!("{said} paused the work until you decide. Which account runs the cold build?")
             );
-            assert_eq!(waits[0].ends, Ends::Resume);
+            let pause = decide::owner_hold(&work.records).expect("a marked pause").at;
+            assert_eq!(waits[0].ends, Ends::OwnerPause { pause });
         }
     }
 
@@ -1381,8 +1441,8 @@ mod tests {
             passed: &[],
             work: &work,
         };
-        let reach = reach(kept, answers, ends);
-        (reach, architect_for_wait(kept, answers, ends).is_some())
+        let reach = reach(kept, answers, false, ends);
+        (reach, architect_for_wait(kept, answers, false, ends).is_some())
     }
 
     // What an act of the architect can do to a wait is told once, by how the wait ends, the block it asks for, whether

@@ -47,6 +47,8 @@ export function actionOf(ends: Ends): string {
       return ENDS_WORDS.write.action(ends.block);
     case 'resume':
       return ENDS_WORDS.resume.action;
+    case 'ownerPause':
+      return ENDS_WORDS.ownerPause.action;
     case 'outside':
       return ENDS_WORDS.outside.action;
   }

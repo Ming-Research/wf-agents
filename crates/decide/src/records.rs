@@ -91,6 +91,9 @@ pub struct Lists {
     pub let_go: List<LetGo>,
     /// Each time the work was paused or let on again; the latest says which it is.
     pub pauses: List<Pause>,
+    /// Explicit withdrawals of requests made by marked pauses.
+    #[serde(default, skip_serializing_if = "List::is_empty")]
+    pub owner_wait_withdrawals: List<OwnerWaitWithdrawal>,
     /// Each time the work's item was cancelled, in order. The cancel that stands is [`Records::cancelled`].
     pub cancels: List<Seq>,
     /// Each time the work's item was reopened, each after a cancel, in order: the cancel before it no longer stands.
@@ -194,6 +197,7 @@ adding! {
     answers: Answered => push_answers, extend_answers;
     let_go: LetGo => push_let_go, extend_let_go;
     pauses: Pause => push_pauses, extend_pauses;
+    owner_wait_withdrawals: OwnerWaitWithdrawal => push_owner_wait_withdrawals, extend_owner_wait_withdrawals;
     cancels: Seq => push_cancels, extend_cancels;
     reopens: Seq => push_reopens, extend_reopens;
     outside_merges: OutsideMerge => push_outside_merges, extend_outside_merges;
@@ -260,6 +264,7 @@ impl Records {
         hold(&mut l.answers, place, |e| e.at);
         hold(&mut l.let_go, place, |e| e.at);
         hold(&mut l.pauses, place, |e| e.at);
+        hold(&mut l.owner_wait_withdrawals, place, |e| e.at);
         hold(&mut l.cancels, place, |at| *at);
         hold(&mut l.reopens, place, |at| *at);
         hold(&mut l.outside_merges, place, |e| e.at);
@@ -293,6 +298,7 @@ impl Records {
             && l.answers.held_from() == 0
             && l.let_go.held_from() == 0
             && l.pauses.held_from() == 0
+            && l.owner_wait_withdrawals.held_from() == 0
             && l.cancels.held_from() == 0
             && l.reopens.held_from() == 0
             && l.outside_merges.held_from() == 0
@@ -393,6 +399,7 @@ impl Records {
             answers: kept(&self.answers, |e| e.at, place),
             let_go: kept(&self.let_go, |e| e.at, place),
             pauses: kept(&self.pauses, |e| e.at, place),
+            owner_wait_withdrawals: kept(&self.owner_wait_withdrawals, |e| e.at, place),
             cancels: kept(&self.cancels, |at| *at, place),
             reopens: kept(&self.reopens, |at| *at, place),
             outside_merges: kept(&self.outside_merges, |e| e.at, place),
@@ -425,6 +432,7 @@ impl Records {
             .chain(self.answers.tail_from(0).iter().map(|e| e.at))
             .chain(self.let_go.tail_from(0).iter().map(|e| e.at))
             .chain(self.pauses.tail_from(0).iter().map(|e| e.at))
+            .chain(self.owner_wait_withdrawals.tail_from(0).iter().map(|e| e.at))
             .chain(self.follows.tail_from(0).iter().map(|e| e.at))
             .chain(self.clears.tail_from(0).iter().map(|e| e.at))
             .chain(self.read_marks.tail_from(0).iter().map(|e| e.at))
@@ -1009,10 +1017,18 @@ pub struct Pause {
     /// work, and for a letting on.
     #[serde(default)]
     pub batch: Option<u64>,
-    /// Whether the pause waits on the owner: a person made it for the owner to decide, and `why` says what. The owner
-    /// lifts it, and an architect's act cannot. Always false for the engine's pause and for a letting on.
+    /// Whether the person who made this pause requested an owner decision in `why`. Withdrawal leaves this original
+    /// mark in the record. [`crate::owner_wait_before`] reads the request that still stands. Always false for an
+    /// engine pause or a release.
     #[serde(default)]
     pub waits_on_owner: bool,
+}
+
+/// A marked pause's request was withdrawn without lifting the pause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerWaitWithdrawal {
+    pub at: Seq,
+    pub pause: Seq,
 }
 
 /// Who pauses a work: a person, or the engine itself, as when a round failed or the work spent more than it may. Which

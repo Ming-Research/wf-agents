@@ -63,14 +63,14 @@ pub(super) fn every_kind() -> Records {
                 halt: HaltId(4),
                 run: a,
                 on: None,
-                at: Seq(23),
+                at: Seq(24),
             },
         ]
         .into(),
         held: vec![Held {
             halt: HaltId(3),
             wait: HaltId(4),
-            at: Seq(24),
+            at: Seq(25),
             obstacle: Obstacle::Limit,
         }]
         .into(),
@@ -146,14 +146,14 @@ pub(super) fn every_kind() -> Records {
                 paused: true,
                 at: Seq(16),
                 by: Pauser::Person,
-                why: None,
+                why: Some("Which part should we build?".to_string()),
                 waits_for: Vec::new(),
                 batch: None,
-                waits_on_owner: false,
+                waits_on_owner: true,
             },
             Pause {
                 paused: false,
-                at: Seq(17),
+                at: Seq(18),
                 by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
@@ -162,7 +162,12 @@ pub(super) fn every_kind() -> Records {
             },
         ]
         .into(),
-        cancels: vec![Seq(18)].into(),
+        owner_wait_withdrawals: vec![decide::records::OwnerWaitWithdrawal {
+            at: Seq(17),
+            pause: Seq(16),
+        }]
+        .into(),
+        cancels: vec![Seq(19)].into(),
         questions: vec![Questioned {
             name: "way".to_string(),
             cell: "a".into(),
@@ -170,23 +175,23 @@ pub(super) fn every_kind() -> Records {
             engine: false,
             waits: false,
             withdrawn: false,
-            at: Seq(19),
+            at: Seq(20),
         }]
         .into(),
         answers: vec![Answered {
             question: "way".to_string(),
-            version: Seq(19),
+            version: Seq(20),
             option: 2,
             why: Some("The other way.".to_string()),
-            at: Seq(20),
+            at: Seq(21),
         }]
         .into(),
-        releases: vec![Seq(21)].into(),
+        releases: vec![Seq(22)].into(),
         hurried: vec![Hurried {
             run: a,
             block: "words".into(),
             version: Seq(8),
-            at: Seq(22),
+            at: Seq(23),
         }]
         .into(),
         follows: vec![Follow {
@@ -236,7 +241,7 @@ pub(super) fn every_kind() -> Records {
 }
 
 /// The place of the last entry of [`every_kind`].
-const LAST: u64 = 32;
+const LAST: u64 = 33;
 
 /// The place of every entry of the records, with the list that holds it.
 fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
@@ -258,6 +263,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .chain(of("answers", &r.answers, |e| e.at))
         .chain(of("let_go", &r.let_go, |e| e.at))
         .chain(of("pauses", &r.pauses, |e| e.at))
+        .chain(of("owner_wait_withdrawals", &r.owner_wait_withdrawals, |e| e.at))
         .chain(of("cancels", &r.cancels, |at| *at))
         .chain(of("reopens", &r.reopens, |at| *at))
         .chain(of("outside_merges", &r.outside_merges, |e| e.at))
@@ -295,6 +301,7 @@ pub(super) fn reversed(r: &Records) -> Records {
             answers,
             let_go,
             pauses,
+            owner_wait_withdrawals,
             cancels,
             reopens,
             outside_merges,
@@ -325,6 +332,7 @@ pub(super) fn reversed(r: &Records) -> Records {
         answers.reverse();
         let_go.reverse();
         pauses.reverse();
+        owner_wait_withdrawals.reverse();
         cancels.reverse();
         reopens.reverse();
         outside_merges.reverse();

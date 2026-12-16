@@ -29,6 +29,7 @@ words = '''
   - With `answering` on, `{"new_session": "#n", "line": "..."}` starts the line's next round in a new session.
   - `{"pause": "#n", "until": "...", "waits_for": [...], "waits_on_owner": true}`: with `waits_on_owner`, `until` says
     what the owner is to decide, the pause counts among what waits on the owner, and your `resume` of it is refused.
+    `{"withdraw_owner_wait": "#n/decide/place"}` uses the reference from `look` to withdraw your own mark and keep the pause.
     `{"resume": "#n"}` (also lifts the engine's pause, while the owner has switched on that you answer),
     `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
   - `{"go_on": "#n"}`: lets the work go on past the limit it waits at, a cell's or its run's, while the owner has
@@ -127,7 +128,8 @@ root_flow = "no item is added on the flow {flow}, whose items stand at a root"
 main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
 main_failure_not_current = "that failure is no longer confirmed on your project's main. Read `look main` for a current failure ID"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
-held_for_owner = "{item} is paused for the owner to decide: only the owner lets it on, so tell them in its talk, or ask the overseer to let it on with `tell`"
+held_for_owner = "{item} has a pause only the owner or overseer can release"
+owner_wait_reference = "`{act}` needs the reference of a marked pause, as `look` gives it"
 not_at_limit = "{item} waits at no limit that you let it go on past"
 limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
 limit_removed_many = "{item} would no longer wait at its limit at {cell} after acts {acts} in this batch"
@@ -194,6 +196,7 @@ new_session = { type = "string" }
 line = { type = "string" }
 pause = { type = "string" }
 resume = { type = "string" }
+withdraw_owner_wait = { type = "string" }
 go_on = { type = "string" }
 cancel = { type = "string" }
 reopen = { type = "string" }

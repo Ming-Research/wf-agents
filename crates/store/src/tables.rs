@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::sync::{Arc, OnceLock};
 
-use decide::records::CallProgress;
+use decide::records::{CallProgress, OwnerWaitWithdrawal};
 use decide::{
     Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, Gathered,
     HaltId, Halted, Heard, Held, Hurried, LetGo, List, Map, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn,
@@ -767,6 +767,22 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             waits_on_owner,
         });
     }
+    let withdrawals = rows(
+        db,
+        query!(
+            part,
+            "SELECT at, pause FROM owner_wait_withdrawals WHERE work = ?1 ORDER BY at",
+            End::at("owner_wait_withdrawals"),
+        ),
+        &values,
+        |row| {
+            Ok(OwnerWaitWithdrawal {
+                at: Seq(row.get(0)?),
+                pause: Seq(row.get(1)?),
+            })
+        },
+    )?;
+    r.extend_owner_wait_withdrawals(withdrawals);
     let cancels = rows(
         db,
         query!(
@@ -1772,6 +1788,12 @@ pub(crate) fn save(
     let answers = after("answers", &h.answers, &g.answers, |e| e.at)?;
     let let_go = after("let_go", &h.let_go, &g.let_go, |e| e.at)?;
     let pauses = after("pauses", &h.pauses, &g.pauses, |e| e.at)?;
+    let withdrawals = after(
+        "owner_wait_withdrawals",
+        &h.owner_wait_withdrawals,
+        &g.owner_wait_withdrawals,
+        |e| e.at,
+    )?;
     let follows = after("follows", &h.follows, &g.follows, |e| e.at)?;
     let clears = after("clears", &h.clears, &g.clears, |e| e.at)?;
     let read_marks = after("read_marks", &h.read_marks, &g.read_marks, |e| e.at)?;
@@ -2073,6 +2095,13 @@ pub(crate) fn save(
                 params![w, e.at.0, item],
             )?;
         }
+    }
+    for e in withdrawals {
+        execute(
+            db,
+            "INSERT INTO owner_wait_withdrawals (work, at, pause) VALUES (?1, ?2, ?3)",
+            params![w, e.at.0, e.pause.0],
+        )?;
     }
     for (at, why) in cancels {
         execute(

@@ -31,10 +31,20 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, room: usiz
                 }
                 _ => String::new(),
             };
+            let reference = said
+                .owner_pause_reference(store::ItemNumber(item.number), wait)
+                .map(|reference| format!(" {reference}"))
+                // default: an absent reference gives no withdrawal action for this caller.
+                .unwrap_or_default();
             let named = said.named(item.number, &item.title, item.project.as_deref());
             said.text(
                 "owner_line",
-                &[("named", &named), ("why", wait.why.trim_end()), ("question", &question)],
+                &[
+                    ("named", &named),
+                    ("why", wait.why.trim_end()),
+                    ("question", &question),
+                    ("reference", &reference),
+                ],
             )
         })
         .collect();

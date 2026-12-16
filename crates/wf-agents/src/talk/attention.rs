@@ -6,7 +6,7 @@ use flow::agents::sentence;
 use hyper::Method;
 use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck, Unremarked};
 use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
-use web::works::{Now, Pauser};
+use web::works::{Ends, Now, Pauser, Wait};
 
 use super::present::{self, reason_clause, shared_wait};
 use super::said::{Fit, architect_name, cut_title, duration, excerpt, numbers, utc, who};
@@ -327,17 +327,18 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 _ => String::new(),
             };
             let waited = duration(now.saturating_sub(*since));
-            let project = waits.first().and_then(|wait| wait.architect.as_deref());
-            let same = waits.iter().all(|wait| wait.architect.as_deref() == project);
+            let project = waits.first().and_then(deciding_architect);
+            let same = waits.iter().all(|wait| deciding_architect(wait) == project);
             let why = waits
                 .iter()
                 .map(|wait| {
                     let reason = excerpt(&wait.why, of.work);
-                    if same {
+                    let said = if same {
                         sentence(&reason)
                     } else {
-                        format!("{} ({})", sentence(&reason), wait_makers(wait.architect.as_deref()))
-                    }
+                        format!("{} ({})", sentence(&reason), wait_makers(deciding_architect(wait)))
+                    };
+                    with_withdrawal_notice(said, wait)
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
@@ -632,8 +633,29 @@ fn nightly_unknown(project: &str, workflow: &str, reason: &NightlyReason, since:
     }
 }
 
-/// Who can end a wait, as the engine gives it.
-pub(super) fn wait_makers(project: Option<&str>) -> String {
+/// The architect who can handle a decision, where the engine gives it. An owner pause reserves the decision.
+fn deciding_architect(wait: &Wait) -> Option<&str> {
+    match wait.ends {
+        Ends::OwnerPause { .. } => None,
+        _ => wait.architect.as_deref(),
+    }
+}
+
+/// Who the work waits for, and whether the architect can withdraw the request.
+pub(super) fn wait_makers_line(wait: &Wait) -> String {
+    with_withdrawal_notice(format!("Waiting for {}.", wait_makers(deciding_architect(wait))), wait)
+}
+
+fn with_withdrawal_notice(mut said: String, wait: &Wait) -> String {
+    if matches!(wait.ends, Ends::OwnerPause { .. })
+        && let Some(project) = wait.architect.as_deref()
+    {
+        said.push_str(&format!(" The architect of {project} can withdraw this wait."));
+    }
+    said
+}
+
+fn wait_makers(project: Option<&str>) -> String {
     let owner = who(Some(&service::Actor::Owner));
     match project {
         Some(project) => format!("{owner} or {}", architect_name(project)),
@@ -1467,6 +1489,54 @@ mod tests {
             heed(&line, 3 * hour),
             "Item #1 \"wf-agents\", work W3: the architect of wf-agents asked the overseer 2 things the overseer \
              has not answered, the oldest 2h 00m ago: `wf-agents overseer-messages wf-agents` reads them."
+        );
+    }
+
+    #[test]
+    fn a_wait_line_distinguishes_an_architects_withdrawal_from_the_owners_decision() {
+        let mut line = Line::ForAPerson {
+            of: web::attention::Of {
+                work: 5,
+                item: 40,
+                title: "Greet".to_string(),
+            },
+            since: 0,
+            waits: vec![web::works::Wait {
+                key: "owner-decides".to_string(),
+                why: "Choose a design.".to_string(),
+                architect: Some("trial".to_string()),
+                ends: web::works::Ends::OwnerPause {
+                    pause: 17,
+                    overlaid_why: None,
+                },
+            }],
+            now: Now::Next {
+                cell: "plan".to_string(),
+            },
+        };
+        let said = heed(&line, 0);
+        assert!(said.contains("waits for the owner at plan"), "{said}");
+        assert!(
+            said.contains("The architect of trial can withdraw this wait."),
+            "{said}"
+        );
+        let Line::ForAPerson { waits, .. } = &mut line else {
+            unreachable!()
+        };
+        waits.push(web::works::Wait {
+            key: "limit".to_string(),
+            why: "The round reached its limit.".to_string(),
+            architect: Some("trial".to_string()),
+            ends: web::works::Ends::GoOn { halt: 1 },
+        });
+        let said = heed(&line, 0);
+        assert!(
+            said.contains("Choose a design. (the owner) The architect of trial can withdraw this wait."),
+            "{said}"
+        );
+        assert!(
+            said.contains("The round reached its limit. (the owner or the architect of trial)"),
+            "{said}"
         );
     }
 

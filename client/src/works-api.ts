@@ -570,6 +570,7 @@ export type Ends =
   | { kind: 'write'; block: string; value: string | null }
   /// Lets the work go on, lifting the engine's pause.
   | { kind: 'resume' }
+  | { kind: 'ownerPause'; pause: number; overlaidWhy?: string }
   /// Does what this says, which no control of the page does.
   | { kind: 'outside'; what: string };
 
@@ -1239,6 +1240,7 @@ export type Step =
   | { kind: 'paused'; at: number; time: number; by: Pauser; why: string | null; actor?: Actor | null }
   /// The work was let on again, for this reason where whoever let it on gave one.
   | { kind: 'resumed'; at: number; time: number; actor?: Actor | null; why?: string | null }
+  | { kind: 'ownerWaitWithdrawn'; at: number; time: number; pause: number; actor?: Actor | null }
   /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
   | { kind: 'cancelled'; at: number; time: number; why: string | null; actor?: Actor | null }
   /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
@@ -1609,7 +1611,8 @@ export type Act =
   /// Lets the run at its limit go on, as the engine's own result of this call, which takes no words.
   | { kind: 'goOn'; halt: number }
   | { kind: 'pause' }
-  | { kind: 'resume' }
+  | { kind: 'resume'; ownerWait?: number }
+  | { kind: 'withdrawOwnerWait'; pause: number }
   /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
   | { kind: 'cancel'; why?: string | null }
   /// Answers a version of a question, by its number, taking an option counted from one, and nothing else.
