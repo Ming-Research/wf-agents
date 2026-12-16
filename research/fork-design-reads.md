@@ -81,7 +81,17 @@ and history checks. The native results and the requests to the stand-in had rows
 then 2,001–2,100, then no rows for the unrelated file. Its result said the read failed.
 The stream returned an opening, two read requests and the final answer. The CLI echoed
 both ranges, and the next model requests contained the exact two reply texts. The code
-checked each numbered row in order. It checked byte equality only for the stream replies.
+checked each numbered row in order. It compared full text at the model endpoint. Its check
+of the CLI acknowledgements extracted only the row numbers.
+
+## Checking the complete receipt
+
+Do the CLI acknowledgements preserve the full reply, including the range, file text, cut
+notice and next line? Repeat the stream trial with these parts in each message. Compare
+the decoded text of the user messages on standard output with the sent messages in order.
+Keep the comparison at the endpoint as a separate check. Reject the transport if either
+differs. Reject the check if changing a word of the acknowledged body or removing the
+continuation notice while retaining every numbered row still passes.
 
 ## What to use
 
