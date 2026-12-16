@@ -1278,11 +1278,7 @@ impl At<'_> {
 /// for each cell besides. Going round more often, the deciding code decides without end on these records, which is
 /// refused with what it decided last, rather than the engine holding the process for ever.
 fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effect>) -> Result<(), Refused> {
-    let bound = if flow.name == "plain" {
-        1
-    } else {
-        2 * work.records.started.len() + flow.cells.len() + 2
-    };
+    let bound = 1;
     let mut passes = 0;
     loop {
         let decision = decide_in(&flow.flow, &work.records, at.room);
