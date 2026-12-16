@@ -785,6 +785,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     for (let j = 0; j < motion.length; j++) {
       const [t, active] = motion[j];
       if (t >= until) break;
+      // default: Times are relative to capture. The last count holds until that instant.
       const next = motion[j + 1]?.[0] ?? 0;
       if (!active || next <= from) continue;
       for (let i = Math.max(0, Math.floor((t - origin) / size)); i < buckets.length && buckets[i].from < next; i++) {
