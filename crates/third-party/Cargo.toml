@@ -60,6 +60,7 @@ toml_edit.workspace = true
 tower = { workspace = true, features = ["util"] }
 unicode-width.workspace = true
 uuid.workspace = true
+yaml-rust2.workspace = true
 
 [lints]
 workspace = true
