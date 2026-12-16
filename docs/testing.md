@@ -437,7 +437,12 @@ of each part.
     the program could start, how far it got, and what the stream reports about model calls for the question. When it
     reports no call, whether the model received the question is still unknown. The fork keeps usage from completed
     messages and known calls in unfinished messages, using the same rule at the end of a fork and on recovery. It
-    marks the cost unknown when usage lacks both a reported price and calls it can price. The tool gives the error
+    prices missing costs from the eligible reports available when the engine records the fork's first start, including
+    on account retries. The driver updates compensated sums for each program and model and fits only the models a
+    stream needs. Near a rounding or fit boundary the sums can change a new estimate's amount or availability. The
+    fork marks the cost unknown when neither the stream nor the estimate supplies it. On restart the driver
+    reconstructs the view at each outstanding start, and the carrier stops reading files at the next outstanding
+    start of the same round. The tool gives the error
     it can identify, including an opening message's failure when the question has no result. For a program that can
     fork only at the session's end, the engine refuses where it recorded a later attempt for that session. The tool
     names the requested run and round, the later attempt's existence and the program's limit. The attempt record

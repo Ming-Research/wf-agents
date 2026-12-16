@@ -21,6 +21,13 @@ impl fmt::Display for Fault {
                     "what was said to have come of something to be done for {work}: {failed}"
                 )
             }
+            Fault::RecoveredForkNotKept { work, run, round, n } => {
+                write!(
+                    f,
+                    "the charge for recovered fork {n} of round {round} of run {} of {work} was not saved",
+                    run.0
+                )
+            }
             Fault::Stray { todo, missing } => {
                 let what = match missing {
                     Missing::Work => "a work it does not hold".to_string(),

@@ -604,6 +604,8 @@ pub struct Driver {
     /// The version installed of each flow, by its name.
     flows: BTreeMap<String, Installed>,
     works: Works,
+    /// The outstanding forks reconstructed during this opening, handed to recovery once.
+    fork_recovery: Vec<history::ForkRecovery>,
     /// The work of each item.
     of_item: BTreeMap<ItemNumber, WorkNumber>,
     /// Of each item some item stopped depending on, and the project of the item that stopped, the latest time an item
@@ -1289,8 +1291,8 @@ enum Writing {
 
 /// Why a step of a work did not go through.
 enum StepFailed {
-    /// The engine's loop refused what happened. The work in memory is the work as the store keeps it, nothing that was
-    /// done to it for this being left.
+    /// The engine's loop refused what happened or could not update the work after saving it. The work in memory is
+    /// the work as the store keeps it.
     Refused(Refused),
     /// The store did not take the work as the engine held it, because it differs from the rows the store keeps or has
     /// a value that cannot be written, for this reason: nothing of it was saved, and the store is sound. The work in
@@ -1582,9 +1584,9 @@ pub enum Failed {
     NoSuchWork(WorkNumber),
     /// The driver was given no flow of this name. Nothing was changed.
     NoSuchFlow(String),
-    /// What happened cannot have happened to the work, or what was to be written for a new item cannot be written,
-    /// for this reason, which `said` tells as the words beside the flow do ([`refused_clause`]): the same words as the
-    /// pause of a work that refused what a carrier gave. Nothing was changed.
+    /// The work refused the change or the driver could not update its view after saving it. `said` gives the reason
+    /// in the words beside the flow ([`refused_clause`]), as when pausing a work that refused what a carrier gave.
+    /// If the refusal preceded the save, nothing was changed.
     Refused { refused: Refused, said: String },
     /// The store did not take the work as the engine held it, for this reason, and nothing of what was asked was kept:
     /// the work is as the store keeps it.
@@ -1788,6 +1790,7 @@ impl Driver {
             store,
             flows: by_name,
             works: Works::default(),
+            fork_recovery: Vec::new(),
             of_item: BTreeMap::new(),
             released: BTreeMap::new(),
             mains: Mains::new(),
@@ -1963,6 +1966,7 @@ impl Driver {
                 let passed = versions::passed(&work, &outlines);
                 let number = head.number;
                 // A work whose records the engine cannot hold is held at fault, and the others go on.
+                let mut forks = history::ForkRecovery::of_work(number, &work);
                 let (held, refused) = Held::opened(
                     head,
                     item,
@@ -1970,8 +1974,9 @@ impl Driver {
                     on,
                     passed,
                     work,
-                    (driver.policy.as_ref(), Some(driver.launched.id)),
+                    (driver.policy.as_ref(), Some(driver.launched.id), &mut forks),
                 );
+                driver.fork_recovery.extend(forks);
                 if moved && held.on.installed() {
                     moved_items.insert(held.item.number);
                     anew.insert(number);
@@ -4258,6 +4263,23 @@ impl Driver {
     /// of the work's whole life without reading every round. None for a work the driver does not hold.
     pub fn tally(&self, work: WorkNumber) -> Option<&history::Tally> {
         self.works.get(&work).map(|held| &held.tally)
+    }
+
+    /// Takes the unfinished forks and their price views prepared at opening.
+    pub fn take_fork_recovery(&mut self) -> Vec<history::ForkRecovery> {
+        std::mem::take(&mut self.fork_recovery)
+    }
+
+    /// The price reports available when a fork of this round begins.
+    pub fn fork_prices(&self, work: WorkNumber, run: decide::RunId, round: usize) -> prices::ForkPrices {
+        self.works
+            .get(&work)
+            .and_then(|held| {
+                let tried = held.tally.last_try(&held.work, run, round)?;
+                Some(held.tally.fork_prices(&tried.on.program))
+            })
+            // default: a round without a recorded program has no reports to use.
+            .unwrap_or_default()
     }
 
     /// What a work whose flow never ends spent over the 24 hours to `now`, against what it usually spends in 24 hours
@@ -7377,14 +7399,13 @@ impl Held {
         on: On,
         passed: Vec<Arc<flow::Outline>>,
         work: Work,
-        (policy, launch): (Option<&Policy>, Option<LaunchId>),
+        (policy, launch, forks): (Option<&Policy>, Option<LaunchId>, &mut [history::ForkRecovery]),
     ) -> (Held, Option<Refused>) {
         let mut held = Held::bare(head, item, flow, on, passed, work, launch);
-        match held.update(policy) {
+        match held.update_with_fork_starts(policy, forks) {
             Ok(()) => (held, None),
             Err(refused) => {
-                let kept = held.work.clone();
-                held.hold_at_fault(kept, policy);
+                held.finish_holding_at_fault();
                 (held, Some(refused))
             }
         }
@@ -7449,7 +7470,11 @@ impl Held {
         self.tally = history::Tally::default();
         self.words = news::Words::default();
         self.card = news::Card::default();
-        self.tally_up(policy);
+        self.tally_up(policy, &mut []);
+        self.finish_holding_at_fault();
+    }
+
+    fn finish_holding_at_fault(&mut self) {
         self.standing = Standing::AtFault;
         self.stalled = false;
         self.limited = None;
@@ -7585,13 +7610,13 @@ impl Held {
     /// gives its session line. To report a cell on the installed version, [`cell_now`] maps its ID through renumberings
     /// since the work's current version. The policy set when the driver opens supplies the model names. This also
     /// catches up the work's words and card news ([`news::Words`], [`news::Card`]).
-    fn tally_up(&mut self, policy: Option<&Policy>) {
+    fn tally_up(&mut self, policy: Option<&Policy>, forks: &mut [history::ForkRecovery]) {
         tally_up(
             &mut self.tally,
             &self.flow,
             (&self.on, &self.passed),
             &self.work,
-            policy,
+            (policy, forks),
         );
         let kept = Kept {
             head: &self.head,
@@ -7611,6 +7636,14 @@ impl Held {
     /// and catches up the tally of its rounds and its rounds as the waits every work shares read them, as it grew, and
     /// gives it a new revision: how it stands by its end alone where no flow decides it now.
     fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
+        self.update_with_fork_starts(policy, &mut [])
+    }
+
+    fn update_with_fork_starts(
+        &mut self,
+        policy: Option<&Policy>,
+        forks: &mut [history::ForkRecovery],
+    ) -> Result<(), Refused> {
         // The walk of the records with nothing held back, which says how the work stands and how it stands as to its
         // lot's check: none of a work that no flow decides now.
         let decision = self
@@ -7624,7 +7657,7 @@ impl Held {
             // default: a work that has not ended is decided above.
             (None, None) => (Standing::Going, false, None, None),
         };
-        self.tally_up(policy);
+        self.tally_up(policy, forks);
         // A round whose cell the version the work was on as it began cannot place is no history the engine can read: the
         // work is refused, and held at fault where the engine opens with it.
         if let Some((run, ..)) = self.tally.first_unreadable() {
@@ -8203,7 +8236,7 @@ fn tally_up(
     flow: &Compiled,
     (on, passed): (&On, &[Arc<flow::Outline>]),
     work: &Work,
-    policy: Option<&Policy>,
+    (policy, forks): (Option<&Policy>, &mut [history::ForkRecovery]),
 ) {
     let version = match on {
         On::Installed { version, .. } | On::Earlier { version, .. } => Some(version.as_str()),
@@ -8217,11 +8250,11 @@ fn tally_up(
     // round's line and the usage's sessions are read by.
     let was_on = versions::WasOn::of(work, on.outline(), passed);
     let line_was = |cell: &CellId, at: Seq| was_on.cell(cell, at);
-    tally.catch_up_on(
+    tally.catch_up_with_fork_starts(
         by,
         work,
         (&from, &line_was),
-        on.outline().is_some(),
+        (on.outline().is_some(), forks),
         &now,
         model_of(policy),
     );
@@ -8243,7 +8276,7 @@ pub(crate) fn follows(
     policy: Option<&Policy>,
     ended: Option<decide::RunId>,
 ) -> Vec<Event> {
-    tally_up(tally, flow, (on, passed), work, policy);
+    tally_up(tally, flow, (on, passed), work, (policy, &mut []));
     let mut events = sessions::follow(flow, number, work, tally, item, policy);
     events.extend(start(flow, work));
     events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, tally, item, policy, run)));
