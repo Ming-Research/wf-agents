@@ -24,8 +24,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use decide::run::Failure;
 use decide::{BlockId, End, HaltId, Hindrance, Outsider, Pauser, RunId, Seq};
+pub use driver::accounts::Account;
+use driver::accounts::SessionAccounts;
 use driver::history::Lines;
-use driver::{Accounts, Along, Found, Going, Instead, Limit, Policy, ProgramRead, Said, Under};
+use driver::{Along, Found, Going, Instead, Policy, ProgramRead, Said, Under};
 use engine::{Came, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountKind, Item, ItemNumber, WorkNumber};
@@ -189,9 +191,7 @@ pub trait Rounds: Send + Sync {
 }
 
 /// A fork of a round's session. Its origin, results and reports are taken from the work when the question is asked.
-/// It also holds the read-only rule of the requested round and the accounts and the usage limits that
-/// stand as they are, by which the fork runs under its session's account, or the one in use where that one was removed,
-/// the session ran under none, or that one is at its usage limit ([`Accounts::of_session`]).
+/// It also holds the round's historical read-only rule and the accounts the fork could use when asked.
 #[derive(Clone, Debug)]
 pub struct Fork {
     pub work: WorkNumber,
@@ -206,8 +206,7 @@ pub struct Fork {
     /// The block of the return of the session's form that the fork is told to write its answer in.
     pub into: String,
     pub ended: bool,
-    pub accounts: Accounts,
-    pub limits: BTreeMap<String, Limit>,
+    pub accounts: SessionAccounts,
     /// The way to say to the loop that the fork began, which it records before the fork's program is started.
     pub began: ForkBegins,
     /// Told, by being set, once whoever asked has given the fork up, or never where the way to tell it was dropped: the
@@ -509,17 +508,6 @@ pub struct Forked {
     /// How many processes its program left running in its group as it ended, which were stopped: kept with the work
     /// and said with the answer, as what it cost is.
     pub left: usize,
-}
-
-/// An account a call is handed out under: its name and what its credential is, as the store records it was added. The
-/// record is the one source of what an account's credential is, so a start never guesses it from what is kept.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Account {
-    pub name: String,
-    pub kind: AccountKind,
-    /// The agents' program the owner added the account for, by its name, whose command line a call under the account
-    /// runs with.
-    pub program: String,
 }
 
 /// What an agents' program says of the accounts added for it, which the owner's page shows beside the form that adds

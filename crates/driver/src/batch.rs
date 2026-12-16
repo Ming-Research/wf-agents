@@ -988,9 +988,9 @@ impl Driver {
             };
             // A level can give the line's rounds another model, which its session is not kept warm for.
             if self.change_item(work, change)
-                && let Some(held) = self.works.get_mut(&work)
+                && let Some(change) = self.works.get_mut(&work)
             {
-                held.warm_again(self.policy.as_ref());
+                change.held.warm_again(self.policy.as_ref());
             }
         }
         // The main dependencies as the store keeps them after the batch, which may have moved some.

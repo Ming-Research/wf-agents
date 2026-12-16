@@ -762,14 +762,13 @@ async fn accounts(State(at): State<Accounted>) -> Response {
 /// function. The time its token lasts until is the program's to say, which the caller sets: it is none here.
 pub fn accounts_of(driver: &driver::Driver, now: work::Time) -> Vec<Account> {
     let usage = driver.usage();
-    let limits = driver.limits();
     (driver.accounts().live().into_iter())
         .map(|live| Account {
-            limited: driver::usage::limited(limits.get(&live.name), usage.of(&live.name), now).map(|limited| {
-                AccountLimited {
+            limited: driver::usage::limited(driver.latest_limit(&live.name), usage.of(&live.name), now).map(
+                |limited| AccountLimited {
                     resets: limited.resets.map(|at| at.0),
-                }
-            }),
+                },
+            ),
             added: live.added.0,
             login: live.kind == store::AccountKind::Login,
             open_to_moves: live.open_to_moves,

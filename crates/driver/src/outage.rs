@@ -68,11 +68,15 @@ use crate::held_all::{self, HeldChanged};
 use crate::accounts::Accounts;
 use crate::history::ListRead;
 
+mod limits;
+pub(crate) use limits::Limits;
+
 #[cfg(test)]
 thread_local! {
     /// How many times a wait every work shares was worked out on this thread ([`outage`]): what a test of what a step
     /// of the driver costs reads.
     pub(crate) static WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static LIMIT_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How long after the latest round that failed for a cause outside every work the outside is first checked; and how
@@ -188,6 +192,13 @@ pub struct Outage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
     pub since: Time,
+    pub met: Time,
+    pub resets: Option<Time>,
+}
+
+/// The latest round that met an account's standing usage limit and the reset time it reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LatestLimit {
     pub met: Time,
     pub resets: Option<Time>,
 }
@@ -346,7 +357,7 @@ impl Candidate {
 pub fn candidates(
     outage: &Outage,
     accounts: &Accounts,
-    limits: impl FnOnce() -> BTreeMap<String, Limit>,
+    limit_reset: impl Fn(&str) -> Option<Time>,
     checked: &BTreeMap<Option<String>, (Time, Checked)>,
     now: Time,
 ) -> Vec<(String, Candidate)> {
@@ -361,9 +372,7 @@ pub fn candidates(
     {
         return Vec::new();
     }
-    // The standing limits are worked out from every round of every work, and only for an account no check of this wait
-    // speaks of.
-    let limits = std::cell::LazyCell::new(limits);
+    // Read the latest recorded reset only for a candidate with no check of this wait.
     (accounts.live_runnable().into_iter())
         .filter(|live| live.name != in_use && live.open_to_moves)
         .map(|live| {
@@ -384,7 +393,7 @@ pub fn candidates(
                         at: Time(at.0.saturating_add(spacing(*taken))),
                     },
                 },
-                None => match limits.get(&live.name).and_then(|limit| limit.resets) {
+                None => match limit_reset(&live.name) {
                     Some(reset) if reset > now => Candidate::Waiting { at: reset },
                     _ => Candidate::Open,
                 },
@@ -399,11 +408,11 @@ pub fn candidates(
 pub fn may_move(
     outage: &Outage,
     accounts: &Accounts,
-    limits: impl FnOnce() -> BTreeMap<String, Limit>,
+    limit_reset: impl Fn(&str) -> Option<Time>,
     checked: &BTreeMap<Option<String>, (Time, Checked)>,
     now: Time,
 ) -> bool {
-    (candidates(outage, accounts, limits, checked, now).into_iter()).any(|(_, candidate)| candidate.left())
+    (candidates(outage, accounts, limit_reset, checked, now).into_iter()).any(|(_, candidate)| candidate.left())
 }
 
 /// What the engine does in the wait at the in-use account's usage limit, the owner having let it move to another
@@ -415,12 +424,12 @@ pub fn may_move(
 pub fn move_on(
     outage: &Outage,
     accounts: &Accounts,
-    limits: impl FnOnce() -> BTreeMap<String, Limit>,
+    limit_reset: impl Fn(&str) -> Option<Time>,
     checked: &BTreeMap<Option<String>, (Time, Checked)>,
     reset_of: impl Fn(&str) -> Option<Time>,
     now: Time,
 ) -> Move {
-    let candidates = candidates(outage, accounts, limits, checked, now);
+    let candidates = candidates(outage, accounts, limit_reset, checked, now);
     // Each account is checked before one is taken, so that the one taken is the one whose usage resets first of all that
     // can run: an account that is found at its limit, refused or at a cause that is not its own waits for no check.
     if !candidates.iter().any(|(_, candidate)| *candidate == Candidate::Open) {
@@ -464,6 +473,7 @@ pub struct Rounds {
     read: Read,
     /// What the rounds took in that what holds every work has not yet taken from them ([`Outside::take`]).
     fresh: RefCell<Fresh>,
+    limit_changes: limits::Changes,
 }
 
 /// What a work's rounds took in since what holds every work last took it from them ([`Outside`]): each service's
@@ -672,7 +682,9 @@ impl Rounds {
         // Rounds that had read something and are read anew leave what was taken from them before theirs no longer.
         let had = self.read.by.is_some();
         let Some(outline) = outline else {
-            self.anew(had);
+            if had {
+                self.anew(had);
+            }
             return Ok(());
         };
         let by = (version.map(str::to_string), work.readings.len());
@@ -707,12 +719,15 @@ impl Rounds {
     fn anew(&mut self, had: bool) {
         *self = Rounds::default();
         self.fresh.get_mut().anew = had;
+        // A full read supplies the whole limit evidence, including when the work is first opened.
+        self.limit_changes.anew = true;
     }
 
     /// Says the rounds were read anew, as where they were replaced by rounds read whole: what holds every work then
     /// takes them anew ([`Outside::take`]).
     pub fn read_anew(&mut self) {
         self.fresh.get_mut().anew = true;
+        self.limit_changes.anew = true;
     }
 
     /// What the rounds took in since this was last asked, which they no longer hold as fresh ([`Fresh`]).
@@ -746,8 +761,10 @@ impl Rounds {
             host,
             read,
             fresh,
+            limit_changes,
         } = self;
         let fresh = fresh.get_mut();
+        let collect_limit_changes = !limit_changes.anew;
         let started = &r.started[read.started.len..];
         let rounds = &r.rounds[read.rounds.len..];
         let returned = &r.returned[read.returned.len..];
@@ -779,6 +796,12 @@ impl Rounds {
                 let account = read.accounts.get(&(s.run, i + 1)).cloned().flatten();
                 let round = (number, s.run, start.0, i + 1);
                 let ended = run.ended.get(i).map(|(at, _)| *at);
+                if collect_limit_changes && cell.agent {
+                    limit_changes.rounds.insert((start.0, i + 1));
+                    if let Some(account) = &account {
+                        limit_changes.returned.insert(account.clone());
+                    }
+                }
                 let added = served.add(
                     work,
                     round,
@@ -801,6 +824,9 @@ impl Rounds {
                     if let Some(taken) = served.open.get_mut(&(start, t.round)) {
                         taken.account.clone_from(&account);
                         taken.pinned = pinned(item, account.as_deref(), taken.began);
+                        if collect_limit_changes && agent {
+                            limit_changes.rounds.insert((start, t.round));
+                        }
                     }
                 }
             }
@@ -813,6 +839,12 @@ impl Rounds {
             let account = read.accounts.get(&(b.run, n)).cloned().flatten();
             for &(start, agent) in &run.starts {
                 let served = if agent { &mut *agents } else { &mut *host };
+                if collect_limit_changes && agent {
+                    limit_changes.rounds.insert((start, n));
+                    if let Some(account) = &account {
+                        limit_changes.returned.insert(account.clone());
+                    }
+                }
                 let added = served.add(
                     work,
                     (number, b.run, start, n),
@@ -833,6 +865,12 @@ impl Rounds {
             }
             for &(start, agent) in &run.starts {
                 let served = if agent { &mut *agents } else { &mut *host };
+                if collect_limit_changes && agent {
+                    limit_changes.rounds.insert((start, n));
+                    if let Some(Some(account)) = read.accounts.get(&(e.run, n)) {
+                        limit_changes.returned.insert(account.clone());
+                    }
+                }
                 if let Some(failed) = served.end(
                     work,
                     e.run,
@@ -885,6 +923,13 @@ fn time_of(work: &Work, run: RunId, place: Seq) -> Result<Time, Refused> {
 }
 
 impl Served {
+    /// Reads the retained rounds, counting each entry visited during fork preparation.
+    fn open_rounds(&self) -> impl Iterator<Item = (&(usize, usize), &Taken)> {
+        self.open
+            .iter()
+            .inspect(|_| crate::fork_reads::record(|reads| reads.rounds += 1))
+    }
+
     /// Places a round of the work, by its work's number, its run, the position of its run's start and its number in
     /// the run, that began at this place, under this account, the work's item being this one, and ended at the place
     /// `ended` says, where it ended, with what came back as the work holds it.
@@ -998,8 +1043,14 @@ impl Served {
         &'s self,
         answered: &'s BTreeSet<(WorkNumber, RunId, usize)>,
     ) -> impl Iterator<Item = (Option<&'s str>, Time, Seq)> + 's {
-        let came = (self.came.iter()).map(|(account, (began, at))| (account.as_deref(), *began, *at));
-        let answered = (self.open.values())
+        let came = self
+            .came
+            .iter()
+            .inspect(|_| crate::fork_reads::record(|reads| reads.rounds += 1))
+            .map(|(account, (began, at))| (account.as_deref(), *began, *at));
+        let answered = self
+            .open_rounds()
+            .map(|(_, round)| round)
             .filter(move |r| answered.contains(&(r.work, r.run, r.number)))
             .map(|r| (r.account.as_deref(), r.began, r.began_at));
         came.chain(answered)
@@ -1019,7 +1070,7 @@ pub fn outage<'a>(
     works: impl Iterator<Item = &'a Rounds> + Clone,
     answered: &BTreeSet<(WorkNumber, RunId, usize)>,
     in_use: Option<&str>,
-    well: &BTreeMap<Option<String>, Time>,
+    well: &decide::Map<Option<String>, Time>,
 ) -> Option<Outage> {
     outage_in(service, works, answered, in_use, well, false)
 }
@@ -1033,7 +1084,7 @@ pub fn outage_under<'a>(
     works: impl Iterator<Item = &'a Rounds> + Clone,
     answered: &BTreeSet<(WorkNumber, RunId, usize)>,
     account: &str,
-    well: &BTreeMap<Option<String>, Time>,
+    well: &decide::Map<Option<String>, Time>,
 ) -> Option<Outage> {
     outage_in(Service::Agents, works, answered, Some(account), well, true)
 }
@@ -1044,7 +1095,7 @@ fn outage_in<'a>(
     works: impl Iterator<Item = &'a Rounds> + Clone,
     answered: &BTreeSet<(WorkNumber, RunId, usize)>,
     in_use: Option<&str>,
-    well: &BTreeMap<Option<String>, Time>,
+    well: &decide::Map<Option<String>, Time>,
     own: bool,
 ) -> Option<Outage> {
     #[cfg(test)]
@@ -1074,7 +1125,7 @@ fn outage_in<'a>(
     let first = causes.iter().copied().min_by_key(key)?;
     // A round under way that began after the latest: as a round that came back ends the wait, one of another work that
     // began at the same time may have begun before it ended.
-    let trying = (works.flat_map(|rounds| rounds.served(service).open.values()))
+    let trying = (works.flat_map(|rounds| rounds.served(service).open_rounds().map(|(_, round)| round)))
         .filter(|r| r.ended.is_none())
         .find(|r| r.began > latest.time || (r.work == latest.round.work && r.began_at > latest.at))
         .map(|r| r.work);
@@ -1099,38 +1150,6 @@ fn outage_in<'a>(
             && latest.failure == Failure::UsageLimit
             && latest.round.account.as_deref() != in_use,
     })
-}
-
-/// The usage limit of each account that stands, by the account's name, whether or not the account is in use, from the
-/// rounds of these works ([`Rounds`]) and the rounds the agents' service answered while under way. `well` holds, by
-/// account, when the latest check of the outside under it found it well: a limit that a round met before that check
-/// stands no more.
-pub fn limits<'a>(
-    works: impl Iterator<Item = &'a Rounds> + Clone,
-    answered: &BTreeSet<(WorkNumber, RunId, usize)>,
-    well: &BTreeMap<String, Time>,
-) -> BTreeMap<String, Limit> {
-    let cleared =
-        |m: &Met| (m.round.account.as_deref()).is_some_and(|account| well.get(account).is_some_and(|at| *at >= m.time));
-    let mut limits: BTreeMap<String, Limit> = BTreeMap::new();
-    for m in standing(Service::Agents, works, answered, &cleared)
-        .into_iter()
-        .filter(|m| !m.cleared)
-    {
-        let Some(account) = m.round.account.clone().filter(|_| m.failure == Failure::UsageLimit) else {
-            continue;
-        };
-        let limit = limits.entry(account).or_insert(Limit {
-            since: m.time,
-            met: m.time,
-            resets: m.resets,
-        });
-        limit.since = limit.since.min(m.time);
-        if m.time >= limit.met {
-            (limit.resets, limit.met) = (m.resets, m.time);
-        }
-    }
-    limits
 }
 
 /// A stretch inferred from failures and later starts, shared by a service or confined to a named account.
@@ -1227,7 +1246,7 @@ impl Outside {
                         kept.recoveries.insert(began, returned);
                     }
                 }
-                for ((start, number), taken) in &served.open {
+                for ((start, number), taken) in served.open_rounds() {
                     if let Some((time, _, back)) = taken.end()
                         && let Some((failure, why)) = shared(back)
                     {
@@ -1418,7 +1437,7 @@ pub fn outside_spans<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> Vec
     }
     let accounts: BTreeSet<&str> = works
         .clone()
-        .flat_map(|rounds| rounds.agents.open.values())
+        .flat_map(|rounds| rounds.agents.open_rounds().map(|(_, round)| round))
         .filter_map(|round| round.account.as_deref())
         .collect();
     for account in accounts {
@@ -1448,16 +1467,17 @@ impl<'a> Failed<'a> {
                 .collect(),
         };
         ends_wait.sort_unstable_by_key(|&(_, until)| until);
-        let mut failed: Vec<(Time, &String, Failure)> = (served.flat_map(|served| served.open.values()))
-            .filter_map(|r| match r.end() {
-                Some((time, _, Some(Back::Failed { why, failure, .. })))
-                    if failure.shared() && limit_account(service, *failure, r.account.as_deref()) == account =>
-                {
-                    Some((time, why, *failure))
-                }
-                _ => None,
-            })
-            .collect();
+        let mut failed: Vec<(Time, &String, Failure)> = (served
+            .flat_map(|served| served.open_rounds().map(|(_, round)| round)))
+        .filter_map(|r| match r.end() {
+            Some((time, _, Some(Back::Failed { why, failure, .. })))
+                if failure.shared() && limit_account(service, *failure, r.account.as_deref()) == account =>
+            {
+                Some((time, why, *failure))
+            }
+            _ => None,
+        })
+        .collect();
         failed.sort_by_key(|(time, _, _)| *time);
         Failed { ends_wait, failed }
     }
@@ -1524,7 +1544,7 @@ fn standing<'r>(
         (latest.iter()).any(|(account, began)| same(*account) && *began > m.time)
             || (m.served.back(answered)).any(|(account, _, at)| same(account) && at > m.at)
     };
-    (served.flat_map(|served| served.open.values().map(move |round| (served, round))))
+    (served.flat_map(|served| served.open_rounds().map(move |(_, round)| (served, round))))
         .filter_map(|(served, round)| match round.end() {
             Some((
                 time,
@@ -1689,24 +1709,13 @@ mod tests {
                 },
             ),
         );
-        let mut limits = BTreeMap::new();
-        limits.insert(
-            "limit".to_string(),
-            Limit {
-                since: Time(0),
-                met: Time(0),
-                resets: Some(Time(now.0 + HOUR)),
-            },
-        );
-        limits.insert(
-            "over".to_string(),
-            Limit {
-                since: Time(0),
-                met: Time(0),
-                resets: Some(Time(now.0 - 1)),
-            },
-        );
-        let stands = candidates(&at_limit(None), &accounts, || limits.clone(), &checks, now);
+        let limit_reset = |name: &str| match name {
+            "limit" => Some(Time(now.0 + HOUR)),
+            "over" => Some(Time(now.0 - 1)),
+            "open" | "old" => None,
+            _ => panic!("the wait already has a check for {name}"),
+        };
+        let stands = candidates(&at_limit(None), &accounts, limit_reset, &checks, now);
         assert_eq!(
             stands,
             vec![
@@ -1743,10 +1752,9 @@ mod tests {
         let accounts = Accounts::new(records, &["claude"]);
         let outage = at_limit(Some(Time(9_000)));
         let now = Time(5_000);
-        let limits = BTreeMap::new();
         let mut checks = BTreeMap::new();
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            move_on(&outage, &accounts, |_| None, &checks, |_| None, now),
             Move::Check {
                 name: "b".to_string(),
                 at: Time(2_000)
@@ -1760,7 +1768,7 @@ mod tests {
         );
         assert!(
             !matches!(
-                move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+                move_on(&outage, &accounts, |_| None, &checks, |_| None, now),
                 Move::Take { .. }
             ),
             "an account found well that is of a program the engine cannot run is not taken"
@@ -1777,10 +1785,9 @@ mod tests {
         let accounts = Accounts::new(records, &["claude", "codex"]);
         let outage = at_limit(Some(Time(9_000)));
         let now = Time(5_000);
-        let limits = BTreeMap::new();
         let mut checks = BTreeMap::new();
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            move_on(&outage, &accounts, |_| None, &checks, |_| None, now),
             Move::Check {
                 name: "a".to_string(),
                 at: Time(2_000)
@@ -1791,7 +1798,7 @@ mod tests {
         checks.insert(Some("b".to_string()), checked(Found::Well, 3_000, 1));
         let resets = |name: &str| (name == "a").then_some(Time(7_000)).or(Some(Time(8_000)));
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, resets, now),
+            move_on(&outage, &accounts, |_| None, &checks, resets, now),
             Move::Take {
                 name: "a".to_string(),
                 left_resets: Some(Time(9_000))
@@ -1807,10 +1814,9 @@ mod tests {
         let accounts = accounts(&["use", "a", "b", "c"]);
         let outage = at_limit(Some(Time(9_000)));
         let now = Time(5_000);
-        let limits = BTreeMap::new();
         let mut checks = BTreeMap::new();
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            move_on(&outage, &accounts, |_| None, &checks, |_| None, now),
             Move::Check {
                 name: "a".to_string(),
                 at: Time(2_000)
@@ -1824,7 +1830,7 @@ mod tests {
         checks.insert(Some("b".to_string()), checked(Found::Well, 3_000, 1));
         checks.insert(Some("c".to_string()), checked(Found::Well, 3_001, 1));
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            move_on(&outage, &accounts, |_| None, &checks, |_| None, now),
             Move::Take {
                 name: "b".to_string(),
                 left_resets: Some(Time(9_000))
@@ -1839,7 +1845,7 @@ mod tests {
             checked(found_down(Failure::CannotRun, None), 3_001, 1),
         );
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            move_on(&outage, &accounts, |_| None, &checks, |_| None, now),
             Move::Check {
                 name: "b".to_string(),
                 at: Time(7_000)
@@ -1851,23 +1857,23 @@ mod tests {
             checked(found_down(Failure::CannotRun, None), 3_000, 3),
         );
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            move_on(&outage, &accounts, |_| None, &checks, |_| None, now),
             Move::Check {
                 name: "a".to_string(),
                 at: Time(3_000 + spacing(1))
             }
         );
-        assert!(may_move(&outage, &accounts, || limits.clone(), &checks, now));
+        assert!(may_move(&outage, &accounts, |_| None, &checks, now));
         checks.insert(
             Some("a".to_string()),
             checked(found_down(Failure::CannotRun, None), 3_000, 2),
         );
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
+            move_on(&outage, &accounts, |_| None, &checks, |_| None, now),
             Move::Stay,
             "none is left"
         );
-        assert!(!may_move(&outage, &accounts, || limits.clone(), &checks, now));
+        assert!(!may_move(&outage, &accounts, |_| None, &checks, now));
     }
 
     // Microseconds, nothing run: no account is taken while another was never checked in the wait, which is checked
@@ -1879,7 +1885,7 @@ mod tests {
     fn of_the_accounts_found_well_the_one_whose_usage_resets_first_is_taken_once_each_was_checked() {
         let accounts = accounts(&["use", "a", "b", "c"]);
         let outage = at_limit(Some(Time(9_000)));
-        let (limits, now) = (BTreeMap::new(), Time(5_000));
+        let now = Time(5_000);
         let resets: BTreeMap<&str, u64> = BTreeMap::from([("a", 8_000), ("b", 6_000), ("c", 7_000)]);
         let reset_of = |name: &str| resets.get(name).map(|at| Time(*at));
         let take = |name: &str| Move::Take {
@@ -1890,7 +1896,7 @@ mod tests {
         // Found well while another was never checked: that one is checked first, nothing is taken.
         checks.insert(Some("a".to_string()), checked(Found::Well, 3_000, 1));
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, reset_of, now),
+            move_on(&outage, &accounts, |_| None, &checks, reset_of, now),
             Move::Check {
                 name: "b".to_string(),
                 at: Time(2_000)
@@ -1899,30 +1905,17 @@ mod tests {
         checks.insert(Some("b".to_string()), checked(Found::Well, 3_000, 1));
         checks.insert(Some("c".to_string()), checked(Found::Well, 3_000, 1));
         assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, reset_of, now),
+            move_on(&outage, &accounts, |_| None, &checks, reset_of, now),
             take("b"),
             "of three found well, the one whose usage resets first, not the first added"
         );
         // An account whose reset is not known goes after those known; with none known, the order added.
         let some = |name: &str| (name == "c").then_some(Time(7_000));
-        assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, some, now),
-            take("c")
-        );
-        assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, |_| None, now),
-            take("a")
-        );
+        assert_eq!(move_on(&outage, &accounts, |_| None, &checks, some, now), take("c"));
+        assert_eq!(move_on(&outage, &accounts, |_| None, &checks, |_| None, now), take("a"));
         // The same reset: the order added.
         assert_eq!(
-            move_on(
-                &outage,
-                &accounts,
-                || limits.clone(),
-                &checks,
-                |_| Some(Time(6_500)),
-                now
-            ),
+            move_on(&outage, &accounts, |_| None, &checks, |_| Some(Time(6_500)), now),
             take("a")
         );
         // Those at their limit, refused or met at a cause that is not their own hold no account found well.
@@ -1934,27 +1927,20 @@ mod tests {
             Some("c".to_string()),
             checked(found_down(Failure::CannotRun, None), 3_000, 1),
         );
-        assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, reset_of, now),
-            take("a")
-        );
+        assert_eq!(move_on(&outage, &accounts, |_| None, &checks, reset_of, now), take("a"));
         checks.insert(
             Some("c".to_string()),
             checked(found_down(Failure::Offline, None), 3_000, 1),
         );
-        assert_eq!(
-            move_on(&outage, &accounts, || limits.clone(), &checks, reset_of, now),
-            take("a")
-        );
+        assert_eq!(move_on(&outage, &accounts, |_| None, &checks, reset_of, now), take("a"));
     }
 
     // Microseconds, nothing run: nothing moves where the wait is not at the in-use account's usage limit and holding.
     #[test]
     fn nothing_moves_unless_the_wait_is_the_agents_at_the_usage_limit_of_an_account_in_use_and_holds() {
         let accounts = accounts(&["use", "a"]);
-        let (limits, checks, now) = (BTreeMap::new(), BTreeMap::new(), Time(5_000));
-        let moves =
-            |outage: &Outage, accounts: &Accounts| move_on(outage, accounts, || limits.clone(), &checks, |_| None, now);
+        let (checks, now) = (BTreeMap::new(), Time(5_000));
+        let moves = |outage: &Outage, accounts: &Accounts| move_on(outage, accounts, |_| None, &checks, |_| None, now);
         assert_ne!(moves(&at_limit(None), &accounts), Move::Stay);
         let offline = Outage {
             failure: Failure::Offline,
@@ -1992,9 +1978,8 @@ mod tests {
             Move::Stay,
             "none in use"
         );
-        // The standing limits are worked out from every round of every work: they are not asked for where nothing
-        // moves, nor where every account has a check of this wait that speaks of it.
-        let never = || -> BTreeMap<String, Limit> { panic!("the standing limits are not asked for") };
+        // Nothing asks for a recorded reset where there is no move or every candidate has a check of this wait.
+        let never = |_: &str| -> Option<Time> { panic!("the standing limits are not asked for") };
         for stay in [&offline, &host, &well, &found_offline] {
             assert_eq!(move_on(stay, &accounts, never, &checks, |_| None, now), Move::Stay);
             assert!(!may_move(stay, &accounts, never, &checks, now));
@@ -2012,7 +1997,7 @@ mod tests {
     #[test]
     fn at_another_accounts_limit_the_account_in_use_is_checked_at_once_and_moved_on_from_only_once_checked() {
         let accounts = accounts(&["use", "a"]);
-        let (limits, now) = (BTreeMap::new(), Time(5_000));
+        let now = Time(5_000);
         let reset = Time(9_000);
         let moved = Outage {
             moved: true,
@@ -2028,7 +2013,7 @@ mod tests {
             ..moved.clone()
         };
         assert_eq!(before.until(), Until::Checked { at: before.met });
-        let never = || -> BTreeMap<String, Limit> { panic!("the standing limits are not asked for") };
+        let never = |_: &str| -> Option<Time> { panic!("the standing limits are not asked for") };
         assert_eq!(
             move_on(&moved, &accounts, never, &BTreeMap::new(), |_| None, now),
             Move::Stay
@@ -2047,14 +2032,7 @@ mod tests {
         assert!(!at_its_own.unchecked());
         assert_eq!(at_its_own.reset(), Some(Time(9_500)));
         assert_eq!(
-            move_on(
-                &at_its_own,
-                &accounts,
-                || limits.clone(),
-                &BTreeMap::new(),
-                |_| None,
-                now
-            ),
+            move_on(&at_its_own, &accounts, |_| None, &BTreeMap::new(), |_| None, now),
             Move::Check {
                 name: "a".to_string(),
                 at: at_its_own.met
@@ -2612,11 +2590,11 @@ mod tests {
             let mut draw = Draw::new(seed);
             let works = drawn(&mut draw);
             let answered = answered_of(&mut draw, &works);
-            let kept: Vec<Rounds> = (works.iter())
+            let mut kept: Vec<Rounds> = (works.iter())
                 .map(|(number, on, work)| Rounds::of(*number, on.as_ref(), work, None).expect("the rounds are timed"))
                 .collect();
             // When a check under each account found it well, as drawn: in none of the histories, in some, in all.
-            let mut well: BTreeMap<Option<String>, Time> = BTreeMap::new();
+            let mut well = decide::Map::new();
             for account in ACCOUNTS {
                 if draw.below(2) == 0 {
                     well.insert(account.map(str::to_string), Time(1_000 + draw.below(60)));
@@ -2634,16 +2612,25 @@ mod tests {
                     );
                 }
             }
-            assert_eq!(
-                limits(kept.iter(), &answered, &BTreeMap::new()),
-                plain_limits(&works, &answered, &BTreeMap::new()),
-                "seed {seed}"
-            );
-            assert_eq!(
-                limits(kept.iter(), &answered, &named),
-                plain_limits(&works, &answered, &named),
-                "seed {seed}, well {well:?}"
-            );
+            let mut indexed = Limits::default();
+            for ((number, _, _), rounds) in works.iter().zip(&mut kept) {
+                indexed.replace(*number, rounds, &answered);
+            }
+            for checks in [&BTreeMap::new(), &named] {
+                let values = indexed
+                    .names()
+                    .filter_map(|name| {
+                        indexed
+                            .get(name, checks.get(name).copied())
+                            .map(|limit| (name.to_string(), limit))
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                assert_eq!(
+                    values,
+                    plain_limits(&works, &answered, checks),
+                    "seed {seed}, checks {checks:?}"
+                );
+            }
             let mut expected = plain_spans(&works, Service::Agents, None);
             expected.extend(plain_spans(&works, Service::Host, None));
             for account in ACCOUNTS.into_iter().flatten() {
@@ -2651,6 +2638,258 @@ mod tests {
             }
             assert_eq!(outside_spans(kept.iter()), expected, "seed {seed}");
         }
+    }
+
+    /// A named limit failure whose reset is known.
+    fn meet_limit(work: &mut Growing, account: &str, at: u64, resets: u64) {
+        let run = work.start("a", at);
+        let round = work.begin(run, &[Some(account)], at);
+        work.end(
+            run,
+            round,
+            Some(Back::Failed {
+                why: "at the usage limit".to_string(),
+                failure: Failure::UsageLimit,
+                resets: Some(Time(resets)),
+                hindrance: None,
+            }),
+            at,
+        );
+    }
+
+    #[test]
+    fn a_forks_account_choice_reads_a_fixed_number_of_records_as_history_grows() {
+        fn count_maintenance(update: impl FnOnce()) -> u64 {
+            let before = decide::entries_read();
+            let (_, work) = crate::fork_reads::count(update);
+            assert!(work.tree_probes <= work.tree_probe_bound, "{work:?}");
+            decide::entries_read() - before
+        }
+
+        let read = |failures, unrelated| {
+            let (mut driver, _) = crate::Driver::open(
+                Box::new(store::Store::in_memory().expect("the store")),
+                Vec::new(),
+                BTreeMap::new(),
+                None,
+                Default::default(),
+                Time(0),
+                crate::Launch::new("test", &["claude"]),
+            )
+            .expect("the driver opens");
+            for name in ["p", "q"] {
+                driver
+                    .add_account(Time(1), name, "claude")
+                    .expect("the account is added");
+            }
+            for i in 0..unrelated {
+                let name = format!("other-{i}");
+                driver
+                    .add_account(Time(1), &name, "claude")
+                    .expect("the account is added");
+                driver.well.insert(Some(name), Time(1_000));
+            }
+            driver.take_account(Time(2), "q").expect("the fallback is taken");
+            driver.well.insert(Some("p".to_string()), Time(500));
+            let mut growing = Growing::default();
+            let on = outline();
+            meet_limit(&mut growing, "p", 1_000, 3_000);
+            meet_limit(&mut growing, "p", 2_000, 4_000);
+            for _ in 0..failures {
+                meet_limit(&mut growing, "p", 1_500, 3_500);
+            }
+            let mut rounds = Rounds::of(WorkNumber(1), Some(&on), &growing.work, None).expect("timed rounds");
+            let mut answered = BTreeSet::new();
+            driver.works.limits.replace(WorkNumber(1), &mut rounds, &answered);
+            for i in 0..unrelated {
+                let mut other = Growing::default();
+                meet_limit(&mut other, &format!("other-{i}"), 1_999, 6_000);
+                let number = WorkNumber(i + 2);
+                let mut rounds = Rounds::of(number, Some(&on), &other.work, None).expect("timed rounds");
+                driver.works.limits.replace(number, &mut rounds, &answered);
+            }
+            // The newest failure is in the middle of the limit by time, after the clock moved back.
+            meet_limit(&mut growing, "p", 1_750, 3_750);
+            rounds
+                .catch_up(WorkNumber(1), None, Some(&on), &growing.work, None)
+                .expect("timed rounds");
+            driver.works.limits.update(WorkNumber(1), &mut rounds, &answered);
+            let before = decide::entries_read();
+            let lookups = LIMIT_LOOKUPS.with(std::cell::Cell::get);
+            let choices = driver.fork_accounts("claude", Some("p"), None);
+            let reads = decide::entries_read() - before;
+            assert_eq!(LIMIT_LOOKUPS.with(std::cell::Cell::get) - lookups, 1);
+            assert_eq!(choices.resets, Some(Time(4_000)));
+            assert_eq!(
+                choices.preferred.as_ref().map(|account| account.name.as_str()),
+                Some("p")
+            );
+            assert_eq!(
+                choices.fallback.as_ref().map(|account| account.name.as_str()),
+                Some("q")
+            );
+            let lookups = LIMIT_LOOKUPS.with(std::cell::Cell::get);
+            assert!(driver.fork_accounts("claude", Some("p"), Some("p")).fallback.is_none());
+            assert!(driver.fork_accounts("claude", Some("q"), None).fallback.is_none());
+            assert!(driver.fork_accounts("codex", Some("p"), None).fallback.is_none());
+            assert_eq!(LIMIT_LOOKUPS.with(std::cell::Cell::get), lookups);
+            let run = growing.start("a", 2_500);
+            let round = growing.begin(run, &[Some("p")], 2_500);
+            let number = WorkNumber(1);
+            rounds
+                .catch_up(number, None, Some(&on), &growing.work, None)
+                .expect("timed rounds");
+            driver.works.limits.update(number, &mut rounds, &answered);
+            answered.insert((number, run, round));
+            let answer_reads =
+                count_maintenance(|| driver.works.limits.answered(number, run, round, &rounds, &answered));
+            assert_eq!(driver.limit_of("p"), None, "the answer ends the earlier limits");
+
+            growing.attempt(run, round, 2, Some("q"), 2_501);
+            rounds
+                .catch_up(number, None, Some(&on), &growing.work, None)
+                .expect("timed retry");
+            let retry_reads = count_maintenance(|| driver.works.limits.update(number, &mut rounds, &answered));
+            assert_eq!(
+                driver.limit_of("p").map(|limit| limit.resets),
+                Some(Some(Time(4_000))),
+                "the original account's limit returns when the answer moves"
+            );
+
+            growing.attempt(run, round, 3, Some("p"), 2_502);
+            rounds
+                .catch_up(number, None, Some(&on), &growing.work, None)
+                .expect("timed retry");
+            driver.works.limits.update(number, &mut rounds, &answered);
+            let failed = Back::Failed {
+                why: "at the usage limit".to_string(),
+                failure: Failure::UsageLimit,
+                resets: Some(Time(4_500)),
+                hindrance: None,
+            };
+            growing.end(run, round, Some(failed), 2_600);
+            rounds
+                .catch_up(number, None, Some(&on), &growing.work, None)
+                .expect("timed rounds");
+            let update_reads = count_maintenance(|| driver.works.limits.update(number, &mut rounds, &answered));
+            assert_eq!(driver.limit_of("p").map(|limit| limit.resets), Some(Some(Time(4_500))));
+            (choices, reads, (answer_reads, retry_reads, update_reads))
+        };
+        let short = read(2, 2);
+        assert!(short.1 <= 9, "the fork reads {} entries", short.1);
+        assert_eq!(read(2, 40), short, "unrelated accounts, checks and works");
+        let long = read(120, 2);
+        assert_eq!(
+            long, short,
+            "the original account's failures changed reads for answer, retry and end from {:?} to {:?}",
+            short.2, long.2
+        );
+    }
+
+    #[test]
+    fn a_limit_follows_live_answers_and_recovers_its_evidence_on_replacement() {
+        let number = WorkNumber(1);
+        let mut growing = Growing::default();
+        let on = outline();
+        let mut kept = Rounds::default();
+        let mut limits = Limits::default();
+        meet_limit(&mut growing, "p", 1_010, 2_000);
+        let earlier = Some(Limit {
+            since: Time(1_010),
+            met: Time(1_010),
+            resets: Some(Time(2_000)),
+        });
+        let run = growing.start("a", 1_000);
+        let round = growing.begin(run, &[Some("p")], 1_000);
+        let mut answered = BTreeSet::new();
+        kept.catch_up(number, None, Some(&on), &growing.work, None)
+            .expect("timed rounds");
+        limits.update(number, &mut kept, &answered);
+        assert_eq!(limits.get("p", None), earlier);
+        answered.insert((number, run, round));
+        limits.answered(number, run, round, &kept, &answered);
+        assert_eq!(
+            limits.get("p", None),
+            None,
+            "the later position ends the limit after the clock went back"
+        );
+
+        growing.attempt(run, round, 2, Some("q"), 1_001);
+        kept.catch_up(number, None, Some(&on), &growing.work, None)
+            .expect("timed rounds");
+        limits.update(number, &mut kept, &answered);
+        assert_eq!(
+            limits.get("p", None),
+            earlier,
+            "the answer now belongs to the other account's try"
+        );
+        assert_eq!(
+            limits.get("p", Some(Time(1_010))),
+            None,
+            "a check at the failure time clears it"
+        );
+
+        kept.catch_up(number, None, None, &growing.work, None)
+            .expect("no outline");
+        limits.update(number, &mut kept, &answered);
+        assert_eq!(limits.get("p", None), None);
+        kept.catch_up(number, Some("2"), Some(&on), &growing.work, None)
+            .expect("timed rounds");
+        limits.update(number, &mut kept, &answered);
+        assert_eq!(
+            limits.get("p", None),
+            earlier,
+            "rebuilding the work restores its contribution"
+        );
+        let mut reopened = Limits::default();
+        reopened.replace(number, &mut kept, &BTreeSet::new());
+        assert_eq!(reopened.get("p", None), earlier);
+    }
+
+    #[test]
+    fn an_answer_in_another_work_clears_only_earlier_limits_until_its_account_changes() {
+        let failed = WorkNumber(1);
+        let trying = WorkNumber(2);
+        let on = outline();
+        let mut first = Growing::default();
+        meet_limit(&mut first, "p", 1_100, 2_100);
+        meet_limit(&mut first, "p", 1_200, 2_200);
+        let mut second = Growing::default();
+        meet_limit(&mut second, "p", 1_200, 2_400);
+        let run = second.start("a", 1_200);
+        let round = second.begin(run, &[Some("p")], 1_200);
+        let mut indexed = Limits::default();
+        let mut kept = Rounds::of(failed, Some(&on), &first.work, None).expect("timed failures");
+        let mut next = Rounds::of(trying, Some(&on), &second.work, None).expect("timed attempt");
+        let mut answered = BTreeSet::new();
+        indexed.replace(failed, &mut kept, &answered);
+        indexed.replace(trying, &mut next, &answered);
+        let check = |limits: &Limits, second: &Work, answered: &BTreeSet<_>, since, resets| {
+            let works = [
+                (failed, Some(on.clone()), first.work.clone()),
+                (trying, Some(on.clone()), second.clone()),
+            ];
+            let expected = plain_limits(&works, answered, &BTreeMap::new());
+            assert_eq!(
+                expected.get("p"),
+                Some(&Limit {
+                    since,
+                    met: Time(1_200),
+                    resets: Some(Time(resets))
+                })
+            );
+            assert_eq!(limits.get("p", None).as_ref(), expected.get("p"));
+        };
+        check(&indexed, &second.work, &answered, Time(1_100), 2_400);
+        answered.insert((trying, run, round));
+        indexed.answered(trying, run, round, &next, &answered);
+        check(&indexed, &second.work, &answered, Time(1_200), 2_200);
+
+        second.attempt(run, round, 2, Some("q"), 1_201);
+        next.catch_up(trying, None, Some(&on), &second.work, None)
+            .expect("timed retry");
+        indexed.update(trying, &mut next, &answered);
+        check(&indexed, &second.work, &answered, Time(1_100), 2_400);
     }
 
     // Microseconds, nothing run: a round that its service answered while under way, after one that failed for want of
@@ -2673,7 +2912,7 @@ mod tests {
             let works = vec![(WorkNumber(1), Some(outline()), growing.work)];
             let kept = [Rounds::of(WorkNumber(1), Some(&outline()), &works[0].2, None).expect("the rounds are timed")];
             for answered in [BTreeSet::new(), BTreeSet::from([(WorkNumber(1), run, round)])] {
-                let wait = outage(service, kept.iter(), &answered, None, &BTreeMap::new());
+                let wait = outage(service, kept.iter(), &answered, None, &decide::Map::new());
                 assert_eq!(
                     wait,
                     plain_outage(service, &works, &answered, None, &BTreeMap::new()),
@@ -2905,6 +3144,18 @@ mod tests {
         let round = growing.begin(run, &[Some("p")], 1_001);
         growing.end(run, round, Some(Back::HandedIn(Vec::new())), 1_002);
         let mut kept = Rounds::of(WorkNumber(1), Some(&outline()), &growing.work, None).expect("the rounds are timed");
+        let rebuilt = |rounds: &Rounds| {
+            assert!(
+                rounds.limit_changes.rounds.is_empty() && rounds.limit_changes.returned.is_empty(),
+                "a full read leaves its limit evidence in the rounds themselves"
+            );
+            assert!(
+                rounds.limit_changes.anew,
+                "the driver replaces the work's limit evidence"
+            );
+        };
+        rebuilt(&kept);
+        Limits::default().replace(WorkNumber(1), &mut kept, &BTreeSet::new());
         // A try of the round that came back, under another account.
         growing.begin(run, &[], 1_003);
         let mut late = growing.work.ran[0].clone();
@@ -2916,6 +3167,7 @@ mod tests {
             |work: &Work, outline: &Outline| Rounds::of(WorkNumber(1), Some(outline), work, None).expect("timed");
         kept.catch_up(WorkNumber(1), None, Some(&outline()), &growing.work, None)
             .expect("the rounds are timed");
+        rebuilt(&kept);
         assert_eq!(
             kept,
             whole(&growing.work, &outline()),

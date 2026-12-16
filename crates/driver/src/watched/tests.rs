@@ -1055,7 +1055,7 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
     let (mut longest, mut total) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
     for call in 0..CALLS {
         let changed = WorkNumber(WORKS + 1 - call);
-        driver.works.get_mut(&changed).expect("the work is held").revision = crate::next_revision();
+        driver.works.get_mut(&changed).expect("the work is held").held.revision = crate::next_revision();
         WORKED_OUT.with(|worked_out| worked_out.set(0));
         RED_WORKED_OUT.with(|worked_out| worked_out.set(0));
         SET_READ.with(|read| read.set(0));
@@ -1081,13 +1081,14 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
     }
     assert_eq!(todos, Vec::new(), "nothing came to be, and nothing is told");
     let merged = WorkNumber(WORKS + 1);
-    let held = driver.works.get_mut(&merged).expect("the work is held");
-    held.work.merges.push(work::Merged {
+    let change = driver.works.get_mut(&merged).expect("the work is held");
+    change.held.work.merges.push(work::Merged {
         at: Seq(9),
         checked: format!("{:040x}", 1),
         commit: format!("{:040x}", 2),
     });
-    held.revision = crate::next_revision();
+    change.held.revision = crate::next_revision();
+    drop(change);
     RED_WORKED_OUT.with(|worked_out| worked_out.set(0));
     let began = std::time::Instant::now();
     driver.notice(now, &mut todos).expect("the call works the set out");
@@ -1106,9 +1107,9 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
 
 /// The work held as the driver holds it, now at this standing, as a step of it would leave it: a new revision.
 fn stands(driver: &mut Driver, work: WorkNumber, standing: Standing) {
-    let held = driver.works.get_mut(&work).expect("the work is held");
-    held.standing = standing;
-    held.revision = crate::next_revision();
+    let change = driver.works.get_mut(&work).expect("the work is held");
+    change.held.standing = standing;
+    change.held.revision = crate::next_revision();
 }
 
 /// What a call of the driver tells the architect of the project `one`, the work 1, as [`Driver::notice`] works it out
@@ -1238,10 +1239,11 @@ fn a_reading_taken_by_a_work_kept_apart_works_out_again_whether_main_is_red() {
         "{told:?}"
     );
     assert!(driver.beside_watched.told_ended.contains_key(&WorkNumber(2)));
-    let ended = driver.works.get_mut(&WorkNumber(2)).expect("the work is held");
+    let change = driver.works.get_mut(&WorkNumber(2)).expect("the work is held");
     let reading = checked("run/2/round/1", true, &format!("{:040x}", 2));
-    ended.work.timed.push(work::timed::Timed { at: Seq(9), reading });
-    ended.revision = crate::next_revision();
+    change.held.work.timed.push(work::timed::Timed { at: Seq(9), reading });
+    change.held.revision = crate::next_revision();
+    drop(change);
     RED_WORKED_OUT.with(|worked_out| worked_out.set(0));
     assert_eq!(call(&mut driver, now), [], "its end is not told again");
     assert_eq!(

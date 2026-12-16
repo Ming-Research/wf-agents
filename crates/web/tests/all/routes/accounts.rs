@@ -950,6 +950,53 @@ async fn each_account_shows_the_services_latest_word_on_its_usage_and_an_opening
     }
 }
 
+// Settings shows the limit that the account's round met, without looking up when the wait first began.
+#[cfg(debug_assertions)]
+#[test]
+fn settings_reads_the_latest_failure_for_the_accounts_limit() {
+    use engine::{Event, Spent};
+    use work::{RanOn, Time};
+
+    use super::system::{add_trial_work, one_slot_driver, round_of};
+
+    let (mut driver, _dir) = one_slot_driver();
+    let number = add_trial_work(&mut driver, "trial", START);
+    driver
+        .happened(Time(START), number, Event::Resumed)
+        .expect("the work resumes");
+    let run = round_of(&driver, number);
+    let on = RanOn {
+        program: "claude".to_string(),
+        level: "2".to_string(),
+        model: "opus".to_string(),
+        effort: None,
+        directory: None,
+        account: Some("in-use".to_string()),
+    };
+    driver
+        .happened(Time(START), number, Event::Ran { run, attempt: 1, on })
+        .expect("the try begins");
+    let now = Time(START + 1);
+    let resets = Time(START + WEEK_MS);
+    let failed = Event::Failed {
+        run,
+        failure: Failure::UsageLimit,
+        why: "The account reached its usage limit.".to_string(),
+        resets: Some(resets),
+        hindrance: None,
+        spent: Spent::NOTHING,
+    };
+    driver.happened(now, number, failed).expect("the try meets the limit");
+    let (accounts, reads) = driver::fork_reads::count(|| web::settings::accounts_of(&driver, now));
+    let account = accounts
+        .iter()
+        .find(|account| account.name == "in-use")
+        .expect("the account is shown");
+    assert_eq!(account.limited.expect("its round met the limit").resets, Some(resets.0));
+    assert_eq!(reads.earliest_searches, 0, "Settings only needs the latest failure");
+    assert_eq!(reads.failures, 1, "Settings reads the latest failure");
+}
+
 // A look under an account that finds the program cannot run under it says so on the page, apart from its words: that is
 // what signing a login in again mends. One that finds the network down is a failure too, in its words, and is not that:
 // the page does not tell the owner to sign in again for a network that is down. Milliseconds of the paused clock,

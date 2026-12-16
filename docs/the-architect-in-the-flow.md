@@ -777,6 +777,13 @@ is given are in the data's table above; the page's are in part 2.
   whose calls lack a reported cost. A ping supplies a report for the program and model that opened its recorded
   session. The carrier reads reports in the original pricing order, so the amount stays reproducible and the read
   grows with the model's reports.
+- A fork takes the credential metadata for the chosen account and its eligible backup from the current account index.
+  A fork with a backup compares its session account's latest failure with the last recovery and successful check.
+  The carrier compares that failure's reset with the time when the fork starts. Account moves read the latest
+  eligible failure for a candidate without a check in the current wait. Settings and `look` read that failure for
+  each live account. When a reply or retry moves the recovery position, the driver searches the affected work's
+  failure index and updates its latest contribution to the account. A full limit query also finds when the limit
+  began by searching for the earliest eligible failure in each work that still contributes one.
 - A copy of the work: each round, call, ping and release the engine hands out is given a copy of the work, which
   it holds while it runs. Each text of the work (the content of a version, what a round handed back, the result of a
   call) is held once and shared by the copies, so a copy copies no text. The records and the rest of the work are

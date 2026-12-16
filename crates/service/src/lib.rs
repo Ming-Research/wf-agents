@@ -4039,9 +4039,18 @@ pub fn fork_of(
             ForkPreparation::RoundPermissionsUnavailable,
         );
     };
-    let prices = origin.last.as_ref().map(|last| tally.fork_prices(&last.on.program));
-    // default: without a recorded session program there is no price view to take.
-    let prices = prices.unwrap_or_default();
+    let (accounts, prices) = match origin.last.as_ref() {
+        Some(last) => {
+            let accounts = driver.fork_accounts(
+                &last.on.program,
+                last.on.account.as_deref(),
+                kept.item.account.as_ref().map(|pin| pin.account.as_str()),
+            );
+            (accounts, tally.fork_prices(&last.on.program))
+        }
+        // The carrier reports the missing session before using either value.
+        None => Default::default(),
+    };
     Some(Ok(Fork {
         work,
         reads_only,
@@ -4054,8 +4063,7 @@ pub fn fork_of(
         question,
         into,
         ended,
-        accounts: driver.accounts().clone(),
-        limits: driver.limits(),
+        accounts,
         began,
         cut,
     }))
@@ -4446,9 +4454,9 @@ mod tests {
         stored
     }
 
-    fn open_fork_history(stored: Stored, later: Option<flow::Outline>) -> (Driver, WorkNumber) {
+    fn store_fork_history(stored: &Stored, later: Option<&flow::Outline>) -> (store::Store, WorkNumber) {
         let mut store = store::Store::in_memory().expect("the store");
-        for (version, outline) in [("earlier", Some(stored.outline)), ("later", later)] {
+        for (version, outline) in [("earlier", Some(&stored.outline)), ("later", later)] {
             if let Some(outline) = outline {
                 store
                     .keep_flow(&store::KeptFlow {
@@ -4471,6 +4479,11 @@ mod tests {
         let (_, number) = store
             .add(&first, &stored.head.flow, Time(0), &stored.work, Default::default())
             .expect("the work is kept");
+        (store, number)
+    }
+
+    fn open_fork_history(stored: Stored, later: Option<flow::Outline>) -> (Driver, WorkNumber) {
+        let (store, number) = store_fork_history(&stored, later.as_ref());
         let (driver, _) = Driver::open(
             Box::new(store),
             vec![stored.installed],
@@ -4482,6 +4495,194 @@ mod tests {
         )
         .expect("the driver opens");
         (driver, number)
+    }
+
+    /// A cancelled work whose rounds met the named account's limit at the given times.
+    fn store_fork_failures(
+        store: &mut store::Store,
+        stored: &Stored,
+        account: &str,
+        failures: impl IntoIterator<Item = u64>,
+    ) {
+        let mut work = Work::default();
+        work.added_on("earlier".to_string());
+        let cell = stored.outline.cells[0].id.clone();
+        let mut at = 8;
+        for (i, time) in failures.into_iter().enumerate() {
+            let run = RunId(i as u64 + 1);
+            work.moments.push(work::Moment {
+                from: Seq(at),
+                at: Time(time),
+                launch: None,
+            });
+            work.records.push_started(decide::Started {
+                at: Seq(at),
+                run,
+                cell: cell.clone(),
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+            work.records.push_rounds(decide::Round { at: Seq(at + 1), run });
+            work.ran.push(work::Ran {
+                at: Seq(at + 2),
+                run,
+                round: 1,
+                attempt: 1,
+                on: RanOn {
+                    program: "claude".to_string(),
+                    level: "1".to_string(),
+                    model: "model".to_string(),
+                    effort: None,
+                    directory: None,
+                    account: Some(account.to_string()),
+                },
+            });
+            work.records.push_returned(decide::Returned {
+                at: Seq(at + 3),
+                run,
+                ended: decide::Ending::Failed,
+                calls_line: None,
+            });
+            work.back.insert(
+                (run, 1),
+                Arc::new(work::Back::Failed {
+                    why: "The account reached its usage limit.".to_string(),
+                    failure: decide::run::Failure::UsageLimit,
+                    resets: Some(Time(time + 100)),
+                    hindrance: None,
+                }),
+            );
+            work.records.push_abandoned(decide::Abandoned {
+                at: Seq(at + 4),
+                run,
+                guarded: false,
+            });
+            at += 8;
+        }
+        work.records.push_cancels(Seq(at));
+        let first = First {
+            title: format!("Limits for {account}"),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        store
+            .add(&first, &stored.head.flow, Time(0), &work, Default::default())
+            .expect("the work is kept");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn preparing_a_fork_reads_bounded_account_and_limit_records() {
+        use store::{AccountAct, AccountKind, AccountRecord, AccountTaker};
+
+        let read = |(events, checks, rounds, failures, contributing_works), backup_program: &str| {
+            let mut stored = fork_history_records(1, false, 1);
+            stored.work.ran[0].on.account = Some("session".to_string());
+            let (mut store, number) = store_fork_history(&stored, None);
+            let mut record = |name, what, program: &str| {
+                store
+                    .keep_account(&AccountRecord {
+                        name,
+                        what,
+                        at: Time(1),
+                        kind: (what == AccountAct::Added).then_some(AccountKind::Token),
+                        program: (what == AccountAct::Added).then(|| program.to_string()),
+                        taker: AccountTaker::Owner,
+                        left_resets: None,
+                    })
+                    .expect("the account operation is kept");
+            };
+            record("session".to_string(), AccountAct::Added, "claude");
+            record("backup".to_string(), AccountAct::Added, backup_program);
+            record("backup".to_string(), AccountAct::Taken, backup_program);
+            let others: Vec<_> = (0..16).map(|i| format!("other-{i}")).collect();
+            for name in &others {
+                record(name.clone(), AccountAct::Added, "claude");
+            }
+            for _ in 0..events {
+                record(others[0].clone(), AccountAct::ClosedToMoves, "claude");
+                record(others[0].clone(), AccountAct::OpenedToMoves, "claude");
+            }
+            store_fork_failures(&mut store, &stored, &others[0], std::iter::repeat_n(15, rounds));
+            store_fork_failures(
+                &mut store,
+                &stored,
+                "session",
+                [10].into_iter().chain(std::iter::repeat_n(15, failures)).chain([20]),
+            );
+            for _ in 0..contributing_works {
+                store_fork_failures(&mut store, &stored, "session", [15]);
+            }
+            let (mut driver, _) = Driver::open(
+                Box::new(store),
+                vec![stored.installed],
+                BTreeMap::new(),
+                None,
+                Default::default(),
+                Time(30),
+                Launch::new("test", &["claude", "codex"]),
+            )
+            .expect("the driver opens");
+            for name in std::iter::once("session").chain(others.iter().take(checks).map(String::as_str)) {
+                driver
+                    .look_found(Time(30), Time(5), name, &Found::Well, None)
+                    .expect("the check is taken");
+            }
+            let (entries, copies) = (decide::entries_read(), decide::entries_copied());
+            let (request, reads) = driver::fork_reads::count(|| {
+                fork_of(
+                    &driver,
+                    (number, RunId(1), Some(1)),
+                    ("Why?".to_string(), "found".to_string()),
+                    (ForkBegins::to_none(number), watch::channel(false).1),
+                )
+                .expect("the work exists")
+                .expect("the request")
+            });
+            assert!(reads.accounts <= 3, "{reads:?}");
+            assert!(reads.checks <= 1, "{reads:?}");
+            assert!(reads.recoveries <= 1, "{reads:?}");
+            assert!(reads.failures <= 1, "{reads:?}");
+            assert_eq!(reads.earliest_searches, 0, "{reads:?}");
+            assert_eq!(reads.maintenance, 0, "{reads:?}");
+            assert_eq!(decide::entries_copied() - copies, 0);
+            (request.accounts, reads, decide::entries_read() - entries)
+        };
+        let (short, reads, entries) = read((2, 2, 2, 2, 2), "claude");
+        assert_eq!(short.resets, Some(Time(120)));
+        assert_eq!(reads.limits, 1);
+        assert_eq!(reads.checks, 1);
+        assert_eq!(reads.failures, 1);
+        let baseline = (entries, reads.rounds);
+        let mut growth = Vec::new();
+        for (history, volume) in [
+            ("unrelated account operations", (24, 2, 2, 2, 2)),
+            ("unrelated successful checks", (2, 16, 2, 2, 2)),
+            ("unrelated rounds", (2, 2, 48, 2, 2)),
+            ("session account failures", (2, 2, 2, 48, 2)),
+            ("works with session account failures", (2, 2, 2, 2, 24)),
+        ] {
+            let (long, after, long_entries) = read(volume, "claude");
+            assert_eq!(long, short, "{volume:?}");
+            assert_eq!(after.searches, reads.searches, "{volume:?}");
+            assert_eq!(after.limits, 1, "{volume:?}");
+            let long = (long_entries, after.rounds);
+            if long != baseline {
+                growth.push((history, long));
+            }
+        }
+        assert!(
+            growth.is_empty(),
+            "records and retained rounds read grew from {baseline:?} to {growth:?}"
+        );
+        assert_eq!(reads.rounds, 0, "the limit index supplies the failure candidates");
+        let (different, after, _) = read((2, 2, 2, 2, 2), "codex");
+        assert_eq!(different.preferred, short.preferred);
+        assert!(different.fallback.is_none());
+        assert_eq!((after.limits, after.checks, after.failures), (0, 0, 0));
     }
 
     fn fork_history(length: u64, another_session: bool, last_run_rounds: usize) -> (Driver, WorkNumber) {
