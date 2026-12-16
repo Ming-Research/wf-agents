@@ -55,12 +55,15 @@ pub enum Standing {
     Held,
     /// It goes on, or waits for something of its own flow.
     Going,
-    /// Its records cannot be those of a work.
+    /// A fault stopped the work.
     Fault,
 }
 
 impl Standing {
-    pub(crate) fn of(kept: &Kept<'_>) -> Standing {
+    pub(crate) fn of(driver: &Driver, kept: &Kept<'_>) -> Standing {
+        if driver.fault_hold(kept.head.number).is_some() {
+            return Standing::Fault;
+        }
         match kept.decision() {
             Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
             Decision::Ended(End::Cancelled) => Standing::Cancelled,
@@ -139,7 +142,7 @@ impl Plan {
                 level: kept.item.level.clone(),
                 project: kept.item.project.clone(),
                 tags: kept.item.tags.clone(),
-                standing: Standing::of(&kept),
+                standing: Standing::of(driver, &kept),
             };
             if row.standing == Standing::Paused
                 && let Some(pause) = decide::pause(&kept.work.records)

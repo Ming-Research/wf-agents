@@ -31,6 +31,7 @@ pub enum OwnerWaitStatus {
 }
 
 pub enum UncheckedWait {
+    HeldAtFault,
     NoState,
     NoHistory,
     EarlierFlow,
@@ -250,7 +251,10 @@ pub(super) fn status(
             reference: reference.to_owned(),
         })
     };
-    if held.fault_hold().is_some() || matches!(decision, Decision::Fault(_)) {
+    if held.fault_hold().is_some() {
+        return OwnerWaitStatus::Undetermined(UncheckedWait::HeldAtFault);
+    }
+    if matches!(decision, Decision::Fault(_)) {
         return OwnerWaitStatus::Undetermined(UncheckedWait::NoState);
     }
     if let Decision::Ended(end) = decision {

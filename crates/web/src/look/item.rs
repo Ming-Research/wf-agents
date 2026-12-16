@@ -99,7 +99,7 @@ pub(super) fn view(
     let parts = parts(driver, levels, said, kept, before);
     match part {
         None => whole(said, item, &parts, room),
-        // A part the work's page could not be worked out for is given as the part of what it does now, which says why.
+        // Where a part could not be read, the current state and the read error are together under `now`.
         Some(Asked { name, from, .. }) => match parts.iter().find(|p| p.name == name) {
             Some(part) => one(said, item, part, from, room),
             // default: the part of what it does now is always made.
@@ -228,10 +228,17 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
 /// now, which says why.
 fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, before: Option<u64>) -> Vec<Part> {
     let head = head(said, kept);
-    let broken = |head: Part, broken| {
-        let now = Now::after_failed_read(driver, kept, broken);
+    let broken = |head: Part, Broken(words)| {
+        let (now, refused) = match Now::fault_hold(driver, kept) {
+            Some(fault) => (fault, Some(said.text("refused", &[("why", &words)]))),
+            None => (Now::Broken { words }, None),
+        };
         let now = said.doing_now(kept, &now, None, false);
-        let now = format!("{}\n", said.text("now", &[("now", &now)]));
+        let mut now = format!("{}\n", said.text("now", &[("now", &now)]));
+        if let Some(refused) = refused {
+            now.push_str(&refused);
+            now.push('\n');
+        }
         vec![head, Part::whole("now", now, Vec::new())]
     };
     let page = match WorkPage::of_at(driver, levels, kept, said.now, said.at_once(driver)) {

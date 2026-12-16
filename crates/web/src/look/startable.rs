@@ -74,7 +74,7 @@ fn going(driver: &Driver, levels: &Levels, said: &Said<'_>) -> Vec<String> {
     let every = EveryWork::with(driver, said.at_once(driver));
     let mut lines = Vec::new();
     for kept in driver.works() {
-        if kept.item.project.as_deref() != said.project || Standing::of(&kept) != Standing::Going {
+        if kept.item.project.as_deref() != said.project || Standing::of(driver, &kept) != Standing::Going {
             continue;
         }
         let item = Item::of(kept, driver, &every, levels, said.now);

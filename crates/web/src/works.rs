@@ -4340,7 +4340,7 @@ impl Now {
     }
 
     /// What is known of the work's state when some of its details could not be read.
-    pub(crate) fn after_failed_read(driver: &Driver, kept: Kept<'_>, Broken(words): Broken) -> Now {
+    fn after_failed_read(driver: &Driver, kept: Kept<'_>, Broken(words): Broken) -> Now {
         match Self::fault_hold(driver, kept) {
             Some(fault) => fault,
             None => Now::Broken { words },

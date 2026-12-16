@@ -687,7 +687,7 @@ fn a_driver_hold_cannot_confirm_a_recognized_wait() {
     sample.hold_at_fault(sample.work.clone(), None, Time(3), None);
     assert!(matches!(
         status(&sample),
-        OwnerWaitStatus::Undetermined(UncheckedWait::NoState)
+        OwnerWaitStatus::Undetermined(UncheckedWait::HeldAtFault)
     ));
 }
 
