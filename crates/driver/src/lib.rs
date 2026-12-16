@@ -543,8 +543,16 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("abandoned.guarded", &waits.abandoned.guarded),
     ];
     let empty: Vec<&str> = (words.iter())
+        .map(|&(key, text)| (key, text.as_str()))
+        .chain(
+            waits
+                .refused_why
+                .owner_wait_texts()
+                .into_iter()
+                .filter_map(|(key, text)| Some((key, text?))),
+        )
         .filter(|(_, text)| text.trim().is_empty())
-        .map(|(key, _)| *key)
+        .map(|(key, _)| key)
         .collect();
     if !empty.is_empty() {
         faults.push(format!(
@@ -674,6 +682,8 @@ pub struct Driver {
     /// The tool `fork` as the words beside the flows say it, by which a result of it is given a round, and by which the
     /// datum `fork_runs` gives each call's too; with none, a result is given whole.
     fork_tool: Option<Tool>,
+    /// Whether the installation's live `act` tool can withdraw an architect's owner wait.
+    withdraw_owner_wait: bool,
     /// The checks of the outside taken while the agents' rounds wait for it, by the account each was taken under, none
     /// where none was in use, with when the wait they were taken in began ([`Outage::began`]): a check speaks only of
     /// its own account, and checks of a wait that ended are of no other. A check under an account that is not the one
@@ -1626,15 +1636,16 @@ impl Failed {
     }
 }
 
-/// The words beside the flows of the tools whose results the driver gives a round cut, and gives cut in the data that
-/// hold them: the tool `run_tests` (datum `test_runs`) and the tool `fork` (datum `fork_runs`). With none, a result of the
-/// tool is given whole.
+/// The active tool settings the driver needs: the words for test and fork results, and whether `act` offers withdrawal.
+/// Without a tool's words, its result is given whole.
 #[derive(Clone, Default)]
 pub struct ToolWords {
     /// The tool `run_tests`.
     pub tests: Option<Tool>,
     /// The tool `fork`.
     pub fork: Option<Tool>,
+    /// Whether the active `act` tool declares `withdraw_owner_wait`.
+    pub withdraw_owner_wait: bool,
 }
 
 impl Driver {
@@ -1813,6 +1824,7 @@ impl Driver {
             policy,
             tests_tool: tools.tests,
             fork_tool: tools.fork,
+            withdraw_owner_wait: tools.withdraw_owner_wait,
             checked: BTreeMap::new(),
             well: decide::Map::new(),
             looked_at_host: None,
@@ -3208,7 +3220,17 @@ impl Driver {
         let moves_mains = matches!(&event, Event::Cancelled { .. } | Event::Reopened { .. });
         // A work let on while every work was paused may be the first to need the account a check found well: the move is
         // looked at once it goes on, as it is where every work is let on.
-        let first_to_go_on = matches!(&event, Event::Resumed) && self.no_work_goes_on();
+        let resumes = matches!(&event, Event::Resumed | Event::ResumeOwnerWait { .. });
+        if resumes
+            && acted.is_some_and(|acted| !acted.by.can_release_owner_pause())
+            && decide::owner_hold(&self.works[&work].work.records).is_some()
+        {
+            return Err(Failed::refused(
+                &self.works[&work].flow,
+                Refused::CannotReleaseOwnerPause,
+            ));
+        }
+        let first_to_go_on = resumes && self.no_work_goes_on();
         if let Event::Pinged { line, .. } = &event {
             self.pinging.remove(&(work, line.clone()));
         }
@@ -3391,6 +3413,7 @@ impl Driver {
         let numbers: Vec<WorkNumber> = (self.works.iter())
             .filter(|(_, held)| held.standing == Standing::Going)
             .filter(|(_, held)| decide::pause(&held.work.records).is_some_and(|pause| pause.batch.is_some()))
+            .filter(|(_, held)| by.can_release_owner_pause() || decide::owner_hold(&held.work.records).is_none())
             .map(|(number, _)| *number)
             .collect();
         if numbers.is_empty() && self.queued_pauses.is_empty() {

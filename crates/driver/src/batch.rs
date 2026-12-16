@@ -169,6 +169,8 @@ pub enum BatchAct {
     Resume {
         item: Named,
     },
+    /// Withdraws the architect's own request named by this reference.
+    WithdrawOwnerWait(owner::OwnerPauseRef),
     /// Lets the item's work go on past the limit it waits at, a cell's or its run's, as the owner does, while the owner
     /// has switched on that the architects answer.
     GoOn {
@@ -270,8 +272,8 @@ pub enum OutOfReach {
     /// The item's work was paused by the engine, and not let on since, whatever pause was made over the engine's, and
     /// the owner has not switched on that the architects answer: the owner alone lets it on, or reopens it.
     HeldByEngine(ItemNumber),
-    /// The item's work is paused with a pause that waits on the owner, whatever else holds it: only the owner, or the
-    /// overseer for them, lets it on, and the owner's switch does not change that. A let-on lifts every pause.
+    /// A marked pause reserves release to the owner or overseer. The restriction lasts through withdrawal of the
+    /// request and holds whatever the answering switch says. [`decide::owner_wait_before`] reads the active request.
     HeldForOwner(ItemNumber),
     /// The item's work is not at a limit that is the owner's to let it go on past.
     NotAtLimit(ItemNumber),
@@ -1241,6 +1243,7 @@ impl OnCopies<'_> {
             | BatchAct::Talk {
                 item, wait: Some(_), ..
             } => *item,
+            BatchAct::WithdrawOwnerWait(reference) => Named::Item(reference.item),
             _ => return Vec::new(),
         };
         let Named::Item(item) = named else {
@@ -1260,13 +1263,16 @@ impl OnCopies<'_> {
                     return None;
                 }
                 // Whether the architect may leave the wait to the owner, saying why, as a disposition of it.
-                let left = owner::reach(held.kept(), self.driver.architect_answers(), &wait.ends).may_leave();
+                let left = self.driver.owner_wait_reach(held.kept(), &wait.ends).may_leave();
                 let explained = match (act, &wait.ends) {
                     // An act on a version that is not the question's latest, or a message that says nothing, is
                     // refused by the engine, and a batch with a refused act is refused whole: only the wait is matched.
                     (BatchAct::Answer { question, .. }, Ends::Answer { question: q, .. }) if question == q => false,
                     (BatchAct::GoOn { .. }, Ends::LetGo { .. } | Ends::GoOn { .. })
                     | (BatchAct::Resume { .. }, Ends::Resume) => false,
+                    (BatchAct::WithdrawOwnerWait(wanted), Ends::OwnerPause { pause }) if wanted.pause == *pause => {
+                        false
+                    }
                     (BatchAct::Write { block, .. }, Ends::Write { block: waited, .. }) if block == waited => false,
                     (BatchAct::Remark { question, .. }, Ends::Answer { question: q, .. }) if left && question == q => {
                         true
@@ -1417,6 +1423,14 @@ impl OnCopies<'_> {
                 };
                 self.happened(at, item, paused, &acted, copies)
             }
+            BatchAct::WithdrawOwnerWait(reference) => {
+                let item = self.reached(copies, adds, Named::Item(reference.item))?;
+                let event = Event::WithdrewOwnerWait {
+                    pause: reference.pause,
+                    by: self.by.clone(),
+                };
+                self.happened(at, item, event, &with_why, copies)
+            }
             BatchAct::Resume { item } => {
                 let item = self.reached(copies, adds, item)?;
                 self.not_held(copies, item)?;
@@ -1454,7 +1468,11 @@ impl OnCopies<'_> {
                             halt,
                             result: engine::GO_ON.to_string(),
                         },
-                        Ends::Answer { .. } | Ends::Write { .. } | Ends::Resume | Ends::Outside { .. } => continue,
+                        Ends::Answer { .. }
+                        | Ends::Write { .. }
+                        | Ends::Resume
+                        | Ends::OwnerPause { .. }
+                        | Ends::Outside { .. } => continue,
                     };
                     self.happened(at, item, event, &with_why, copies)?;
                 }
@@ -1706,11 +1724,9 @@ impl OnCopies<'_> {
         None
     }
 
-    /// Refused where the engine paused the item's work, as the acts so far leave it, and nobody let it on since,
-    /// whatever pause was made over the engine's, unless the owner has switched on that the architects answer: such a
-    /// work is the owner's to let on or reopen ([`decide::engine_hold`]), and then the architect's too.
+    /// Refuses release of a marked pause, whose release stays with the owner or overseer after withdrawal. Also
+    /// refuses an engine hold while answering is off. Later ordinary pauses preserve both holds.
     fn not_held(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
-        // A pause that waits on the owner is theirs to lift, and letting a work on lifts every pause that holds it.
         if (self.held_of(copies, item)).is_some_and(|held| decide::owner_hold(&held.work.records).is_some()) {
             return Err(BatchRefused::OutOfReach(OutOfReach::HeldForOwner(item)));
         }

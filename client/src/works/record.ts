@@ -26,6 +26,7 @@ function byAPerson(step: Step, steps: readonly Step[]): boolean {
     case 'session':
       return step.why.kind === 'architect';
     case 'resumed':
+    case 'ownerWaitWithdrawn':
     case 'cancelled':
     case 'mergedOutside':
     case 'reopened':

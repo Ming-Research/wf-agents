@@ -493,8 +493,24 @@ fn main() -> ExitCode {
             },
         ),
         Command::Resume { work, all, why, at } => match (work, all) {
-            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume { why })),
+            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume { why, owner_wait: None })),
             _ => talk::ask(at.port, Asked::StartAll),
+        },
+        Command::WithdrawOwnerWait { work, reference, at } => match driver::owner::OwnerPauseRef::read(&reference) {
+            Some(reference) => talk::ask(
+                at.port,
+                Asked::Act(
+                    work,
+                    Act::WithdrawOwnerWait {
+                        pause: reference.pause.0,
+                        item: Some(reference.item.0),
+                    },
+                ),
+            ),
+            None => {
+                eprintln!("Give the owner wait reference from wf-agents show {work}.");
+                ExitCode::FAILURE
+            }
         },
         Command::Pause {
             work,
@@ -795,10 +811,12 @@ fn compiled(dir: &Path) -> Result<flow::Compiled, Vec<String>> {
     if let Some(root) = dir.parent().filter(|root| root.join("agents").is_dir())
         && let Err(why) = &beside
     {
-        return Err(vec![format!(
+        let mut faults = vec![format!(
             "{}: what is beside the flows cannot be read, so the parts of the system prompt are not checked: {why}",
             root.display()
-        )]);
+        )];
+        faults.extend(flow::compile::waits_faults(&source).iter().map(line));
+        return Err(faults);
     }
     // default: where what is beside the flows cannot be read there are no reserved names, as `has` says, and the check
     // above says why where there is an `agents` directory.

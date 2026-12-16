@@ -229,7 +229,7 @@ impl WaitKey {
             Self::RunLimit(halt) => format!("run-limit/{}", halt.0),
             Self::CellLimit(cell, passed) => format!("cell-limit/{cell}/{passed}"),
             Self::Paused(at) => format!("pause/{}", at.0),
-            Self::Decides(at) => format!("decide/{}", at.0),
+            Self::Decides(pause) => return owner::OwnerPauseRef { item, pause: *pause }.to_string(),
             Self::Write(block, at) => match at {
                 Some(at) => format!("write/{block}/{}", at.0),
                 None => format!("write/{block}"),
@@ -1067,7 +1067,7 @@ impl Driver {
             .collect()
     }
 
-    /// What an act of the architect can do to the wait of this reference as it stands now ([`owner::reach`]), as the
+    /// What an act of the architect can do to the wait of this reference as it stands now ([`Self::owner_wait_reach`]), as the
     /// live decision of its item's work says it: none where the wait does not stand, the work's cell is running, which
     /// waits for no one, or the decision cannot be read.
     fn wait_owed(&self, item: ItemNumber, reference: &str, now: Time) -> Option<owner::Reach> {
@@ -1078,7 +1078,7 @@ impl Driver {
         }
         (waits.iter())
             .find(|(key, _)| key.reference(item) == reference)
-            .map(|(_, wait)| owner::reach(held.kept(), self.architect_answers, &wait.ends))
+            .map(|(_, wait)| self.owner_wait_reach(held.kept(), &wait.ends))
     }
 
     fn watches_waits(&self, work: WorkNumber) -> bool {
@@ -2116,7 +2116,7 @@ fn named_waits<'a>(
                 }
                 Ends::GoOn { halt } => WaitKey::RunLimit(*halt),
                 Ends::LetGo { cell } => WaitKey::CellLimit(cell.clone(), records.let_go.len()),
-                Ends::Resume if wait.key == owner::DECIDES => WaitKey::Decides(decide::owner_hold(records)?.at),
+                Ends::OwnerPause { pause } => WaitKey::Decides(*pause),
                 Ends::Resume => WaitKey::Paused(decide::engine_hold(records)?.at),
                 Ends::Write { block, .. } => {
                     let at = decide::latest_version(records, block, None);

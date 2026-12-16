@@ -304,6 +304,7 @@ export function placeSteps(
         return divide(MERGED_OUTSIDE, [step.why ? PLACING_WORDS.mergedOutsideBecause(step.why) : PLACING_WORDS.mergedOutside]);
       case 'reopened':
         return divide('reopened', [PLACING_WORDS.reopenedBecause(step.why)]);
+      case 'ownerWaitWithdrawn':
       case 'wrote':
       case 'letGo':
       case 'session':

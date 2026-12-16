@@ -90,6 +90,55 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
     );
 }
 
+#[test]
+fn show_finds_the_marked_wait_under_an_ordinary_pause_and_the_cli_withdraws_it() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.add(&[
+        "add",
+        "--title",
+        "Greet the user",
+        "--flow",
+        "trial",
+        "--project",
+        "script",
+        "--write",
+        "request=Greet the user, please.",
+    ]);
+    engine.says(&["pause", "3", "--why", "Choose the wording.", "--waits-on-owner"]);
+    engine.says(&["pause", "3", "--why", "Keep it paused until the draft is ready."]);
+    let shown = engine.says(&["show", "3"]);
+    let reference = shown
+        .split_whitespace()
+        .find_map(|word| {
+            word.strip_prefix('(')?
+                .strip_suffix("):")
+                .filter(|value| value.starts_with("#3/decide/"))
+        })
+        .expect("show gives the current wait reference");
+    assert!(
+        engine
+            .says(&["withdraw-owner-wait", "3", reference])
+            .contains("Work W3 stays paused.")
+    );
+    let after = engine.says(&["show", "3"]);
+    assert!(after.contains("Keep it paused until the draft is ready."), "{after}");
+    assert!(after.contains("withdrew the owner wait"), "{after}");
+    assert!(!engine.says(&["wait", "--for", "0"]).contains("Choose the wording."));
+    let refusal = engine.refuses(&["resume", "3"]);
+    assert!(
+        refusal
+            .to_ascii_lowercase()
+            .contains("owner or the overseer can release this pause"),
+        "{refusal:?}"
+    );
+    assert!(
+        engine
+            .says(&["show", "3"])
+            .contains("Keep it paused until the draft is ready.")
+    );
+}
+
 // A pause that waits for an item says why and for what; its work is none of the items to let on while the item has not
 // ended; when the item has merged, `wait` says so, the work stays paused until the owner lets it on, and letting it on
 // takes the line away.

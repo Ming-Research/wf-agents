@@ -23,6 +23,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(r.answers.iter().map(|e| e.at));
     places.extend(r.let_go.iter().map(|e| e.at));
     places.extend(r.pauses.iter().map(|e| e.at));
+    places.extend(r.owner_wait_withdrawals.iter().map(|e| e.at));
     places.extend(r.outside_merges.iter().map(|e| e.at));
     places.extend(r.follows.iter().map(|e| e.at));
     places.extend(r.clears.iter().map(|e| e.at));
@@ -128,7 +129,7 @@ fn every_list() -> Work {
         cell: "judge".into(),
         at: place,
     });
-    // A pause written in no batch, which the store keeps apart from the work's, and its letting on.
+    // A marked pause, the withdrawal of its request, and the later letting on.
     for paused in [true, false] {
         let place = at(&w);
         w.records.push_pauses(decide::Pause {
@@ -148,6 +149,14 @@ fn every_list() -> Work {
                 why: Some("by hand".to_string()),
             },
         );
+        if paused {
+            let withdrawal = at(&w);
+            w.records
+                .push_owner_wait_withdrawals(decide::records::OwnerWaitWithdrawal {
+                    at: withdrawal,
+                    pause: place,
+                });
+        }
     }
     let place = at(&w);
     w.records.push_cancels(place);
@@ -511,6 +520,7 @@ fn put(made: &mut Work, part: Work) {
         answers,
         let_go,
         pauses,
+        owner_wait_withdrawals,
         cancels,
         reopens,
         outside_merges,
@@ -539,6 +549,7 @@ fn put(made: &mut Work, part: Work) {
     r.extend_answers(answers);
     r.extend_let_go(let_go);
     r.extend_pauses(pauses);
+    r.extend_owner_wait_withdrawals(owner_wait_withdrawals);
     r.extend_cancels(cancels);
     r.extend_reopens(reopens);
     r.extend_outside_merges(outside_merges);
@@ -637,6 +648,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         r.let_go.len(),
         r.questions.len(),
         r.answers.len(),
+        r.owner_wait_withdrawals.len(),
         r.outside_merges.len(),
         r.follows.len(),
         r.clears.len(),
@@ -673,6 +685,16 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.acted.len(),
     ];
     assert!(lists.iter().all(|n| *n > 0), "every list holds an entry: {lists:?}");
+    let withdrawal = built.records.owner_wait_withdrawals[0];
+    assert_eq!(r.owner_wait_withdrawals.as_slice(), [withdrawal]);
+    let before = store
+        .part(work, withdrawal.pause, withdrawal.at)
+        .expect("the part before withdrawal");
+    assert!(before.records.owner_wait_withdrawals.is_empty());
+    let after = store
+        .part(work, withdrawal.at, Seq(withdrawal.at.0 + 1))
+        .expect("the part at withdrawal");
+    assert_eq!(after.records.owner_wait_withdrawals.as_slice(), [withdrawal]);
     // One after the latest place of anything held, a moment or a message of the talk among them.
     let end = (places_held(&whole).into_iter().map(|at| at.0 + 1)).fold(whole.tick().0, u64::max);
     for width in [3, end] {
@@ -685,6 +707,16 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
                 .filter(|at| at.0 < from || at.0 >= to)
                 .collect();
             assert_eq!(outside, [], "the part from {from} to {to} holds what lies outside it");
+            let expected = if (from..to).contains(&withdrawal.at.0) {
+                &[withdrawal][..]
+            } else {
+                &[]
+            };
+            assert_eq!(
+                part.records.owner_wait_withdrawals.as_slice(),
+                expected,
+                "withdrawals in {from}..{to}"
+            );
             let answered: Vec<HaltId> = part.records.done.iter().map(|d| d.halt).collect();
             assert!(
                 part.results.keys().all(|call| answered.contains(call)),

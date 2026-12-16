@@ -485,6 +485,10 @@ pub enum Act {
     /// Lets the work on again, saying why where a reason is given: kept with who let it on. The owner's own letting on
     /// from the page gives none.
     Resume { why: Option<String> },
+    /// Releases the work from the card of the marked pause at this place.
+    ResumeOwnerWait { pause: Seq, why: Option<String> },
+    /// Withdraws this marked pause's wait while the work remains paused.
+    WithdrawOwnerWait { pause: Seq, item: Option<ItemNumber> },
     /// Cancels the work's item, for this reason where one is given.
     Cancel { why: Option<String> },
     /// Says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses.
@@ -626,6 +630,8 @@ pub enum Missing {
 pub enum Refusal {
     /// The driver did not do it.
     Failed(Failed),
+    /// The owner wait reference names another item than the work it was sent to.
+    OwnerWaitForAnotherItem { named: ItemNumber, actual: ItemNumber },
     /// The call is no run at its limit, which is all the owner lets go on.
     NotAtItsLimit(HaltId),
     /// The token of an account to be added was not kept, or the login of one did not pass its check, for this reason, in
@@ -767,6 +773,10 @@ impl Service {
             driver::ToolWords {
                 tests: carriers.tests_tool.clone(),
                 fork: carriers.fork_tool.clone(),
+                withdraw_owner_wait: carriers
+                    .acting
+                    .as_ref()
+                    .is_some_and(|act| act.tool.act_property("withdraw_owner_wait")),
             },
             now,
             launch,
@@ -1457,7 +1467,7 @@ impl Service {
             }
             Message::Act { work, act, by, reply } => {
                 let now = self.now()?;
-                let resumes = matches!(act, Act::Resume { .. });
+                let resumes = matches!(act, Act::Resume { .. } | Act::ResumeOwnerWait { .. });
                 match self.act(now, work, act, &by) {
                     Ok((mut todos, acted)) => {
                         // What the work lacked of what was given for it, and what the store did not take of what
@@ -1994,6 +2004,22 @@ impl Service {
             Act::Resume { why } => {
                 person.why = why;
                 Event::Resumed
+            }
+            Act::ResumeOwnerWait { pause, why } => {
+                person.why = why;
+                Event::ResumeOwnerWait { pause }
+            }
+            Act::WithdrawOwnerWait { pause, item } => {
+                if let Some(named) = item
+                    && let Some(kept) = self.driver.work(work)
+                    && kept.item.number != named
+                {
+                    return Err(Refusal::OwnerWaitForAnotherItem {
+                        named,
+                        actual: kept.item.number,
+                    });
+                }
+                Event::WithdrewOwnerWait { pause, by: by.clone() }
             }
             Act::Cancel { why } => {
                 // A cancel is a change of the item, judged as every change is.

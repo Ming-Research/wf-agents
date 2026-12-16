@@ -30,7 +30,7 @@ use crate::records::{
 use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
-const LISTS: usize = 26;
+const LISTS: usize = 27;
 
 /// Of how many catch-ups of an index one is held to the index built anew, built with debug assertions: the first after
 /// the index was built anew, and every third after it ([`Kept::catch_ups`]). Holding every catch-up cost 9.27 s of a
@@ -241,6 +241,7 @@ macro_rules! each_list {
             $each!(&$r.releases, 23, |at| *at),
             $each!(&$r.gathered, GATHERED, |e| e.at),
             $each!(&$r.call_progress, CALL_PROGRESS, |e| e.at),
+            $each!(&$r.owner_wait_withdrawals, 26, |e| e.at),
         ]
     };
 }
@@ -1240,7 +1241,11 @@ impl Kept {
         let pauses_before = index.pauses.len();
         index.pauses.extend(from[PAUSES]..r.pauses.len());
         for k in pauses_before..index.pauses.len() {
-            let pause = r.pauses.at(index.pauses[k]);
+            let position = index.pauses[k];
+            let pause = r.pauses.at(position);
+            if super::is_owner_pause_change(pause) {
+                index.owner_pause_changes.push(position);
+            }
             if !pause.paused {
                 index.resumed = Some(pause.at);
             }

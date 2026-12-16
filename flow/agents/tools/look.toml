@@ -20,7 +20,7 @@ words = '''
   - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
     it is given; with `"oldest": true` the oldest first, and `"after": n` only those numbered above n;
     `{"observations": n}`, On whole.
-  - `{"owner": 0}`: what in your project waits on the owner. Add `"wait": "reference"` to check one delivered wait.
+  - `{"owner": 0}`: what in your project waits on the owner. Add `"wait": "reference"` to check a delivered wait or one you marked. Find your current mark in the item's `now` part.
   - `{"pulls": 0}`: your project's open pull requests, each with its branch and the items that continue it, then its
     branches on the host with no pull request and no item, as the host says when you ask.
   - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
@@ -100,6 +100,7 @@ line_chars = 160
 [texts]
 exact_wait_open = "{wait} still waits. {why}"
 exact_wait_gone = "{wait} no longer waits on the owner."
+exact_wait_withdrawn = "{wait} was withdrawn."
 exact_wait_unrecognized = "That wait reference was not delivered to this run."
 exact_wait_unknown = "{wait} cannot be checked yet. {why}"
 exact_wait_no_state = "The engine could not read the work's state."
@@ -205,6 +206,7 @@ or = " or "
 # What the work waits on the owner for, `{why}` each in its own words.
 waits_on_owner = "It waits on the owner:"
 wait_line = "- {why}"
+owner_pause_reference = "Withdrawal reference: {wait}."
 # The card: each datum the item's flow shows on its card, its latest version whole, `{block}` its name, `{version}` its
 # number and `{by}` who wrote it, as `person`, `engine` or `run_by` (`{cell}` and `{run}`) says it; `card_empty` where
 # it has no version. The other blocks: `block_line`, `{versions}` how many versions, `{chars}` the latest's characters.
@@ -248,6 +250,7 @@ entry = "- {at}: {what}, by {by}{why}"
 course_added = "added"
 course_paused = "paused"
 course_resumed = "let on"
+course_owner_wait_withdrawn = "withdrew the owner wait"
 course_wrote = "{block} written"
 course_cancelled = "cancelled"
 course_merged = "merged"
@@ -399,7 +402,7 @@ observations_unread = "The observations could not be read: {why}."
 # nothing; then `installation` and each `installation_line`, where the whole installation waits on the owner.
 owner_head = "What in {project} waits on the owner, {count}:"
 owner_none = "Nothing of {project} waits on the owner."
-owner_line = "- {named}: {why}{question}"
+owner_line = "- {named}:{reference} {why}{question}"
 owner_question = " (question {name}, version {version})"
 installation = "What the whole installation waits on the owner for, which is of no project:"
 installation_line = "- {why}, since {since}"

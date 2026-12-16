@@ -35,6 +35,10 @@ and those of its look.
 6. A picture the owner sent is shown small and opens in a new tab, the simplest way to see a picture whole and at its
    own size, which the browser can also scale and save; opening it in a dialog was turned down.
 
+A pause that asks the owner for a decision shows Withdraw wait and Resume work beside its reason. Withdraw wait
+clears that request and leaves the work paused. Resume work releases the pause. The card acts on the decision it
+shows. If a newer decision replaces it, the old action is refused. The item's record shows who withdrew a wait.
+
 ## The lists
 
 7. One button opens the list's state filters on pointing at it or focusing it. The panel shows each state's sign,

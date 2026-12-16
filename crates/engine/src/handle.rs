@@ -102,7 +102,12 @@ pub fn handle_then(
     let ended = end_of(flow, work).is_some();
     let mut effects = Vec::new();
     let made_again_before = work.made_again.len();
+    let withdrawal = matches!(&event, Event::WithdrewOwnerWait { .. });
     take(flow, work, now, event, &mut effects)?;
+    if withdrawal {
+        work.moments.push(Moment::of(from, taken));
+        return Ok(effects);
+    }
     // A call held is asked for again once its wait has its result.
     if let Some(wait) = result_of {
         asked_again(flow, work, wait, &mut effects);
@@ -388,6 +393,8 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Marked { .. }
         | Event::Talked { .. }
         | Event::Resumed
+        | Event::ResumeOwnerWait { .. }
+        | Event::WithdrewOwnerWait { .. }
         | Event::Done { .. }
         | Event::Brought { .. }
         | Event::Verified { .. }
@@ -905,7 +912,26 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 spoken::follow_by_words(work, FollowCause::Talked);
             }
         }
-        Event::Resumed => {
+        Event::WithdrewOwnerWait { pause, by } => {
+            if let Some(ended) = end(work) {
+                return Err(Refused::HasEnded(ended));
+            }
+            if decide::owner_wait_before(&work.records, None).is_none_or(|current| current.at != pause) {
+                return Err(Refused::OwnerWaitChanged);
+            }
+            if !by.can_withdraw_owner_wait(work.acted_for(pause).map(|acted| &acted.by)) {
+                return Err(Refused::CannotWithdrawOwnerWait);
+            }
+            let at = work.tick();
+            work.records
+                .push_owner_wait_withdrawals(decide::records::OwnerWaitWithdrawal { at, pause });
+        }
+        event @ (Event::Resumed | Event::ResumeOwnerWait { .. }) => {
+            if let Event::ResumeOwnerWait { pause } = event
+                && decide::owner_wait_before(&work.records, None).is_none_or(|current| current.at != pause)
+            {
+                return Err(Refused::OwnerWaitChanged);
+            }
             if !decide::paused(&work.records) {
                 return Err(Refused::NotPaused);
             }

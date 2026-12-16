@@ -60,6 +60,12 @@ impl fmt::Display for Refusal {
                 write!(f, "{stopped} {kept}")
             }
             Refusal::Failed(failed) => f.write_str(&sentence(&failed_words(failed))),
+            Refusal::OwnerWaitForAnotherItem { named, actual } => {
+                write!(
+                    f,
+                    "The owner wait reference is for item {named}. This work is for item {actual}."
+                )
+            }
             Refusal::NotAtItsLimit(halt) => {
                 write!(
                     f,

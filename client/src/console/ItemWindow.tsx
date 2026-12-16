@@ -128,6 +128,7 @@ import {
   CANCEL_WORK,
   CANCELLED_WHY,
   ENDS_WORDS,
+  OWNER_PAUSE_WORDS,
   FOLD_WORDS,
   MESSAGE_BOX,
   WORK_PAUSE,
@@ -2228,8 +2229,13 @@ function ItemView({
         </ItemLine>
         <WorkLine w={work} page={read} />
         {!ended(work) && (
-          // default: a work with no batch is in none.
-          <Acts key={work.number} work={work.number} paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />
+          <Acts
+            key={work.number}
+            work={work.number}
+            paused={work.paused === 'owner' || work.batch != null}
+            resumeFromWait={waitsOf(work).some((wait) => wait.ends.kind === 'ownerPause')}
+            act={send}
+          />
         )}
         <StopCards work={work} act={send} />
         <div className="drawer-body">
@@ -2458,6 +2464,9 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
   const now = w.now;
   const items = now.kind === 'waits' ? now.on.filter((x) => x.kind === 'items') : [];
   const cancel = now.kind === 'cancelled' ? cancelOf(page) : null;
+  const pauseReason = now.kind === 'paused' && now.by === 'owner'
+    && !waitsOf(w).some((wait) => wait.ends.kind === 'ownerPause')
+    ? now.why : null;
   const lines = linesOf(w);
   return (
     <Line tone={tone} word={<Parts parts={stateParts(w, time)} />}>
@@ -2468,6 +2477,7 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
           {waitedWords(x)}
         </span>
       ))}
+      {pauseReason !== null && <span><Coded text={pauseReason} /></span>}
       {cancel !== null &&
         (cancel.why === null ? (
           <span className="muted">{CANCELLED_WHY.none}</span>
@@ -2600,7 +2610,12 @@ function CancelForm({ cancel }: { cancel: ReturnType<typeof useCancelling> }) {
 
 /// Start or pause the work with one switch. An engine pause is let on from its card. Cancelling requires a reason and
 /// confirmation.
-function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what: Act) => Promise<unknown> }) {
+function Acts({ work, paused, resumeFromWait, act }: {
+  work: number;
+  paused: boolean;
+  resumeFromWait: boolean;
+  act: (what: Act) => Promise<unknown>;
+}) {
   const { waiting, refused, send } = useSending(act);
   const cancel = useCancelling(work, act, waiting);
   const { showing, busy, title } = cancel;
@@ -2611,12 +2626,17 @@ function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what
       <Switch<'on' | 'paused'>
         label={WORK_PAUSE.label}
         choices={[
-          { value: 'on', name: WORK_PAUSE.on.name, disabled: showing, title: showing ? title : WORK_PAUSE.on.title },
+          {
+            value: 'on',
+            name: WORK_PAUSE.on.name,
+            disabled: showing || resumeFromWait,
+            title: showing ? title : resumeFromWait ? OWNER_PAUSE_WORDS.resumeFromWait : WORK_PAUSE.on.title,
+          },
           { value: 'paused', name: WORK_PAUSE.paused.name, disabled: showing, title: showing ? title : WORK_PAUSE.paused.title },
         ]}
         value={paused ? 'paused' : 'on'}
         onChange={(to) => {
-          if (busy || (to === 'paused') === paused) return;
+          if (busy || (to === 'paused') === paused || (to === 'on' && resumeFromWait)) return;
           void send({ kind: to === 'paused' ? 'pause' : 'resume' });
         }}
       />
@@ -2638,7 +2658,9 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
   const now = work.now;
   const stuck = now.kind === 'fault' || now.kind === 'broken' ? now.words : now.kind === 'stalled' ? now.why : null;
   const waits = waitsOf(work).filter((w) => !drawnInBody(w));
-  const stands = sent !== null && waits.some((w) => w.key === sent);
+  const identity = (wait: Wait) => wait.ends.kind === 'ownerPause' ? `${wait.key}/${wait.ends.pause}` : wait.key;
+  const ownsRelease = waits.some((w) => w.ends.kind === 'ownerPause');
+  const stands = sent !== null && waits.some((w) => identity(w) === sent);
   useEffect(() => {
     if (sent !== null && !stands) setSent(null);
   }, [sent, stands]);
@@ -2657,8 +2679,10 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
     <div className="cw-waits">
       {stuck !== null && <StopCard why={stuck} />}
       {waits.map((w) => (
-        <StopCard key={w.key} wait={w.key} why={w.why} who={waitMakersLine(w.architect)}>
-          <WaitButton wait={w} waiting={stands} send={(what) => send(w.key, what)} />
+        <StopCard key={w.key} wait={w.key} why={w.why} who={waitMakersLine(w.architect, w.ends)}>
+          {!(ownsRelease && w.ends.kind === 'resume') && (
+            <WaitButton wait={w} waiting={stands} send={(what) => send(identity(w), what)} />
+          )}
         </StopCard>
       ))}
       {refused !== null && <p className="failed small">{refused}</p>}
@@ -2694,6 +2718,25 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
   if (ends.kind === 'outside') return <p className="cw-stop-do">{ends.what}</p>;
   const todo = actOf(ends);
   const words = ENDS_WORDS[ends.kind];
+  if (ends.kind === 'ownerPause') {
+    const owner = ENDS_WORDS.ownerPause;
+    return (
+      <>
+        <p className="cw-stop-do">{OWNER_PAUSE_WORDS.consequences}</p>
+        {ends.overlaidWhy !== undefined && (
+          <p className="cw-stop-do">{OWNER_PAUSE_WORDS.overlaidPause}. <Coded text={ends.overlaidWhy} /></p>
+        )}
+        <div className="cw-stop-acts">
+          <Button title={OWNER_PAUSE_WORDS.withdrawTitle} disabled={waiting} onClick={() => send({ kind: 'withdrawOwnerWait', pause: ends.pause })}>
+            {OWNER_PAUSE_WORDS.withdraw}
+          </Button>
+          <Button title={owner.title} disabled={waiting} onClick={() => send({ kind: 'resume', ownerWait: ends.pause })}>
+            {owner.label}
+          </Button>
+        </div>
+      </>
+    );
+  }
   if (todo === null || !('label' in words)) return null;
   return (
     <div className="cw-stop-acts">

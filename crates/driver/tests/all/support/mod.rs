@@ -1270,6 +1270,7 @@ pub struct H {
     /// The tool `fork` the driver is told of after it is opened, each time, by which a result of it is given in the
     /// datum of its calls; none for a result whole.
     pub fork_tool: Option<flow::agents::Tool>,
+    withdraw_owner_wait: bool,
     /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
     /// them: no call of the driver adds one ([`going_round`]).
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
@@ -1374,6 +1375,11 @@ impl H {
         Self::with_slots(flows, SLOTS)
     }
 
+    /// Opens an empty store with the given tool configuration.
+    pub fn with_tools(flows: Vec<Compiled>, tools: driver::ToolWords) -> Self {
+        Self::with_db_and_tools(Db::new(), flows, slots_of(SLOTS), None, tools)
+    }
+
     /// The driver opened on an empty store, with these flows and this many slots of the tests' project: it has nothing to
     /// do.
     pub fn with_slots(flows: Vec<Compiled>, slots: usize) -> Self {
@@ -1404,9 +1410,19 @@ impl H {
     /// Opens the harness on the given empty database, with its settings for this and later openings.
     pub fn with_db(
         db: Db,
+        flows: Vec<Compiled>,
+        slots: BTreeMap<String, usize>,
+        policy: Option<fn() -> driver::Policy>,
+    ) -> Self {
+        Self::with_db_and_tools(db, flows, slots, policy, driver::ToolWords::default())
+    }
+
+    fn with_db_and_tools(
+        db: Db,
         mut flows: Vec<Compiled>,
         slots: BTreeMap<String, usize>,
         policy: Option<fn() -> driver::Policy>,
+        tools: driver::ToolWords,
     ) -> Self {
         // The flow of the item every other stands under, where a test brings none.
         flows = with_homes(flows);
@@ -1417,7 +1433,7 @@ impl H {
             flows.clone(),
             slots.clone(),
             made,
-            driver::ToolWords::default(),
+            tools.clone(),
             Time(START),
         );
         let (driver, todos) = opened.expect("the driver opens");
@@ -1444,8 +1460,9 @@ impl H {
             slots,
             begun: BTreeMap::new(),
             policy,
-            tests_tool: None,
-            fork_tool: None,
+            tests_tool: tools.tests,
+            fork_tool: tools.fork,
+            withdraw_owner_wait: tools.withdraw_owner_wait,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             held_before: std::cell::RefCell::new(None),
             verified: std::cell::RefCell::new(BTreeMap::new()),
@@ -1885,6 +1902,7 @@ impl H {
             driver::ToolWords {
                 tests: self.tests_tool.clone(),
                 fork: self.fork_tool.clone(),
+                withdraw_owner_wait: self.withdraw_owner_wait,
             },
             Time(self.clock),
         );
@@ -1913,6 +1931,7 @@ impl H {
             driver::ToolWords {
                 tests: self.tests_tool.clone(),
                 fork: self.fork_tool.clone(),
+                withdraw_owner_wait: self.withdraw_owner_wait,
             },
             Time(self.clock),
         );
@@ -1967,6 +1986,7 @@ impl H {
             driver::ToolWords {
                 tests: self.tests_tool.clone(),
                 fork: self.fork_tool.clone(),
+                withdraw_owner_wait: self.withdraw_owner_wait,
             },
             Time(self.clock),
         );
