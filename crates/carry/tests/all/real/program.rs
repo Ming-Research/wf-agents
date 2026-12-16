@@ -1096,14 +1096,16 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
     let carriers = handing(&real);
     let fork_of = |run: RunId, question: &str| fork_request(&real, work, run, question);
     // The plan's round is an earlier one of the session, which the build went on past.
-    let earlier = fork_of(real.run_of(work, "plan"), "Why the plan?");
+    let plan_run = real.run_of(work, "plan");
+    let earlier = fork_of(plan_run, "Why the plan?");
     let refused = carriers.agents.fork(earlier).await.expect_err("refused");
-    assert!(
-        refused.why.contains(&format!(
-            "the agents' program {NAME} can fork a session only at its end"
-        )),
-        "{}",
-        refused.why
+    assert_eq!(
+        refused.why,
+        format!(
+            "The engine recorded a later attempt for the same session after run {} round 1. \
+             The agents' program {NAME} can fork only at the session's end.",
+            plan_run.0,
+        )
     );
     assert!(starts_with(&real, "--fork").is_empty(), "a refused fork runs nothing");
     let at_end = fork_of(real.run_of(work, "build"), "Why the build?");

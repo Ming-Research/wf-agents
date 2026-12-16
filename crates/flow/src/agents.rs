@@ -170,6 +170,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "round_unavailable",
             "round_under_way",
             "session_unavailable",
+            "earlier_round_unsupported",
             "session_busy",
             "worktree_unavailable",
             "credential_unavailable",

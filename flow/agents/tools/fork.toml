@@ -49,6 +49,7 @@ invalid_destination = "The session's return form does not allow `{into}` as a te
 round_unavailable = "The requested run has no such completed round."
 round_under_way = "The requested round is still under way."
 session_unavailable = "The requested session or its starting point is unavailable."
+earlier_round_unsupported = "The engine recorded a later attempt for the same session after run {run} round {round}. The agents' program {program} can fork only at the session's end."
 session_busy = "The session is busy and the fork needs to start at its end."
 worktree_unavailable = "The work's checkout is unavailable."
 credential_unavailable = "The account's credential could not be supplied."

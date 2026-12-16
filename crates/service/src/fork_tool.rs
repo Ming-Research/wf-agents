@@ -107,11 +107,11 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
         ),
         block => {
             let reason = match block {
-                Block::NoReturn => describe(tool, into, forked.diagnostic, None),
+                Block::NoReturn => describe(tool, into, &forked.diagnostic, None),
                 block => describe(
                     tool,
                     into,
-                    forked.diagnostic,
+                    &forked.diagnostic,
                     Some(said(tool, block.message(), &[("into", into)])),
                 ),
             };
@@ -131,7 +131,7 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
 
 /// The tool uses only the facts in the diagnostic. The internal failure text is for the command line.
 pub fn failure(tool: &Tool, into: &str, failed: &ForkFailed) -> String {
-    let reply = describe(tool, into, *failed.diagnostic, None);
+    let reply = describe(tool, into, &failed.diagnostic, None);
     if let Some(took) = failed.took {
         let more = if took.unpriced {
             said(tool, "unpriced", &[])
@@ -145,9 +145,9 @@ pub fn failure(tool: &Tool, into: &str, failed: &ForkFailed) -> String {
     }
 }
 
-fn describe(tool: &Tool, into: &str, diagnostic: ForkDiagnostic, returned: Option<String>) -> String {
-    let last = attempt(tool, into, diagnostic.attempt, returned);
-    match diagnostic.earlier {
+fn describe(tool: &Tool, into: &str, diagnostic: &ForkDiagnostic, returned: Option<String>) -> String {
+    let last = attempt(tool, into, &diagnostic.attempt, returned);
+    match &diagnostic.earlier {
         Some(earlier) => said(
             tool,
             "retried",
@@ -157,34 +157,11 @@ fn describe(tool: &Tool, into: &str, diagnostic: ForkDiagnostic, returned: Optio
     }
 }
 
-fn attempt(tool: &Tool, into: &str, attempt: ForkAttempt, returned: Option<String>) -> String {
+fn attempt(tool: &Tool, into: &str, attempt: &ForkAttempt, returned: Option<String>) -> String {
     let progress = match attempt {
         ForkAttempt::Started(progress) => progress,
         ForkAttempt::NotStarted(problem) => {
-            let name = match problem {
-                ForkPreparation::Unknown => "unknown_cause",
-                ForkPreparation::EmptyQuestion => "empty_question",
-                ForkPreparation::MissingDestination => "missing_destination",
-                ForkPreparation::InvalidDestination => "invalid_destination",
-                ForkPreparation::RoundUnavailable => "round_unavailable",
-                ForkPreparation::RoundUnderWay => "round_under_way",
-                ForkPreparation::SessionUnavailable => "session_unavailable",
-                ForkPreparation::SessionBusy => "session_busy",
-                ForkPreparation::WorktreeUnavailable => "worktree_unavailable",
-                ForkPreparation::CredentialUnavailable => "credential_unavailable",
-                ForkPreparation::EngineStopping => "engine_stopping",
-                ForkPreparation::EngineEnded => "engine_ended",
-                ForkPreparation::BeginningNotRecorded => "beginning_not_recorded",
-                ForkPreparation::GivenUp => "given_up",
-                ForkPreparation::SpawnFailed => "spawn_failed",
-                ForkPreparation::OwnFilesUnwritable(_) => "own_files_unwritable",
-            };
-            let (file, kind) = match problem {
-                ForkPreparation::OwnFilesUnwritable(io) => io_words(tool, io),
-                // default: only a file of the fork that could not be written names a file and a kind of failure.
-                _ => Default::default(),
-            };
-            let reason = said(tool, name, &[("into", into), ("file", &file), ("kind", &kind)]);
+            let reason = preparation(tool, into, problem);
             return said(tool, "not_started", &[("reason", &reason)]);
         }
     };
@@ -264,6 +241,44 @@ fn attempt(tool: &Tool, into: &str, attempt: ForkAttempt, returned: Option<Strin
         ),
         None => said(tool, "progress", &[("stage", &end), ("activity", &activity)]),
     }
+}
+
+fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
+    let name = match problem {
+        ForkPreparation::Unknown => "unknown_cause",
+        ForkPreparation::EmptyQuestion => "empty_question",
+        ForkPreparation::MissingDestination => "missing_destination",
+        ForkPreparation::InvalidDestination => "invalid_destination",
+        ForkPreparation::RoundUnavailable => "round_unavailable",
+        ForkPreparation::RoundUnderWay => "round_under_way",
+        ForkPreparation::SessionUnavailable => "session_unavailable",
+        ForkPreparation::EarlierRoundUnsupported { program, run, round } => {
+            return said(
+                tool,
+                "earlier_round_unsupported",
+                &[
+                    ("program", program),
+                    ("run", &run.0.to_string()),
+                    ("round", &round.to_string()),
+                ],
+            );
+        }
+        ForkPreparation::SessionBusy => "session_busy",
+        ForkPreparation::WorktreeUnavailable => "worktree_unavailable",
+        ForkPreparation::CredentialUnavailable => "credential_unavailable",
+        ForkPreparation::EngineStopping => "engine_stopping",
+        ForkPreparation::EngineEnded => "engine_ended",
+        ForkPreparation::BeginningNotRecorded => "beginning_not_recorded",
+        ForkPreparation::GivenUp => "given_up",
+        ForkPreparation::SpawnFailed => "spawn_failed",
+        ForkPreparation::OwnFilesUnwritable(_) => "own_files_unwritable",
+    };
+    let (file, kind) = match problem {
+        ForkPreparation::OwnFilesUnwritable(io) => io_words(tool, *io),
+        // default: the other refusal templates have no file or kind of failure to name.
+        _ => Default::default(),
+    };
+    said(tool, name, &[("into", into), ("file", &file), ("kind", &kind)])
 }
 
 /// The file of a fork the engine could not write or read, and the kind of failure the system gave, in the tool's words.
@@ -368,6 +383,15 @@ mod tests {
                 "The requested session or its starting point is unavailable.",
             ),
             (
+                ForkPreparation::EarlierRoundUnsupported {
+                    program: "codex".to_string(),
+                    run: decide::RunId(7),
+                    round: 1,
+                },
+                "The engine recorded a later attempt for the same session after run 7 round 1. \
+                 The agents' program codex can fork only at the session's end.",
+            ),
+            (
                 ForkPreparation::WorktreeUnavailable,
                 "The work's checkout is unavailable.",
             ),
@@ -379,10 +403,41 @@ mod tests {
                 "The engine could not record the fork's beginning.",
             ),
         ] {
-            let failed = ForkFailed::before_start("internal detail", problem);
+            let failed = ForkFailed::before_start("/private/fork-test: internal detail", problem);
             let reply = result(&tool, "found", &Ok(Err(failed)));
             assert_eq!(reply, format!("The fork's program did not start. {reason}"));
         }
+    }
+
+    #[test]
+    fn a_fork_refusal_fills_the_existing_fields_in_custom_templates() {
+        let mut tool = tool();
+        tool.texts.insert(
+            "own_files_unwritable".to_string(),
+            "Could not write the {file} for {into}: {kind}.".to_string(),
+        );
+        tool.texts.insert(
+            "session_unavailable".to_string(),
+            "The session for {into} is unavailable. File [{file}], kind [{kind}].".to_string(),
+        );
+        let problems = [
+            ForkPreparation::OwnFilesUnwritable(ForkIo {
+                file: ForkFile::Question,
+                kind: std::io::ErrorKind::PermissionDenied,
+            }),
+            ForkPreparation::SessionUnavailable,
+        ];
+        let replies = problems.map(|problem| {
+            let failed = ForkFailed::before_start("internal detail", problem);
+            result(&tool, "found", &Ok(Err(failed)))
+        });
+        assert_eq!(
+            replies,
+            [
+                "The fork's program did not start. Could not write the file of the question for found: permission denied.",
+                "The fork's program did not start. The session for found is unavailable. File [], kind [].",
+            ]
+        );
     }
 
     // A file the engine could not keep or read after the program ran is named, with the system's words for the failure

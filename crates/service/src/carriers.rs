@@ -340,7 +340,7 @@ impl std::fmt::Display for ForkFailed {
 }
 
 /// Facts the fork tool can give its caller without disclosing program output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForkDiagnostic {
     pub attempt: ForkAttempt,
     /// The first attempt, where the existing account retry ran a second.
@@ -356,13 +356,13 @@ impl ForkDiagnostic {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForkAttempt {
     NotStarted(ForkPreparation),
     Started(ForkProgress),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForkPreparation {
     Unknown,
     EmptyQuestion,
@@ -371,6 +371,12 @@ pub enum ForkPreparation {
     RoundUnavailable,
     RoundUnderWay,
     SessionUnavailable,
+    /// A later attempt was recorded for the session, and the program can fork only at its end.
+    EarlierRoundUnsupported {
+        program: String,
+        run: RunId,
+        round: usize,
+    },
     SessionBusy,
     WorktreeUnavailable,
     CredentialUnavailable,

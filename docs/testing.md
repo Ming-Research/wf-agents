@@ -432,11 +432,13 @@ of each part.
     reports no call, whether the model received the question is still unknown. The fork keeps usage from completed
     messages and known calls in unfinished messages, using the same rule at the end of a fork and on recovery. It
     marks the cost unknown when usage lacks both a reported price and calls it can price. The tool gives the error
-    it can identify, including an opening message's failure when the question has no result. It says when the cause
-    is unknown and distinguishes a plain reply and a missing, blank or invalid block. The tool uses fixed messages
-    for these facts. What a model reads of the tool's words and of the
-    sentence that names the block can be tried only on a fork of a past round once the words are installed, since the
-    engine runs a commit of main.
+    it can identify, including an opening message's failure when the question has no result. For a program that can
+    fork only at the session's end, the engine refuses where it recorded a later attempt for that session. The tool
+    names the requested run and round, the later attempt's existence and the program's limit. The attempt record
+    alone leaves message delivery unknown. The tool says when the cause is unknown and distinguishes a plain reply
+    and a missing, blank or invalid block. It uses fixed messages for these facts. What a model reads of the tool's
+    words and of the sentence that names the block can be tried only on a fork of a past round once the words are
+    installed, since the engine runs a commit of main.
 
     Where an agent did what its cell did not mean, the words are traced before they change. Each guess at which
     words led it there is written down first, with those words. A fork of its session, from the end of the round it

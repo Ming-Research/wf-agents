@@ -2465,7 +2465,7 @@ impl Inner {
                 ForkPreparation::InvalidDestination,
             ));
         }
-        // The later rounds of the session, which the fork leaves out, beginning at the end of the round asked of.
+        // Rounds with later recorded attempts for the same session.
         let asked_at = work::sessions::start(work, fork.run, fork.round);
         let mut later: Vec<(RunId, usize)> = Vec::new();
         for r in work.ran.iter() {
@@ -2479,7 +2479,7 @@ impl Inner {
                 later.push((r.run, r.round));
             }
         }
-        // Where the first of them made its first call, which read what the round left from the cache.
+        // The first later attempt's place in the records, also used for cache timing.
         let until = (later.iter())
             .map(|(run, round)| work::sessions::first_try_at(work, *run, *round))
             .min();
@@ -2498,13 +2498,19 @@ impl Inner {
         let begins = match (until, forks_early, fork.ended) {
             (None, false, _) | (None, true, true) => None,
             (Some(_), false, _) => {
-                return Err(no_session(format!(
-                    "The session went on past run {} round {}, and the agents' program {} can fork a session only at \
-                     its end: no fork can begin at that round's end.",
-                    fork.run.0,
-                    fork.round,
-                    using.program.name()
-                )));
+                let (run, round, program) = (fork.run, fork.round, using.program.name());
+                return Err(ForkFailed::before_start(
+                    format!(
+                        "The engine recorded a later attempt for the same session after run {} round {round}. \
+                         The agents' program {program} can fork only at the session's end.",
+                        run.0,
+                    ),
+                    ForkPreparation::EarlierRoundUnsupported {
+                        program: program.to_string(),
+                        run,
+                        round,
+                    },
+                ));
             }
             (until, true, _) => {
                 // default: a round with no end time is asked as of when it was asked.
@@ -5391,9 +5397,10 @@ mod tests {
     }
 
     fn forking(data: &Path) -> (Agents, git::tests::Repo, Fork) {
+        let registered = programs();
         let program = write_program(data, &FORK_STREAM);
         let mut settings =
-            Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+            Settings::read(include_str!("../install.sample.toml"), &registered).expect("the sample reads");
         settings
             .agents
             .programs
@@ -5401,7 +5408,11 @@ mod tests {
             .expect("claude's table")
             .command = program.display().to_string();
         let repo = git::tests::Repo::new("true");
-        let project = repo.project.clone();
+        let (agents, fork) = forking_with(data, repo.project.clone(), settings, registered);
+        (agents, repo, fork)
+    }
+
+    fn forking_with(data: &Path, project: Project, settings: Settings, registered: Registry) -> (Agents, Fork) {
         let (flow, beside) = engineer();
         let declaration = declared(&beside);
         let of = Of::new(&settings, project, beside, declaration, "refs/heads/main".to_string());
@@ -5410,7 +5421,7 @@ mod tests {
         for (name, secret) in [("work", "sk-ant-oat01-work"), ("home", "sk-ant-oat01-home")] {
             service::Tokens::keep(&tokens, name, &Token::new(secret.to_string())).expect("kept");
         }
-        let in_use = Programs::new(programs());
+        let in_use = Programs::new(registered);
         let agents = Agents::with_clock(
             settings,
             in_use,
@@ -5475,7 +5486,7 @@ mod tests {
             began: service::ForkBegins::to_none(WorkNumber(3)),
             cut: tokio::sync::watch::channel(false).1,
         };
-        (agents, repo, fork)
+        (agents, fork)
     }
 
     /// The form of return a forked session began with: the blocks `found` and `notes` hold a text, `verdict` is a choice,
@@ -5962,11 +5973,7 @@ mod tests {
         assert!(!data.join("input").exists(), "no program was run");
     }
 
-    // A call under an account added for another program runs with that program, its command and its table of the
-    // settings; one under none runs with none; a program the binary does not register is refused, saying so. Fails where
-    // a call runs with another program than its account's. Two programs, nothing run.
-    #[test]
-    fn a_call_under_an_account_of_another_program_runs_with_that_program_and_its_command() {
+    fn settings_with_codex() -> (Settings, Registry) {
         let codex = "\n[agents.programs.codex]\ncommand = \"the-codex\"\n\
                      [agents.programs.codex.models]\n1 = \"gpt-6-luna\"\n2 = \"gpt-6.1-terra\"\n\
                      3 = \"gpt-6.2-sol\"\n4 = \"gpt-6.2-astra\"\n\
@@ -5981,6 +5988,15 @@ mod tests {
             Registry::new(vec![Arc::new(claude::Claude), Arc::new(codex::Codex)], "claude").expect("two programs");
         let text = format!("{}{codex}{prices}", include_str!("../install.sample.toml"));
         let settings = Settings::read(&text, &registered).expect("the sample and a table of Codex's read");
+        (settings, registered)
+    }
+
+    // A call under an account added for another program runs with that program, its command and its table of the
+    // settings; one under none runs with none; a program the binary does not register is refused, saying so. Fails where
+    // a call runs with another program than its account's. Two programs, nothing run.
+    #[test]
+    fn a_call_under_an_account_of_another_program_runs_with_that_program_and_its_command() {
+        let (settings, registered) = settings_with_codex();
         let in_use = Programs::new(registered);
         let claude_command = settings
             .program_named("claude")
@@ -6548,9 +6564,9 @@ mod tests {
             took: Some(took),
             left: 2,
         };
-        let first_attempt = first.diagnostic.attempt;
+        let first_attempt = first.diagnostic.attempt.clone();
         let second = ForkFailed::before_start("Cannot prepare the credential.", ForkPreparation::CredentialUnavailable);
-        let second_attempt = second.diagnostic.attempt;
+        let second_attempt = second.diagnostic.attempt.clone();
         let Err(result) = after_failed_fork(first, Err(second.into())) else {
             panic!("the retry did not start");
         };
@@ -6961,6 +6977,50 @@ mod tests {
             std::fs::write(kept::stream_at(&base, n), stream).expect("streamed");
         }
         (work, base)
+    }
+
+    #[tokio::test]
+    async fn a_fork_of_an_earlier_codex_round_gives_the_reason_it_cannot_start() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (settings, registered) = settings_with_codex();
+        let mut project = settings.projects["example"].clone();
+        project.repo = data.join("repo");
+        let (agents, mut fork) = forking_with(&data, project, settings, registered);
+        let (mut work, _) = went_on_past(&data);
+        for tried in &mut work.ran {
+            tried.on.program = "codex".to_string();
+            tried.on.model = "gpt-6.1-terra".to_string();
+            tried.on.account = Some("work".to_string());
+        }
+        assert!(
+            !work::sessions::wrote_into(&work, RunId(8), 1),
+            "delivery is unconfirmed"
+        );
+        let mut records = accounts(&[("work", AccountAct::Added), ("work", AccountAct::Taken)]);
+        records[0].program = Some("codex".to_string());
+        fork.accounts = driver::Accounts::new(records, &["codex"]);
+        fork.kept = Arc::new(work);
+
+        let failed = agents
+            .inner
+            .fork(&fork)
+            .await
+            .expect_err("Codex cannot fork at the earlier round");
+        assert_eq!(
+            failed.why,
+            "The engine recorded a later attempt for the same session after run 7 round 1. \
+             The agents' program codex can fork only at the session's end."
+        );
+        assert!(failed.took.is_none(), "the fork never started");
+        assert_eq!(
+            failed.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::EarlierRoundUnsupported {
+                program: "codex".to_string(),
+                run: RunId(7),
+                round: 1,
+            })
+        );
     }
 
     #[tokio::test]
