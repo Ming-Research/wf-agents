@@ -329,6 +329,15 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
+        // The starts of the nightly workflows the engine asks GitHub for are kept in the store's file, which is opened, each
+        // before the request is sent: through connections of their own, so that the watch has one stored before it sends.
+        let starts: Arc<dyn carry::Starts> = match store::NightlyStarts::open(data.join(store::FILE)) {
+            Ok(starts) => Arc::new(starts),
+            Err(fault) => {
+                engine_log::say!("The engine cannot start: {fault}.");
+                return ExitCode::FAILURE;
+            }
+        };
         let (mut service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock), launch)
         {
             Ok(opened) => opened,
@@ -372,6 +381,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                     move |read| says.nightly(read),
                     carry::Keeping::new(kept, move |run| steps.main_readings(run)),
                     carry::Keeping::new(listed, move |list| lists.nightly_list(list)),
+                    starts.clone(),
                 ));
             }
             // The first-parent commits of main, with the pull requests each came in by, and the commits of main not by the

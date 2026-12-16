@@ -26,7 +26,7 @@
 //!   as an error whose message begins [`STOPPED`], and a test it did not start, the budget used up, as skipped with a
 //!   message that begins [`NOT_STARTED`]; a failure with the same message is read as an error. Neither passed or
 //!   failed: the budget, not the test, ended it.
-//! - A file of the artifact whose name ends in [`NIGHT_FILES`] lists tests the project runs every night and, before a
+//! - A file of the artifact whose name ends in [`NIGHT_FILES`] lists tests the project runs in its whole check on main and, before a
 //!   merge, only where a change touches what they read, one to a line: a test as its unit, a tab and its name; a unit
 //!   alone, as a line that holds no tab, names every test of it. The check before a merge does not judge the time of
 //!   such a test as it judges a test new to the project, since where a change touches the tests of such a group and
@@ -38,7 +38,7 @@ pub const STOPPED: &str = "stopped: the fast check's time ran out";
 /// How the message of a skipped test begins where the fast run did not start it, its budget used up.
 pub const NOT_STARTED: &str = "not run: the fast check's time was used up";
 
-/// The end of the name of a file of the artifact that lists tests the project runs every night.
+/// The end of the name of a file of the artifact that lists tests the project runs in its whole check on main.
 pub const NIGHT_FILES: &str = "nightly-tests.txt";
 
 /// The tests the files of an artifact that list the project's nightly tests name ([`NIGHT_FILES`]).
@@ -153,7 +153,7 @@ pub struct Run {
     pub cases: Vec<Case>,
     pub unbuilt: Vec<Unbuilt>,
     pub reported: Vec<String>,
-    /// The tests the artifact says the project runs every night, from the files that list them.
+    /// The tests the artifact says the project runs in its whole check on main, from the files that list them.
     pub night: Night,
 }
 

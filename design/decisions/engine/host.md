@@ -128,6 +128,12 @@ The engine reads each `[ci.nightly]` workflow's latest runs on main hourly and a
 - rejected: an agent proposed treating a workflow GitHub turned off for inactivity as switched off and not reporting it as not run; the owner rejected it, because a workflow that stopped must be reported, not silently missed, and reporting costs a look each time it stops.
 - rejected: an agent proposed recording each reading that a workflow is off, and counting a reopened workflow's first run from its reopening; the owner rejected it, because that record and rule are not worth a false not-run that lasts until the first run, a day at most.
 
+### decision the-engine-starts-a-nightly-workflow-that-declares-a-period-when-its-latest-run-is-that-old
+The engine starts a `[ci.nightly]` workflow `start_every` names when its latest run on main is that old or failed with nothing to name, keeping each start in the records before it is sent.
+- replaced: A nightly run of the whole check, started by GitHub's schedule, was on main; the owner changed it, because a schedule written for 03:23 UTC had not started by 22:11 UTC, and the run guards only against a changed runner image or a missed path.
+- rejected: an agent proposed starting a workflow again after the item that mends its red merges; the architect rejected it for the owner, because it adds a start by a merge, of the kind the owner rejected before, and one more whole check for each repair.
+- rejected: an agent proposed leaving a run that failed with no failed test to name as the red of main until the next period's run; the architect rejected it for the owner, because one chance failure would keep main red a whole week, and the architect would add a repair item for it.
+
 ### decision the-names-of-tests-that-are-gone-stay-and-the-latest-nightly-list-tells-the-tests-main-has
 The engine keeps the tests, seconds and machines of each whole run of the workflows `ci.nightly.tests` names; `tests_on_main` gives the tests main has now, and `tests_ever_reported` keeps every name.
 - replaced: A query written in the schema's comment under `nightly_lists`, with the project's and the workflow's names put in, was on main; the architect changed it for the owner, because a name taken from the store is then a test main has, with no description to read.

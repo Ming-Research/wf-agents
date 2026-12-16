@@ -13,6 +13,7 @@ use work::Time;
 use super::super::api::Past;
 use super::super::nightly::Keeping;
 use super::fast::{job, measuring};
+use super::nightly_starts::MemoryStarts;
 use super::*;
 
 const HOUR: u64 = 3_600_000;
@@ -43,6 +44,7 @@ fn declaring(workflows: &'static [&'static str]) -> impl FnOnce(&mut Config) {
             results: "test-results".to_string(),
             step_seconds: Vec::new(),
             tests: vec![workflows[0].to_string()],
+            start_every: std::collections::BTreeMap::new(),
         });
     }
 }
@@ -87,6 +89,7 @@ fn watching(hub: &Hub, kept: &[(&str, u64)]) -> Watched {
         Keeping::new(held, move |list| {
             let _ = lists_said.send(list);
         }),
+        Arc::new(MemoryStarts::default()),
     ));
     Watched { running, reads, lists }
 }

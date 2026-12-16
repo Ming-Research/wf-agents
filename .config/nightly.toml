@@ -1,7 +1,7 @@
-# The groups of tests that run every night on main and, before a merge, only where the change touches what the group
+# The groups of tests that run every week on main and, before a merge, only where the change touches what the group
 # reads. A test that is in no group runs before every merge. It is read by `.config/nightly_groups.py`, which the full
 # workflow (`.github/workflows/ci.yml`) runs to leave out of a merge's run the groups the change does not touch; the
-# nightly run (`.github/workflows/nightly.yml`) runs every group. `python3 .config/nightly_groups.py check` says what
+# weekly run (`.github/workflows/nightly.yml`) runs every group. `python3 .config/nightly_groups.py check` says what
 # is wrong with this file.
 #
 # Moving a test here is a step of a change that its review sees and judges: the group's `why` says what the group

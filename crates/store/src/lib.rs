@@ -43,6 +43,9 @@
 //! - `tables`: a work's entries, table by table.
 //! - `backups`: the copies of the database that were taken and uploaded, and what failed in keeping them. They belong
 //!   to no work, and the backup's own task keeps them through a connection of its own ([`Backups`]).
+//! - `nightly_starts`: the starts of nightly workflows the engine asked GitHub for, each kept before it is sent and again
+//!   when it is answered. They belong to no work, and the watch of the nightly workflows keeps them through a connection
+//!   of its own ([`NightlyStarts`]).
 //! - `observations`: what agents came across beyond their works, the observations each run kept as it finished, which
 //!   are kept with the rest of the work and numbered as the installation's, and those an architect adds; each one's
 //!   title, tags and later changes. They are read for the page, added to and changed through a connection of their own
@@ -67,6 +70,7 @@ mod measurement_recovery;
 mod migrate;
 mod nightly;
 mod nightly_lists;
+mod nightly_starts;
 mod observations;
 mod overseer_messages;
 mod samples;
@@ -106,6 +110,7 @@ pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 pub use nightly_lists::{Listed, ListedOutcome, NightlyList};
+pub use nightly_starts::{NightlyStart, NightlyStarts, StartAnswer};
 pub use observations::{
     FromRound, LayerKind, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
     ObservationStatus, Observations, Refusal, RunnerLayer, Selection, SlowStep, TagCount,

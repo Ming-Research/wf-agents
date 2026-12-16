@@ -55,9 +55,9 @@ of each part.
    reports that the request did not name is not counted, and the engine says it where it did not pass, as it says each
    unit not built that no named test says.
 
-   The suite is in two parts. The tests of the groups in `.config/nightly.toml` run every night on main (the workflow
-   `nightly.yml`, which calls the full workflow with every group), and before a merge only where the change touches
-   what the group reads (its `paths`); every other test runs before every merge. A group is made of tests that are too
+   The suite is in two parts. The tests of the groups in `.config/nightly.toml` run every week on main (the workflow
+   `nightly.yml`, which the engine starts and which calls the full workflow with every group), and before a merge only
+   where the change touches what the group reads (its `paths`); every other test runs before every merge. A group is made of tests that are too
    slow to run before every merge and are needed all the same; its `why` says what it catches that no test run before
    every merge does. Moving a test into a group is a line of that file in a change's diff, which the test review sees
    and asks about as it asks of any test. The file is judged by `.config/nightly_groups.py check`, run by a test of
@@ -65,11 +65,11 @@ of each part.
    filtersets are checked by the full workflow to match a test, so that a test renamed shows at the change that
    renames it. The full workflow writes the tests of the groups that it ran into files ending `nightly-tests.txt` in its
    results, which the check before a merge reads, so that a test a change adds to a group is not judged by the limit
-   above (decision a-nightly-test-is-not-judged-by-the-limit-of-the-merge-check). A night's run that fails is a red
+   above (decision a-nightly-test-is-not-judged-by-the-limit-of-the-merge-check). A weekly run that fails is a red
    main, as the engine reads it (decision the-engine-reads-the-nightly-workflows-of-a-project). Of the nightly
    workflow the declaration names in `ci.nightly.tests` (this repository's `nightly.yml`), the engine also keeps the
    list of the tests of each whole run, with each test's result, seconds and machine, in `nightly_lists` and
-   `nightly_tests`: it is the only record of how long the tests of the groups take on a night no merge touched them, and
+   `nightly_tests`: it is the only record of how long the tests of the groups take in a week no merge touched them, and
    it is what tells the tests main has now, which the view `tests_on_main` gives, from the names `tests_ever_reported`
    keeps for ever, runs of the works' branches included; a name for `run_tests` is taken from the view (decision
    the-names-of-tests-that-are-gone-stay-and-the-latest-nightly-list-tells-the-tests-main-has). A run that left a unit
@@ -182,7 +182,7 @@ of each part.
    shared parts. It allows the specific Settings fields whose edits their form or field keeps, and secret inputs,
    which keep nothing. Each rule has edge tests and a test on the page's sources. The test file is the page file of the
    nightly group
-   `page-sources`: it runs every night and, before a merge, where the change touches `client/` or `wf-agents.toml`; its
+   `page-sources`: it runs every week and, before a merge, where the change touches `client/` or `wf-agents.toml`; its
    test of defaults also runs beside a fast request that names a page test.
 
    Where the engine starts programs is held by the compiler, not by a guard that reads the sources. A start of a

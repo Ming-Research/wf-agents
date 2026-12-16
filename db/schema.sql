@@ -651,6 +651,25 @@ CREATE TABLE nightly_reads (
     found TEXT -- Hidden from agents.
 );
 
+-- Each start of a nightly workflow that the engine asked GitHub for, for the workflows a project declares it starts itself
+-- (`ci.nightly.start_every`): a row `asked` kept before the request is sent, and a row `accepted` or `failed` once it is
+-- answered, so that a start is not made again after the engine stopped between. It is the installation's, no work's.
+-- `after_run` is the number GitHub gives the latest run of the workflow on main that the start was due after, 0 where it
+-- had no run: the version the start is for, so that one start is made for each run the workflow's period or its failure
+-- follows. `at` is when the row was kept. `answer` is `asked` (the engine was about to send the request), `accepted`
+-- (GitHub took it) or `failed` (the request did not succeed: GitHub refused it or gave no answer, so whether it did
+-- anything is not known; `why` says how). `why` is null for the other two. Rows are only added to.
+CREATE TABLE nightly_starts (
+    n INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    after_run INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    answer TEXT NOT NULL CHECK (answer IN ('asked', 'accepted', 'failed')),
+    why TEXT, -- Hidden from agents.
+    CHECK ((answer = 'failed') = (why IS NOT NULL))
+);
+
 -- What the work held outside the engine was let go, once it had ended and nothing of it was under way: a row each time
 -- it ended and did, a work reopened ending again.
 CREATE TABLE released (

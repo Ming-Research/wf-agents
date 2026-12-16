@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads the groups of tests in `.config/nightly.toml`, which run every night and, before a merge, only where the change
+"""Reads the groups of tests in `.config/nightly.toml`, which run every week and, before a merge, only where the change
 touches what they read. The full workflow (`.github/workflows/ci.yml`) runs it; nothing else does.
 
     nightly_groups.py check                    judges the file: the form of each group, and that each path and page

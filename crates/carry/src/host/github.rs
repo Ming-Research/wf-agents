@@ -42,7 +42,8 @@
 //! - `looking`: what the check of the settings reads of GitHub for a project, by the reads the engine makes.
 //! - `machines`: the turns on the machines measurements run on, which every project's host shares.
 //! - `metrics`: what a slice of a measurement measured, its CSV file read by the measurement's contract.
-//! - `nightly`: the workflows the project's schedule runs on main, whose latest results the engine reads and never runs.
+//! - `nightly`: the workflows a clock runs on main, the project's schedule or the engine's own, whose latest results the
+//!   engine reads, and which it starts itself where the declaration names a time for it.
 //! - `fake`: GitHub for the tests, with a bare repository on disk to push to.
 
 mod api;
@@ -86,7 +87,7 @@ pub use app::{App, Credential};
 pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
 pub use looking::{Looked, look_together};
 pub use machines::Machines;
-pub use nightly::{Keeping, NIGHTLY_EVERY, Nightly};
+pub use nightly::{Keeping, NIGHTLY_EVERY, Nightly, Starts};
 
 use super::{
     Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,

@@ -1,22 +1,21 @@
 name: nightly
 
-# The project's nightly workflow (`ci.nightly` of wf-agents.toml): every night, the full workflow (ci.yml) on main, with
-# no group of the nightly tests left out (`.config/nightly.toml`). A test of such a group runs before a merge only where
-# the change touches what the group reads, so that the run here is where a fault in one that the change did not touch is
-# found. The engine does not run it: it reads this workflow's latest runs on main, and a run that failed makes main red,
-# said as a red main is, until a later run passes (decision the-engine-reads-the-nightly-workflows-of-a-project). The
-# runs it reads are this workflow's alone, so the jobs of the full workflow are called from a job of this one, whose runs
-# the engine's requests for a merge's check (ci.yml, run by hand) are not among.
+# The project's whole check (`ci.nightly` of wf-agents.toml): once a week, the full workflow (ci.yml) on main, with no
+# group of the nightly tests left out (`.config/nightly.toml`). A test of such a group runs before a merge only where the
+# change touches what the group reads, so that the run here is where a fault in one that the change did not touch is
+# found, and where a change of GitHub's runner image shows. The engine starts it, by `start_every` of wf-agents.toml, once
+# its latest run began that long ago, and reads its latest runs on main: a run that failed makes main red, said as a red
+# main is, until a later run passes (decision
+# the-engine-starts-a-nightly-workflow-that-declares-a-period-when-its-latest-run-is-that-old). The runs it reads are
+# this workflow's alone, so the jobs of the full workflow are called from a job of this one, whose runs the engine's
+# requests for a merge's check (ci.yml, run by hand) are not among.
 #
-# It runs on a schedule, on main's latest commit, which GitHub runs from the default branch's file, and by hand, which
-# runs the same on the branch it is asked on. The called workflow reports every test as JUnit XML in the artifact
-# `test-results` of this run, as it does for a merge's check.
-#
-# The schedule is at 02:17 UTC, off the top of the hour, when GitHub's scheduled runs are most likely to be delayed.
+# It has no schedule of its own: the engine's clock starts it, as a schedule of GitHub's can start its runs hours after
+# the time written. It runs by the engine's request on main's latest commit, and by hand, which runs the same on the
+# branch it is asked on. The called workflow reports every test as JUnit XML in the artifact `test-results` of this run, as it
+# does for a merge's check.
 
 on:
-  schedule:
-    - cron: '17 2 * * *'
   workflow_dispatch:
 
 # What the called workflow's jobs ask for: `check` reads the logs of the run's other jobs.

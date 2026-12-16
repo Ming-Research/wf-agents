@@ -24,9 +24,10 @@ name: whole-rebuild
 # measures the commits main took since the last run that measured, as seen from the branch it is asked on. The schedule
 # is at 16:41 UTC. Of the 24 hours of the day, the engine's records of the jobs it ran on its machines (which hour each
 # job's run was read in, over the 14 days to 3 December 2026) hold the fewest minutes of jobs at 16: 194, against 538 at the
-# median hour, so that the wait for the gate is likely to be shortest then. The records do not hold `nightly.yml`'s own jobs,
-# which run on this machine from 02:17 UTC for as long as the full workflow takes, so that hour is left to it. The minute is off the top of the hour, when GitHub's
-# scheduled runs are most likely to be delayed.
+# median hour, so that the wait for the gate is likely to be shortest then. The records do not hold `nightly.yml`'s own
+# jobs, which run on this machine for as long as the full workflow takes, once a week, started by the engine at no set
+# hour, so that no hour is kept free for them. The minute is off the top of the hour, when GitHub's scheduled runs are
+# most likely to be delayed.
 
 on:
   schedule:

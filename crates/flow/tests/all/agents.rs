@@ -1470,6 +1470,73 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
     );
 }
 
+// A project may name, among its nightly workflows, those the engine starts itself on main, each with the time its latest
+// run must have begun ago: one that names none is read with none, so the schedule runs every workflow; one that names
+// some is read with their times, as `start_every_of` gives them. A name that is none
+// of the nightly workflows, a time that is no time and a time under the hour the engine looks at its workflows by are
+// refused, each fault with its key. Well under a millisecond alone; fails where the key is unknown to the declaration.
+#[test]
+fn a_declaration_may_name_the_nightly_workflows_the_engine_starts_and_how_often() {
+    let text = declaration_text();
+    let ci = |nightly: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n\n[ci.nightly]\n{nightly}\n"
+        )
+    };
+    let read = |nightly: &str| {
+        declared(&ci(nightly))
+            .unwrap()
+            .ci
+            .expect("it declares both")
+            .nightly
+            .expect("it names nightly workflows")
+    };
+    let scheduled = read("workflows = [\"nightly.yml\"]");
+    assert!(scheduled.start_every.is_empty(), "the schedule runs what names no time");
+    assert_eq!(scheduled.start_every_of("nightly.yml"), None);
+    let started = read(
+        "workflows = [\"nightly.yml\", \"soak.yml\"]\nstart_every = { \"nightly.yml\" = \"7d\", \"soak.yml\" = \"90m\" }",
+    );
+    assert_eq!(
+        started.start_every_of("nightly.yml"),
+        Some(std::time::Duration::from_secs(7 * 86_400))
+    );
+    assert_eq!(
+        started.start_every_of("soak.yml"),
+        Some(std::time::Duration::from_secs(90 * 60))
+    );
+    assert_eq!(started.start_every_of("other.yml"), None);
+    let mut missed = Vec::new();
+    for (wrong, fault) in [
+        (
+            "workflows = [\"nightly.yml\"]\nstart_every = { \"soak.yml\" = \"7d\" }",
+            "ci.nightly.start_every: \"soak.yml\" is none of ci.nightly.workflows",
+        ),
+        (
+            "workflows = [\"nightly.yml\"]\nstart_every = { \"nightly.yml\" = \"weekly\" }",
+            "ci.nightly.start_every: nightly.yml: \"weekly\" is no time",
+        ),
+        (
+            "workflows = [\"nightly.yml\"]\nstart_every = { \"nightly.yml\" = \"59m\" }",
+            "ci.nightly.start_every: nightly.yml: \"59m\" is under an hour",
+        ),
+    ] {
+        match declared(&ci(wrong)) {
+            Ok(_) => missed.push(format!("{wrong}: accepted")),
+            Err(refused) if !refused.contains(fault) => missed.push(format!("{wrong}: {refused}")),
+            Err(_) => {}
+        }
+    }
+    // Every wrong declaration is tried before the test says which was not refused as it should be.
+    assert!(missed.is_empty(), "{missed:#?}");
+    assert_eq!(
+        read("workflows = [\"nightly.yml\"]\nstart_every = { \"nightly.yml\" = \"1h\" }").start_every_of("nightly.yml"),
+        Some(std::time::Duration::from_secs(3600)),
+        "an hour is the least time"
+    );
+}
+
 // A project may name checks of its fast workflow that the check before a merge runs first, beside the full workflows: one
 // that names none is read with none, as it is read now; one that names some is read with them, in its order. A name that
 // is none of the fast workflow's checks, which it could not run by name, and a name given twice are refused, each fault

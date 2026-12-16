@@ -45,6 +45,7 @@ fn hub() -> Hub {
             results: "test-results".to_string(),
             step_seconds: Vec::new(),
             tests: Vec::new(),
+            start_every: std::collections::BTreeMap::new(),
         });
     })
 }

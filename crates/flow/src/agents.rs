@@ -1763,8 +1763,9 @@ pub struct Tests {
 /// it declares. The two report each test as JUnit XML, named by the one name an agent asks for it by. A declaration
 /// that has `[ci]` has both the fast and the full: the fast one is all that `run_tests` runs for the tests and checks
 /// it is asked for, and the full ones are all that the check before a merge runs; the measurements are all that
-/// `run_tests` runs for the measurements it is asked for. The nightly workflows, which the project's schedule runs on
-/// main, are none of what the engine runs: it reads their results ([`CiNightly`]).
+/// `run_tests` runs for the measurements it is asked for. The nightly workflows, which a clock runs on main, are none of
+/// what the engine runs for a merge or a request: it reads their results, and starts those that name a period
+/// ([`CiNightly`]).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Ci {
     pub fast: CiFast,
@@ -1775,8 +1776,8 @@ pub struct Ci {
     /// The measurements an agent may name to `run_tests`, each by its name; none where the project declares none.
     #[serde(default)]
     pub measure: BTreeMap<String, Measurement>,
-    /// The workflows the project's schedule runs on main, which the engine reads and never runs; none where the project
-    /// declares none.
+    /// The workflows a clock runs on main, the project's schedule or the engine's own, whose results the engine reads;
+    /// none where the project declares none.
     #[serde(default)]
     pub nightly: Option<CiNightly>,
     /// The longest one test of the tests run before every merge, the fast and the full workflows', may take, such as
@@ -1834,10 +1835,11 @@ impl Ci {
     }
 }
 
-/// `[ci.nightly]` of the declaration: the workflows GitHub's schedule runs on the main branch, such as a full run of the
-/// checks too slow for every merge. The engine reads the latest result of each on main, now and then, and reports a
-/// failed one as it reports a red main; it never runs one. Each reports its tests as the fast and the full workflows
-/// do, as JUnit XML in an artifact, so that a failed test is said by its name.
+/// `[ci.nightly]` of the declaration: the workflows a clock runs on the main branch, such as a full run of the checks
+/// too slow for every merge. The engine reads the latest result of each on main, now and then, and reports a failed one
+/// as it reports a red main. It runs none by hand for a merge or a request, and starts only those `start_every` names,
+/// each when its latest run on main began that long ago; the others are run by the project's schedule. Each reports its
+/// tests as the fast and the full workflows do, as JUnit XML in an artifact, so that a failed test is said by its name.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct CiNightly {
     /// The workflows, by their files' names.
@@ -1857,9 +1859,26 @@ pub struct CiNightly {
     /// project's tests, as the measurements of one that times a build, is not named. None where no workflow does.
     #[serde(default)]
     pub tests: Vec<String>,
+    /// The workflows among `workflows` the engine starts itself on main, each with the time its latest run there (of any
+    /// kind) must have begun ago for the engine to start it, such as `7d`: a time of an hour or more, as the engine
+    /// looks at its workflows once an hour. A workflow named here needs its own file with no required input, which
+    /// `workflow_dispatch` runs. None where the project's schedule runs every workflow.
+    #[serde(default)]
+    pub start_every: BTreeMap<String, String>,
 }
 
+/// The least time a workflow of `start_every` may be given: the engine looks at its nightly workflows once an hour, so a
+/// shorter one could not be kept.
+pub const START_EVERY_LEAST: std::time::Duration = std::time::Duration::from_secs(3600);
+
 impl CiNightly {
+    /// The time the engine starts the workflow after its latest run began, where it starts it: none where the
+    /// project's schedule runs it. A time that is none is taken as none, as reading the declaration refused it.
+    pub fn start_every_of(&self, workflow: &str) -> Option<std::time::Duration> {
+        // default: reading the declaration faulted a time that is no time, so the `.ok()` never drops one.
+        (self.start_every.get(workflow)).and_then(|time| span(time).ok())
+    }
+
     /// What is wrong with the workflows next to those the fast and the full workflows run, each in words with its key:
     /// none named, a name that is no file's name, one named twice, and one the project runs for a merge or a request of
     /// an agent, which would be read as a nightly run of its own.
@@ -1902,6 +1921,22 @@ impl CiNightly {
                 ));
             } else if self.tests[..n].contains(name) {
                 faults.push(format!("ci.nightly.tests: names {name} twice"));
+            }
+        }
+        for (name, time) in &self.start_every {
+            let key = "ci.nightly.start_every";
+            if !self.workflows.contains(name) {
+                faults.push(format!(
+                    "{key}: {name:?} is none of ci.nightly.workflows, which the engine says it starts"
+                ));
+            }
+            match span(time) {
+                Err(why) => faults.push(format!("{key}: {name}: {why}")),
+                Ok(least) if least < START_EVERY_LEAST => faults.push(format!(
+                    "{key}: {name}: {time:?} is under an hour, which the engine, looking at its workflows once an hour, \
+                     cannot keep"
+                )),
+                Ok(_) => {}
             }
         }
         faults

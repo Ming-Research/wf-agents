@@ -3,7 +3,7 @@
 //! page fails and says how to make it, and so does one of a page not made from the sources at hand) and from cargo's
 //! documentation of a script's lines: a path that `rerun-if-changed` names and that is not there runs the script again
 //! at every build. That cargo does with the lines what its documentation says is held by builds of a small package
-//! (`shared_target`), which run every night and before a merge that changes a build script.
+//! (`shared_target`), which run every week and before a merge that changes a build script.
 
 use std::path::{Path, PathBuf};
 

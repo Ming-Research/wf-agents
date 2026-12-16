@@ -55,7 +55,7 @@ fn each_conclusion_github_documents_is_a_pass_a_failure_or_no_judgment_of_the_co
             run(2, Some("success"), 1),
             run(3, Some(conclusion), 0),
         ];
-        let got = classify(&runs, NIGHT, "main").state;
+        let got = classify(&runs, NIGHT, "main", None).state;
         if got != as_latest_after_a_pass {
             wrong_ones.push(wrong(conclusion, got, as_latest_after_a_pass));
         }
@@ -72,7 +72,7 @@ fn a_failure_stands_for_as_long_as_the_runs_after_it_judge_nothing() {
         run(2, Some("failure"), 30),
         run(3, None, 0),
     ];
-    let said = classify(&runs, NIGHT + 365 * DAY, "main");
+    let said = classify(&runs, NIGHT + 365 * DAY, "main", None);
     assert_eq!(said.state, NightlyState::Failed);
     assert_eq!(said.run.map(|run| run.id), Some(2));
 }
@@ -90,7 +90,7 @@ fn a_pass_after_a_failure_is_the_workflow_passing_in_whatever_order_the_runs_are
     let mut wrong = Vec::new();
     for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
         let listed: Vec<Past> = order.iter().map(|&at| runs[at].clone()).collect();
-        let said = classify(&listed, NIGHT, "main");
+        let said = classify(&listed, NIGHT, "main", None);
         let id = said.run.map(|run| run.id);
         if (said.state, id) != (NightlyState::Passed, Some(3)) {
             wrong.push(format!("listed as {order:?}: {:?} on run {id:?}", said.state));
@@ -107,6 +107,7 @@ fn declaring(workflows: &[&str]) -> impl FnOnce(&mut Config) {
             results: "test-results".to_string(),
             step_seconds: Vec::new(),
             tests: Vec::new(),
+            start_every: std::collections::BTreeMap::new(),
         });
     }
 }

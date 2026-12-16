@@ -8,7 +8,7 @@
 //! One test builds a small package of the workspace's layout (`crates/page/build_support`, `crates/wf-agents` with the
 //! real `build.rs`, `flow/` beside them) with cargo, with a build directory of its own, and asks the program it made
 //! what it says: that cargo runs the script again where the value of a variable it watches comes or goes, and not where
-//! it stays. A build takes cargo and rustc about a tenth of a second, so the test runs every night and before a merge
+//! it stays. A build takes cargo and rustc about a tenth of a second, so the test runs every week and before a merge
 //! that changes a build script (`.config/nightly.toml`); the builds of the crate `page` hold the rest of what cargo
 //! does with the lines both scripts say.
 

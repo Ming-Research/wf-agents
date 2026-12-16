@@ -44,7 +44,7 @@ fn nightly_run(id: u64, how: &str, days_before: u64) -> Past {
 }
 
 fn state(runs: &[Past], days_after: u64) -> Verdict {
-    classify(runs, NIGHT + days_after * DAY, "main")
+    classify(runs, NIGHT + days_after * DAY, "main", None)
 }
 
 // A workflow that never ran on main is not a workflow that passed: nothing is known of it, said as it has not run, with
@@ -130,16 +130,16 @@ fn a_workflow_is_late_when_its_latest_run_began_longer_ago_than_the_longest_gap_
         nightly_run(5, "success", 0),
     ];
     assert_eq!(state(&daily, 0).state, NightlyState::Passed);
-    let on_time = classify(&daily, NIGHT + DAY, "main");
+    let on_time = classify(&daily, NIGHT + DAY, "main", None);
     assert_eq!(
         on_time.state,
         NightlyState::Passed,
         "a day after the latest run, as the gaps are"
     );
-    let late = classify(&daily, NIGHT + DAY + HOUR, "main");
+    let late = classify(&daily, NIGHT + DAY + HOUR, "main", None);
     assert_eq!(late.state, NightlyState::NotRun);
     assert_eq!(late.run.as_ref().map(|run| run.id), Some(5), "the latest run");
-    let later = classify(&daily, NIGHT + 3 * DAY, "main");
+    let later = classify(&daily, NIGHT + 3 * DAY, "main", None);
     assert_eq!(later.why, late.why, "the words do not change as the hours pass");
     assert_eq!(
         late.why.as_deref(),
@@ -212,6 +212,7 @@ fn declaring(workflows: &[&str]) -> impl FnOnce(&mut Config) {
             results: "test-results".to_string(),
             step_seconds: Vec::new(),
             tests: Vec::new(),
+            start_every: std::collections::BTreeMap::new(),
         });
     }
 }
@@ -273,6 +274,7 @@ async fn a_nightly_workflow_a_later_declaration_names_is_read_from_the_next_read
         results: "test-results".to_string(),
         step_seconds: Vec::new(),
         tests: Vec::new(),
+        start_every: std::collections::BTreeMap::new(),
     });
     hub.host.given_cell().set(given);
     // The clock is stopped, so the wait for the next reading costs no time; a watch that does not read what the
@@ -757,6 +759,7 @@ async fn read_once(hub: &Hub, now: u64) -> NightlyRead {
         results: "test-results".to_string(),
         step_seconds: Vec::new(),
         tests: Vec::new(),
+        start_every: std::collections::BTreeMap::new(),
     };
     hub.host
         .read_nightly("wf", "nightly.yml", &nightly, &mut Seen::default(), Time(now))

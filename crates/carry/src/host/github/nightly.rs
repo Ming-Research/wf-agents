@@ -1,10 +1,11 @@
-//! The nightly workflows of a project (`[ci.nightly]` of its declaration): workflows its schedule runs on main, such as a
-//! full run of the checks that are not worth running before every merge. The engine only reads them. Every
-//! [`NIGHTLY_EVERY`], and once as it starts, it asks GitHub for the latest runs of each workflow on main (one request
-//! each, which GitHub answers as unchanged, at no cost against its limit, where no run began or ended since), and says
-//! what they come to ([`NightlyRead`]): never anything of main's other CI, and never a run of its own. Of a workflow that
-//! has not run as usual it also asks GitHub for the state, and reads when its schedule first makes a run due, from the
-//! schedule main had since it last added the file, each version of it counted from the time main took it.
+//! The nightly workflows of a project (`[ci.nightly]` of its declaration): workflows a clock runs on main, such as a full
+//! run of the checks that are not worth running before every merge. The project's schedule runs them, but for those its
+//! declaration names in `start_every`, which the engine starts itself (below). Every [`NIGHTLY_EVERY`], and once as it
+//! starts, it asks GitHub for the latest runs of each workflow on main (one request each, which GitHub answers as
+//! unchanged, at no cost against its limit, where no run began or ended since), and says what they come to
+//! ([`NightlyRead`]): never anything of main's other CI. Of a workflow that has not run as usual it also asks GitHub for
+//! the state, and reads when its schedule first makes a run due, from the schedule main had since it last added the file,
+//! each version of it counted from the time main took it.
 //!
 //! What the runs come to ([`classify`]) is judged by the runs' own history, with no threshold of the engine's:
 //!
@@ -13,10 +14,11 @@
 //!   where a run after it ended without judging, nothing is known of the code now, which is said as the workflow not
 //!   having run as it usually does.
 //! - A workflow that passed is passed only while its latest run began no longer ago than the longest gap between its
-//!   recent runs; later than that it has not run as it usually does. With one run there is no gap to compare, and its
-//!   pace is not known. A workflow that has not run as usual by these rules is asked its state on GitHub: one turned off
-//!   by hand is off; an active one with no run whose first scheduled run is not yet due is not due; any other has not
-//!   run as it usually does, with its state named where it is not active (`settle`).
+//!   recent runs, or than the time the declaration says the engine starts it after; later than that it has not run as it
+//!   usually does. With one run there is no gap to compare, and its pace is not known, unless the engine starts it. A
+//!   workflow that has not run as usual by these rules is asked its state on GitHub: one turned off by hand is off; an
+//!   active one with no run whose first scheduled run is not yet due is not due; any other has not run as it usually
+//!   does, with its state named where it is not active (`settle`).
 //! - A request GitHub did not answer says why, and whether the cause passes by itself.
 //!
 //! Of a run that failed the engine reads once what failed: the jobs that failed, the end of what the step that failed a
@@ -28,6 +30,14 @@
 //! ended, the tests the run ran, from the same artifact, and keeps them as the run's list ([`NightlyList`]) where the
 //! list is whole: no unit left unbuilt and no job that failed with no test to say why. A run that is not whole is red,
 //! and its failure says what is missing; a run whose artifact cannot be read is said as a run whose steps cannot be.
+//!
+//! Of a workflow the declaration says the engine starts (`start_every`), the engine also starts it on main, with no
+//! input, where it is due ([`start_due`]): its latest run, of any kind, began that long ago and none is under way, or the
+//! latest run failed with no failed test or unbuilt unit to say why and the run before it did not fail, which the run's
+//! failure, read as above, tells. A start is kept in the store before it is sent ([`Starts`]) under the number of the run
+//! it was due after, and kept again once answered: a start so kept is not made again, whether the engine stopped
+//! before the answer or not, and a request that did not succeed is tried again at the next reading. Its run is a run of
+//! the workflow like any other, which the reading goes on to judge.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -38,8 +48,8 @@ use std::time::Duration;
 use flow::agents::CiNightly;
 use service::Clock;
 use store::{
-    Listed, ListedOutcome, MainReadings, NightlyFound, NightlyJob, NightlyList, NightlyRead, NightlyRun, NightlyState,
-    NightlyTest, NightlyTests, NightlyUnbuilt,
+    Listed, ListedOutcome, MainReadings, NightlyFound, NightlyJob, NightlyList, NightlyRead, NightlyRun, NightlyStart,
+    NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt, StartAnswer,
 };
 use work::Time;
 use work::timed::{Base, Reading, Source, Step};
@@ -54,9 +64,11 @@ use crate::git;
 use crate::host::{Failed, Host};
 use crate::programs::Git;
 
-/// How often the latest runs of a nightly workflow are read. A run of a workflow every night is known within an hour of
-/// its end, so that a red night is known the day it happens, and a day costs GitHub's limit at most 24 requests for each
-/// workflow, as few where GitHub answers that nothing changed.
+/// How often the latest runs of a nightly workflow are read, and a workflow the engine starts is looked at for whether
+/// its start is due. A run of a workflow every night is known within an hour of its end, so that a red night is known
+/// the day it happens, and a day costs GitHub's limit at most 24 requests for each workflow, as few where GitHub answers
+/// that nothing changed. The least time a declaration may name for the engine to start a workflow after
+/// ([`flow::agents::START_EVERY_LEAST`]) is this.
 pub const NIGHTLY_EVERY: Duration = Duration::from_secs(3600);
 
 /// The most jobs and tests of a failed run whose names are kept: the rest are counted, not named.
@@ -103,8 +115,10 @@ fn not_run(newest: Option<&Past>, why: String) -> Verdict {
 }
 
 /// What the runs of a workflow on a branch, as GitHub lists them, come to at the time `now`, in milliseconds since 1970.
-/// Pure: it knows nothing but the runs and the time.
-pub(super) fn classify(runs: &[Past], now: u64, branch: &str) -> Verdict {
+/// `usual` is, for a workflow the engine starts, the time its declaration says it starts it after, in milliseconds: the
+/// least gap between its runs that it is late after, and the pace of a workflow that ran once. Pure: it knows nothing but
+/// the runs, the time and the declaration's time.
+pub(super) fn classify(runs: &[Past], now: u64, branch: &str, usual: Option<u64>) -> Verdict {
     let mut runs: Vec<&Past> = runs.iter().collect();
     runs.sort_by_key(|run| std::cmp::Reverse(run.id));
     let Some(&newest) = runs.first() else {
@@ -120,7 +134,7 @@ pub(super) fn classify(runs: &[Past], now: u64, branch: &str) -> Verdict {
                     why: None,
                 };
             }
-            Judgment::Passed if nothing.is_empty() => return pace(&runs, run, now),
+            Judgment::Passed if nothing.is_empty() => return pace(&runs, run, now, usual),
             Judgment::Passed => {
                 return not_run(
                     Some(newest),
@@ -146,9 +160,9 @@ pub(super) fn classify(runs: &[Past], now: u64, branch: &str) -> Verdict {
 }
 
 /// Whether a workflow whose latest run that judged anything passed has run as it usually does: its latest run, of any
-/// kind, began no longer ago than the longest gap between the starts of its runs. With no such gap, its pace is not
-/// known.
-fn pace(runs: &[&Past], passed: &Past, now: u64) -> Verdict {
+/// kind, began no longer ago than the longest gap between the starts of its runs, or than `usual` where that is longer.
+/// With no such gap and no `usual`, its pace is not known.
+fn pace(runs: &[&Past], passed: &Past, now: u64, usual: Option<u64>) -> Verdict {
     let mut starts: Vec<u64> = runs.iter().map(|run| run.started).collect();
     starts.sort_unstable_by(|a, b| b.cmp(a));
     // Two runs that began in the same second say nothing of a pace.
@@ -156,6 +170,14 @@ fn pace(runs: &[&Past], passed: &Past, now: u64) -> Verdict {
         .map(|pair| pair[0] - pair[1])
         .filter(|gap| *gap > 0)
         .max();
+    // Where the engine starts the workflow, it is late after its time, or after the longest gap its runs had where that
+    // is longer, as a run a person asked for beside it may have made one.
+    // default: no gap between runs yet means the declaration's time is the one that counts.
+    let by_declaration = usual.is_some_and(|usual| usual >= longest.unwrap_or(0));
+    let longest = match (longest, usual) {
+        (Some(longest), Some(usual)) => Some(longest.max(usual)),
+        (longest, usual) => longest.or(usual),
+    };
     let (Some(&latest), Some(longest)) = (starts.first(), longest) else {
         return Verdict {
             state: NightlyState::CadenceUnknown,
@@ -164,18 +186,106 @@ fn pace(runs: &[&Past], passed: &Past, now: u64) -> Verdict {
         };
     };
     if now.saturating_sub(latest) > longest {
-        return not_run(
-            runs.first().copied(),
-            format!(
+        let why = match by_declaration {
+            true => format!(
+                "its latest run began longer ago than the {} the engine starts it after",
+                gap(longest)
+            ),
+            false => format!(
                 "its latest run began longer ago than the longest gap between its recent runs, {}",
                 gap(longest)
             ),
-        );
+        };
+        return not_run(runs.first().copied(), why);
     }
     Verdict {
         state: NightlyState::Passed,
         run: Some(passed.clone()),
         why: None,
+    }
+}
+
+/// Whether the run failed: it failed, timed out or could not start, as [`classify`] reads a run.
+fn failed(run: &Past) -> bool {
+    matches!(judgment(run), Judgment::Failed)
+}
+
+/// Whether what was read of a run that failed leaves it with no failure to name: it failed in jobs none of which has a
+/// failed test of its own to say why, none of its units was left unbuilt, and what it left was read whole. A job that the
+/// run's log alone tells of, as one whose results could not be read, is no such failure either: its tests are not known.
+fn failed_with_nothing_to_name(found: &NightlyFound) -> bool {
+    found.jobs_unreadable.is_none()
+        && !found.jobs.is_empty()
+        && found.jobs.iter().all(|job| job.tail.is_some())
+        && matches!(
+            &found.tests,
+            NightlyTests::Read { failed, unbuilt, more } if failed.is_empty() && unbuilt.is_empty() && *more == 0
+        )
+}
+
+/// Whether a start of the workflow is kept for the run it is due after: the engine asked for it and what it kept of the
+/// answer is that GitHub took it, or none. A request kept as one that did not succeed is not, and is made again.
+fn start_kept(kept: &[NightlyStart], workflow: &str, after_run: u64) -> bool {
+    let mut holds = false;
+    for row in kept
+        .iter()
+        .filter(|row| row.workflow == workflow && row.after_run == after_run)
+    {
+        holds = !matches!(row.answer, StartAnswer::Failed);
+    }
+    holds
+}
+
+/// The number of the run a start of the workflow is due after, where one is due at the time `now`, in milliseconds since
+/// 1970, and none where it is not: the number of its latest run of any kind, and 0 where it has none. It is due where no
+/// run is under way, none is kept for that run already (`kept`, the rows the store holds of the workflow), and either
+/// the latest run began `every` milliseconds ago or longer, or it failed with nothing to name (`failed_unnamed`, as
+/// [`failed_with_nothing_to_name`] says of what was read of it) and the run before it did not fail. A run the engine
+/// starts for a failure is the latest run, so a failed run is started again once. Pure: it knows nothing but the runs,
+/// the rows and the time.
+pub(super) fn start_due(
+    runs: &[Past],
+    workflow: &str,
+    every: u64,
+    now: u64,
+    kept: &[NightlyStart],
+    failed_unnamed: bool,
+) -> Option<u64> {
+    let mut runs: Vec<&Past> = runs.iter().collect();
+    runs.sort_by_key(|run| std::cmp::Reverse(run.id));
+    if runs.iter().any(|run| !run.completed) {
+        return None;
+    }
+    // default: a workflow with no run is started after no run, which the number 0 says.
+    let after_run = runs.first().map_or(0, |run| run.id);
+    if start_kept(kept, workflow, after_run) {
+        return None;
+    }
+    let Some(&latest) = runs.first() else {
+        return Some(after_run);
+    };
+    let by_time = now.saturating_sub(latest.started) >= every;
+    let by_failure = failed_unnamed && failed(latest) && !runs.get(1).is_some_and(|before| failed(before));
+    (by_time || by_failure).then_some(after_run)
+}
+
+/// What the watch keeps of the starts it asks GitHub for, which it must have stored before it sends a request, so that
+/// the engine, stopping at any step, does not make a start again. The engine's own implementation is the store's
+/// ([`store::NightlyStarts`]); the tests' is in memory.
+pub trait Starts: Send + Sync {
+    /// Every row kept of the project, in the order they were kept.
+    fn of_project(&self, project: &str) -> Result<Vec<NightlyStart>, String>;
+    /// Keeps a row, and gives only when it is stored.
+    fn keep(&self, row: &NightlyStart) -> Result<(), String>;
+}
+
+impl Starts for store::NightlyStarts {
+    fn of_project(&self, project: &str) -> Result<Vec<NightlyStart>, String> {
+        store::NightlyStarts::of_project(self, project).map_err(|fault| service::store_fault_words(&fault))
+    }
+
+    fn keep(&self, row: &NightlyStart) -> Result<(), String> {
+        store::NightlyStarts::keep(self, row).map_err(|fault| service::store_fault_words(&fault))
     }
 }
 
@@ -325,6 +435,42 @@ fn unreadable_read(project: &str, workflow: &str, now: Time, why: String, held: 
         held,
         found: None,
     }
+}
+
+/// A time in milliseconds, saturating at what a number holds.
+fn millis_of(time: Duration) -> u64 {
+    // default: a time of more milliseconds than a number holds is one that is never reached, so it is the greatest.
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// The reading of a workflow that its verdict gives, with what was found of why its run failed where it did.
+fn reading(project: &str, workflow: &str, now: Time, verdict: Verdict, found: Option<NightlyFound>) -> NightlyRead {
+    let at = |run: &Past| match verdict.state {
+        // default: a run that has not ended has no end, and is dated by when it began, as the table's `at` says.
+        NightlyState::Failed => run.ended.unwrap_or(run.started),
+        _ => run.started,
+    };
+    NightlyRead {
+        project: project.to_string(),
+        workflow: workflow.to_string(),
+        read_at: now,
+        state: verdict.state,
+        run: verdict.run.as_ref().map(|run| run_of(run, at(run))),
+        why: verdict.why,
+        held: false,
+        found,
+    }
+}
+
+/// What looking at a workflow the engine starts came to.
+enum Started {
+    /// A start went through: GitHub took the request, and the run it makes is read at the next reading.
+    Went,
+    /// None was due, or none could be made; the reading of the runs follows. GitHub's state of the workflow where it was
+    /// asked and said it is not active.
+    Not(Option<String>),
+    /// The reading that says why a start could not be made or kept.
+    Said(Box<NightlyRead>),
 }
 
 /// Why the history of a workflow's file on main cannot be read, as the reading says it. What git or the clone said of it
@@ -518,7 +664,8 @@ enum Measured {
 }
 
 /// The watch of a project's nightly workflows: it reads each of them as it starts and every [`NIGHTLY_EVERY`], saying
-/// each reading as it makes it, for the loop to keep where it differs from the one before.
+/// each reading as it makes it, for the loop to keep where it differs from the one before. A workflow the declaration
+/// says the engine starts is also started by it where it is due, once the watch is given where to keep the starts.
 pub struct Nightly {
     /// The workflows the project's declaration names.
     pub workflows: Vec<String>,
@@ -527,8 +674,17 @@ pub struct Nightly {
     run: Start,
 }
 
-/// What starts the watch, given where to say what it read and what it is to keep of the steps and of the tests of the runs.
-type Start = Box<dyn FnOnce(Say, Option<Keeping<MainReadings>>, Option<Keeping<NightlyList>>) -> Watching + Send>;
+/// What the watch keeps besides what it says: what it is to keep of the steps and of the tests of the runs, and where it
+/// keeps the starts it asks for. Where `starts` is none the watch starts no workflow.
+#[derive(Default)]
+struct Keepers {
+    steps: Option<Keeping<MainReadings>>,
+    lists: Option<Keeping<NightlyList>>,
+    starts: Option<Arc<dyn Starts>>,
+}
+
+/// What starts the watch, given where to say what it read and what it keeps.
+type Start = Box<dyn FnOnce(Say, Keepers) -> Watching + Send>;
 
 /// What the watch says what it read to.
 type Say = Box<dyn Fn(NightlyRead) + Send + Sync>;
@@ -538,9 +694,9 @@ type Watching = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl Nightly {
     /// Reads until the process ends, saying each reading to `say`. Neither the steps the runs measured nor the tests
-    /// they ran are read.
+    /// they ran are read, and no workflow is started.
     pub async fn run(self, say: impl Fn(NightlyRead) + Send + Sync + 'static) {
-        (self.run)(Box::new(say), None, None).await;
+        (self.run)(Box::new(say), Keepers::default()).await;
     }
 
     /// Reads until the process ends, saying each reading to `say`, and the steps the runs of the workflows that report
@@ -552,19 +708,30 @@ impl Nightly {
         say: impl Fn(NightlyRead) + Send + Sync + 'static,
         steps: impl Fn(MainReadings) + Send + Sync + 'static,
     ) {
-        (self.run)(Box::new(say), Some(Keeping::new(kept, steps)), None).await;
+        let keepers = Keepers {
+            steps: Some(Keeping::new(kept, steps)),
+            ..Keepers::default()
+        };
+        (self.run)(Box::new(say), keepers).await;
     }
 
     /// Reads until the process ends, saying each reading to `say`, the steps the runs of the workflows that report them
     /// measured to `steps`, and the tests the runs of the workflows that list the project's tests ran to `lists`, each
-    /// run once: those the `kept` of each does not give for the workflow, the runs the store holds readings of.
+    /// run once: those the `kept` of each does not give for the workflow, the runs the store holds readings of. The
+    /// workflows the declaration says the engine starts are started where they are due, the starts kept in `starts`.
     pub async fn run_reading(
         self,
         say: impl Fn(NightlyRead) + Send + Sync + 'static,
         steps: Keeping<MainReadings>,
         lists: Keeping<NightlyList>,
+        starts: Arc<dyn Starts>,
     ) {
-        (self.run)(Box::new(say), Some(steps), Some(lists)).await;
+        let keepers = Keepers {
+            steps: Some(steps),
+            lists: Some(lists),
+            starts: Some(starts),
+        };
+        (self.run)(Box::new(say), keepers).await;
     }
 }
 
@@ -586,21 +753,14 @@ impl<A: Api> GitHub<A> {
         Nightly {
             workflows,
             step_seconds,
-            run: Box::new(move |say, steps, lists| {
-                Box::pin(async move { host.watch_nightly(&project, clock, every, say, steps, lists).await })
+            run: Box::new(move |say, keepers| {
+                Box::pin(async move { host.watch_nightly(&project, clock, every, say, keepers).await })
             }),
         }
     }
 
-    async fn watch_nightly(
-        &self,
-        project: &str,
-        clock: Arc<dyn Clock>,
-        every: Duration,
-        say: Say,
-        steps: Option<Keeping<MainReadings>>,
-        lists: Option<Keeping<NightlyList>>,
-    ) {
+    async fn watch_nightly(&self, project: &str, clock: Arc<dyn Clock>, every: Duration, say: Say, keepers: Keepers) {
+        let Keepers { steps, lists, starts } = keepers;
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
         let mut failing: Option<String> = None;
         loop {
@@ -628,7 +788,18 @@ impl<A: Api> GitHub<A> {
                             }
                             first
                         });
-                        let mut read = self.read_nightly(project, workflow, &nightly, seen, now).await;
+                        // A workflow the engine starts is started where it is due; its start goes through with no reading
+                        // this time, the run it makes being read at the next.
+                        let read = match &starts {
+                            Some(starts) => {
+                                self.read_or_start_nightly(project, workflow, &nightly, seen, now, starts.as_ref())
+                                    .await
+                            }
+                            None => Some(self.read_nightly(project, workflow, &nightly, seen, now).await),
+                        };
+                        let Some(mut read) = read else {
+                            continue;
+                        };
                         if let Some(steps) = &steps
                             && nightly.step_seconds.contains(workflow)
                             && read.state != NightlyState::Unreadable
@@ -662,7 +833,8 @@ impl<A: Api> GitHub<A> {
         }
     }
 
-    /// One reading of the nightly workflow of the project at the time `now`.
+    /// One reading of the nightly workflow of the project at the time `now`. It starts nothing: a workflow the engine
+    /// starts is read as any other here, and started by [`GitHub::read_or_start_nightly`] alone.
     pub(super) async fn read_nightly(
         &self,
         project: &str,
@@ -671,8 +843,26 @@ impl<A: Api> GitHub<A> {
         seen: &mut Seen,
         now: Time,
     ) -> NightlyRead {
-        let branch = &self.project.main;
-        match self.api.latest_runs(workflow, branch, seen.tag.as_deref()).await {
+        match self.list_nightly(project, workflow, seen, now).await {
+            Err(read) => *read,
+            Ok(()) => self.judge_nightly(project, workflow, nightly, seen, now, None).await,
+        }
+    }
+
+    /// Takes the latest runs of the workflow on main into `seen`, as GitHub lists them; the reading that says why it
+    /// could not, where it could not.
+    async fn list_nightly(
+        &self,
+        project: &str,
+        workflow: &str,
+        seen: &mut Seen,
+        now: Time,
+    ) -> Result<(), Box<NightlyRead>> {
+        match self
+            .api
+            .latest_runs(workflow, &self.project.main, seen.tag.as_deref())
+            .await
+        {
             Ok(Latest::Runs { runs, tag }) => {
                 seen.runs = runs;
                 seen.tag = tag;
@@ -680,13 +870,35 @@ impl<A: Api> GitHub<A> {
             Ok(Latest::Unchanged) => {}
             Err(failed) => {
                 let failed = told(failed);
-                return unreadable_read(project, workflow, now, one_line(&failed.why), passes_by_itself(&failed));
+                return Err(Box::new(unreadable_read(
+                    project,
+                    workflow,
+                    now,
+                    one_line(&failed.why),
+                    passes_by_itself(&failed),
+                )));
             }
         }
-        let verdict = classify(&seen.runs, now.0, branch);
+        Ok(())
+    }
+
+    /// What the runs taken into `seen` come to, and, for a workflow that has not run as usual, what GitHub says of it:
+    /// its state where the caller asked it already (`known`).
+    async fn judge_nightly(
+        &self,
+        project: &str,
+        workflow: &str,
+        nightly: &CiNightly,
+        seen: &mut Seen,
+        now: Time,
+        known: Option<String>,
+    ) -> NightlyRead {
+        let branch = &self.project.main;
+        let usual = nightly.start_every_of(workflow).map(millis_of);
+        let verdict = classify(&seen.runs, now.0, branch, usual);
         // A workflow that has not run as usual is asked what GitHub says it is, and when it is first due.
         let verdict = if verdict.state == NightlyState::NotRun {
-            match self.settled(workflow, verdict, now.0).await {
+            match self.settled(workflow, verdict, now.0, known).await {
                 Ok(verdict) => verdict,
                 Err((why, held)) => return unreadable_read(project, workflow, now, why, held),
             }
@@ -694,42 +906,157 @@ impl<A: Api> GitHub<A> {
             verdict
         };
         let found = match (verdict.state, &verdict.run) {
-            (NightlyState::Failed, Some(run)) => match &seen.detail {
-                Some((id, found, true)) if *id == run.id => Some(found.clone()),
-                _ => {
-                    let (found, whole) = self.failure_of(run, &nightly.results).await;
-                    seen.detail = Some((run.id, found.clone(), whole));
-                    Some(found)
-                }
-            },
+            (NightlyState::Failed, Some(run)) => Some(self.detail_of(run, nightly, seen).await.0),
             _ => None,
         };
-        let at = |run: &Past| match verdict.state {
-            // default: a run that has not ended has no end, and is dated by when it began, as the table's `at` says.
-            NightlyState::Failed => run.ended.unwrap_or(run.started),
-            _ => run.started,
-        };
-        NightlyRead {
-            project: project.to_string(),
-            workflow: workflow.to_string(),
-            read_at: now,
-            state: verdict.state,
-            run: verdict.run.as_ref().map(|run| run_of(run, at(run))),
-            why: verdict.why,
-            held: false,
-            found,
+        reading(project, workflow, now, verdict, found)
+    }
+
+    /// Why the run failed, as far as it can be read, and whether all of it was: what was read of it before is not read
+    /// again, unless GitHub's limit, its own fault or the network cut it short.
+    async fn detail_of(&self, run: &Past, nightly: &CiNightly, seen: &mut Seen) -> (NightlyFound, bool) {
+        match &seen.detail {
+            Some((id, found, true)) if *id == run.id => (found.clone(), true),
+            _ => {
+                let (found, whole) = self.failure_of(run, &nightly.results).await;
+                seen.detail = Some((run.id, found.clone(), whole));
+                (found, whole)
+            }
         }
     }
 
-    /// What the workflow comes to once GitHub has said its state, for a workflow that has not run as usual: an error
-    /// where GitHub or the clone cannot say, as why and whether it passes by itself.
-    async fn settled(&self, workflow: &str, verdict: Verdict, now: u64) -> Result<Verdict, (String, bool)> {
+    /// One reading of a nightly workflow at the time `now`, where the engine may start it: its latest runs are taken,
+    /// and where the declaration says the engine starts it and a start is due, the start is made, and no reading is
+    /// given, the run it makes being read at the next; where none is due, or where it could not be made, the reading
+    /// that says what the runs, or why it could not, come to.
+    async fn read_or_start_nightly(
+        &self,
+        project: &str,
+        workflow: &str,
+        nightly: &CiNightly,
+        seen: &mut Seen,
+        now: Time,
+        starts: &dyn Starts,
+    ) -> Option<NightlyRead> {
+        if let Err(read) = self.list_nightly(project, workflow, seen, now).await {
+            return Some(*read);
+        }
+        match self.start_nightly(project, workflow, nightly, seen, now, starts).await {
+            Started::Went => None,
+            Started::Said(read) => Some(*read),
+            Started::Not(known) => Some(self.judge_nightly(project, workflow, nightly, seen, now, known).await),
+        }
+    }
+
+    /// Starts the workflow on main where the declaration says the engine starts it and its start is due
+    /// ([`start_due`]): the state of the workflow is asked first, and a workflow that is not active is not started; the
+    /// start is kept as asked before the request is sent, and as accepted or failed once it is answered.
+    async fn start_nightly(
+        &self,
+        project: &str,
+        workflow: &str,
+        nightly: &CiNightly,
+        seen: &mut Seen,
+        now: Time,
+        starts: &dyn Starts,
+    ) -> Started {
+        let Some(every) = nightly.start_every_of(workflow).map(millis_of) else {
+            // default: a workflow the declaration does not say the engine starts is read and never started.
+            return Started::Not(None);
+        };
+        // A failure is started again only where nothing of it is named: what was read of why the latest run failed says.
+        let verdict = classify(&seen.runs, now.0, &self.project.main, Some(every));
+        let latest = seen.runs.iter().max_by_key(|run| run.id).cloned();
+        let failed_unnamed = match (&verdict.run, &latest) {
+            (Some(judged), Some(latest)) if verdict.state == NightlyState::Failed && judged.id == latest.id => {
+                let (found, whole) = self.detail_of(judged, nightly, seen).await;
+                whole && failed_with_nothing_to_name(&found)
+            }
+            _ => false,
+        };
+        // The rows the store holds are read only where a start would be due without them.
+        if start_due(&seen.runs, workflow, every, now.0, &[], failed_unnamed).is_none() {
+            return Started::Not(None);
+        }
+        let said =
+            |why: String, held: bool| Started::Said(Box::new(unreadable_read(project, workflow, now, why, held)));
+        let kept = match starts.of_project(project) {
+            Ok(kept) => kept,
+            Err(why) => return said(format!("the engine could not read the starts it kept: {why}"), false),
+        };
+        let Some(after_run) = start_due(&seen.runs, workflow, every, now.0, &kept, failed_unnamed) else {
+            return Started::Not(None);
+        };
         let state = match self.api.state(workflow).await {
             Ok(state) => state,
             Err(failed) => {
                 let failed = told(failed);
-                return Err((one_line(&failed.why), passes_by_itself(&failed)));
+                return said(one_line(&failed.why), passes_by_itself(&failed));
             }
+        };
+        if state != "active" {
+            return Started::Not(Some(state));
+        }
+        let row = |answer: StartAnswer, why: Option<String>| NightlyStart {
+            project: project.to_string(),
+            workflow: workflow.to_string(),
+            after_run,
+            at: now,
+            answer,
+            why,
+        };
+        if let Err(why) = starts.keep(&row(StartAnswer::Asked, None)) {
+            return said(
+                format!("the engine could not keep the start it was to ask for: {why}"),
+                false,
+            );
+        }
+        match self.api.dispatch(workflow, &self.project.main, &[]).await {
+            Ok(()) => {
+                if let Err(why) = starts.keep(&row(StartAnswer::Accepted, None)) {
+                    engine_log::say!("The start of {workflow} of {project} that GitHub took could not be kept: {why}");
+                }
+                Started::Went
+            }
+            Err(failed) => {
+                let failed = told(failed);
+                let why = format!("the engine could not start it: {}", one_line(&failed.why));
+                if let Err(kept) = starts.keep(&row(StartAnswer::Failed, Some(why.clone()))) {
+                    engine_log::say!("The failure of the start of {workflow} of {project} could not be kept: {kept}");
+                }
+                match passes_by_itself(&failed) {
+                    true => said(why, true),
+                    false => Started::Said(Box::new(reading(
+                        project,
+                        workflow,
+                        now,
+                        not_run(latest.as_ref(), why),
+                        None,
+                    ))),
+                }
+            }
+        }
+    }
+
+    /// What the workflow comes to once GitHub has said its state, for a workflow that has not run as usual: an error
+    /// where GitHub or the clone cannot say, as why and whether it passes by itself. The state is the one given as
+    /// `known` where the caller asked it already.
+    async fn settled(
+        &self,
+        workflow: &str,
+        verdict: Verdict,
+        now: u64,
+        known: Option<String>,
+    ) -> Result<Verdict, (String, bool)> {
+        let state = match known {
+            Some(state) => state,
+            None => match self.api.state(workflow).await {
+                Ok(state) => state,
+                Err(failed) => {
+                    let failed = told(failed);
+                    return Err((one_line(&failed.why), passes_by_itself(&failed)));
+                }
+            },
         };
         let due = if state == "active" && verdict.run.is_none() {
             match self.first_due(workflow, now).await {

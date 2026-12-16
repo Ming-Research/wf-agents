@@ -7,7 +7,7 @@
 //! What the script decides is held without a build (`embedding`). These tests hold what only a build shows: that cargo
 //! does with the script's lines what its documentation says, given the repository's configuration of cargo. The build
 //! script of `wf-agents` tells cargo to watch its checkout's path and a directory by the same lines, so these hold its
-//! lines too. Each build takes cargo and rustc about a tenth of a second, so the tests run every night and before a
+//! lines too. Each build takes cargo and rustc about a tenth of a second, so the tests run every week and before a
 //! merge that changes a build script, the configuration of cargo or the toolchain (`.config/nightly.toml`).
 
 use std::path::{Path, PathBuf};

@@ -993,7 +993,7 @@ fn seconds(millis: u64) -> String {
 }
 
 /// The tests of the passed cases of the runs that took longer than the limit and that the project's merged checks do
-/// not have (`stop`), so that they are new to it, and that no file of the artifact lists as a test run every night: each
+/// not have (`stop`), so that they are new to it, and that no file of the artifact lists as a test run in the whole check on main: each
 /// once, at its slowest, in the order of its unit and name. A run whose results could not be read has none.
 fn slow_new(ran: &[Ran], limit: u64, stop: &Stop) -> Vec<Candidate> {
     let nightly = |unit: &str, name: &str| {

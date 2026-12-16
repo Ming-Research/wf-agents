@@ -125,6 +125,9 @@ struct Kept {
     run_looked: Vec<Looked>,
     /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
     scheduled: Vec<Scheduled>,
+    /// The runs a dispatch of a workflow with no inputs makes, as a start of a nightly workflow does, by the workflow, one
+    /// to each dispatch in order: each is listed among the workflow's latest runs on the branch dispatched on.
+    starts: BTreeMap<String, Vec<Past>>,
     /// Why the latest runs of a workflow are refused, where they are.
     refuses_latest: Option<String>,
     /// The state GitHub gives each workflow named here, by its file name; a workflow named by none is `active`.
@@ -851,6 +854,26 @@ impl Fake {
         });
     }
 
+    /// Has a dispatch of the workflow with no inputs make this run, listed among its latest runs on the branch it was
+    /// dispatched on, the first to the first dispatch and so on.
+    pub(crate) fn starting(&self, workflow: &str, run: Past) {
+        (self.kept().starts.entry(workflow.to_string()).or_default()).push(run);
+    }
+
+    /// The workflows dispatched with no inputs, in order, each with the branch it was dispatched on.
+    pub(crate) fn started(&self) -> Vec<(String, String)> {
+        (self.kept().asked.iter())
+            .filter_map(|asked| match asked {
+                Asked::Dispatch {
+                    workflow,
+                    branch,
+                    inputs,
+                } if inputs.is_empty() => Some((workflow.clone(), branch.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Puts the branch at this commit, as far as GitHub says where a branch is.
     pub(crate) fn branch_at(&self, branch: &str, commit: &str) {
         self.kept().heads.insert(branch.to_string(), commit.to_string());
@@ -1282,6 +1305,24 @@ impl Api for Fake {
         if let Some(hook) = hook {
             hook();
         }
+        let mut kept = self.kept();
+        let made = match inputs.is_empty() {
+            true => (kept.starts.get_mut(workflow))
+                .filter(|runs| !runs.is_empty())
+                .map(|runs| runs.remove(0)),
+            false => None,
+        };
+        if let Some(past) = made {
+            kept.scheduled.push(Scheduled {
+                workflow: workflow.to_string(),
+                branch: branch.to_string(),
+                past,
+                jobs: Vec::new(),
+                artifact: None,
+            });
+            return Ok(());
+        }
+        drop(kept);
         self.head(branch)
             .ok_or_else(|| answered("HTTP 422: No ref found for the branch"))?;
         let commit = input("commit").ok_or_else(|| answered("HTTP 422: Required input 'commit' not provided"))?;

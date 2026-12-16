@@ -2,7 +2,7 @@
 //! longer than the limit the project declares for one test (`test_too_long`, 200 ms here): it is run again by the fast
 //! workflow on the commit by its name, and once more where it took longer again; one that took longer in all three runs
 //! fails the commit, unless it takes longer on the head of main as well, which holds the commit. A test the project's
-//! merged checks have by its unit and its name, or one the full workflows list as run every night, is not judged. Each
+//! merged checks have by its unit and its name, or one the full workflows list as run in the whole check on main, is not judged. Each
 //! test here runs in well under a second alone, a repository on disk and GitHub in memory, and is the only one that
 //! holds the verdict to the time a test took.
 
@@ -423,7 +423,7 @@ async fn a_project_that_declares_no_limit_judges_no_time() {
     );
 }
 
-// A test the artifact lists as run every night, by itself or as every test of its unit, is not judged: a change that
+// A test the artifact lists as run in the whole check on main, by itself or as every test of its unit, is not judged: a change that
 // adds one to a group runs it in that merge, and the group is what keeps its time.
 #[tokio::test]
 async fn a_test_the_full_workflows_list_as_run_every_night_is_not_judged() {

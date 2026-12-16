@@ -48,6 +48,7 @@ fn declaring(workflows: &'static [&'static str]) -> impl FnOnce(&mut Config) {
             results: "test-results".to_string(),
             step_seconds: vec![workflows[0].to_string()],
             tests: Vec::new(),
+            start_every: std::collections::BTreeMap::new(),
         });
     }
 }

@@ -1,9 +1,10 @@
 //! What the nightly workflows of the projects (`[ci.nightly]` of a project's declaration) say of the main branch, worked
 //! out from the readings the engine kept of them, and stored nowhere else (principle `state-from-records`).
 //!
-//! A project declares the workflows that run every night on main and check what is not worth checking before every
-//! merge. The engine reads each one's latest runs on main (crate `carry`, module `nightly`) and keeps a reading each
-//! time it differs from the one before ([`store::NightlyRead`]). Of a workflow of a project's declaration now, and of no
+//! A project declares the workflows that run on main, every night on GitHub's schedule or every period its declaration
+//! gives where the engine starts them, and check what is not worth checking before every merge. The engine reads each
+//! one's latest runs on main (crate `carry`, module `nightly`), starts those the declaration says it starts, and keeps a
+//! reading each time it differs from the one before ([`store::NightlyRead`]). Of a workflow of a project's declaration now, and of no
 //! other, what is read from them is:
 //!
 //! - Whether main is red on it: where the latest reading that judged anything, passed or failed, is that the latest run

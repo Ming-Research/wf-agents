@@ -2094,18 +2094,21 @@ paths = ["client/"]
 page = ["src/b.browser.test.tsx"]
 "#;
 
-// The nightly workflow is what the engine reads as the project's nightly runs: its own file, run on a schedule and by hand
-// and on nothing else, with one job that calls the full workflow so that every test runs, and declared in the project's
-// declaration beside, and apart from, the full workflow, whose runs by hand are the check before a merge.
+// The nightly workflow is what the engine reads as the project's whole check, and starts once a week: its own file, run by
+// hand and on nothing else (the engine's start is a run by hand), with no input to ask for, and with one job that calls
+// the full workflow so that every test runs, and declared in the project's declaration beside, and apart from, the full
+// workflow, whose runs by hand are the check before a merge. The declaration says the engine starts it every 7 days, and
+// does not say it of the whole-rebuild workflow, which keeps its schedule.
 #[test]
-fn the_nightly_workflow_runs_on_a_schedule_and_calls_the_full_one_with_every_group() {
+fn the_nightly_workflow_is_started_by_the_engine_and_calls_the_full_one_with_every_group() {
     let text = workflow("nightly.yml");
     let on = block(&text, "on");
-    assert_eq!(children(&on), ["schedule", "workflow_dispatch"]);
-    let cron: Vec<&str> = (under(&on, "schedule").iter())
-        .filter_map(|l| l.trim().strip_prefix("- cron:"))
-        .collect();
-    assert_eq!(cron.len(), 1, "one schedule: {cron:?}");
+    assert_eq!(children(&on), ["workflow_dispatch"]);
+    assert_eq!(
+        under(&on, "workflow_dispatch").len(),
+        1,
+        "the engine starts it with no input: {on:?}"
+    );
     let jobs = block(&text, "jobs");
     assert_eq!(children(&jobs), ["ci"]);
     let ci = under(&jobs, "ci");
@@ -2137,6 +2140,28 @@ fn the_nightly_workflow_runs_on_a_schedule_and_calls_the_full_one_with_every_gro
             .collect()
     };
     assert_eq!(names(&ci["nightly"]["workflows"]), ["nightly.yml", "whole-rebuild.yml"]);
+    // The declaration as the engine reads it: the time is one it takes, of a workflow the table names.
+    let declared = flow::agents::Declaration::read(
+        &read(&root().join("wf-agents.toml")),
+        "wf-agents.toml",
+        &repo_flows::beside(),
+    )
+    .expect("the declaration is read");
+    let nightly = declared
+        .ci
+        .expect("it declares ci")
+        .nightly
+        .expect("it names nightly workflows");
+    assert_eq!(nightly.start_every.len(), 1, "{:?}", nightly.start_every);
+    assert_eq!(
+        nightly.start_every_of("nightly.yml"),
+        Some(std::time::Duration::from_secs(7 * 86_400))
+    );
+    assert_eq!(
+        nightly.start_every_of("whole-rebuild.yml"),
+        None,
+        "it keeps its schedule"
+    );
     assert!(
         names(&ci["full"]["workflows"]).iter().all(|w| w != "nightly.yml"),
         "the full workflow is not the nightly one"
