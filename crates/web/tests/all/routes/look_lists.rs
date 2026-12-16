@@ -110,7 +110,10 @@ fn pieces(driver: &driver::Driver, looking: &web::look::Looking, now: u64, first
         let next = (view.lines().last()).and_then(asked_in);
         pieces.push(view);
         match next {
-            Some(next) => input = next,
+            Some(next) => {
+                assert_ne!(input, next, "the continuation must advance");
+                input = next;
+            }
             None => break,
         }
     }
@@ -352,8 +355,9 @@ fn the_items_that_could_start_past_their_bound_say_how_many_lines_are_left_out()
 }
 
 // A search finds a text, whatever its case, in the titles of the project's items not ended, the blocks people write,
-// the reasons given, the talks and the project's observations not taken in, one line each with the text around it;
-// ended items only where every one is asked; and of another project only titles and backgrounds, never its talk.
+// the reasons given, the talks and the project's observations waiting to be taken in, whether never taken in or
+// previously taken in by a cancelled item. Each match gives one line with the text around it. It searches
+// ended items when asked for every item. For another project, it searches only titles and backgrounds.
 // Fails where a place is missed, an ended item or another project's talk is searched unasked, or the total is wrong.
 #[test]
 fn a_search_finds_a_text_in_the_projects_items_talks_reasons_and_observations_and_another_projects_titles() {
@@ -371,6 +375,25 @@ fn a_search_finds_a_text_in_the_projects_items_talks_reasons_and_observations_an
     };
     happened(&mut driver, START + 2 * S, a_work, talked("Is the greeting too long?"));
     let (c, _) = add(&mut driver, ("Drop the old greeting", "trial", "Old."), &[root], &[]);
+    let o = observe(
+        &dir,
+        START,
+        ("Greeting cut", &[], "trial", "The greeting is cut at 80 characters."),
+    );
+    let previous = observe(
+        &dir,
+        START + S,
+        ("Greeting again", &[], "trial", "A greeting needs a second look."),
+    );
+    let observations = Observations::open(dir.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        observations.change(
+            "The old item takes it in.",
+            &[(previous, ObservationChange::TakenIn(c))],
+            Time(START + 2 * S),
+        ),
+        Ok(Ok(vec![true]))
+    );
     change(
         &mut driver,
         START + 3 * S,
@@ -379,18 +402,13 @@ fn a_search_finds_a_text_in_the_projects_items_talks_reasons_and_observations_an
     );
     let (b, b_work) = add(&mut driver, ("Show the greeting", "other", "Show it."), &[other], &[]);
     happened(&mut driver, START + 4 * S, b_work, talked("A greeting kept secret."));
-    let o = observe(
-        &dir,
-        START,
-        ("Greeting cut", &[], "trial", "The greeting is cut at 80 characters."),
-    );
     let looking = looking(|_| {});
     let now = START + HOUR;
     let result = look(&driver, &looking, now, "trial", r#"[{"search": "GREETING"}]"#);
     let view = first_view(&result);
     let scope = "the items of trial not ended, their talks and the observations of trial no item has taken in";
     assert!(
-        view.starts_with(&format!("Matches of \"GREETING\" in {scope}, 6 in all:")),
+        view.starts_with(&format!("Matches of \"GREETING\" in {scope}, 8 in all:")),
         "{view}"
     );
     let named = format!("{a} \"Write the greeting\"");
@@ -404,6 +422,8 @@ fn a_search_finds_a_text_in_the_projects_items_talks_reasons_and_observations_an
             format!("\n- {named}, reason of "),
             ": The «greeting» must be plain.".to_string(),
             format!("\n- {named}, talk message 1: Is the «greeting» too long?"),
+            format!("\n- O{previous} \"Greeting again\", title: «Greeting» again"),
+            format!("\n- O{previous} \"Greeting again\", text: A «greeting» needs a second look"),
             format!("\n- O{o} \"Greeting cut\", title: «Greeting» cut"),
             format!("\n- O{o} \"Greeting cut\", text: The «greeting» is cut"),
         ],
@@ -418,7 +438,7 @@ fn a_search_finds_a_text_in_the_projects_items_talks_reasons_and_observations_an
     );
     let view = first_view(&result);
     assert!(
-        view.contains(", 7 in all:") && view.contains(&format!("- {c} \"Drop the old greeting\", title")),
+        view.contains(", 9 in all:") && view.contains(&format!("- {c} \"Drop the old greeting\", title")),
         "{view}"
     );
     let result = look(
@@ -576,6 +596,83 @@ fn the_observations_no_item_took_in_are_listed_newest_first_and_one_asked_by_num
     assert!(result.ends_with(&refused), "{result}");
 }
 
+// The list and detail agree after cancellation, reopening and taking in by another item. The detail names the
+// cancelled item so the architect can see who took the observation in before it became available again.
+#[test]
+fn a_look_distinguishes_a_cancelled_taking_item_from_current_ownership() {
+    let (dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let (original, original_work) = add(&mut driver, ("Original fix", "trial", "Fix it."), &[root], &[]);
+    let (replacement, _) = add(&mut driver, ("New fix", "trial", "Fix it."), &[root], &[]);
+    let number = observe(&dir, START + S, ("Docs gap", &[], "trial", "A gap."));
+    let observations = Observations::open(dir.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        observations.change(
+            "The original item takes it in.",
+            &[(number, ObservationChange::TakenIn(original))],
+            Time(START + 2 * S),
+        ),
+        Ok(Ok(vec![true]))
+    );
+    let looking = looking(|_| {});
+    let now = START + HOUR;
+    let list = r#"[{"observations": 0}]"#;
+    let detail = format!(r#"[{{"observations": {number}}}]"#);
+    let listed = |driver: &driver::Driver| {
+        look(driver, &looking, now, "trial", list).contains(&format!("O{number} \"Docs gap\""))
+    };
+
+    change(
+        &mut driver,
+        START + 3 * S,
+        "The original fix is dropped.",
+        vec![(original, driver::Asked::Cancel)],
+    );
+    assert!(listed(&driver), "O{number} is available to take in again");
+    let result = look(&driver, &looking, now, "trial", &detail);
+    assert!(
+        first_view(&result).contains(&format!(
+            "; taken in by no item (taken in by {original} \"Original fix\", cancelled);"
+        )),
+        "{result}"
+    );
+
+    happened(&mut driver, START + 3 * S, original_work, engine::Event::Released);
+    change(
+        &mut driver,
+        START + 4 * S,
+        "The original fix is back.",
+        vec![(original, driver::Asked::Reopen)],
+    );
+    assert!(!listed(&driver), "O{number} belongs to the reopened item");
+    let result = look(&driver, &looking, now, "trial", &detail);
+    assert!(
+        first_view(&result).contains(&format!("; taken in by {original} \"Original fix\";")),
+        "{result}"
+    );
+
+    change(
+        &mut driver,
+        START + 5 * S,
+        "A different item will fix it.",
+        vec![(original, driver::Asked::Cancel)],
+    );
+    assert_eq!(
+        observations.change(
+            "The new item takes it in.",
+            &[(number, ObservationChange::TakenIn(replacement))],
+            Time(START + 6 * S),
+        ),
+        Ok(Ok(vec![true]))
+    );
+    assert!(!listed(&driver), "O{number} belongs to the new item");
+    let result = look(&driver, &looking, now, "trial", &detail);
+    assert!(
+        first_view(&result).contains(&format!("; taken in by {replacement} \"New fix\";")),
+        "{result}"
+    );
+}
+
 // The observations past the view's bound are cut at an entry, and the note asks for the rest from the number of the
 // first left out: asked by the notes in turn, the pieces give every observation once, newest first. Fails where a piece
 // passes the bound, or an observation is lost or given twice between pieces.
@@ -730,30 +827,233 @@ fn the_oldest_observations_past_their_bound_go_on_after_the_last_given_and_give_
     assert_eq!(given, added);
 }
 
-// One observation past the view's bound is cut, saying how many bytes are left and the view that gives the rest; asked
-// by that view, the next piece goes on where the first ended, and the pieces together are its text whole. Fails where a
-// piece passes the bound, or a byte is lost or given twice between pieces.
+// Each piece of a long observation names the cancelled item, even when its title would fill the view. The pieces
+// stay within the bound and each continuation gives more of the text.
 #[test]
 fn one_observation_past_its_bound_is_given_in_pieces_that_make_its_text_whole() {
-    let (dir, driver) = opened();
-    let text: String = (1..=60)
+    let (dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let title = format!("Original{}", "é".repeat(8111));
+    assert!(service::title_fits(&title, 1).is_ok());
+    let (item, _) = add(&mut driver, (&title, "trial", "Fix it."), &[root], &[]);
+    let text: String = (1..=800)
         .map(|n| format!("Line {n:02} of a long finding, which is cut into pieces.\n"))
         .collect();
-    let text = text.trim_end().to_string();
-    let number = observe(&dir, START, ("Long finding", &[], "trial", &text));
-    let bound = 1000;
-    let looking = looking(|bounds| bounds.observations = bound);
+    let text = format!("界{}", text.trim_end());
+    let number = observe(&dir, START + S, ("Long finding", &["size"], "trial", &text));
+    let observations = Observations::open(dir.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        observations.change(
+            "The item takes it in.",
+            &[(number, ObservationChange::TakenIn(item))],
+            Time(START + 2 * S),
+        ),
+        Ok(Ok(vec![true]))
+    );
+    change(
+        &mut driver,
+        START + 3 * S,
+        "The original fix is dropped.",
+        vec![(item, driver::Asked::Cancel)],
+    );
+    let now = START + HOUR;
+    let bytes = text.len();
     let first = format!(r#"[{{"observations": {number}}}]"#);
-    let pieces = pieces(&driver, &looking, START + HOUR, &first, bound);
-    assert!(pieces.len() > 2, "{pieces:?}");
-    let mut whole = String::new();
-    for piece in &pieces {
-        let (head, body) = piece.split_once('\n').expect("a head");
-        assert!(head.ends_with(&format!("; {} bytes:", text.len())), "{head}");
-        let body = body.rsplit_once("\n(Cut here, ").map_or(body, |(body, _)| body);
-        whole.push_str(body);
+    let one_body_byte = room_for_one_body_byte(&driver, now, number, &text);
+
+    for bound in [16_384, one_body_byte] {
+        let looking = looking(|bounds| bounds.observations = bound);
+        let pieces = pieces(&driver, &looking, now, &first, bound);
+        assert!(pieces.len() > 2);
+        assert!(pieces[0].contains("…\", cancelled);"), "the first heading is shortened");
+        for piece in &pieces {
+            let head = piece.lines().next().expect("a head");
+            assert!(
+                head.contains(&format!("; taken in by no item (taken in by {item} \"Original")),
+                "{head}"
+            );
+            assert!(
+                head.starts_with(&format!(
+                    "O{number} \"Long finding\": of trial, tags size; reported by the project trial at \
+                     2026-11-10T00:00:01Z (59m 59s ago);"
+                )),
+                "{head}"
+            );
+            assert!(head.ends_with(&format!("\", cancelled); {bytes} bytes:")), "{head}");
+        }
+        assert_eq!(observation_body(&pieces), text);
     }
-    assert_eq!(whole, text);
+
+    // With no taking title to preview, the UTF-8 reservation itself must leave room for the first character.
+    let text = "界".repeat(400);
+    let title = "Finding".repeat(100);
+    let number = observe(&dir, START + 4 * S, (&title, &[], "trial", &text));
+    let bound = room_for_one_body_byte(&driver, now, number, &text);
+    let first = format!(r#"[{{"observations": {number}}}]"#);
+    let looking = looking(|bounds| bounds.observations = bound);
+    let pieces = pieces(&driver, &looking, now, &first, bound);
+    assert!(pieces.len() > 1);
+    assert!(pieces[0].starts_with(&format!("O{number} \"…\"")));
+    assert_eq!(observation_body(&pieces), text);
+}
+
+/// The full heading and largest cut note leave one byte after their line breaks.
+fn room_for_one_body_byte(driver: &driver::Driver, now: u64, number: u64, text: &str) -> usize {
+    let request = format!(r#"[{{"observations": {number}}}]"#);
+    let uncut = looking(|bounds| bounds.observations = 65_536);
+    let result = look(driver, &uncut, now, "trial", &request);
+    let (head, body) = first_view(&result).split_once('\n').expect("the full heading and body");
+    assert_eq!(body, text);
+    let bytes = text.len();
+    let ask = serde_json::json!({ "observations": number, "from": bytes });
+    let note = format!("(Cut here, {bytes} more bytes: ask `{ask}`.)");
+    head.len() + note.len() + 2 + 1
+}
+
+/// Reassemble a paginated body, checking the next byte after each piece.
+fn observation_body(pieces: &[String]) -> String {
+    let mut whole = String::new();
+    for piece in pieces {
+        let (_, body) = piece.split_once('\n').expect("a head");
+        let body = if body.starts_with("(1 more lines not given,") {
+            body.split_once('\n').expect("a bound notice and body").1
+        } else {
+            body
+        };
+        let body = body.rsplit_once("\n(Cut here, ").map_or(body, |(body, _)| body);
+        assert!(!body.is_empty(), "every piece advances");
+        whole.push_str(body);
+        if let Some(next) = asked_in(piece) {
+            let next: Value = serde_json::from_str(&next).expect("a continuation request");
+            assert_eq!(next[0]["from"], serde_json::json!(whole.len()));
+        }
+    }
+    whole
+}
+
+// A crowded detail keeps the cancelled taking item and marks each omitted field. The same view alone restores the
+// metadata if it fits. If it still cannot fit, the detail gives the standalone bound. If even the shortened detail
+// cannot fit with a body character, it gives only the bound and no continuation.
+#[test]
+fn an_observation_detail_says_when_asking_alone_recovers_omitted_fields() {
+    let (dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let taking_title = "Original fix";
+    let (item, _) = add(&mut driver, (taking_title, "trial", "Fix it."), &[root], &[]);
+    let first = observe(&dir, START, ("Earlier detail", &[], "trial", &"x".repeat(3200)));
+    let title = "Finding".repeat(540);
+    let body = "界 gap.";
+    let number = observe(&dir, START + S, (&title, &["docs"], "trial", body));
+    let observations = Observations::open(dir.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        observations.change(
+            "The item takes it in.",
+            &[(number, ObservationChange::TakenIn(item))],
+            Time(START + 2 * S),
+        ),
+        Ok(Ok(vec![true]))
+    );
+    change(
+        &mut driver,
+        START + 3 * S,
+        "The original fix is dropped.",
+        vec![(item, driver::Asked::Cancel)],
+    );
+
+    let now = START + HOUR;
+    let detail = format!(r#"{{"observations":{number}}}"#);
+    let abbreviated_head = format!(
+        "O{number} \"…\": of …, tags …; reported by … at …; \
+         taken in by no item (taken in by {item} \"…\", cancelled); {} bytes:",
+        body.len()
+    );
+    let bound_notice = |bound| format!("(1 more lines not given, past the {bound} bytes this view gives.)");
+    let assert_abbreviated = |view: &str| {
+        assert_eq!(view.lines().next(), Some(abbreviated_head.as_str()), "{view}");
+        assert_eq!(view.lines().last(), Some(body), "{view}");
+        assert!(asked_in(view).is_none(), "{view}");
+    };
+
+    let crowded = looking(|bounds| bounds.total = 6000);
+    let earlier = format!(r#"{{"observations":{first}}}"#);
+    let request = format!("[{earlier},{detail}]");
+    let heading = format!("\n## {detail}\n");
+    let full = look(&driver, &crowded, now, "trial", &detail);
+    let full = first_view(&full);
+    assert!(
+        full.contains(&format!("taken in by {item} \"{taking_title}\", cancelled")),
+        "{full}"
+    );
+
+    // Leave exactly enough room for the full detail with only the taking item's number, then for a title of `…`.
+    let bare_room = full.len() - format!(" \"{taking_title}\"").len();
+    for bound in [bare_room, bare_room + " \"…\"".len()] {
+        let tight = looking(|bounds| bounds.observations = bound);
+        let result = look(&driver, &tight, now, "trial", &detail);
+        let view = first_view(&result);
+        assert!(view.len() <= bound, "{view}");
+        assert_abbreviated(view);
+        assert_eq!(view.lines().nth(1), Some(bound_notice(bound).as_str()), "{view}");
+    }
+
+    let item_head = serde_json::json!({ "item": item.0, "part": "head" }).to_string();
+    let result = look(&driver, &crowded, now, "trial", &item_head);
+    let view = first_view(&result);
+    assert!(view.starts_with(&format!("{item} \"{taking_title}\":")), "{view}");
+
+    let result = look(&driver, &crowded, now, "trial", &request);
+    assert!(result.len() <= 6000);
+    let (_, last) = result.rsplit_once("\n## ").expect("the detail ran");
+    let (asked, view) = last.split_once('\n').expect("the request and detail");
+    assert_eq!(
+        serde_json::from_str::<Value>(asked).unwrap(),
+        serde_json::json!({"observations": number})
+    );
+    assert_abbreviated(view);
+    assert!(view.contains(": ask it alone in a request.)"), "{view}");
+
+    assert!(
+        full.starts_with(&format!(
+            "O{number} \"{title}\": of trial, tags docs; reported by the project trial at \
+             2026-11-10T00:00:01Z (59m 59s ago);"
+        )),
+        "{full}"
+    );
+    assert_eq!(full.lines().last(), Some(body), "{full}");
+
+    // The first view takes over 3200 bytes, so the second gets less than its own 3600-byte bound.
+    // Asking for it alone would give it all 3600 bytes, still too little for its title.
+    let bound = 3600;
+    let limited = looking(|bounds| {
+        bounds.total = 6000;
+        bounds.observations = bound;
+    });
+    let result = look(&driver, &limited, now, "trial", &request);
+    assert!(result.len() <= 6000);
+    let (_, view) = result.rsplit_once(heading.as_str()).expect("the detail ran");
+    assert_abbreviated(view);
+    assert_eq!(view.lines().nth(1), Some(bound_notice(bound).as_str()), "{view}");
+    assert!(!view.contains("ask it alone"), "{view}");
+
+    let limited = looking(|bounds| bounds.total = 3200);
+    let result = look(&driver, &limited, now, "trial", &detail);
+    assert!(result.len() <= 3200);
+    let view = first_view(&result);
+    assert_abbreviated(view);
+    // The result heading, view heading and reserved notice leave 3011 bytes for the view.
+    assert_eq!(view.lines().nth(1), Some(bound_notice(3011).as_str()), "{view}");
+    assert!(!view.contains("ask it alone"), "{view}");
+
+    let bound = 180;
+    let notice = bound_notice(bound);
+    // Two bytes remain after the abbreviated heading, notice and line breaks. The first character needs three.
+    assert_eq!(bound, abbreviated_head.len() + notice.len() + 2 + 2);
+    let limited = looking(|bounds| bounds.observations = bound);
+    let result = look(&driver, &limited, now, "trial", &detail);
+    let view = first_view(&result);
+    assert!(view.len() <= bound, "{view}");
+    assert!(asked_in(view).is_none(), "{view}");
+    assert_eq!(view, notice);
 }
 
 // What waits on the owner in the project is read from the one list the page counts: a work the engine paused waits on

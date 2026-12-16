@@ -202,6 +202,7 @@ impl Looking {
         let total = self.bounds.total.to_string();
         let past_total = |views: &[String]| said.text("past_total", &[("bytes", &total), ("views", &views.join(", "))]);
         let mut out = said.text("worked_out", &[("at", &engine_log::utc(now.0))]);
+        let intro = out.len();
         let mut not_run: Vec<String> = Vec::new();
         let mut waits = Vec::new();
         for (at, view) in asked[..most].iter().enumerate() {
@@ -211,12 +212,14 @@ impl Looking {
             // default: where no view is past the most a request holds, no line says so.
             let counted = past_count.as_ref().map_or(0, |line| line.len() + 2);
             let tail = past_total(&names[at..most]).len() + 2 + counted;
-            let left = (self.bounds.total).saturating_sub(out.len() + 2 + heading.len() + 1 + tail);
+            let room = |prefix, tail| self.bounds.total.saturating_sub(prefix + 2 + heading.len() + 1 + tail);
+            let left = room(out.len(), tail);
             if !not_run.is_empty() || left < LEAST_ROOM {
                 not_run.push(names[at].clone());
                 continue;
             }
-            let given = self.view(driver, &said, view, left, (work, halt), &mut waits);
+            let alone = || room(intro, past_total(&names[at..=at]).len() + 2);
+            let given = self.view(driver, &said, view, (left, alone), (work, halt), &mut waits);
             out.push_str("\n\n");
             out.push_str(&heading);
             out.push('\n');
@@ -239,7 +242,7 @@ impl Looking {
         driver: &Driver,
         said: &Said<'_>,
         view: &Value,
-        left: usize,
+        (left, alone): (usize, impl FnOnce() -> usize),
         (work, halt): (WorkNumber, Option<decide::HaltId>),
         waits: &mut Vec<decide::records::WaitDisposition>,
     ) -> String {
@@ -269,9 +272,14 @@ impl Looking {
                 (tag.as_deref(), order),
                 left.min(self.bounds.observations),
             ),
-            Ok(View::Observation { number, from }) => {
-                observations::one(driver, said, (number, from), left.min(self.bounds.observations))
-            }
+            Ok(View::Observation { number, from }) => observations::one(
+                driver,
+                said,
+                (number, from),
+                (left.min(self.bounds.observations), || {
+                    alone().min(self.bounds.observations)
+                }),
+            ),
             Ok(View::Owner { wait: None }) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
             Ok(View::Owner { wait: Some(reference) }) => {
                 let live = halt.and_then(|halt| driver.check_owner_wait(work, halt, &reference, said.now));

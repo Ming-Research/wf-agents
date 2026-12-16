@@ -394,12 +394,23 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `recent [days]` | What happened in those days, newest first, one line each: when, which item, what (added under which, changed, paused, let on, merged, merged outside, study ended, cancelled, reopened), who, and the first 160 characters of why; seven days unless told | 24 KB, continued from a moment |
 | `startable` | The items that could be let on now, by how many items not paused wait for each, then the earliest added: level, how many items not paused wait for it, how long since added, the pause's reason. The order the owner gave and which item mends a red main are not known to the view, which says so. Then how many paused items wait for items not ended, whether main is red, the project's slots and how many are free, and the works going on, each with what it does now; the files each changed are not known to the view | 16 KB |
 | `search <text>` | Matches in titles, backgrounds, reasons given for changes, the project's talks and observations, one line each with 100 characters either side; the project's items not ended unless told | 16 KB, with the total |
-| `observations [tag] [oldest [after n]]` or `observations On` | The observations no item has taken in, newest first, or oldest first with `oldest` and then only those above `after`: number, title, tags, who reported it, the first three lines; given a number, that observation whole | 16 KB |
+| `observations [tag] [oldest [after n]]` or `observations On` | Observations available to take in, newest first, or oldest first with `oldest` and then only those above `after`. Each entry gives its number, title, tags, who reported it and the first three lines. Given a number, the detail gives the observation and its current taking item, if any. If the last taking item was cancelled, the detail names it in parentheses after the current state. | 16 KB |
 | `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
 | `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The host is read once for the request that asks, off the loop, before its views are worked out: the open pull requests and the branches (one `git ls-remote --heads`) side by side | 16 KB |
 | `main` | Main's head and verdict. The tests, checks and workflows currently failing, with an ID for each failure. The range of merges between the last passing head and the first failing one, and the works waiting for main. Each nightly workflow's latest run and result, including failed jobs, or whether it is turned off on GitHub or not yet due | 16 KB |
 | `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, works paused for the owner to decide, protected changes, cells at their limits, works held after a restart | 16 KB |
 | `accounts` | The accounts the agents' programs run under, of every program and every project: for each one, its name and the program it was added for, whether it is the one in use, whether the engine may move to it at a usage limit, whether it is at a usage limit and until when, and each window of its usage (how much is used, when it resets, whether calls are refused in it); a program that says no usage is said so, not shown as empty. Read by the Settings page's own function. No credential, and not what kind of credential an account has. The head says which is in use and whether the engine may move at a limit | 16 KB |
+
+An observation detail can shorten a long taking item's title to leave room for the text. If even a preview of the
+title or the other fields will not fit, a shorter heading marks omitted fields and the omitted title with ellipses.
+It gives the observation number and says which item currently holds it, by number, or that no item holds it. If the
+former taking item was cancelled, the heading gives its number and marks it cancelled. Ask for `item #n` to read the
+taking item's full title.
+
+The notice asks for the same view alone if that request would restore the omitted fields. Otherwise it gives the
+view's byte limit. When text remains, the view gives only the notice if the shorter heading and notice cannot fit
+with either the remaining text or one complete character and a continuation. A continuation gives the next byte to
+read.
 
 The acts, each by name: `add`, `change`, `pause`, `resume`, `go_on`, `cancel`, `reopen`, `follow`, `remark`, `answer`,
 `talk`, `observe`, `observations`, `tell`, `close_pull`.
