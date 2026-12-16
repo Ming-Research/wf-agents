@@ -598,17 +598,30 @@ fn a_review_s_points_handed_in_as_changing_nothing_are_sent_back() {
     assert_eq!(w.round().1, "R1", "the research takes the review's points");
 }
 
-// A block with no version before it, handed in as changing nothing in meaning, is sent back: the tree entries of the
-// first reading have none.
+// The first tree reading must hand in the block even when it found no entries. A first write cannot be marked as
+// unchanged. The empty text is kept as a version and the research starts.
 #[test]
 fn a_first_version_handed_in_as_changing_nothing_is_sent_back() {
     let mut w = W::started();
     w.hands_in("S1", &[("place", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "R0");
+    assert_eq!(w.hands_in_with("R0", &[], &[]), ["not_handed_in"]);
     assert_eq!(
         w.hands_in_with("R0", &[("tree_entries", None)], &["tree_entries"]),
         ["unchanged_first"]
     );
-    assert!(w.hands_in_with("R0", &[("tree_entries", None)], &[]).is_empty());
+
+    let mut came = w.read("R0", &["background"], &[("tree_entries", None)]);
+    came.writes[0].content.clear();
+    w.on(Event::Returned {
+        run,
+        came,
+        spent: Spent::NOTHING,
+    });
+    let at = written_by(&w, run, "tree_entries").expect("the empty version was written");
+    assert!(w.work.contents[&(BlockId::from("tree_entries"), at)].is_empty());
+    assert_eq!(w.round().1, "R1");
 }
 
 /// Asserts that the work waits at this cell for the first version of this block alone.
