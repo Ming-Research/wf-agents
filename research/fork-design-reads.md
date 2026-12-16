@@ -36,7 +36,7 @@ the next line identified. Reject the continuation wording if no request resumes 
 This probe gives the name. It cannot show independent file selection. Neither probe gives file
 contents or enables a tool. Both test the words alone.
 
-The two probes in W1441 used the same revised task. The first returned five paths in
+The two probes in W1441 (`fork_runs` calls 1 and 2) used the same revised task. The first returned five paths in
 `tools.read`, the two principles files and the engine decisions on planning, items and host.
 These are five of the six that call 14 named. It left out the engine decisions on observations.
 The second got a hypothetical notice ending in `lines 1–40 · cut · next 41` for the host file.
@@ -73,3 +73,39 @@ Now give both paths the same 2,100 lines and explicitly limit the first native r
 before its question, using replies that carry the same two ranges. Compare the text sent with
 the next model request byte for byte. Try both with session persistence off for the fork.
 Reject that setting if either loses the round, changes its source or cannot finish.
+
+[Second run](https://github.com/Ming-Research/wf-agents/actions/runs/49804488754).
+Both programs exited 0 and the job passed. The script and the disposable workflow can be
+read at commit `9cecac7df5180a93cb6be13b81e28932086a9d70`. Each method passed the source
+and history checks. The native results and the requests to the stand-in had rows 1–2,000,
+then 2,001–2,100, then no rows for the unrelated file. Its result said the read failed.
+The stream returned an opening, two read requests and the final answer. The CLI echoed
+both ranges, and the next model requests contained the exact two reply texts. The code
+checked each numbered row in order. It checked byte equality only for the stream replies.
+
+## What to use
+
+Use the stream. Native Read keeps the file tool familiar, and it refused the unrelated
+file in both runs. One refusal cannot establish which other files the CLI can reach.
+Native Read also needs a copy of every file it might read and a way to interpret the CLI's
+rendering of each result. With the stream, only the engine selects bytes from Git. It
+can check the requested path against a closed list before it sends any bytes. It can tell
+the agent where to continue and verify each echo without interpreting a rendered file.
+The trade is a different tool list and request form in the new fork. It can show what
+an agent chooses with that interface. It cannot establish how it would use native Read.
+
+The [CLI reference](https://code.claude.com/docs/en/cli-reference) describes
+`--replay-user-messages` as an acknowledgement. Keep that distinction in a real run.
+An echo alone proves neither a further model call nor what the model used. The tests
+above could also inspect the other end of the connection because the endpoint was a
+stand-in. The [hooks reference](https://code.claude.com/docs/en/hooks#pretooluse)
+describes file mentions that can add text without a tool call. Both runs disabled
+those mentions and used a fresh working directory without project settings. The
+agent's only advertised tool in the stream case was the structured return.
+
+The ordinary forks used the installed engine. The hosted trial used a synthetic
+session with a real CLI and fixed responses from a local endpoint. It exercised
+neither the engine's reader nor an account. An installed trial still needs the
+actual requests, replies, return and spend from W722. Compare its request history
+with the files at the recorded tree and its return with the entries accepted there.
+Report any omissions. No particular file count makes a trial successful.
