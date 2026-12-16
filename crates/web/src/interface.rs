@@ -37,9 +37,10 @@ use crate::record::RecordPart;
 use crate::talks::Talks;
 use crate::usage::UsagePage;
 use crate::works::{
-    Act, Added, Broken, Changed, ChangesPage, Cut, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
-    HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, RunPage, Said, StepsPart,
-    SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WordsPart, WorkPage, warnings,
+    Act, Added, Broken, Changed, ChangesPage, Cut, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
+    ForkLaterPage, ForkPage, HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, RunPage,
+    Said, StepsPart, SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WordsPart, WorkPage,
+    fork_later_mark, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -162,6 +163,7 @@ pub fn router_over(
             post(act).layer(from_fn(crate::guard::actor)),
         )
         .route("/api/v1/works/{work}/runs/{run}/forks", post(fork))
+        .route("/api/v1/fork-later/{mark}", get(fork_later))
         .route("/api/v1/attention", get(attention))
         .route("/api/v1/system", get(system_now))
         .route("/api/v1/system/charts", get(charts))
@@ -1078,12 +1080,35 @@ async fn fork(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The fork asked cannot be read: {e}.")),
     };
     match handle
-        .fork(number, run, asked.round, (asked.question, asked.into))
+        .fork(
+            number,
+            run,
+            asked.round,
+            (asked.question, asked.into),
+            asked.paged_later_rounds,
+        )
         .await
     {
-        Ok(Some(Ok(forked))) => Json(ForkPage::of(forked)).into_response(),
+        Ok(Some(Ok((forked, later)))) => Json(ForkPage::of(forked, later)).into_response(),
         Ok(Some(Err(why))) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
         Ok(None) => fail(StatusCode::NOT_FOUND, format!("There is no work {number}.")),
+        Err(refusal) => refused(&refusal),
+    }
+}
+
+async fn fork_later(State(handle): State<Handle>, Path(mark): Path<String>) -> Response {
+    let Some(mark) = fork_later_mark(&mark) else {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "The fork continuation cannot be read.".to_string(),
+        );
+    };
+    match handle.fork_later(mark).await {
+        Ok(Some(page)) => Json(ForkLaterPage::from(page)).into_response(),
+        Ok(None) => fail(
+            StatusCode::NOT_FOUND,
+            "The fork continuation does not name an available page.".to_string(),
+        ),
         Err(refusal) => refused(&refusal),
     }
 }

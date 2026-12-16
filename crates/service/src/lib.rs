@@ -69,6 +69,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use decide::{BlockId, CellId, HaltId, Outsider, Pauser, RunId, Seq};
+use driver::history::{FORK_LATER_LIMIT, LaterRounds, LaterRoundsPage};
 use driver::{Asked, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
@@ -3641,24 +3642,39 @@ impl Handle {
         run: RunId,
         round: Option<usize>,
         (question, into): (String, String),
-    ) -> Result<Option<Result<Forked, String>>, Refusal> {
+        paged_later_rounds: bool,
+    ) -> Result<Option<Result<(Forked, ForkLaterPage), String>>, Refusal> {
         let (cut_by, cut) = watch::channel(false);
         let began = ForkBegins::new(work, self.to.clone());
         let asked = self
-            .read(move |driver| fork_of(driver, (work, run, round), (question, into), (began, cut)))
+            .read(move |driver| prepare_fork(driver, (work, run, round), (question, into), (began, cut)))
             .await?;
-        let fork = match asked {
+        let (fork, later) = match asked {
             None => return Ok(None),
             Some(Err(failed)) => return Ok(Some(Err(failed.why))),
             Some(Ok(fork)) => fork,
         };
+        if !paged_later_rounds && later.len() > FORK_LATER_LIMIT {
+            return Ok(Some(Err(format!(
+                "This fork would leave out {} later rounds. Upgrade the command line to read them a page at a time.",
+                later.len()
+            ))));
+        }
+        let round = (fork.run, fork.round);
         let (agents, to) = (self.carriers.agents.clone(), self.to.clone());
         // Whoever asked gives the request up by dropping this, which cuts the fork.
         let _cut_by = CutOnDrop(cut_by);
         Ok(Some(match run_fork(agents, to, fork).await {
-            Ok(forked) => forked.map_err(|failed| failed.to_string()),
+            Ok(forked) => forked
+                .map(|forked| (forked, ForkLaterPage::first(work, round, &later)))
+                .map_err(|failed| failed.to_string()),
             Err(why) => Err(why),
         }))
+    }
+
+    /// Reads more omitted rounds within the range of the original fork request.
+    pub async fn fork_later(&self, mark: ForkLaterMark) -> Result<Option<ForkLaterPage>, Refusal> {
+        self.read(move |driver| fork_later_page(driver, mark)).await
     }
 
     /// What the agent of the round of this number of the run did from the mark on, as the carrier of its cell's kind
@@ -3889,6 +3905,58 @@ impl Drop for CutOnDrop {
     }
 }
 
+/// The original work, round and last first try, and how far its omitted rounds have been read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForkLaterMark {
+    pub work: WorkNumber,
+    pub round: (RunId, usize),
+    pub through: Seq,
+    pub offset: usize,
+}
+
+/// Omitted rounds in one CLI reply and where to continue.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ForkLaterPage {
+    pub round: (RunId, usize),
+    pub page: LaterRoundsPage,
+    pub next: Option<ForkLaterMark>,
+}
+
+impl ForkLaterPage {
+    fn first(work: WorkNumber, round: (RunId, usize), later: &LaterRounds) -> Self {
+        let page = later.first_page();
+        let next = later
+            .through()
+            .filter(|_| page.remaining > 0)
+            .map(|through| ForkLaterMark {
+                work,
+                round,
+                through,
+                offset: page.rounds.len(),
+            });
+        Self { round, page, next }
+    }
+}
+
+fn fork_later_page(driver: &Driver, mark: ForkLaterMark) -> Option<ForkLaterPage> {
+    if mark.offset == 0 || !mark.offset.is_multiple_of(FORK_LATER_LIMIT) {
+        return None;
+    }
+    let kept = driver.work(mark.work)?;
+    let page = driver
+        .tally(mark.work)?
+        .fork_later_page(kept.work, mark.round, mark.through, mark.offset)?;
+    let next = (page.remaining > 0).then(|| ForkLaterMark {
+        offset: mark.offset + page.rounds.len(),
+        ..mark
+    });
+    Some(ForkLaterPage {
+        round: mark.round,
+        page,
+        next,
+    })
+}
+
 /// Runs a fork in a task of its own, so that what it took is kept with the work whether or not whoever asked is still
 /// there to be answered: what it answered or why it could not be asked, and where its task ended without saying what it
 /// took, why. A fork that ran took what it cost, whether or not it answered, and may have left processes running, which
@@ -3954,6 +4022,16 @@ pub fn fork_of(
     (question, into): (String, String),
     (began, cut): (ForkBegins, watch::Receiver<bool>),
 ) -> Option<Result<Fork, ForkFailed>> {
+    prepare_fork(driver, (work, run, round), (question, into), (began, cut))
+        .map(|prepared| prepared.map(|(fork, _)| fork))
+}
+
+fn prepare_fork(
+    driver: &Driver,
+    (work, run, round): (WorkNumber, RunId, Option<usize>),
+    (question, into): (String, String),
+    (began, cut): (ForkBegins, watch::Receiver<bool>),
+) -> Option<Result<(Fork, LaterRounds), ForkFailed>> {
     let refuse = |why, problem| Some(Err(ForkFailed::before_start(why, problem)));
     if question.trim().is_empty() {
         return refuse("The question says nothing.".to_string(), ForkPreparation::EmptyQuestion);
@@ -4014,7 +4092,7 @@ pub fn fork_of(
         );
     }
     let placement = tally.round_line(run, round);
-    let Some(origin) = tally.fork_origin(kept.work, run, round) else {
+    let Some((origin, later)) = tally.fork_origin(kept.work, run, round) else {
         let (why, problem) = match placement {
             Some(driver::versions::RoundLine::Engine) => (
                 "The round's cell runs in no session.".to_string(),
@@ -4051,7 +4129,7 @@ pub fn fork_of(
         // The carrier reports the missing session before using either value.
         None => Default::default(),
     };
-    Some(Ok(Fork {
+    let fork = Fork {
         work,
         reads_only,
         item: kept.item.clone(),
@@ -4066,7 +4144,8 @@ pub fn fork_of(
         accounts,
         began,
         cut,
-    }))
+    };
+    Some(Ok((fork, later)))
 }
 
 /// The fault of an answer the driver did not take for a reason that is not the work's: the driver stopped, or the answer
@@ -4153,7 +4232,6 @@ mod tests {
             held: Some(10_000),
             expired: None,
             round: (RunId(7), 1),
-            later: Default::default(),
             kept: "/k/7-1.fork.1.answer".to_string(),
             account: "work".to_string(),
             instead: None,
@@ -4842,6 +4920,71 @@ mod tests {
         let price = &learned[&("claude".to_string(), "model".to_string())];
         assert!((price.input - 3.0).abs() < 1e-12);
         assert!((price.read - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn fork_continuations_keep_the_original_end_after_an_index_is_rebuilt_with_more_rounds() {
+        let (driver, work) = fork_history(43, false, 1);
+        let round = (RunId(1), 1);
+        let (_, later) = prepare_fork(
+            &driver,
+            (work, round.0, Some(round.1)),
+            ("Why?".to_string(), "found".to_string()),
+            (ForkBegins::to_none(work), watch::channel(false).1),
+        )
+        .expect("the work exists")
+        .expect("the fork is prepared");
+        let before = LaterRounds::entries_read();
+        let first = ForkLaterPage::first(work, round, &later);
+        assert_eq!(LaterRounds::entries_read() - before, 20);
+        assert_eq!(first.page.remaining, 22);
+
+        let grown_len = 64u64;
+        let (grown, grown_work) = fork_history(grown_len, false, 1);
+        assert_eq!(grown_work, work);
+        let second_mark = first.next.expect("there is another page");
+        let before = (LaterRounds::entries_read(), decide::entries_read());
+        let second = fork_later_page(&grown, second_mark).expect("the range is still available");
+        assert_eq!(LaterRounds::entries_read() - before.0, 20);
+        // The lower search reads one index entry per comparison. The upper search reads an index entry and a try
+        // per comparison, then checks equality once. Reading the rows must leave both searches logarithmic.
+        let probes = u64::from(grown_len.ilog2() + 1);
+        let read = decide::entries_read() - before.1;
+        assert!(
+            read <= 20 + probes + 2 * (probes + 1),
+            "the 20 rows and index probes read {read} entries"
+        );
+        assert_eq!(second.page.remaining, 2);
+        assert_eq!(fork_later_page(&grown, second_mark).as_ref(), Some(&second));
+        let last_mark = second.next.expect("two more rounds remain");
+        let last = fork_later_page(&grown, last_mark).expect("the last page");
+        assert!(last.next.is_none());
+        assert_eq!(last.page.remaining, 0);
+        let actual: Vec<_> = [first.page, second.page, last.page]
+            .into_iter()
+            .flat_map(|page| page.rounds)
+            .collect();
+        let expected: Vec<_> = (2..=43).map(|run| (RunId(run), 1)).collect();
+        assert_eq!(actual, expected);
+        // Offset 60 is aligned and fits the rebuilt index, but it is past the original range.
+        for offset in [0, 42, 60, usize::MAX] {
+            assert!(
+                fork_later_page(&grown, ForkLaterMark { offset, ..last_mark }).is_none(),
+                "the request must refuse offset {offset}"
+            );
+        }
+        assert!(
+            fork_later_page(
+                &grown,
+                ForkLaterMark {
+                    through: Seq(0),
+                    ..last_mark
+                }
+            )
+            .is_none()
+        );
+        let records = grown.work(work).expect("the work").work;
+        assert!(records.fork_began.is_empty() && records.forked.is_empty());
     }
 
     #[test]

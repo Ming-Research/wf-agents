@@ -729,6 +729,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nibkeep-sqlite-vfs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a4f128a6ecda1d65b236820d4c84c62310bc3523ed0b29aa6e719a24e5c8e1b"
+dependencies = [
+ "libsqlite3-sys",
+ "thiserror",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1079,6 +1089,7 @@ dependencies = [
  "decide",
  "engine",
  "flow",
+ "nibkeep-sqlite-vfs",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1142,6 +1153,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "nibkeep-sqlite-vfs",
  "proc-macro2",
  "roxmltree",
  "rusqlite",

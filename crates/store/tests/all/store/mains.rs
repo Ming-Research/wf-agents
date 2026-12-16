@@ -469,16 +469,44 @@ fn a_file_before_main_dependencies_were_kept_is_opened_with_the_main_dependency_
         kept_at_37(&file, 19, "one", 210, &[17]);
         file.execute("INSERT INTO cancelled (work, at) VALUES (17, 1), (19, 1)", [])
             .expect("their cancels are kept");
+        // 21, 22 and 23 depend on 20. The earliest, 21, also reaches 22 through 24. The path from 22 to 23
+        // passes through 25, which is cancelled, so 22 is the first that reaches no other dependent of 20.
+        kept_at_37(&file, 20, "one", 220, &[]);
+        kept_at_37(&file, 21, "one", 230, &[20]);
+        kept_at_37(&file, 22, "one", 240, &[20]);
+        kept_at_37(&file, 23, "one", 250, &[20]);
+        kept_at_37(&file, 24, "one", 260, &[22]);
+        kept_at_37(&file, 25, "one", 270, &[23]);
+        changed_at_37(&file, 21, 1, 280, r#"{"DependsOn":24}"#);
+        changed_at_37(&file, 22, 1, 290, r#"{"DependsOn":25}"#);
+        file.execute("INSERT INTO cancelled (work, at) VALUES (25, 1)", [])
+            .expect("the intervening item is cancelled");
     }
     let store = db.open();
     assert_eq!(done(&db.path), all_migrations());
-    let cancelled = BTreeSet::from([2, 8, 9, 17, 19]);
-    // No item of the file goes round, as no item of it depends on another through a third.
-    let mains = checked(&store, &cancelled, &|_, _| false, "as the file was opened");
-    let expected: Mains = [(1, 3), (4, 6), (7, 8), (10, 11), (13, 15), (17, 19)]
-        .into_iter()
-        .map(|(on, main)| (ItemNumber(on), ItemNumber(main)))
-        .collect();
+    let cancelled = BTreeSet::from([2, 8, 9, 17, 19, 25]);
+    let mains = checked(
+        &store,
+        &cancelled,
+        &|on, item| (on, item) == (20, 21),
+        "as the file was opened",
+    );
+    let expected: Mains = [
+        (1, 3),
+        (4, 6),
+        (7, 8),
+        (10, 11),
+        (13, 15),
+        (17, 19),
+        (20, 22),
+        (22, 24),
+        (23, 25),
+        (24, 21),
+        (25, 22),
+    ]
+    .into_iter()
+    .map(|(on, main)| (ItemNumber(on), ItemNumber(main)))
+    .collect();
     assert_eq!(mains, expected);
     // Each was marked once, with no time, which the store did not keep.
     let file = Connection::open(&db.path).expect("the database opens");

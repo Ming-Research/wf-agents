@@ -1,5 +1,5 @@
--- Version 1 of the store's schema, as databases were made with it before who paused a work and why were kept:
--- the tests make a database of it, to be migrated as it is opened. It is not to change.
+-- The first tables of the store, before a pause said who paused a work and why, with an empty record of migration
+-- names. Tests start here to exercise every migration in order.
 
 -- The store: the items, the works done for them, and everything kept of each work.
 --
@@ -9,10 +9,9 @@
 -- is JSON text in one column; a name of a person or a writer is the name of its variant (`Owner`, `Person`). A boolean
 -- is 0 or 1.
 
--- The version of this schema, as the code that made the database numbers it: one row, written when the database is
--- made. A database of another version is not opened.
-CREATE TABLE schema_version (
-    version INTEGER PRIMARY KEY
+-- No migration has run yet.
+CREATE TABLE migrations (
+    name TEXT PRIMARY KEY
 );
 
 -- An item: a thing to be done. Its number is given by the store, counting from one.

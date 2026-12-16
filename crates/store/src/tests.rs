@@ -3,13 +3,20 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::path::Path;
+
+use rusqlite::Connection;
 
 use decide::{Done, Finished, HaltId, Halted, Outsider, Returned, Round, RunId, Seq, Started, Write, Written};
 use work::{Ask, Back, Given, Halt, Moment, Spent, Time, Work};
 
 use crate::{BatchOutcome, Dependents, Fault, First, ItemNumber, Scoping, Storage, Store, WorkNumber};
 
+type CaptureObserver = Box<dyn FnOnce(&Path)>;
+
 thread_local! {
+    static CAPTURE_OBSERVER: RefCell<Option<CaptureObserver>> = const { RefCell::new(None) };
+    static BACKUP_OBSERVER: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     /// How often SQLite compiled again, at a run, a statement the store keeps ([`crate::cached`]), on this thread.
     pub(crate) static RECOMPILED: Cell<i32> = const { Cell::new(0) };
     /// Each statement the store took out of those it keeps ([`crate::cached`]), on this thread, in the order taken.
@@ -19,6 +26,224 @@ thread_local! {
     pub(crate) static READ_STEPS: Cell<i64> = const { Cell::new(0) };
     /// How often the text of a table's query was built for a read of the store, on this thread.
     pub(crate) static BUILT: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) fn observe_store_capture(destination: &Path) {
+    if let Some(observe) = CAPTURE_OBSERVER.take() {
+        observe(destination);
+    }
+}
+
+pub(super) fn observe_store_backup() {
+    if let Some(observe) = BACKUP_OBSERVER.take() {
+        observe();
+    }
+}
+
+#[test]
+fn a_work_committed_after_the_migration_record_is_read_stays_out_of_the_scratch_copy() {
+    let directory = tempfile::tempdir().expect("a directory for the database");
+    let path = directory.path().join("store.sqlite");
+    let writer = Connection::open(&path).expect("a writer");
+    let migrations = crate::known();
+    let missing = migrations
+        .iter()
+        .find(|migration| migration.name.starts_with("202612160509-"))
+        .expect("the migration that adds slot notices")
+        .name;
+    let tx = writer.unchecked_transaction().expect("the fixture transaction starts");
+    tx.execute_batch(crate::SCHEMA).expect("the current schema is made");
+    // This migration only adds an empty table. Leave out the table and its name so one migration remains to run.
+    tx.execute_batch("DROP TABLE slot_notices;")
+        .expect("the table is removed");
+    for migration in migrations.iter().filter(|migration| migration.name != missing) {
+        tx.execute("INSERT INTO migrations (name) VALUES (?1)", [migration.name])
+            .expect("the migration is recorded");
+    }
+    tx.commit().expect("the older schema is committed");
+    let mode: String = writer
+        .pragma_update_and_check(None, "journal_mode", "wal", |row| row.get(0))
+        .expect("the live store keeps a WAL");
+    assert_eq!(mode, "wal");
+    writer
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .expect("the WAL is kept during the read");
+    writer
+        .execute_batch(
+            "BEGIN; INSERT INTO items (number, title, added) VALUES (1, 'first', 1);
+         INSERT INTO works (number, item, flow, added) VALUES (1, 1, 'judged', 1); COMMIT;",
+        )
+        .expect("the first work is committed");
+    let first = crate::WorkHead {
+        number: WorkNumber(1),
+        item: ItemNumber(1),
+        flow: "judged".to_string(),
+        added: Time(1),
+    };
+    assert_eq!(crate::items::works(&writer), Ok(vec![first.clone()]));
+    let second = crate::WorkHead {
+        number: WorkNumber(2),
+        item: ItemNumber(2),
+        flow: "other".to_string(),
+        added: Time(2),
+    };
+
+    let committed_files = std::rc::Rc::new(RefCell::new(None));
+    let observed = committed_files.clone();
+    let source = path.clone();
+    let wal = path.with_extension("sqlite-wal");
+    BACKUP_OBSERVER.with_borrow_mut(|slot| {
+        *slot = Some(Box::new(move || {
+            let other = Connection::open(&source).expect("another writer opens the live store");
+            other
+                .busy_timeout(std::time::Duration::ZERO)
+                .expect("the writer will not wait");
+            other
+                .execute_batch(
+                    "BEGIN; INSERT INTO items (number, title, added) VALUES (2, 'second', 2);
+                 INSERT INTO works (number, item, flow, added) VALUES (2, 2, 'other', 2); COMMIT;",
+                )
+                .expect("the second work is committed before the backup starts");
+            *observed.borrow_mut() = Some((
+                std::fs::read(&source).expect("the main file is read"),
+                std::fs::read(source.with_extension("sqlite-wal")).expect("the committed WAL is read"),
+            ));
+        }));
+    });
+    let scratch = tempfile::tempdir().expect("a directory for the read");
+    let works = Store::read_works(&path, scratch.path());
+    let (main, log) = committed_files.take().expect("the write ran before the backup");
+    assert_eq!(works, Ok(vec![first.clone()]));
+    assert_eq!(crate::items::works(&writer), Ok(vec![first, second]));
+    assert!(std::fs::read(&path).expect("the main file is read") == main);
+    assert!(std::fs::read(&wal).expect("the WAL is read") == log);
+    assert_eq!(std::fs::read_dir(scratch.path()).expect("scratch is listed").count(), 0);
+    assert!(!crate::before_migration::dir(&path).exists());
+}
+
+#[test]
+fn the_reader_locks_the_original_at_its_first_query() {
+    let directory = tempfile::tempdir().expect("a directory for the database");
+    let path = directory.path().join("store.sqlite");
+    let writer = Connection::open(&path).expect("a writer");
+    writer
+        .execute_batch("CREATE TABLE item (number INTEGER); INSERT INTO item VALUES (1);")
+        .expect("one row is committed");
+    let reader = crate::guarded::reader(&path).expect("a reader");
+    reader.busy_timeout(std::time::Duration::ZERO).expect("no waiting");
+    writer
+        .execute_batch("BEGIN EXCLUSIVE")
+        .expect("the writer locks the file");
+    assert!(!path.with_extension("sqlite-journal").exists());
+    let read = || reader.query_row("SELECT number FROM item", [], |row| row.get::<_, i64>(0));
+    assert_eq!(
+        read().err().and_then(|error| error.sqlite_error_code()),
+        Some(rusqlite::ErrorCode::DatabaseBusy)
+    );
+    writer.execute_batch("ROLLBACK").expect("the writer releases its lock");
+    assert_eq!(read(), Ok(1));
+}
+
+#[test]
+fn a_guarded_rollback_reader_prevents_the_writer_from_spilling_pages() {
+    let directory = tempfile::tempdir().expect("a directory for the database");
+    let path = directory.path().join("store.sqlite");
+    let writer = Connection::open(&path).expect("a writer");
+    writer.busy_timeout(std::time::Duration::ZERO).expect("no waiting");
+    writer
+        .execute_batch("CREATE TABLE item (number INTEGER); INSERT INTO item VALUES (1);")
+        .expect("one row is committed");
+    let reader = crate::guarded::reader(&path).expect("a reader");
+    let snapshot = reader.unchecked_transaction().expect("a read transaction");
+    let read = || snapshot.query_row("SELECT sum(number) FROM item", [], |row| row.get::<_, i64>(0));
+    assert_eq!(read(), Ok(1));
+    let tx = writer.unchecked_transaction().expect("a write transaction");
+    tx.execute("INSERT INTO item VALUES (2)", [])
+        .expect("a second row is written");
+    assert_eq!(
+        tx.cache_flush().err().and_then(|error| error.sqlite_error_code()),
+        Some(rusqlite::ErrorCode::DatabaseBusy)
+    );
+    assert_eq!(read(), Ok(1));
+    snapshot.commit().expect("the reader releases its lock");
+    tx.cache_flush().expect("the writer can now flush");
+    tx.rollback().expect("the write rolls back");
+}
+
+#[test]
+fn a_wal_that_appears_during_a_private_read_invalidates_the_image() {
+    let directory = tempfile::tempdir().expect("a directory for the database");
+    let path = directory.path().join("store.sqlite");
+    drop(Store::open(&path).expect("the store is made"));
+    let wal = path.with_extension("sqlite-wal");
+    assert!(!wal.exists());
+    let state = std::rc::Rc::new(RefCell::new(None));
+    let observed = state.clone();
+    let source = path.clone();
+    CAPTURE_OBSERVER.with_borrow_mut(|slot| {
+        *slot = Some(Box::new(move |_| {
+            let write = || -> rusqlite::Result<(i64, bool)> {
+                let writer = Connection::open(&source)?;
+                writer.busy_timeout(std::time::Duration::ZERO)?;
+                writer.execute("INSERT INTO migrations (name) VALUES ('209912312359-later.sql')", [])?;
+                let busy = writer.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+                drop(writer);
+                Ok((busy, wal.exists()))
+            };
+            *observed.borrow_mut() = Some(write());
+        }));
+    });
+    let scratch = tempfile::tempdir().expect("a directory for the read");
+    let fault = Store::read_works(&path, scratch.path()).err();
+    assert_eq!(*state.borrow(), Some(Ok((0, true))));
+    assert!(matches!(fault, Some(Fault::Database(words)) if words.ends_with("the WAL changed during capture")));
+    assert_eq!(std::fs::read_dir(scratch.path()).expect("scratch is listed").count(), 0);
+    assert_eq!(
+        Store::read_works(&path, scratch.path()).err(),
+        Some(Fault::UnknownMigrations(vec!["209912312359-later.sql".into()]))
+    );
+}
+
+#[test]
+fn a_failed_wal_capture_cleans_up_and_leaves_the_next_read_free_to_open() {
+    let directory = tempfile::tempdir().expect("a directory for the database");
+    let path = directory.path().join("store.sqlite");
+    let writer = Connection::open(&path).expect("a writer");
+    writer
+        .execute_batch("PRAGMA journal_mode = wal; PRAGMA wal_autocheckpoint = 0;")
+        .expect("a WAL is enabled");
+    writer
+        .set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .expect("the writer will leave the log when it closes");
+    writer
+        .execute_batch("CREATE TABLE schema_version (version INTEGER); INSERT INTO schema_version VALUES (1);")
+        .expect("the old migration record is committed");
+    drop(writer);
+    let source = directory.path().join("lone.sqlite");
+    std::fs::copy(&path, &source).expect("copy the closed database");
+    std::fs::copy(path.with_extension("sqlite-wal"), source.with_extension("sqlite-wal")).expect("copy the closed WAL");
+    let captured_directory = std::rc::Rc::new(RefCell::new(None));
+    let observed = captured_directory.clone();
+    CAPTURE_OBSERVER.with_borrow_mut(|slot| {
+        *slot = Some(Box::new(move |main| {
+            let result = std::fs::create_dir(main.with_extension("sqlite-wal"));
+            *observed.borrow_mut() = Some((main.parent().expect("a capture directory").to_path_buf(), result));
+        }));
+    });
+    let scratch = tempfile::tempdir().expect("a directory for the read");
+    assert!(matches!(
+        Store::read_works(&source, scratch.path()),
+        Err(Fault::Database(_))
+    ));
+    let (place, result) = captured_directory.take().expect("the first capture was observed");
+    result.expect("the WAL destination is blocked");
+    assert!(!place.exists(), "the failed capture is removed");
+    assert!(!source.with_extension("sqlite-shm").exists());
+    assert_eq!(std::fs::read_dir(scratch.path()).expect("scratch is listed").count(), 0);
+    assert_eq!(
+        Store::read_works(&source, scratch.path()).err(),
+        Some(Fault::NoMigrationRecord)
+    );
 }
 
 /// An item to add, of the project `one`, depending on nothing.

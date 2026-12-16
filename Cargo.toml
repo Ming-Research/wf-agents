@@ -32,6 +32,7 @@ futures-util = { version = "0.3.34", default-features = false }
 http-body-util = "0.1.3"
 hyper = "1.12.0"
 hyper-util = "0.1.21"
+nibkeep-sqlite-vfs = "0.3.0"
 proc-macro2 = "1.0.107"
 roxmltree = "0.21.1"
 rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }

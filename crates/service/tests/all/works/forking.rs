@@ -34,14 +34,14 @@ impl Trial {
         question: &str,
     ) -> Result<Option<Result<Forked, String>>, Refusal> {
         let handle = self.service.handle();
-        let ask = handle.fork(work, run, round, (question.to_string(), "found".to_string()));
+        let ask = handle.fork(work, run, round, (question.to_string(), "found".to_string()), true);
         tokio::pin!(ask);
         loop {
             tokio::select! {
                 // The answer first where it and what its fork said are both there: the fork's task says what it took
                 // before it ends, and what it said is taken after the answer is given, as a page's request gives it.
                 biased;
-                asked = &mut ask => return asked,
+                asked = &mut ask => return asked.map(|work| work.map(|answer| answer.map(|(forked, _)| forked))),
                 message = self.inbox.recv() => {
                     match message.expect("the loop's channel stays open") {
                         // What a carrier says happened counts as answered, as `step` counts it, so that a work's
@@ -106,7 +106,6 @@ pub(super) fn answered(took: Took) -> Forked {
         held: Some(25_800),
         expired: None,
         round: (RunId(1), 1),
-        later: Default::default(),
         kept: "kept.answer".to_string(),
         account: ACCOUNT.to_string(),
         instead: None,
@@ -468,6 +467,7 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
         run,
         None,
         ("Which words can be read two ways?".to_string(), "found".to_string()),
+        true,
     ));
     loop {
         tokio::select! {
