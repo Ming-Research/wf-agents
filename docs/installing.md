@@ -472,9 +472,20 @@ On such a machine the engine does what the gate does elsewhere, and no job waits
   with the run's reading (`timed.picked_machine`, `timed.picked_why`).
 - A slice waiting for its turn keeps new ordinary runs off the machine while its work can go on. The slice waits for
   the runs already placed there to end and its runners to be idle before dispatch. A pause ends the slice's wait and
-  the work queues again when it goes on. A slice already authorized to dispatch keeps its turn through its run.
-  When no eligible slice or running measurement holds the machine, ordinary runs may use it again. In the meantime,
-  ordinary runs use another declared machine or wait.
+  the work queues again when it goes on. When no eligible slice or active measurement holds the machine, ordinary
+  runs may use it again. In the meantime, ordinary runs use another declared machine or wait.
+- A dispatched slice holds its turn while the engine waits for its run. If a running slice uses the time left in
+  the measurement, the engine asks GitHub to cancel it. If GitHub accepts the request (HTTP 202) or reports a
+  conflict (HTTP 409), the engine keeps the turn and continues checking the run. An error sending the request or
+  reading the run ends the wait and releases the turn. This includes a refusal, rate limit or timeout on the
+  cancellation request. If GitHub reports that the run has ended, the engine uses its actual conclusion, including
+  the readings from a run that succeeded before cancellation took effect. If the run is still open after another
+  interval equal to the slice's allowance, counted from the cancellation request, the engine ends the turn and
+  reports that GitHub had yet to end the run. Earlier completed slices keep their readings. A fresh measurement
+  still waits for existing placements, the runs GitHub lists and the runners to clear before dispatch.
+- The project protects files its jobs share. Before reusing them or clearing a lock after a forced stop, the project
+  must establish who owns the resources and that the previous writers have stopped. GitHub's run conclusion tells
+  the engine when the workflow ended. The project's workflow establishes the conditions for safe file reuse.
 - At startup, the engine checks whether measurements dispatched before it stopped could still use each affected
   machine. Ordinary CI and fresh measurements wait there until GitHub confirms the older runs have ended or the
   search establishes that there were none. Other machines can accept work during the check. A failed or incomplete

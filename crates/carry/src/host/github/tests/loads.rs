@@ -466,10 +466,19 @@ async fn a_measurement_that_fails_says_the_turn_is_given_back() {
 
 /// The call `call` for the measurement `compare`, asked with this stop.
 async fn asks_for_compare(hub: &Hub, call: Asking, stop: &mut Stop) -> Result<Option<String>, String> {
+    asks_for_measurements(hub, call, stop, &["compare"]).await
+}
+
+async fn asks_for_measurements(
+    hub: &Hub,
+    call: Asking,
+    stop: &mut Stop,
+    names: &[&str],
+) -> Result<Option<String>, String> {
     let place = hub.place();
     let branch = branch(&place);
     let repository = Mutex::new(());
-    let asked = measured(&["compare"]);
+    let asked = measured(names);
     (hub.host.run_tests(&branch, &asked, call, &repository, stop).await).map_err(|failed| failed.why)
 }
 
@@ -590,65 +599,46 @@ async fn a_measurement_on_githubs_own_machine_takes_no_turn_and_says_it_held_non
     assert_eq!(reports(&mut heard), []);
 }
 
-// How the measurement's turn ended is told by what became of its run: the engine cancelled it for taking longer than its
-// declaration lets it, or someone else cancelled it. Each is said as the way its turn ended, and in the result. The wait
-// passes on the stopped clock; the one test of the turns of a run cut short.
-#[tokio::test]
-async fn a_measurement_cancelled_by_the_engine_or_by_a_person_says_its_turn_ended_so() {
-    let hub = Hub::new().with(measuring).with(|config| {
-        let ci = config.ci.as_mut().expect("a declaration");
-        ci.fast.too_long = "1m".to_string();
-        ci.measure.get_mut("compare").expect("declared").too_long = "1s".to_string();
-    });
-    let head = hub.committed().await;
-    hub.github().runs_go_on();
-    hub.github().of_workflow(
-        "measure.yml",
-        &head,
-        vec![check("bench", Outcome::Pending)],
-        Some(("measurement", timings())),
-    );
-    let call = hub.call();
-    let (mut stop, mut heard) = hosted(call, &[]);
-    let (text, ()) = tokio::join!(asks_for_compare(&hub, call, &mut stop), stopped_once_asked(&hub, 1));
-    tokio::time::resume();
-    let text = text.expect("said").expect("run");
+/// Wait for the host to look again after asking to cancel this run. The fake leaves the run open.
+async fn read_after_cancel(hub: &Hub, run: u64) -> tokio::time::Instant {
+    let mut cancelled = None;
+    until("a run listing after the cancellation request", || {
+        let requests = hub.github().cancels_at();
+        let Some((_, at)) = requests.last().filter(|(asked, _)| *asked == run) else {
+            return false;
+        };
+        let calls = hub.github().calls();
+        let after = calls
+            .rsplit(|call| *call == "cancel")
+            .next()
+            .expect("calls after cancel");
+        if after.contains(&"runs") {
+            cancelled = Some(*at);
+        }
+        cancelled.is_some()
+    })
+    .await;
+    cancelled.expect("cancellation time")
+}
+
+fn assert_measurement_still_holds(hub: &Hub, said: &[Seen]) {
     assert!(
-        text.contains(
-            "It stopped because the run of slice 1 was cancelled by the engine for taking longer than what was left \
-             of the time its slices may take together."
-        ),
-        "{text}"
+        hub.host.config.machines.held(MACHINE),
+        "the scheduler released the machine"
     );
-    let turns = turns_said(&mut heard);
-    assert_eq!(
-        turns.iter().map(|turn| turn.how).collect::<Vec<_>>(),
-        [HoldEnd::OverLimit]
-    );
-    // A person cancels the run of the next request while it goes on.
-    let call = hub.call();
-    let (mut stop, mut heard) = hosted(call, &[]);
-    let (text, ()) = tokio::join!(asks_for_compare(&hub, call, &mut stop), async {
-        until("the run of the next request", || hub.dispatched().len() >= 2).await;
-        hub.github().cancel_runs();
-    });
-    let text = text.expect("said").expect("run");
     assert!(
-        text.contains("It stopped because the run of slice 1 was cancelled by someone else."),
-        "{text}"
-    );
-    let turns = turns_said(&mut heard);
-    assert_eq!(
-        turns.iter().map(|turn| turn.how).collect::<Vec<_>>(),
-        [HoldEnd::Cancelled]
+        !said
+            .iter()
+            .any(|seen| matches!(seen, Seen::Held(_) | Seen::Holds(None))),
+        "the host reported a release: {said:?}"
     );
 }
 
-// Where the engine cancels a measurement's run and the cancel never takes effect, its turn is said to have ended as one
-// whose run GitHub had not ended, and the result says so. The waits pass on the stopped clock. Fails where it is said as
-// one cancelled for taking too long, as one cancelled by someone else, or as finished.
+// The scheduler keeps the turn through an accepted cancellation while GitHub still reports the run open. The
+// actual conclusion can be a timeout cancellation, an external cancellation or success with usable readings.
+// The two entries in the second request share the git setup. Timeout waits pass on the stopped clock.
 #[tokio::test]
-async fn a_measurement_whose_cancel_never_takes_effect_says_its_turn_ended_with_a_run_github_had_not_ended() {
+async fn a_measurement_cancelled_by_the_engine_or_by_a_person_says_its_turn_ended_so() {
     let hub = Hub::new().with(measuring).with(|config| {
         let ci = config.ci.as_mut().expect("a declaration");
         ci.fast.too_long = "1m".to_string();
@@ -665,21 +655,206 @@ async fn a_measurement_whose_cancel_never_takes_effect_says_its_turn_ended_with_
     );
     let call = hub.call();
     let (mut stop, mut heard) = hosted(call, &[]);
-    let (text, ()) = tokio::join!(asks_for_compare(&hub, call, &mut stop), stopped_once_asked(&hub, 1));
+    hub.github().stops_clock_once_asked(1);
+    let text = {
+        let asking = asks_for_compare(&hub, call, &mut stop);
+        tokio::pin!(asking);
+        tokio::select! {
+            biased;
+            _ = &mut asking => panic!("the measurement ended before GitHub confirmed the cancellation"),
+            _ = read_after_cancel(&hub, 1000) => {}
+        }
+        assert_measurement_still_holds(&hub, &reports(&mut heard));
+        hub.github().cancel_runs();
+        asking.await
+    };
     tokio::time::resume();
     let text = text.expect("said").expect("run");
     assert!(
         text.contains(
             "It stopped because the run of slice 1 was cancelled by the engine for taking longer than what was left \
+             of the time its slices may take together."
+        ),
+        "{text}"
+    );
+    let mut said = reports(&mut heard);
+    assert_eq!(
+        turns_of(&mut said).iter().map(|turn| turn.how).collect::<Vec<_>>(),
+        [HoldEnd::OverLimit]
+    );
+    assert!(!hub.host.config.machines.held(MACHINE));
+    assert!(said.contains(&Seen::Holds(None)), "{said:?}");
+
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    hub.github().stops_clock_once_asked(2);
+    let text = {
+        let asking = asks_for_measurements(&hub, call, &mut stop, &["compare", "compare"]);
+        tokio::pin!(asking);
+        tokio::select! {
+            biased;
+            _ = &mut asking => panic!("the next request ended before the external cancellation"),
+            () = until("the run to cancel externally", || hub.dispatched().len() == 2) => {}
+        }
+        hub.github().cancel_runs();
+        tokio::time::resume();
+        hub.github().stops_clock_once_asked(3);
+        tokio::select! {
+            biased;
+            _ = &mut asking => panic!("the second entry ended before its accepted cancellation took effect"),
+            _ = read_after_cancel(&hub, 1002) => {}
+        }
+        let mut said = reports(&mut heard);
+        let cancelled = turns_of(&mut said);
+        let [turn] = cancelled.as_slice() else {
+            panic!("expected only the external cancellation to have ended: {cancelled:?}");
+        };
+        assert_eq!((turn.again, turn.how), (0, HoldEnd::Cancelled));
+        let released = said
+            .iter()
+            .position(|seen| matches!(seen, Seen::Holds(None)))
+            .expect("first entry released");
+        let taken = said
+            .iter()
+            .position(|seen| matches!(seen, Seen::Taken(turn) if turn.again == 1))
+            .expect("second entry took its own turn");
+        assert!(
+            released < taken,
+            "the first entry gave up the turn before the second took it: {said:?}"
+        );
+        let holds = said
+            .iter()
+            .filter(|seen| matches!(seen, Seen::Holds(_)))
+            .collect::<Vec<_>>();
+        let holding = Seen::Holds(Some("compare".to_string()));
+        assert_eq!(holds, [&holding, &Seen::Holds(None), &holding]);
+        assert_measurement_still_holds(&hub, &said[released + 1..]);
+
+        hub.github().of_workflow(
+            "measure.yml",
+            &head,
+            vec![passed("bench")],
+            Some(("measurement", timings())),
+        );
+        hub.github().finish_runs();
+        asking.await
+    };
+    tokio::time::resume();
+    let text = text.expect("said").expect("run");
+    assert!(
+        text.contains("It stopped because the run of slice 1 was cancelled by someone else."),
+        "{text}"
+    );
+    assert!(
+        text.contains("- set, `rps`, head over base, 6 rounds: medians 161000.5 over 150000 requests/s;"),
+        "the run passed before cancellation took effect: {text}"
+    );
+    let mut said = reports(&mut heard);
+    let finished = turns_of(&mut said);
+    let [turn] = finished.as_slice() else {
+        panic!("expected one late successful turn: {finished:?}");
+    };
+    assert_eq!((turn.again, turn.how), (1, HoldEnd::Finished));
+    assert!(!hub.host.config.machines.held(MACHINE));
+    assert!(said.contains(&Seen::Holds(None)), "{said:?}");
+    let cancels = hub.github().cancels_at();
+    assert!(matches!(cancels.as_slice(), [(1000, _), (1002, _)]), "{cancels:?}");
+}
+
+// When cancellation leaves the second slice running, the extra wait uses what the first slice left of the allowance.
+// The machine is held through that wait and the result retains the first slice's readings. The clock stops at dispatch
+// of the second slice.
+#[tokio::test]
+async fn a_measurement_whose_cancel_never_takes_effect_says_its_turn_ended_with_a_run_github_had_not_ended() {
+    let hub = Hub::new().with(measuring).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.measure.get_mut("compare").expect("declared").too_long = "7s".to_string();
+    });
+    let head = hub.committed().await;
+    in_two_slices(&hub, &head, vec![check("bench", Outcome::Pending)]);
+    hub.github().runs_go_on_after(1);
+    hub.github().hold_cancels();
+    hub.github().stops_clock_once_asked(2);
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let asking = asks_for_compare(&hub, call, &mut stop);
+    tokio::pin!(asking);
+    let cancelled = tokio::select! {
+        biased;
+        _ = &mut asking => panic!("the later slice ended before GitHub was seen leaving its cancellation pending"),
+        cancelled = read_after_cancel(&hub, 1001) => cancelled,
+    };
+    let mut said = reports(&mut heard);
+    let turns = turns_of(&mut said);
+    let [first] = turns.as_slice() else {
+        panic!("only the first slice has ended at cancellation: {turns:?}");
+    };
+    assert_eq!((first.slice, first.how), (Some(0), HoldEnd::Finished));
+    let released = said
+        .iter()
+        .position(|seen| matches!(seen, Seen::Holds(None)))
+        .expect("first slice released");
+    assert_measurement_still_holds(&hub, &said[released + 1..]);
+
+    let deadline = cancelled + Duration::from_secs(3);
+    let latest = deadline + Duration::from_millis(10);
+    let machines = &hub.host.config.machines;
+    let mut changes = machines.changes();
+    // The scheduler wakes this observer when the active claim is removed, independently of the request's return.
+    let release = async {
+        changes
+            .wait_for(|_| !machines.held(MACHINE))
+            .await
+            .expect("scheduler account updates");
+        tokio::time::Instant::now()
+    };
+    let result = async {
+        let text = asking.await;
+        (text, tokio::time::Instant::now())
+    };
+    let ((text, returned), released) = tokio::time::timeout_at(latest, async { tokio::join!(result, release) })
+        .await
+        .expect("the scheduler releases the turn and the request returns within the polling tolerance");
+    assert!(
+        (deadline..=latest).contains(&released),
+        "the scheduler released the machine at {:?} after cancellation (request returned at {:?})",
+        released - cancelled,
+        returned - cancelled
+    );
+    assert!(
+        (deadline..=latest).contains(&returned),
+        "the request returned at {:?} after cancellation",
+        returned - cancelled
+    );
+    tokio::time::resume();
+    let text = text.expect("said").expect("run");
+    assert!(
+        text.contains(
+            "It stopped because the run of slice 2 was cancelled by the engine for taking longer than what was left \
              of the time its slices may take together, and GitHub had not ended it a time the run may take after."
         ),
         "{text}"
     );
-    let turns = turns_said(&mut heard);
-    assert_eq!(
-        turns.iter().map(|turn| turn.how).collect::<Vec<_>>(),
-        [HoldEnd::Unended]
+    assert!(
+        text.contains("- set, `rps`, head over base, 6 rounds: medians 161000.5 over 150000 requests/s;"),
+        "the finished comparison survives: {text}"
     );
+    assert!(
+        text.contains("- get, `rps`, head over base, 6 rounds: medians 150000 over 150000 requests/s; -3.00 to +3.00; not yet told apart when the measurement stopped"),
+        "the unresolved comparison retains only its earlier readings: {text}"
+    );
+    assert!(text.contains("in 2 slice(s), to 6 rounds"), "{text}");
+    let mut said = reports(&mut heard);
+    let turns = turns_of(&mut said);
+    let [last] = turns.as_slice() else {
+        panic!("only the unended slice is reported after the extra wait: {turns:?}");
+    };
+    assert_eq!((last.slice, last.how), (Some(1), HoldEnd::Unended));
+    assert!(!hub.host.config.machines.held(MACHINE));
+    assert!(said.contains(&Seen::Holds(None)), "{said:?}");
+    assert_eq!(hub.dispatched().len(), 2);
+    let cancels = hub.github().cancels_at();
+    assert!(matches!(cancels.as_slice(), [(1001, _)]), "{cancels:?}");
 }
 
 // Where the project's declaration does not say how many cores the measurement times on, the result says that, and keeps
