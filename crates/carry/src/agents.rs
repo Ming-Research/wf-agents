@@ -2651,7 +2651,6 @@ impl Inner {
             held: origin.held,
             expired,
             round: (fork.run, fork.round),
-            later: origin.later.clone(),
             kept: kept.display().to_string(),
             // default: a fork that ran on no account names none.
             account: account.map(|account| account.name.clone()).unwrap_or_default(),
@@ -5457,7 +5456,7 @@ mod tests {
         let model_of =
             |program: &str, model: &str| crate::settings::model_id(agents.inner.programs.registered(), program, model);
         let tally = driver::history::Tally::of_outline(outline, work, &model_of);
-        let origin = tally.fork_origin(work, fork.run, fork.round);
+        let origin = tally.fork_origin(work, fork.run, fork.round).map(|(origin, _)| origin);
         let prices = origin
             .as_ref()
             .and_then(|source| source.last.as_ref())
@@ -6366,7 +6365,6 @@ mod tests {
         assert_eq!(forked.took.usd_micros, 500_000);
         assert_eq!(forked.held, Some(10_000));
         assert_eq!(forked.expired, Some(6));
-        assert!(forked.later.iter().next().is_none());
         assert!(kept(2, "answer").is_file());
         // A work that has not ended, its worktree gone, is not forked in a directory made for it.
         std::fs::remove_dir_all(&place.dir).expect("removed");
@@ -7283,6 +7281,8 @@ mod tests {
         )
         .expect("the work exists")
         .expect("the tool's request is prepared");
+        let origin = request.origin.as_ref().expect("the round has a session");
+        assert_eq!(origin.first_later, Some(Seq(11)), "run 8 began in the same session");
         let prepared = rounds_read();
         let forked = agents
             .inner
@@ -7290,7 +7290,6 @@ mod tests {
             .await
             .expect("the stand-in answers the fork");
         let carried = rounds_read();
-        let later = forked.later.clone();
         let said = service::fork_tool_result(&beside.tools["fork"], "found", &Ok(Ok(forked)));
         let replied = rounds_read();
 
@@ -7300,7 +7299,6 @@ mod tests {
             [0, 0, 0],
             "omitted rounds read while preparing, carrying, and replying"
         );
-        assert_eq!(later.iter().count(), later_rounds);
     }
 
     #[tokio::test]
@@ -7326,7 +7324,7 @@ mod tests {
         let args = std::fs::read_to_string(data.join("args")).expect("its arguments");
         let args: Vec<&str> = args.lines().collect();
         assert_eq!(args[args.len() - 3..], ["--fork-session", "--resume-session-at", "u-1"]);
-        // It held what the round asked of ended with, and is told the round and the later rounds it left out; it cost
+        // It held what the round asked of ended with and names that round; it cost
         // what its two messages' results say, whatever the later round and the pings cost.
         assert_eq!(forked.held, Some(4_000));
         // Its first call's whole prompt is what its stream tells of the stand-in's first call: 100 fresh and 9,000 read.
@@ -7335,7 +7333,6 @@ mod tests {
             (Some(9_000), Some(9_100), false)
         );
         assert_eq!(forked.round, (RunId(7), 1));
-        assert_eq!(forked.later.iter().collect::<Vec<_>>(), [(RunId(8), 1)]);
         assert_eq!(forked.took.usd_micros, 500_000);
         // The first ping, at two thousand seconds, read what the round left from the cache, and the cache kept it an
         // hour after; the second read the first's.
@@ -7393,7 +7390,7 @@ mod tests {
     }
 
     // A fork of a round whose session the program compacted after it begins at that round's last message as any fork of
-    // a session that went on does, and holds the round's own context, listing the later rounds it leaves out: the
+    // a session that went on does, and holds the round's own context: the
     // program keeps the session's messages in its file and sends a fork the session as it stood at that message
     // (`research/fork-before-compaction.md`). Fails where the compaction is refused, as it was, or where the fork is
     // given the session's end. Tens of milliseconds.
@@ -7416,7 +7413,6 @@ mod tests {
         assert_eq!(args[args.len() - 3..], ["--fork-session", "--resume-session-at", "u-1"]);
         assert_eq!(forked.held, Some(4_000));
         assert_eq!(forked.round, (RunId(7), 1));
-        assert_eq!(forked.later.iter().collect::<Vec<_>>(), [(RunId(8), 1)]);
     }
 
     // A fork says that its program compacted the session before the fork's first call where its stream tells the

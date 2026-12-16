@@ -2924,6 +2924,9 @@ pub struct ForkAsked {
     pub round: Option<usize>,
     pub question: String,
     pub into: String,
+    /// The caller knows how to read a page and use the continuation.
+    #[serde(default)]
+    pub paged_later_rounds: bool,
 }
 
 /// What a fork answered, as the engine's carrier gives it ([`service::Forked`]).
@@ -2950,11 +2953,8 @@ pub struct ForkPage {
     /// How many minutes before the cache had let go what the fork begins with, where it had: since the last call that
     /// read it, more than the cache's life had passed.
     pub expired: Option<u64>,
-    /// The round asked of, by run and number.
-    pub round: (u64, usize),
-    /// The later rounds of the session, by run and number, which the fork leaves out, beginning at the end of the round
-    /// asked of.
-    pub later: Vec<(u64, usize)>,
+    #[serde(flatten)]
+    pub omitted: ForkLaterPage,
     /// The file the answer is kept in, on the engine's machine.
     pub kept: String,
     /// The account the fork ran under.
@@ -2965,6 +2965,90 @@ pub struct ForkPage {
     /// How many processes its program left running in its group as it ended, which were stopped.
     #[serde(default)]
     pub left: usize,
+}
+
+/// One page of the rounds the fork left out, beginning after the round asked of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ForkLaterPage {
+    pub round: (u64, usize),
+    #[serde(rename = "later")]
+    pub rounds: Vec<(u64, usize)>,
+    pub remaining: usize,
+    pub next: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for ForkLaterPage {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Fields {
+            round: (u64, usize),
+            later: Vec<(u64, usize)>,
+            remaining: usize,
+            next: Option<String>,
+        }
+
+        let Fields {
+            round,
+            later,
+            remaining,
+            next,
+        } = Fields::deserialize(decoder)?;
+        if remaining > 0 && next.as_deref().is_none_or(|mark| mark.trim().is_empty()) {
+            return Err(serde::de::Error::custom(
+                "The fork page reports more omitted rounds without a continuation mark.",
+            ));
+        }
+        Ok(Self {
+            round,
+            rounds: later,
+            remaining,
+            next,
+        })
+    }
+}
+
+impl From<service::ForkLaterPage> for ForkLaterPage {
+    fn from(later: service::ForkLaterPage) -> Self {
+        Self {
+            round: (later.round.0.0, later.round.1),
+            rounds: later
+                .page
+                .rounds
+                .into_iter()
+                .map(|(run, round)| (run.0, round))
+                .collect(),
+            remaining: later.page.remaining,
+            next: later.next.map(|mark| {
+                let service::ForkLaterMark {
+                    work: WorkNumber(work),
+                    round: (RunId(run), round),
+                    through: Seq(through),
+                    offset,
+                } = mark;
+                format!("{work}-{run}-{round}-{through}-{offset}")
+            }),
+        }
+    }
+}
+
+pub(crate) fn fork_later_mark(text: &str) -> Option<service::ForkLaterMark> {
+    fn take<T: std::str::FromStr>(parts: &mut std::str::Split<'_, char>) -> Option<T> {
+        // default: an invalid number makes the whole continuation invalid.
+        parts.next()?.parse().ok()
+    }
+
+    let mut parts = text.split('-');
+    let work = take(&mut parts)?;
+    let run = take(&mut parts)?;
+    let round = take(&mut parts)?;
+    let through = take(&mut parts)?;
+    let offset = take(&mut parts)?;
+    parts.next().is_none().then_some(service::ForkLaterMark {
+        work: WorkNumber(work),
+        round: (RunId(run), round),
+        through: Seq(through),
+        offset,
+    })
 }
 
 /// Why a fork ran under the account in use and not the one its session last ran under: that one was removed, the
@@ -2978,7 +3062,7 @@ pub enum ForkInstead {
 }
 
 impl ForkPage {
-    pub fn of(forked: service::Forked) -> ForkPage {
+    pub fn of(forked: service::Forked, later: service::ForkLaterPage) -> ForkPage {
         ForkPage {
             into: forked.into,
             answer: forked.answer,
@@ -2989,8 +3073,7 @@ impl ForkPage {
             compacted_first: forked.compacted_first,
             held: forked.held,
             expired: forked.expired,
-            round: (forked.round.0.0, forked.round.1),
-            later: forked.later.iter().map(|(run, round)| (run.0, round)).collect(),
+            omitted: later.into(),
             kept: forked.kept,
             account: forked.account,
             instead: forked.instead.map(|instead| match instead {
@@ -12940,17 +13023,17 @@ pub(crate) mod tests {
         );
     }
 
-    // A page of a fork's answer is read from what an engine sends that does not yet tell how the fork began, as a
-    // command line of a newer version meets it, and holds what the engine tells of it as told, each field its own: the
-    // first prompt is not what the cache gave. Fails where `compactedFirst` is not read as false when the engine does
-    // not send it, where `first_context` is filled from another field, or where either is left out of the page.
+    // The CLI reads a paged reply. It can read the older diagnostic fields on their own, and keeps the first prompt
+    // and the cache read as separate values when the reply gives both. The first page reads its share of the omitted
+    // rounds in first-try order from the snapshot taken before another round was added.
     #[test]
-    fn a_fork_page_is_read_from_an_older_engines_page_and_carries_how_the_fork_began_as_told() {
-        let older = serde_json::json!({
+    fn a_fork_page_reads_older_diagnostics_and_keeps_the_request_time_rounds() {
+        let paged = serde_json::json!({
             "into": "found", "answer": null, "text": "", "usdMicros": 1, "read": 90, "held": 100, "expired": null,
             "round": [7, 1], "later": [], "kept": "/k/7-1.fork.1.answer", "account": "work", "instead": null,
+            "remaining": 0,
         });
-        let page: ForkPage = serde_json::from_value(older).expect("an older engine's page is read");
+        let page: ForkPage = serde_json::from_value(paged).expect("the page with older diagnostics is read");
         assert_eq!(
             (page.read, page.first_context, page.compacted_first),
             (Some(90), None, false)
@@ -13002,18 +13085,27 @@ pub(crate) mod tests {
         add_round(&mut work, run, 1, 4);
         add_round(&mut work, another, 1, 8);
         add_round(&mut work, run, 2, 12);
+        for round in 3..=42 {
+            add_round(&mut work, run, round, 4 * (round as u64 + 1));
+        }
         let as_named = |_: &str, model: &str| model.to_string();
+        work.records.push_rounds(decide::Round {
+            run: another,
+            at: Seq(176),
+        });
         let mut tally = Tally::of_outline(&outline, &work, &as_named);
         let before_append = tally.id();
-        let later = tally.fork_origin(&work, run, 1).expect("the origin").later;
-        add_round(&mut work, another, 2, 16);
+        let (_, later) = tally.fork_origin(&work, run, 1).expect("the origin");
+        work.ran.push(work::Ran {
+            at: Seq(177),
+            run: another,
+            round: 2,
+            ..work.ran[0].clone()
+        });
         tally.catch_up_outline(&outline, &work, &as_named);
         assert_eq!(tally.id(), before_append, "the fork index caught up without rebuilding");
-        let current = tally.fork_origin(&work, run, 1).expect("the origin");
-        assert_eq!(
-            current.later.iter().collect::<Vec<_>>(),
-            [(another, 1), (run, 2), (another, 2)]
-        );
+        let (_, current) = tally.fork_origin(&work, run, 1).expect("the origin");
+        assert_eq!(current.iter().last(), Some((another, 2)));
         let forked = service::Forked {
             into: "found".to_string(),
             answer: None,
@@ -13030,7 +13122,6 @@ pub(crate) mod tests {
             held: Some(10_000),
             expired: None,
             round: (decide::RunId(7), 1),
-            later,
             kept: "/k/7-1.fork.1.answer".to_string(),
             account: "work".to_string(),
             instead: None,
@@ -13038,13 +13129,37 @@ pub(crate) mod tests {
             left: 0,
         };
         let before = decide::entries_read();
-        let page = ForkPage::of(forked);
+        let page = ForkPage::of(
+            forked,
+            service::ForkLaterPage {
+                round: (run, 1),
+                page: later.first_page(),
+                next: Some(service::ForkLaterMark {
+                    work: WorkNumber(3),
+                    round: (run, 1),
+                    through: later.through().expect("the last first try"),
+                    offset: 20,
+                }),
+            },
+        );
         assert_eq!(
             decide::entries_read() - before,
-            2,
-            "the page reads only the omitted rounds"
+            20,
+            "the first page reads only its 20 omitted rounds"
         );
-        assert_eq!(page.later, [(8, 1), (7, 2)]);
+        let first_page: Vec<_> = std::iter::once((8, 1))
+            .chain((2..=20).map(|round| (7, round)))
+            .collect();
+        assert_eq!(page.omitted.rounds, first_page);
+        assert_eq!(page.omitted.remaining, 22);
+        let mark = page.omitted.next.as_deref().expect("the next page");
+        let mark = fork_later_mark(mark).expect("the mark");
+        assert_eq!(mark.through, later.through().expect("the last first try"));
+        let resumed = tally
+            .fork_later_page(&work, mark.round, mark.through, mark.offset)
+            .expect("the next page");
+        assert_eq!(resumed.rounds, (21..=40).map(|round| (run, round)).collect::<Vec<_>>());
+        assert_eq!(resumed.remaining, 2);
         assert_eq!(
             (page.read, page.first_context, page.compacted_first),
             (Some(9_000), Some(9_100), true)
@@ -13054,5 +13169,70 @@ pub(crate) mod tests {
         assert_eq!(sent["text"], "The program's unstructured text.");
         assert_eq!(sent["firstContext"], 9_100);
         assert_eq!(sent["compactedFirst"], true);
+    }
+
+    #[test]
+    fn a_cli_that_can_read_fork_pages_sends_a_field_older_engines_refuse() {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldForkAsked {
+            round: Option<usize>,
+            question: String,
+            into: String,
+        }
+
+        let older = r#"{"round":1,"question":"Why?","into":"found"}"#;
+        let old: OldForkAsked = serde_json::from_str(older).expect("the old request");
+        assert_eq!(
+            (old.round, old.question.as_str(), old.into.as_str()),
+            (Some(1), "Why?", "found")
+        );
+        let mut asked: ForkAsked = serde_json::from_str(older).expect("the new engine reads the old request");
+        assert!(!asked.paged_later_rounds);
+        asked.paged_later_rounds = true;
+        let body = serde_json::to_vec(&asked).expect("the new request");
+        let why = serde_json::from_slice::<OldForkAsked>(&body)
+            .err()
+            .expect("the old engine refuses the new request");
+        assert!(why.to_string().starts_with("unknown field `pagedLaterRounds`"));
+    }
+
+    #[test]
+    fn both_fork_replies_refuse_incomplete_paging_metadata() {
+        let cases = [
+            (
+                serde_json::json!({"round": [7, 1], "later": [[8, 1]]}),
+                "missing field `remaining`",
+            ),
+            (
+                serde_json::json!({"round": [7, 1], "later": [[8, 1]], "remaining": 1}),
+                "The fork page reports more omitted rounds without a continuation mark.",
+            ),
+            (
+                serde_json::json!({"round": [7, 1], "later": [[8, 1]], "remaining": 1, "next": ""}),
+                "The fork page reports more omitted rounds without a continuation mark.",
+            ),
+        ];
+        let mut actual = Vec::new();
+        let mut expected = Vec::new();
+        for (page, reason) in cases {
+            let mut first = serde_json::json!({"into": "found", "text": "", "usdMicros": 1, "kept": "fork.output", "account": "work"});
+            first
+                .as_object_mut()
+                .expect("the fork reply is an object")
+                .extend(page.as_object().expect("the page is an object").clone());
+            actual.push(
+                serde_json::from_value::<ForkPage>(first)
+                    .map(|_| ())
+                    .map_err(|why| why.to_string()),
+            );
+            actual.push(
+                serde_json::from_value::<ForkLaterPage>(page)
+                    .map(|_| ())
+                    .map_err(|why| why.to_string()),
+            );
+            expected.extend([Err(reason.to_string()), Err(reason.to_string())]);
+        }
+        assert_eq!(actual, expected);
     }
 }

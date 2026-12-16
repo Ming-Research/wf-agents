@@ -772,8 +772,9 @@ is given are in the data's table above; the page's are in part 2.
   historical session by a search. The first later attempt and any qualifying ping determine the cache
   reference, whose time the work finds by searching its moments. The tally indexes earlier rounds that received tool
   results and came back without a recorded failure. The fork reads those rounds of its run and the requested round's
-  own inputs. Fork requests share the driver's index. The command line expands the full list of later
-  rounds the fork left out. At completion or recovery, the carrier reads historical pricing reports only for models
+  own inputs. Fork requests share the driver's index. The command line reads later rounds the fork left out in
+  pages of twenty, in first-try order. Each continuation keeps the upper bound of the original request and reads
+  the next page from the index. At completion or recovery, the carrier reads historical pricing reports only for models
   whose calls lack a reported cost. A ping supplies a report for the program and model that opened its recorded
   session. The carrier reads reports in the original pricing order, so the amount stays reproducible and the read
   grows with the model's reports.

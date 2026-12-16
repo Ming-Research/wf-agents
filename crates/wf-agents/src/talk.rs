@@ -67,6 +67,9 @@ pub enum Asked {
         question: String,
         into: String,
     },
+    ForkLater {
+        mark: String,
+    },
     /// Pause all: each work going on is paused, together, in one batch.
     PauseAll,
     /// Start all: each work that stands paused in a batch is let on.
@@ -241,6 +244,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 question,
                 into,
             } => forks::ask_fork(address, work, run, round, (question, into)).await,
+            Asked::ForkLater { mark } => forks::ask_later(address, &mark).await,
             Asked::Act(work, act) => works::ask_act(address, work, act).await,
             Asked::Clear { work, upto } => works::ask_clear(address, work, upto).await,
             Asked::Cancel(work, why) => works::ask_cancel(address, work, why).await,

@@ -3,9 +3,9 @@
 use std::net::SocketAddr;
 
 use hyper::Method;
-use web::works::{ForkAsked, ForkInstead, ForkPage};
+use web::works::{ForkAsked, ForkInstead, ForkLaterPage, ForkPage};
 
-use super::send;
+use super::{encoded, send};
 
 /// Asks a fork of the session of a round.
 pub(super) async fn ask_fork(
@@ -16,9 +16,32 @@ pub(super) async fn ask_fork(
     (question, into): (String, String),
 ) -> Result<String, String> {
     let path = format!("/api/v1/works/{work}/runs/{run}/forks");
-    let asked = ForkAsked { round, question, into };
-    let page: ForkPage = send(address, Method::POST, &path, Some(&asked)).await?;
-    Ok(forked_said(&page))
+    let asked = ForkAsked {
+        round,
+        question,
+        into,
+        paged_later_rounds: true,
+    };
+    let page: ForkPage = send(address, Method::POST, &path, Some(&asked))
+        .await
+        .map_err(fork_refusal)?;
+    Ok(forked_said(&page, address.port()))
+}
+
+fn fork_refusal(why: String) -> String {
+    if why.starts_with("The fork asked cannot be read: unknown field `pagedLaterRounds`") {
+        "The engine does not support paging omitted rounds. Upgrade the engine before asking the fork again."
+            .to_string()
+    } else {
+        why
+    }
+}
+
+/// Reads a page of omitted rounds without asking the fork again.
+pub(super) async fn ask_later(address: SocketAddr, mark: &str) -> Result<String, String> {
+    let path = format!("/api/v1/fork-later/{}", encoded(mark));
+    let later: ForkLaterPage = send::<_, ()>(address, Method::GET, &path, None).await?;
+    Ok(later_said(&later, address.port()))
 }
 
 /// The most of each field of a fork's return that is said, in characters: the whole is kept on the engine's machine, in
@@ -33,7 +56,7 @@ const FORK_FIELD: usize = 4_000;
 /// and the cache had; where the session went on past the round asked of, that the fork began at that round's end; and
 /// where the account the session ran under was removed, or it ran under none, that the fork ran under the account in
 /// use instead.
-pub fn forked_said(page: &ForkPage) -> String {
+pub fn forked_said(page: &ForkPage, port: u16) -> String {
     let mut out = String::new();
     let cut = |text: &str| -> String {
         match text.chars().count() > FORK_FIELD {
@@ -102,18 +125,7 @@ pub fn forked_said(page: &ForkPage) -> String {
             "What its first request held or read from the cache, or what the session held, is not known.\n",
         ),
     }
-    if !page.later.is_empty() {
-        let later: Vec<String> = page
-            .later
-            .iter()
-            .map(|(run, round)| format!("run {run} round {round}"))
-            .collect();
-        let (run, round) = page.round;
-        out.push_str(&format!(
-            "It began at the end of run {run} round {round}, the session's later rounds left out: {}.\n",
-            later.join(", ")
-        ));
-    }
+    out.push_str(&later_said(&page.omitted, port));
     let ran = &page.account;
     match &page.instead {
         Some(ForkInstead::Removed { account }) => out.push_str(&format!(
@@ -133,6 +145,30 @@ pub fn forked_said(page: &ForkPage) -> String {
     let kept = if usable { "answer" } else { "output" };
     out.push_str(&format!("The {kept} is kept in {}.\n", page.kept));
     out
+}
+
+fn later_said(page: &ForkLaterPage, port: u16) -> String {
+    if page.rounds.is_empty() {
+        return String::new();
+    }
+    let rounds: Vec<_> = page
+        .rounds
+        .iter()
+        .map(|(run, round)| format!("run {run} round {round}"))
+        .collect();
+    let (run, round) = page.round;
+    let mut said = format!(
+        "It began at the end of run {run} round {round}, the session's later rounds left out: {}.\n",
+        rounds.join(", ")
+    );
+    if let Some(next) = &page.next {
+        let noun = if page.remaining == 1 { "round" } else { "rounds" };
+        said.push_str(&format!(
+            "{} more {noun}. Continue with `wf-agents fork-later {next} --port {port}`.\n",
+            page.remaining
+        ));
+    }
+    said
 }
 
 /// Each field of a return that holds text, by its key, its path through the return joined by dots.
@@ -167,6 +203,10 @@ fn gather(at: &str, value: &serde_json::Value, out: &mut Vec<(String, String)>) 
 mod tests {
     use super::*;
 
+    fn forked_said(page: &ForkPage) -> String {
+        super::forked_said(page, 7470)
+    }
+
     fn page() -> ForkPage {
         ForkPage {
             into: "found".to_string(),
@@ -181,8 +221,12 @@ mod tests {
             compacted_first: false,
             held: Some(10_000),
             expired: None,
-            round: (7, 1),
-            later: Vec::new(),
+            omitted: ForkLaterPage {
+                round: (7, 1),
+                rounds: Vec::new(),
+                remaining: 0,
+                next: None,
+            },
             kept: "/k/7-1.fork.1.answer".to_string(),
             account: "work".to_string(),
             instead: None,
@@ -373,9 +417,11 @@ mod tests {
 
     #[test]
     fn a_long_field_is_cut_saying_where_it_is_whole_and_the_later_rounds_the_fork_left_out_are_named() {
+        let mut omitted = page().omitted;
+        omitted.rounds = vec![(8, 1), (8, 2)];
         let long = ForkPage {
             answer: Some(serde_json::json!({ "outcome": { "observations": ["x".repeat(5_000)] } }).to_string()),
-            later: vec![(8, 1), (8, 2)],
+            omitted,
             ..page()
         };
         let said = forked_said(&long);
@@ -400,5 +446,93 @@ mod tests {
             ..page()
         };
         assert!(forked_said(&text).starts_with("The fork said:\nIt said this.\n"));
+    }
+
+    #[test]
+    fn omitted_rounds_name_the_remaining_count_and_the_port_until_the_last_page() {
+        let mut first = page();
+        assert!(later_said(&first.omitted, 7000).is_empty());
+        first.omitted.rounds = (1..=20).map(|round| (8, round)).collect();
+        assert!(!later_said(&first.omitted, 7000).contains("fork-later"));
+        first.omitted.remaining = 21;
+        first.omitted.next = Some("1-7-1-100-20".to_string());
+        let said = super::forked_said(&first, 7000);
+        assert!(said.contains("21 more rounds. Continue with `wf-agents fork-later 1-7-1-100-20 --port 7000`."));
+        assert!(said.contains("run 8 round 20."));
+        let second = ForkLaterPage {
+            round: first.omitted.round,
+            rounds: (21..=40).map(|round| (8, round)).collect(),
+            remaining: 1,
+            next: Some("1-7-1-100-40".to_string()),
+        };
+        assert!(
+            later_said(&second, 7000)
+                .contains("1 more round. Continue with `wf-agents fork-later 1-7-1-100-40 --port 7000`.")
+        );
+        let last = ForkLaterPage {
+            rounds: vec![(8, 41)],
+            remaining: 0,
+            next: None,
+            ..second
+        };
+        assert_eq!(
+            later_said(&last, 7000),
+            "It began at the end of run 7 round 1, the session's later rounds left out: run 8 round 41.\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_cli_tells_the_user_to_upgrade_an_old_engine_without_asking_again() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("a port is free");
+        let address = listener.local_addr().expect("the port is known");
+        let request = ask_fork(address, 3, 7, Some(1), ("Why?".to_string(), "found".to_string()));
+        tokio::pin!(request);
+        let refuse = async {
+            let (stream, _) = listener.accept().await.expect("the CLI connects");
+            let mut stream = BufReader::new(stream);
+            let mut lines = String::new();
+            loop {
+                let before = lines.len();
+                assert_ne!(stream.read_line(&mut lines).await.expect("the request header"), 0);
+                if &lines[before..] == "\r\n" {
+                    break;
+                }
+            }
+            assert!(lines.starts_with("POST /api/v1/works/3/runs/7/forks HTTP/1.1\r\n"));
+            let length = lines
+                .lines()
+                .find_map(|line| {
+                    let (key, value) = line.split_once(':')?;
+                    key.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().expect("the length"))
+                })
+                .expect("the client sends a length");
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).await.expect("the request body");
+            let asked: serde_json::Value = serde_json::from_slice(&body).expect("the request is JSON");
+            assert_eq!(asked["pagedLaterRounds"], true);
+            let body = r#"{"error":"The fork asked cannot be read: unknown field `pagedLaterRounds`, expected one of `round`, `question`, `into` at line 1 column 62."}"#;
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream
+                .get_mut()
+                .write_all(response.as_bytes())
+                .await
+                .expect("the old engine's reply");
+        };
+        tokio::select! {
+            () = refuse => {},
+            result = &mut request => panic!("the CLI returned before it read the refusal: {result:?}"),
+        }
+        tokio::select! {
+            result = &mut request => assert_eq!(result.expect_err("the fork is refused"),
+                "The engine does not support paging omitted rounds. Upgrade the engine before asking the fork again."),
+            _ = listener.accept() => panic!("the CLI must send only the request the old engine refused"),
+        }
     }
 }

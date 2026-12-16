@@ -582,6 +582,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::ForkLater { mark, at } => talk::ask(at.port, Asked::ForkLater { mark }),
         Command::Answer {
             work,
             question,

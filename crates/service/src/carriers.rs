@@ -480,8 +480,7 @@ pub enum ForkEnd {
 /// cache and its whole prompt, whether the program compacted the session before that call, and what the session held
 /// as the fork began, the context the round it begins at ended with, in tokens, where each is known; how many minutes
 /// before the cache had let go what the fork begins with, where it had: the last call that read it was more than the
-/// cache's life before; the round asked of, by run and number; the later rounds of the session, which the fork leaves
-/// out, beginning at that round's end; the file the answer is kept in; the account the fork ran under, and why that is
+/// cache's life before; the round asked of, by run and number; the file the answer is kept in; the account the fork ran under, and why that is
 /// the account in use and not the session's, where it is; and what the service said of the usage of that account, none
 /// where it named none.
 #[derive(Clone, Debug, PartialEq)]
@@ -500,7 +499,6 @@ pub struct Forked {
     pub held: Option<u64>,
     pub expired: Option<u64>,
     pub round: (RunId, usize),
-    pub later: driver::history::LaterRounds,
     pub kept: String,
     pub account: String,
     pub instead: Option<Instead>,
