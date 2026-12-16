@@ -5038,6 +5038,14 @@ impl WorkPage {
             }
             Err(error) => return Err(error),
         };
+        let questions = match QuestionPage::all(&kept) {
+            Ok(questions) => questions,
+            Err(Broken(words)) if ended => {
+                history_failed.get_or_insert(words);
+                Vec::new()
+            }
+            Err(error) => return Err(error),
+        };
         summary.unreadable |= history_failed.is_some();
         Ok(WorkPage {
             summary,
@@ -5054,7 +5062,7 @@ impl WorkPage {
             steps,
             history_failed,
             earlier,
-            questions: QuestionPage::all(&kept)?,
+            questions,
             speaking: if ended { Vec::new() } else { Speaking::all(&kept) },
         })
     }
