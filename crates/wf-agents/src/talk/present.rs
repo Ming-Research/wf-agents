@@ -277,6 +277,21 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             }
             None => format!("the agents' rounds to begin again, as {}", cause(o)),
         },
+        Waited::UsageCeiling {
+            account,
+            ceiling,
+            until,
+            ..
+        } => format!(
+            "{account}'s {}% ceiling for {} to reset at {}",
+            ceiling.percent,
+            ceiling.window,
+            utc(*until)
+        ),
+        Waited::ProviderLimit { account, until, .. } => match until {
+            Some(at) => format!("{account}'s provider limit to reset at {}", utc(*at)),
+            None => format!("{account}'s provider to lift its usage limit"),
+        },
         Waited::Stopping { since } => format!(
             "the engine to start again, as it was asked to stop {} ago",
             duration(clock().saturating_sub(*since))

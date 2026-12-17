@@ -251,7 +251,7 @@ fn a_pinned_account_at_its_limit_is_checked_under_itself_and_nothing_moves_for_i
     let wake = h.d().wake().expect("the check of the pinned account is asked for");
     assert!(wake.check);
     assert_eq!(
-        wake.candidate.as_deref(),
+        wake.candidate.as_ref().map(|check| check.account.as_str()),
         Some("first"),
         "under the pinned account, not under one to move to"
     );
@@ -427,7 +427,10 @@ fn an_item_pinned_instead_to_an_account_that_is_not_at_its_limit_goes_on_under_i
 fn the_engine_moving_from_the_account_in_use_leaves_an_item_pinned_to_it_waiting_for_it() {
     let (mut h, plain_work, pinned_work) = two_at_the_limit();
     let wake = h.d().wake().expect("a check to move is asked for");
-    assert_eq!(wake.candidate.as_deref(), Some("second"));
+    assert_eq!(
+        wake.candidate.as_ref().map(|check| check.account.as_str()),
+        Some("second")
+    );
     let todos = h.tick_candidate(wake.at, "second", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("second"));
     assert_eq!(
@@ -440,7 +443,10 @@ fn the_engine_moving_from_the_account_in_use_leaves_an_item_pinned_to_it_waiting
         ["first"]
     );
     let wake = h.d().wake().expect("the pinned account is checked");
-    assert_eq!(wake.candidate.as_deref(), Some("first"));
+    assert_eq!(
+        wake.candidate.as_ref().map(|check| check.account.as_str()),
+        Some("first")
+    );
     let todos = h.tick_candidate(wake.at, "first", Found::Well);
     assert_eq!(agents_rounds(&todos), vec![(pinned_work, "write".to_string(), 2)]);
     assert_eq!(h.d().accounts().in_use(), Some("second"), "nothing moved back");

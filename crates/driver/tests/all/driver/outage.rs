@@ -12,7 +12,7 @@
 use decide::run::{Failure, PASSING};
 use driver::accounts::Instead;
 use driver::outage::{LONGEST_CHECK, PROBE, spacing};
-use driver::{Found, Limit, Until, Wake};
+use driver::{Found, Limit, Said, Until, Wake, Window};
 
 use super::*;
 
@@ -452,6 +452,60 @@ fn an_act_that_fails_for_want_of_its_hosts_network_holds_the_acts_alone_until_a_
     assert_eq!(ended.iter().map(|t| t.work).collect::<Vec<_>>(), vec![a]);
     let acts: Vec<Todo> = acts.into_iter().cloned().collect();
     assert_eq!(rounds(&acts), vec![(b, "merge".to_string(), 1)]);
+}
+
+#[test]
+fn a_manual_account_check_leaves_the_due_host_probe_and_the_act_can_retry() {
+    for before_probe in [0, 1_000] {
+        let mut h = H::new();
+        h.checking_held = true;
+        let (_, work) = h.add(new_item("a", &[], "plain"));
+        h.let_on(work);
+        h.add_account("first");
+        h.add_account("limited");
+        h.take_account("first");
+        h.hands_in(work, &[("text", None)]);
+        fails(&mut h, work, Failure::Offline, None);
+        let host = h.d().wake().expect("the host needs a probe");
+        assert!(host.look_at_host);
+        let resets = Time(host.at.0 + PROBE);
+        let usage = Said::Windows(vec![Window {
+            name: "seven_day".to_string(),
+            utilization: Some(0.91),
+            resets: Some(resets),
+            allowed: false,
+            refused: true,
+            length: None,
+            lapses: true,
+        }]);
+        let at = h.now();
+        h.dm().heard_usage(at, "limited", usage);
+        h.dm()
+            .set_usage_ceiling(at, "limited", "seven_day", Some(95.0))
+            .unwrap();
+
+        h.clock = host.at.0 - before_probe - 1_000;
+        h.take_account("limited");
+        let wake = h.d().wake().expect("the manual take needs a check");
+        let check = wake.candidate.expect("a check under the account taken");
+        assert_eq!(check.account, "limited");
+        assert_eq!(wake.at.0, host.at.0 - before_probe);
+        let returned = Time(host.at.0 + before_probe);
+        h.finish_candidate(
+            returned,
+            wake.at,
+            &check,
+            Found::Down {
+                failure: Failure::UsageLimit,
+                why: "The account still has a limit.".to_string(),
+                resets: Some(resets),
+            },
+        );
+
+        assert_eq!(h.d().wake(), Some(host), "the account check did not probe the host");
+        let todos = h.tick_host(returned, true);
+        assert_eq!(rounds(&todos), vec![(work, "merge".to_string(), 2)]);
+    }
 }
 
 // Once a look has let one act go first, the host's first answer to that act ends the acts' wait, not the act's end,

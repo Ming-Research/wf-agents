@@ -5,7 +5,7 @@
 //! `error`, never `method`, and carries the id of the request, whose type it keeps), and the shape of the app-server's
 //! answer to `account/rateLimits/read` as `codex-rs/app-server-protocol` gives it: `rateLimits` with `primary` and
 //! `secondary` windows of `usedPercent` (an integer), `windowDurationMins` and `resetsAt` (Unix seconds), each of
-//! which may be null. No real answer is saved; every value here is made for the case.
+//! which may be null. The answers are fixtures, some using values the engine observed.
 
 use codex::usage::{answered, read};
 use program::{UsageSaid, Window};
@@ -124,6 +124,26 @@ fn a_reset_at_the_edge_of_what_a_window_allows_is_read_and_one_past_it_is_not() 
     assert!(late.contains("resetsAt"), "{late}");
     let early = reset(first - 1000).unwrap_err();
     assert!(early.contains("resetsAt"), "{early}");
+}
+
+#[test]
+fn two_weekly_readings_keep_their_shares_and_resets_a_second_apart() {
+    // Values observed in the same weekly window. Build the JSON-RPC answers from those values.
+    let samples = [
+        (1_797_416_116_000, 7, 1_798_019_658_000, 0.07),
+        (1_797_416_713_000, 10, 1_798_019_659_000, 0.10),
+    ];
+    for (observed_at, used, resets, share) in samples {
+        let seconds = resets / 1000;
+        let window = format!(r#"{{"usedPercent":{used},"windowDurationMins":10080,"resetsAt":{seconds}}}"#);
+        let readings = windows(read(answer("null", &window, "true").as_bytes(), observed_at));
+        let [week] = readings.as_slice() else {
+            panic!("expected one weekly window, got {readings:?}");
+        };
+        assert_eq!(week.name, "seven_day");
+        assert_eq!(week.utilization, Some(share));
+        assert_eq!(week.resets, Some(resets));
+    }
 }
 
 // A reset the answer leaves out altogether, not as null, is a reset not known, as a null one is; one with a fraction

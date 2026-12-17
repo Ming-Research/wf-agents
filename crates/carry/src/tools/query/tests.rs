@@ -1134,6 +1134,28 @@ fn the_current_observation_index_is_private_to_the_store() {
     }
 }
 
+#[test]
+fn current_account_usage_readings_are_private_to_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+    let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), store::SCHEMA);
+    for name in ["account_usage_ceilings", "account_retained_provider_limits"] {
+        assert!(!querying.words().contains(name), "{}", querying.words());
+        let description = ask(
+            &querying,
+            &format!("SELECT name FROM table_descriptions WHERE name = '{name}'"),
+        );
+        assert!(rows(&description).is_empty(), "{description}");
+        for fields in ["*", "count(*)"] {
+            let said = ask(&querying, &format!("SELECT {fields} FROM {name}"));
+            assert!(
+                said.starts_with("The query failed: ") && !said.contains("no such table"),
+                "{said}"
+            );
+        }
+    }
+}
+
 // The bounds every installation has are fixed: 200 rows, 5 seconds, a megabyte of rows and 64 KiB for one value. They
 // are the bounds the installation's settings gave by default before they were fixed. Reference: those numbers.
 #[test]

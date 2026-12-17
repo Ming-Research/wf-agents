@@ -220,6 +220,25 @@ when the owner opens the Settings view is such a check, so an account whose usag
 record says is no longer held to it. A limit otherwise lapses once a round under the
 account comes back.
 
+In Settings, open Ceilings on an account to set or clear a percentage for each window the account reports.
+Reaching the ceiling holds new rounds under that account and lets rounds already under way finish. The same move
+switch and account eligibility apply. An account with a ceiling in force cannot be taken by the engine. A work pinned
+to that account waits for it. A provider limit can still hold an account on its own.
+
+The engine uses the current cycle's valid measured usage, with its full precision. It accepts new measurements when
+the provider revises the same cycle's reset estimate by a second, and keeps an established wait through the later
+observed deadline. A valid reading for the next cycle supersedes the old reading. The engine also wakes at the deadline
+and looks again at the works without spending a short request for the ceiling. It keeps each configured ceiling and
+its current reading across restart. A service refusal reported with that reading, whether it covers the window or
+the whole account, is restored with it, and a confirmed recovery is kept as well. Clearing the last ceiling preserves
+provider limits already holding dispatch, including across a restart. A failed read leaves a valid
+reading in force until its deadline. With no valid reading for the current cycle, the ceiling supplies no hold
+and Settings says the usage is unavailable.
+
+The store keeps ceiling edits, the latest valid reading of each configured window, and the reason for each move
+caused by a ceiling. These are in the same SQLite database as the accounts. Restoring a database backup restores
+all of them as of the backup. The engine checks each saved reading's deadline at opening.
+
 An account's weekly window, the one an unused quota is lost at, is judged by the account's own pace: where its latest
 reading says that the share used, over the time since the cycle began, would use all of the window before it resets (a
 reading that says the cycle's length, which both programs do, and a share of more than one step of its whole percent),

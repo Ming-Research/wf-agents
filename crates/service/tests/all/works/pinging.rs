@@ -57,6 +57,7 @@ async fn a_keep_warm_ping_is_handed_out_with_the_account_in_use() {
         accounts,
         [Some(Account {
             name: "work".to_string(),
+            addition: trial.service.driver().accounts().addition("work"),
             kind: store::AccountKind::Token,
             program: "claude".to_string(),
         })]
@@ -64,7 +65,7 @@ async fn a_keep_warm_ping_is_handed_out_with_the_account_in_use() {
 }
 
 /// The owner pins the item to this account.
-fn pin_to(trial: &mut Trial, item: store::ItemNumber, account: &str) {
+pub(super) fn pin_to(trial: &mut Trial, item: store::ItemNumber, account: &str) {
     let (reply, mut answer) = oneshot::channel();
     trial.take(Message::Change {
         why: "Run it on the other account".to_string(),
@@ -108,6 +109,7 @@ async fn a_work_whose_item_is_pinned_is_handed_the_pinned_account_in_each_round_
         trial.ping_accounts(),
         [Some(Account {
             name: "pinned".to_string(),
+            addition: trial.service.driver().accounts().addition("pinned"),
             kind: store::AccountKind::Token,
             program: "claude".to_string(),
         })]
@@ -145,6 +147,7 @@ async fn a_work_whose_item_is_pinned_to_an_account_of_another_program_is_handed_
         trial.ping_accounts(),
         [Some(Account {
             name: "gpt".to_string(),
+            addition: trial.service.driver().accounts().addition("gpt"),
             kind: store::AccountKind::Token,
             program: "codex".to_string(),
         })]
@@ -178,6 +181,7 @@ async fn the_account_in_use_decides_the_program_of_the_rounds_and_the_pings_of_a
         trial.ping_accounts(),
         [Some(Account {
             name: "gpt".to_string(),
+            addition: trial.service.driver().accounts().addition("gpt"),
             kind: store::AccountKind::Token,
             program: "codex".to_string(),
         })]

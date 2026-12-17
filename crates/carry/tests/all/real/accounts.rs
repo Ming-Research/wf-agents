@@ -36,6 +36,7 @@ fn done(real: &mut Real, name: &str, what: AccountAct) {
         AccountAct::Added => AccountChange::Add {
             kind: store::AccountKind::Token,
             program: real.program.clone(),
+            heard: None,
         },
         AccountAct::Removed => AccountChange::Remove,
         AccountAct::Taken => AccountChange::Take,

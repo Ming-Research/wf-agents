@@ -109,7 +109,8 @@ pub(super) fn answered(took: Took) -> Forked {
         kept: "kept.answer".to_string(),
         account: ACCOUNT.to_string(),
         instead: None,
-        usage: None,
+        usage: Vec::new(),
+        account_addition: None,
         left: 0,
     }
 }
@@ -149,6 +150,7 @@ async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked(
         AccountChange::Add {
             kind: AccountKind::Login,
             program: "claude".to_string(),
+            heard: None,
         },
     );
     trial.account("second", AccountAct::Taken);
@@ -165,12 +167,14 @@ async fn a_fork_is_given_the_accounts_and_limits_as_they_stand_when_it_is_asked(
             Some(Account {
                 name: ACCOUNT.to_string(),
                 kind: AccountKind::Token,
-                program: "claude".to_string()
+                program: "claude".to_string(),
+                addition: trial.service.driver().accounts().addition(ACCOUNT),
             }),
             Some(Account {
                 name: "second".to_string(),
                 kind: AccountKind::Login,
-                program: "claude".to_string()
+                program: "claude".to_string(),
+                addition: trial.service.driver().accounts().addition("second"),
             }),
         ],
         "the request carries just the session's account and the fallback as they stand"

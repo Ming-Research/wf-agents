@@ -528,6 +528,7 @@ pub fn with_account_in_use(mut store: Store, program: &str) -> Store {
         at: work::Time(0),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     for kept in [
         record(AccountAct::Added, Some(AccountKind::Token), Some(program)),

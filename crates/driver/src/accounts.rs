@@ -48,6 +48,8 @@ pub struct Account {
     pub name: String,
     pub kind: AccountKind,
     pub program: String,
+    /// Which live addition of this name the call uses, within this engine launch.
+    pub addition: Option<usize>,
 }
 
 /// Why a command of a session runs under the account in use and not the one the session's last try ran under, whose
@@ -107,6 +109,7 @@ pub struct Moved {
     pub to: String,
     pub by: AccountTaker,
     pub left_resets: Option<Time>,
+    pub left_ceiling: Option<store::CeilingReason>,
 }
 
 #[cfg(test)]
@@ -214,6 +217,16 @@ impl Accounts {
         &self.all
     }
 
+    /// Returns to the committed records after a failed ceiling edit.
+    pub(crate) fn rewind(&mut self, len: usize) {
+        if self.all.len() > len {
+            let mut records = std::mem::take(&mut self.all);
+            records.truncate(len);
+            let runnable: Vec<_> = self.runnable.iter().map(String::as_str).collect();
+            *self = Self::new(records.into_vec(), &runnable);
+        }
+    }
+
     /// Adds a record after the others.
     pub(crate) fn push(&mut self, record: AccountRecord) {
         let position = self.all.len();
@@ -263,6 +276,12 @@ impl Accounts {
         let added = current.added.filter(|_| current.held)?;
         crate::fork_reads::record(|reads| reads.accounts += 1);
         self.all[added].program.as_deref()
+    }
+
+    /// Identifies this addition of an account for replies made within the launch.
+    pub fn addition(&self, name: &str) -> Option<usize> {
+        let current = self.current.get(name)?;
+        current.added.filter(|_| current.held)
     }
 
     /// The account the agents run under: the latest taken that has not been removed since, of whichever program; none
@@ -322,6 +341,7 @@ impl Accounts {
                 to: r.name.clone(),
                 by: r.taker,
                 left_resets: r.left_resets,
+                left_ceiling: r.left_ceiling.clone(),
             })
     }
 
@@ -417,13 +437,15 @@ impl Accounts {
     fn recorded(&self, name: &str) -> Option<(Account, bool)> {
         crate::fork_reads::record(|reads| reads.searches += 1);
         let current = self.current.get(name)?;
-        let record = &self.all[current.added?];
+        let added = current.added?;
+        let record = &self.all[added];
         crate::fork_reads::record(|reads| reads.accounts += 1);
         let (kind, program) = added_as(record);
         let account = Account {
             name: name.to_string(),
             kind,
             program,
+            addition: current.held.then_some(added),
         };
         Some((account, current.held && record.program.is_some()))
     }
@@ -539,6 +561,7 @@ pub(crate) fn with_account_in_use(mut store: store::Store, program: &str) -> sto
         at: Time(0),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     for kept in [
         record(AccountAct::Added, Some(AccountKind::Token), Some(program)),
@@ -566,6 +589,7 @@ mod tests {
             at: Time(at),
             taker: store::AccountTaker::Owner,
             left_resets: None,
+            left_ceiling: None,
         }
     }
 
@@ -668,6 +692,7 @@ mod tests {
             at: Time(at),
             taker: AccountTaker::Engine,
             left_resets: left_resets.map(Time),
+            left_ceiling: None,
         };
         accounts.push(record("work", AccountAct::Added, 1));
         accounts.push(record("home", AccountAct::Added, 2));
@@ -681,6 +706,7 @@ mod tests {
             to: to.to_string(),
             by,
             left_resets: left_resets.map(Time),
+            left_ceiling: None,
         };
         let all = vec![
             moved(6, Some("work"), "home", AccountTaker::Engine, None),
@@ -715,6 +741,7 @@ mod tests {
                         to: r.name.clone(),
                         by: r.taker,
                         left_resets: r.left_resets,
+                        left_ceiling: r.left_ceiling.clone(),
                     });
                     taken.push(&r.name);
                 }
@@ -733,6 +760,7 @@ mod tests {
         AccountRecord {
             taker: AccountTaker::Engine,
             left_resets: Some(Time(at + 1)),
+            left_ceiling: None,
             ..record(name, AccountAct::Taken, at)
         }
     }

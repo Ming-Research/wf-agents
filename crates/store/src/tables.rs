@@ -2809,7 +2809,7 @@ fn diverged(table: &'static str, entry: Entry, how: Divergence) -> Fault {
 }
 
 /// The value as JSON.
-fn json<T: Serialize>(table: &'static str, value: &T) -> Result<String, Fault> {
+pub(crate) fn json<T: Serialize>(table: &'static str, value: &T) -> Result<String, Fault> {
     serde_json::to_string(value).map_err(|e| Fault::Value {
         table,
         message: e.to_string(),

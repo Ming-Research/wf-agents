@@ -57,8 +57,9 @@ async fn fork_posts_and_continuations_page_the_same_range_and_only_posts_can_for
                     round: (fork.run, fork.round),
                     kept: "fork.output".to_string(),
                     account: String::new(),
+                    account_addition: None,
                     instead: None,
-                    usage: None,
+                    usage: Vec::new(),
                     left: 0,
                 })
             })

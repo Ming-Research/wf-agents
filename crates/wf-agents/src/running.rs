@@ -1145,6 +1145,7 @@ fn named(
                 name: name.to_string(),
                 kind: live.kind,
                 program: live.program,
+                addition: None,
             }),
             None => Named::Wrong(format!(
                 "{}: no account named {name} is added: the check is asked under an account the store says was added \
@@ -1158,6 +1159,7 @@ fn named(
                     name: name.to_string(),
                     kind: store::AccountKind::Token,
                     program: program.clone(),
+                    addition: None,
                 },
                 "the data directory holds no store that says what it was added as".to_string(),
             ),
@@ -1197,6 +1199,7 @@ fn in_use(
             name: name.to_string(),
             kind,
             program: program.to_string(),
+            addition: None,
         }))
 }
 
@@ -2224,6 +2227,7 @@ mod tests {
             at: work::Time(1_795_000_000_000 + at),
             taker: store::AccountTaker::Owner,
             left_resets: None,
+            left_ceiling: None,
         };
         let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
         kept.keep_account(&record(store::AccountAct::Added, Some(store::AccountKind::Login), 0))
@@ -2241,6 +2245,7 @@ mod tests {
         drop(file);
         let before = held_by(dir.path());
         let login = service::Account {
+            addition: None,
             name: "work".to_string(),
             kind: store::AccountKind::Login,
             program: "codex".to_string(),
@@ -2390,6 +2395,7 @@ mod tests {
             at: work::Time(1_795_000_000_000 + at),
             taker: store::AccountTaker::Owner,
             left_resets: None,
+            left_ceiling: None,
         };
         kept.keep_account(&record("work", store::AccountAct::Added, 0)).unwrap();
         kept.keep_account(&record("work", store::AccountAct::Taken, 1000))
@@ -2399,6 +2405,7 @@ mod tests {
         assert_eq!(
             account_in_use(dir.path(), temp.path(), &codex),
             Ok(Some(service::Account {
+                addition: None,
                 name: "work".to_string(),
                 kind: store::AccountKind::Login,
                 program: "codex".to_string(),
@@ -2419,6 +2426,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("a directory for the check");
         let codex = ["codex".to_string()];
         let account = |name: &str, kind| service::Account {
+            addition: None,
             name: name.to_string(),
             kind,
             program: "codex".to_string(),
@@ -2440,6 +2448,7 @@ mod tests {
                 at: work::Time(1_795_000_000_000 + at),
                 taker: store::AccountTaker::Owner,
                 left_resets: None,
+                left_ceiling: None,
             };
         for kept_record in [
             record("plan", store::AccountAct::Added, Some(store::AccountKind::Login), 0),

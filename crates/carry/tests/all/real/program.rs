@@ -1148,6 +1148,7 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
             item: kept.item.clone(),
             kept: Arc::new(kept.work.clone()),
             account: Some(service::Account {
+                addition: None,
                 name: ACCOUNT.to_string(),
                 kind: store::AccountKind::Token,
                 program: "claude".to_string(),
@@ -1425,6 +1426,7 @@ fn signed_in_as_plan(fake: Fake) -> (Real, Arc<carry::account::Logins>) {
     let added = AccountChange::Add {
         kind: store::AccountKind::Login,
         program: NAME.to_string(),
+        heard: None,
     };
     for change in [added, AccountChange::Take] {
         let (reply, mut answer) = oneshot::channel();

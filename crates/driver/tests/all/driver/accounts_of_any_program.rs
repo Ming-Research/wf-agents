@@ -169,6 +169,7 @@ fn history(seed: u64, length: usize) -> Vec<AccountRecord> {
             at: Time(at),
             taker,
             left_resets,
+            left_ceiling: None,
         });
     }
     records

@@ -1350,6 +1350,7 @@ async fn a_mark_is_told_the_moves_made_since_it_was_read_and_a_call_with_no_mark
         at: work::Time(START + at),
         taker,
         left_resets: None,
+        left_ceiling: None,
     };
     for kept in [
         record("work", AccountAct::Added, AccountTaker::Owner, 0),

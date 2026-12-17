@@ -115,6 +115,19 @@ pub enum Line {
     /// started with works going on, so many of each: none begins a round but to answer a person's words to its cell,
     /// until the owner lets it on, which Start all does for them all. It is about no work.
     Together { since: u64, by_owner: u64, by_engine: u64 },
+    /// Work is waiting because this account reached an owner's usage ceiling.
+    UsageCeiling {
+        account: String,
+        since: u64,
+        until: u64,
+        ceiling: store::CeilingReason,
+    },
+    /// Work is waiting for the usage limit reported by this account's provider.
+    ProviderLimit {
+        account: String,
+        since: u64,
+        until: Option<u64>,
+    },
     /// No agent's round of any work begins: a round failed for a cause every work shares. It is about no work. Where
     /// the cause is the agents' command line, which cannot run until the owner mends it, what the owner does, in the
     /// words beside the flow of the work whose round met it (`owner.mend`), said here alone.
@@ -173,6 +186,8 @@ pub enum Line {
         to: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         left_resets: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left_ceiling: Option<store::CeilingReason>,
     },
     /// The work's records cannot be those of a work.
     Fault { of: Of, since: u64, now: Now },
@@ -545,6 +560,7 @@ impl Line {
         let joined: String;
         let (kind, work, name): (u8, u64, &str) = match self {
             Line::Together { .. } => (0, 0, ""),
+            Line::UsageCeiling { account, .. } | Line::ProviderLimit { account, .. } => (24, 0, account.as_str()),
             Line::Agents { outage, .. } => (1, outage.work, ""),
             Line::MainRed { project, .. } => (2, 0, project.as_str()),
             Line::NightlyUnknown { project, workflow, .. } => {
@@ -637,11 +653,24 @@ impl Line {
             Line::Observed { observation, .. } => {
                 hash.num(*observation);
             }
+            Line::UsageCeiling { ceiling, until, .. } => {
+                hash.text(&ceiling.window).text(&ceiling.percent).num(*until);
+            }
+            Line::ProviderLimit { until, .. } => {
+                hash.option_num(*until);
+            }
             // A move is told from another between the same accounts by the time it was made, which `since` holds.
             Line::Moved {
-                from, to, left_resets, ..
+                from,
+                to,
+                left_resets,
+                left_ceiling,
+                ..
             } => {
                 hash.option(from.as_deref()).text(to).option_num(*left_resets);
+                if let Some(ceiling) = left_ceiling {
+                    hash.text(&ceiling.window).text(&ceiling.percent);
+                }
             }
             Line::Fault { .. }
             | Line::Broken { .. }
@@ -734,6 +763,8 @@ impl Line {
     pub fn since(&self) -> u64 {
         match self {
             Line::Together { since, .. }
+            | Line::UsageCeiling { since, .. }
+            | Line::ProviderLimit { since, .. }
             | Line::Agents { since, .. }
             | Line::MainRed { since, .. }
             | Line::NightlyUnknown { since, .. }
@@ -871,6 +902,41 @@ pub(crate) fn gather(
     let mut owner_since: BTreeMap<u64, Time> = BTreeMap::new();
     let mut ended: BTreeMap<u64, Time> = BTreeMap::new();
     let thing = |line: Line, rank: u8, work: u64| Thing { line, rank, work };
+    let held_accounts: std::collections::BTreeSet<_> = items
+        .iter()
+        .flat_map(|item| match &item.work.now {
+            Now::Waits { on, .. } => on.as_slice(),
+            _ => &[],
+        })
+        .filter_map(|waited| match waited {
+            Waited::UsageCeiling { account, .. } | Waited::ProviderLimit { account, .. } => Some(account.as_str()),
+            _ => None,
+        })
+        .collect();
+    for account in held_accounts {
+        if let Some((since, limit)) = at_once.reported_limits.get(account) {
+            things.push(thing(
+                Line::ProviderLimit {
+                    account: account.to_string(),
+                    since: since.0,
+                    until: limit.resets.map(|at| at.0),
+                },
+                0,
+                0,
+            ));
+        } else if let Some(hold) = at_once.ceilings.get(account) {
+            things.push(thing(
+                Line::UsageCeiling {
+                    account: account.to_string(),
+                    since: hold.since.0,
+                    until: hold.until.0,
+                    ceiling: hold.reason.clone(),
+                },
+                0,
+                0,
+            ));
+        }
+    }
     // The engine's moves alone are told: an account the owner took is the owner's own act, and no news to the owner.
     let moves = mark.into_iter().flat_map(|mark| driver.moves_since(mark.moved_from()));
     for moved in moves.filter(|moved| moved.by == store::AccountTaker::Engine) {
@@ -880,6 +946,7 @@ pub(crate) fn gather(
                 from: moved.from,
                 to: moved.to,
                 left_resets: moved.left_resets.map(|at| at.0),
+                left_ceiling: moved.left_ceiling,
             },
             came: moved.at,
             work: 0,
@@ -1866,6 +1933,7 @@ mod tests {
                 from: Some(from.to_string()),
                 to: to.to_string(),
                 left_resets: Some(since + 3_600_000),
+                left_ceiling: None,
             },
             came: Time(since),
             work: 0,

@@ -1326,6 +1326,7 @@ impl Real {
         let added = AccountChange::Add {
             kind: store::AccountKind::Token,
             program: program.to_string(),
+            heard: None,
         };
         for change in [added, AccountChange::Take] {
             let (reply, mut answer) = oneshot::channel();

@@ -30,7 +30,7 @@ import { createContext, useContext } from 'react';
 import type { ChartReader } from './series';
 import { read } from '../api';
 import { projectsAsked, usesFixtures } from '../mock-data';
-import type { Against, Failure, Judged, Line, Refusal, Spent, Unmet } from '../works-api';
+import type { Against, Failure, Judged, Line, Refusal, Spent, Unmet, UsageCeilingReason } from '../works-api';
 
 export interface Week {
   /// When it begins, as the page gave it.
@@ -775,7 +775,8 @@ export interface Account {
   lasts: number | null;
   /// Whether the account is at its usage limit now, by what the service last said of it and the limit the engine's rounds
   /// met, and until when, where a reset still to come was said; none where it is not.
-  limited: { resets: number | null } | null;
+  limited: { resets: number | null; ceiling?: UsageCeilingReason } | null;
+  ceilings?: { window: string; percent: number; readingValidUntil?: number }[];
   /// What the agents' service last said of its usage.
   usage: AccountUsage;
 }
@@ -816,6 +817,7 @@ export interface AccountMove {
   to: string;
   by: 'owner' | 'engine';
   leftResets: number | null;
+  leftCeiling?: UsageCeilingReason;
 }
 
 export interface AccountsPage {
@@ -861,6 +863,7 @@ export type AccountAsked =
   | { kind: 'take'; name: string }
   | { kind: 'remove'; name: string }
   | { kind: 'setOpenToMoves'; name: string; open: boolean }
+  | { kind: 'setUsageCeiling'; name: string; window: string; percent: number | null }
   | { kind: 'setMovingOn'; on: boolean };
 
 /// What came of it: of an account added, whether its token is at its usage limit and when that resets; of one removed,

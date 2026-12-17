@@ -420,6 +420,7 @@ impl Trial {
             store::AccountAct::Added => AccountChange::Add {
                 kind: store::AccountKind::Token,
                 program: program.to_string(),
+                heard: None,
             },
             store::AccountAct::Removed => AccountChange::Remove,
             store::AccountAct::Taken => AccountChange::Take,
@@ -600,9 +601,11 @@ impl Trial {
             // it said of closing a batch's pull requests.
             message @ (Message::Due { .. }
             | Message::Tick { .. }
+            | Message::UsageExpired { .. }
             | Message::Looked { .. }
             | Message::Usage { .. }
             | Message::UsageRead { .. }
+            | Message::UsageObserved { .. }
             | Message::ForkBegins { .. }
             | Message::HostRead { .. }
             | Message::PullsClosed { .. }) => {

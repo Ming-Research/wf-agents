@@ -49,13 +49,19 @@ fn line(said: &Said<'_>, programs: &[AccountProgram], account: &Account, in_use:
         true => said.text("accounts_open", &[]),
         false => said.text("accounts_closed", &[]),
     };
-    let limit = match &account.limited {
+    let mut limit = match &account.limited {
         None => said.text("accounts_not_limited", &[]),
         Some(limited) => match limited.resets {
             Some(resets) => said.text("accounts_limited", &[("at", &engine_log::utc(resets))]),
             None => said.text("accounts_limited_unknown", &[]),
         },
     };
+    if let Some(ceiling) = account.limited.as_ref().and_then(|limited| limited.ceiling.as_ref()) {
+        limit.push_str(&format!(
+            " (owner's {}% ceiling for {})",
+            ceiling.percent, ceiling.window
+        ));
+    }
     said.text(
         "accounts_line",
         &[

@@ -79,7 +79,7 @@
 //! is taken under it; a usage limit is its account's own ([`outage`]), and taking another account drops what the checks
 //! found and has the outside checked at once. Where the owner lets it, the engine takes another account itself at a usage
 //! limit, once a check under that account found it well, and records that it did ([`outage::move_on`]). What the agents'
-//! service last said of each account's usage is kept beside them in memory, out of everything that decides ([`usage`]).
+//! service last said of each account's usage is kept beside them in memory and holds the account while a refusal stands.
 //!
 //! What the driver holds of a work in memory is what the store holds of it: a work is saved each time it grows, and
 //! what is to be done is given out only once the store holds the entries that say so. Stopped at any moment and
@@ -167,6 +167,7 @@ pub mod timed;
 mod drain;
 mod turn;
 
+mod ceilings;
 pub mod usage;
 
 pub mod versions;
@@ -205,6 +206,7 @@ pub use versions::{Misread, On};
 use work::{Acted, Actor, Ask, Halt, KeptTime, LaunchId, Moment, Taken, Time, TurnSpan, Work};
 
 pub use budget::Budget;
+pub use ceilings::CeilingHold;
 pub use changes::{Asked, Children, Crowded, Node, NotMade, NotMain, Orphan, Planned, Unchangeable, parentless};
 pub use engine::{BETWEEN, TEXT};
 pub use held_all::{HeldAll, HeldChanged};
@@ -689,6 +691,8 @@ pub struct Driver {
     /// its own account, and checks of a wait that ended are of no other. A check under an account that is not the one
     /// in use, taken to move to it, is of the wait at the in-use account's usage limit, and has that wait's `began`.
     checked: BTreeMap<Option<String>, (Time, Checked)>,
+    move_checked: BTreeMap<Option<String>, (Time, Checked)>,
+    move_origin: Option<MoveOrigin>,
     /// When the latest check under each account that found it well began, kept apart from `checked`, whose entry a
     /// later check that found it down replaces: a usage limit the account met before the check stays ended, whatever a
     /// later check finds and whichever account is in use. Only [`Driver::found_well`] writes it.
@@ -732,6 +736,7 @@ pub struct Driver {
     /// outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is said again
     /// at the next call under each account, or the next look.
     usage: Usages,
+    ceilings: ceilings::Ceilings,
     /// The merged checks of each project as they were last worked out from the works' records, by the project's name
     /// ([`Driver::checks`]): worked out again only once a work merged, or a merged work changed, since.
     checks: RefCell<BTreeMap<Option<String>, Checks>>,
@@ -943,10 +948,49 @@ fn take_stop(spans: &mut Vec<StopSpan>, stop: &StopRecord) -> Option<Time> {
 pub struct Wake {
     pub at: Time,
     pub check: bool,
-    /// Where `check` is a check to move to this account, the account to take it under; none where it is the check of
-    /// the wait under the account in use.
-    pub candidate: Option<String>,
+    /// The account and purpose of a named check. None for the ordinary checks of the account in use.
+    pub candidate: Option<CandidateCheck>,
     pub look_at_host: bool,
+}
+
+/// Which account a check runs under and which wait asked for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CandidateCheck {
+    pub account: String,
+    purpose: CheckPurpose,
+}
+
+/// The measured usage and provider result of a candidate check.
+pub struct CandidateReading<'a> {
+    pub found: Found,
+    pub reports: &'a [(Time, Said)],
+    pub not_read: Option<String>,
+}
+
+pub struct UsageChange {
+    pub accounts: bool,
+    pub dispatch: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CheckPurpose {
+    Move(MoveOrigin),
+    Pinned(Time),
+    Taken(Time),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MoveOrigin {
+    account: String,
+    began: Time,
+    ceiling: bool,
+}
+
+struct MoveWait {
+    origin: MoveOrigin,
+    met: Time,
+    reset: Option<Time>,
+    ceiling: Option<store::CeilingReason>,
 }
 
 /// The slots of a project, as they stand.
@@ -1008,6 +1052,10 @@ pub struct AtOnce {
     pub host: Option<Outage>,
     /// The wait of each account an item is pinned to, by its name, where one stands.
     pub pinned: BTreeMap<String, Outage>,
+    /// The accounts the owner's ceilings hold, independently of provider failures.
+    pub ceilings: BTreeMap<String, CeilingHold>,
+    /// Usage restrictions reported directly by the providers, with when they were reported.
+    pub reported_limits: BTreeMap<String, (Time, usage::Limited)>,
     /// The account in use, whose wait the works of the items pinned to none, and of those pinned to it, share.
     pub in_use: Option<String>,
     /// The works whose round under way takes a slot.
@@ -1034,7 +1082,16 @@ impl AtOnce {
 
     /// Which rounds may begin now, as these waits say ([`Driver::gate`]).
     pub fn gate(&self) -> Gate {
-        gate_of_waits(self.agents.as_ref(), self.host.as_ref())
+        let gate = gate_of_waits(self.agents.as_ref(), self.host.as_ref());
+        if self
+            .in_use
+            .as_ref()
+            .is_some_and(|account| self.ceilings.contains_key(account) || self.reported_limits.contains_key(account))
+        {
+            gate.and(Gate::Agents)
+        } else {
+            gate
+        }
     }
 
     /// What every work's waits on the owner read alike ([`owner::Shared`]).
@@ -1566,7 +1623,10 @@ pub enum Failed {
     /// it. Nothing was changed.
     NoStart(String),
     /// Changes asked together were refused, each of these for its reason. None of them was made.
-    NotChanged { asked: usize, refused: Vec<NotMade> },
+    NotChanged {
+        asked: usize,
+        refused: Vec<NotMade>,
+    },
     /// An item was to be added, or changes asked together were to be made, that would leave each of these items with
     /// more open children than it has, and more than the most ([`Children`]). Nothing was changed.
     Crowded(Vec<Crowded>),
@@ -1601,37 +1661,59 @@ pub enum Failed {
     /// The work refused the change or the driver could not update its view after saving it. `said` gives the reason
     /// in the words beside the flow ([`refused_clause`]), as when pausing a work that refused what a carrier gave.
     /// If the refusal preceded the save, nothing was changed.
-    Refused { refused: Refused, said: String },
+    Refused {
+        refused: Refused,
+        said: String,
+    },
     /// The store did not take the work as the engine held it, for this reason, and nothing of what was asked was kept:
     /// the work is as the store keeps it.
     Unsaved(store::Fault),
     /// The architect could not be told of a choice. The answer was rolled back with its action and notice.
-    AnswerNoticeRefused { work: WorkNumber, why: String },
+    AnswerNoticeRefused {
+        work: WorkNumber,
+        why: String,
+    },
     /// The driver is stopped, by this fault. `kept` says whether what it was asked was kept before the fault: where
     /// it was, it has happened and is not to be given again once the driver is opened again, and what follows from
     /// it is given then; where it was not, it has not happened.
-    Stopped { fault: Fault, kept: bool },
+    Stopped {
+        fault: Fault,
+        kept: bool,
+    },
     /// An account was to be added under a name that is no account's name, in these words. Nothing was changed.
     AccountName(String),
     /// An account was to be added under the name of one that is added and not removed, which was added for this agents'
     /// program (whichever program the new one is added for). Nothing was changed.
-    NameInUse { name: String, program: String },
+    NameInUse {
+        name: String,
+        program: String,
+    },
     /// There is no account of this name added and not removed. Nothing was changed.
     NoSuchAccount(String),
+    UsageCeiling(String),
     /// The architect of the project of this name was to be told something, and no work of the project keeps what its
     /// architect is told: nobody would be told. Nothing was changed.
     NoArchitect(String),
     /// The overseer's words were said as having read the project's messages with the overseer up to the one numbered
     /// `after`, past the latest, numbered `latest`, which the overseer cannot have read. Nothing was changed.
-    NotRead { after: u64, latest: u64 },
+    NotRead {
+        after: u64,
+        latest: u64,
+    },
     /// The account in use was to be removed: another is taken first. Nothing was changed.
     RemovingInUse(String),
     /// An account was to be removed that these items, whose works have not ended, are pinned to: their works would
     /// run under none. Nothing was changed.
-    Pinned { name: String, items: Vec<ItemNumber> },
+    Pinned {
+        name: String,
+        items: Vec<ItemNumber>,
+    },
     /// An account was to be taken as the one the agents run under that was added for an agents' program the engine
     /// cannot run, as the settings give it no table: no round would run under it. Nothing was changed.
-    ProgramCannotRun { name: String, program: String },
+    ProgramCannotRun {
+        name: String,
+        program: String,
+    },
 }
 
 impl Failed {
@@ -1730,6 +1812,28 @@ impl Driver {
         let moving_on = store.moving_on().map_err(Fault::Store)?;
         let architect_answers = store.architect_answers().map_err(Fault::Store)?;
         let accounts = Accounts::new(store.accounts().map_err(Fault::Store)?, &launch.agents_programs);
+        let kept = store.account_ceilings().map_err(Fault::Store)?;
+        let mut usage = Usages::default();
+        for (_, ceiling) in &kept {
+            // Provider restrictions in the saved reading expire at their own reset.
+            if let Some(reading) = &ceiling.reading
+                && reading.at <= now
+            {
+                usage.restore_window(&ceiling.account, &ceiling.window, reading);
+            }
+        }
+        for retained in store.retained_provider_limits().map_err(Fault::Store)? {
+            let (name, addition, saved) = (retained.name.clone(), retained.addition, retained.refusals.clone());
+            usage.restore_retained(retained, now);
+            // What ended while the engine was stopped is not kept for the next start to restore and drop again.
+            let standing = usage.retained(&name).map(|state| &state.refusals);
+            if standing != Some(&saved) {
+                store
+                    .keep_retained_provider_limits(addition, standing)
+                    .map_err(Fault::Store)?;
+            }
+        }
+        let ceilings = ceilings::Ceilings::opened(now, kept);
         if let (Some(account), Some(program)) = (accounts.in_use(), accounts.in_use_program())
             && !accounts.runs(program)
         {
@@ -1832,6 +1936,8 @@ impl Driver {
             fork_tool: tools.fork,
             withdraw_owner_wait: tools.withdraw_owner_wait,
             checked: BTreeMap::new(),
+            move_checked: BTreeMap::new(),
+            move_origin: None,
             well: decide::Map::new(),
             looked_at_host: None,
             unreadable_main: BTreeMap::new(),
@@ -1842,7 +1948,8 @@ impl Driver {
             along: BTreeMap::new(),
             queued: BTreeMap::new(),
             loads,
-            usage: Usages::default(),
+            usage,
+            ceilings,
             checks: RefCell::default(),
             in_order: RefCell::default(),
             fast: RefCell::default(),
@@ -3930,16 +4037,15 @@ impl Driver {
         }
         self.keep_account(now, name, AccountAct::Removed, None, None)?;
         self.usage.keep_only(&self.accounts);
+        self.ceilings.forget(name);
         Ok(())
     }
 
     /// Takes the account of this name as the one the agents run under, at the time the caller's clock gives, and gives
     /// what is to be done: every round handed out from now on runs under it, a round handed out before under the
-    /// account it was handed out with. What the checks of the outside found under the account before it was taken, as
-    /// the account in use or as a candidate to move to, is no check of it, and nor is what a record of its usage limit
-    /// says of when it resets, so it is checked at once; every work is looked at again, a wait that held them for
-    /// another account's usage limit ending. Taking the account in use changes nothing; there being no such account, it
-    /// is refused.
+    /// account it was handed out with. The prior checks of the account do not confirm a standing provider limit after
+    /// the take. Where such a limit holds dispatch, a short request checks the account at once, before the engine
+    /// considers moving for the limit. Every work is looked at again. Taking the account in use changes nothing.
     pub fn take_account(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
         let scoped = self.open_watch_by(None)?;
         let done = self.take_account_in_scope(now, name);
@@ -3961,13 +4067,18 @@ impl Driver {
         if self.accounts.in_use() == Some(name) {
             return Ok(Vec::new());
         }
+        let previous = self.accounts.in_use().map(str::to_string);
         self.keep_account(now, name, AccountAct::Taken, None, None)?;
-        // What a check found under this account before it was taken, as a candidate to move to or as the account in
-        // use, is of the outside before: it is no check of the account taken, which is checked now.
+        if let Some(previous) = previous {
+            self.usage.set_recheck(&previous, None);
+        }
+        // Check the newly taken account at once if a reported provider limit holds its dispatch.
+        let recheck = self.provider_hold(name, now).map(|_| now);
+        self.usage.set_recheck(name, recheck);
+        // A check after the take confirms whether the account can run now.
         self.checked.remove(&Some(name.to_string()));
         self.well.remove(&Some(name.to_string()));
-        // The check under this account is asked for now: a time told at or after now, as in the same moment, would pass
-        // it over as acted on.
+        // Let a round wait that needs an immediate check wake again, even if the clock was just told this time.
         self.ticked = self.ticked.filter(|at| *at < now);
         match self.look(now) {
             Ok(todos) => self.filled_after(now, todos),
@@ -4031,6 +4142,7 @@ impl Driver {
             at: now,
             taker: AccountTaker::Owner,
             left_resets: None,
+            left_ceiling: None,
         };
         self.record_account(record).map_err(|fault| self.stop(fault, false))
     }
@@ -4074,18 +4186,10 @@ impl Driver {
         if !self.moving_on || self.no_work_goes_on() {
             return Ok(false);
         }
-        let Some(outage) = self.agents_wait() else {
+        let Some(wait) = self.move_wait(self.agents_wait().as_ref()) else {
             return Ok(false);
         };
-        let reset_of = |name: &str| self.usage.resets_of(name, now);
-        let moved = outage::move_on(
-            &outage,
-            &self.accounts,
-            |name| self.limit_reset(name),
-            &self.checked,
-            reset_of,
-            now,
-        );
+        let moved = self.move_choice(&wait, now);
         let Move::Take { name, left_resets } = moved else {
             return Ok(false);
         };
@@ -4100,9 +4204,88 @@ impl Driver {
             at: now,
             taker: AccountTaker::Engine,
             left_resets,
+            left_ceiling: wait.ceiling,
         })?;
         self.ticked = self.ticked.filter(|at| *at < now);
         Ok(true)
+    }
+
+    fn move_wait(&self, outage: Option<&Outage>) -> Option<MoveWait> {
+        let account = self.accounts.in_use()?.to_string();
+        if self
+            .usage
+            .of(&account)
+            .is_some_and(|usage| usage.recheck_after_take.is_some())
+        {
+            return None;
+        }
+        if let Some(outage) = outage.filter(|outage| outage.holds()) {
+            if outage.down().0 != Failure::UsageLimit || outage.unchecked() {
+                return None;
+            }
+            return Some(MoveWait {
+                origin: MoveOrigin {
+                    account,
+                    began: outage.began,
+                    ceiling: false,
+                },
+                met: outage.met,
+                reset: outage.reset(),
+                ceiling: None,
+            });
+        }
+        if let Some((began, limited)) = self.provider_hold(&account, self.ceilings.time()) {
+            return Some(MoveWait {
+                origin: MoveOrigin {
+                    account,
+                    began,
+                    ceiling: false,
+                },
+                met: began,
+                reset: limited.resets,
+                ceiling: None,
+            });
+        }
+        let hold = self.ceilings.hold(&account)?;
+        Some(MoveWait {
+            origin: MoveOrigin {
+                account,
+                began: hold.since,
+                ceiling: true,
+            },
+            met: hold.since,
+            reset: Some(hold.until),
+            ceiling: Some(hold.reason),
+        })
+    }
+
+    fn move_candidates(&self, wait: &MoveWait, now: Time) -> Vec<(String, outage::Candidate)> {
+        let empty = BTreeMap::new();
+        let checks = if self.move_origin.as_ref() == Some(&wait.origin) {
+            &self.move_checked
+        } else {
+            &empty
+        };
+        outage::candidates_for(
+            wait.origin.began,
+            &self.accounts,
+            |name| self.limit_reset(name),
+            checks,
+            |account| {
+                self.ceilings
+                    .hold(account)
+                    .filter(|hold| hold.until > now)
+                    .map(|hold| Some(hold.until))
+                    .or_else(|| self.provider_hold(account, now).map(|(_, limit)| limit.resets))
+            },
+            now,
+        )
+    }
+
+    fn move_choice(&self, wait: &MoveWait, now: Time) -> Move {
+        outage::choose_move(&self.move_candidates(wait, now), wait.met, wait.reset, |name| {
+            self.usage.resets_of(name, now)
+        })
     }
 
     /// The accounts taken at this time or after, newest first, each with the account it left and who took it: read
@@ -4116,10 +4299,348 @@ impl Driver {
         &self.usage
     }
 
+    /// The provider restriction that holds dispatch. Settings reads the provider's reports for all accounts.
+    pub fn reported_limit(&self, account: &str) -> Option<usage::Limited> {
+        self.provider_hold(account, self.ceilings.time())
+            .map(|(_, limit)| limit)
+    }
+
+    fn provider_hold(&self, account: &str, now: Time) -> Option<(Time, usage::Limited)> {
+        self.usage
+            .of(account)?
+            .dispatch_limit(now, self.has_usage_ceiling(account))
+    }
+
+    fn has_usage_ceiling(&self, account: &str) -> bool {
+        self.ceilings.addition(account).is_some()
+    }
+
+    pub fn provider_result(&self, account: &str, found: Found) -> Found {
+        match (found, self.reported_limit(account)) {
+            (Found::Well, Some(limit)) => Found::Down {
+                failure: Failure::UsageLimit,
+                why: "The service reported that the account is at its usage limit.".to_string(),
+                resets: limit.resets,
+            },
+            (found, _) => found,
+        }
+    }
+
+    pub fn account_ceilings(&self, name: &str) -> impl Iterator<Item = (&str, f64, Option<&store::CeilingReading>)> {
+        self.ceilings.configured(name)
+    }
+
+    pub fn ceiling_hold(&self, name: &str) -> Option<CeilingHold> {
+        self.ceilings.hold(name)
+    }
+
+    pub fn set_usage_ceiling(
+        &mut self,
+        now: Time,
+        account: &str,
+        window: &str,
+        percent: Option<f64>,
+    ) -> Result<Vec<Todo>, Failed> {
+        self.going()?;
+        if !self.accounts.is_held(account) {
+            return Err(Failed::NoSuchAccount(account.to_string()));
+        }
+        if percent.is_some_and(|value| !(0.0..=100.0).contains(&value)) {
+            return Err(Failed::UsageCeiling(
+                "The ceiling must be between 0% and 100%.".to_string(),
+            ));
+        }
+        let reported = self
+            .usage
+            .of(account)
+            .and_then(|usage| usage.seen.as_ref())
+            .is_some_and(|(_, said)| said.windows().iter().any(|seen| seen.name == window));
+        if !reported && !self.ceilings.contains(account, window) {
+            return Err(Failed::UsageCeiling(format!(
+                "This account has no usage window named {window}."
+            )));
+        }
+        self.keep_usage_change(account, true, |driver| {
+            driver.set_usage_ceiling_in_scope(now, account, window, percent)
+        })
+        .map_err(|fault| self.stop(fault, false))
+    }
+
+    /// Keeps a usage change and any account move or work it causes in the same transaction. A change that only records
+    /// readings does not revise account moves or work records.
+    fn keep_usage_change<T>(
+        &mut self,
+        account: &str,
+        dispatches: bool,
+        change: impl FnOnce(&mut Self) -> Result<T, Fault>,
+    ) -> Result<T, Fault> {
+        let scoped = self.open_watch(None)?;
+        if !scoped && let Err(fault) = self.store.open_scope() {
+            let fault = Fault::Store(fault);
+            self.stop(fault.clone(), false);
+            return Err(fault);
+        }
+        let previous = self.ceilings.saved_account(account);
+        let usage = self.usage.of(account).cloned();
+        let before_dispatch = dispatches.then(|| {
+            let before: Vec<_> = self
+                .works
+                .iter()
+                .map(|(&number, held)| (number, held.work.tick()))
+                .collect();
+            (self.accounts.every_record().len(), before)
+        });
+        let done = change(self);
+        let done = self.close_watch_of_fault(true, done);
+        if done.is_err() {
+            self.ceilings.restore_account(account, previous);
+            self.usage.restore(account, usage);
+            if let Some((accounts, before)) = before_dispatch {
+                self.accounts.rewind(accounts);
+                self.follow_program();
+                for (number, tick) in before {
+                    if self.works[&number].work.tick() != tick {
+                        let reloaded = {
+                            let held = self.works.get_mut(&number).expect("the usage change keeps the work");
+                            reload(self.store.as_mut(), held.held, self.policy.as_ref())
+                        };
+                        if let Err(failed) = reloaded {
+                            let fault = match failed {
+                                StepFailed::Store(fault) | StepFailed::Unsaved(fault) => fault,
+                                StepFailed::Refused(refused) => store::Fault::Value {
+                                    table: "works",
+                                    message: format!(
+                                        "work {number} could not be read after the usage change: {refused:?}"
+                                    ),
+                                },
+                            };
+                            let fault = Fault::Store(fault);
+                            self.stop(fault.clone(), false);
+                            return Err(fault);
+                        }
+                    }
+                }
+            }
+        }
+        done.inspect_err(|fault| {
+            self.stop(fault.clone(), false);
+        })
+    }
+
+    fn set_usage_ceiling_in_scope(
+        &mut self,
+        now: Time,
+        account: &str,
+        window: &str,
+        percent: Option<f64>,
+    ) -> Result<Vec<Todo>, Fault> {
+        let expired = self.advance_usage(now);
+        let addition = self.ceilings.addition(account);
+        let changed = self
+            .ceilings
+            .set(self.store.as_mut(), account, window, percent)
+            .map_err(Fault::Store)?;
+        if let Some(addition) = addition
+            && !self.has_usage_ceiling(account)
+        {
+            let previous = self.usage.retained(account).cloned();
+            self.usage.retain_limits(account, addition, now);
+            self.keep_retained_change(account, previous.as_ref())?;
+        }
+        if !changed && !expired {
+            return Ok(Vec::new());
+        }
+        self.every.get_mut().changed.every_at(Some(now));
+        self.move_if_due(now)?;
+        let todos = self.look(now)?;
+        self.filled(now, todos)
+    }
+
+    /// Takes observations in source order and reports changes to Settings or dispatch.
+    pub fn observe_usage(
+        &mut self,
+        now: Time,
+        account: &str,
+        observations: &[(Time, Said)],
+    ) -> Result<UsageChange, Fault> {
+        if self.usage.retained(account).is_some() {
+            return self.keep_usage_change(account, false, |driver| {
+                driver.take_usage(now, account, observations, None)
+            });
+        }
+        self.take_usage(now, account, observations, None)
+    }
+
+    /// Keeps the check's measurements and its request result together, with their own observation times.
+    /// A successful request clears only refusals known before the check.
+    pub fn observe_check(
+        &mut self,
+        now: Time,
+        began: Time,
+        account: &str,
+        found: &Found,
+        observations: &[(Time, Said)],
+    ) -> Result<UsageChange, Fault> {
+        let check = Some((began, found));
+        if !self.has_usage_ceiling(account) && self.usage.retained(account).is_none() {
+            return self.take_usage(now, account, observations, check);
+        }
+        self.keep_usage_change(account, false, |driver| {
+            driver.take_usage(now, account, observations, check)
+        })
+    }
+
+    fn take_usage(
+        &mut self,
+        now: Time,
+        account: &str,
+        observations: &[(Time, Said)],
+        check: Option<(Time, &Found)>,
+    ) -> Result<UsageChange, Fault> {
+        let expired = self.advance_usage(now);
+        if !self.accounts.is_held(account) {
+            return Ok(UsageChange {
+                accounts: expired,
+                dispatch: expired,
+            });
+        }
+        let before = (self.ceilings.hold(account), self.reported_limit(account));
+        let retained = self.usage.retained(account).cloned();
+        let mut accounts =
+            check.is_some_and(|(began, found)| *found == Found::Well && self.usage.served(account, began));
+        self.usage.refresh_retained(account, now);
+        // Associate a short request's standalone refusal with the readings taken alongside it.
+        let request_windows = if matches!(
+            check,
+            Some((
+                _,
+                Found::Down {
+                    failure: Failure::UsageLimit,
+                    ..
+                }
+            ))
+        ) {
+            let names: BTreeSet<_> = observations
+                .iter()
+                .flat_map(|(at, said)| said.windows().iter().map(move |window| (*at, window)))
+                .filter(|(at, window)| {
+                    *at <= now
+                        && self.ceilings.measurement(*at, window).is_some()
+                        && self.ceilings.in_cycle(account, window)
+                })
+                .map(|(_, window)| window.name.clone())
+                .collect();
+            names.into_iter().collect()
+        } else {
+            Vec::new()
+        };
+        for (at, said) in observations {
+            if *at > now {
+                continue;
+            }
+            accounts |= self.usage.provider_report(
+                account,
+                now,
+                *at,
+                said,
+                |window| self.ceilings.in_cycle(account, window),
+                &request_windows,
+            );
+            self.usage.refresh_retained(account, now);
+            accounts |= self.usage.heard(&self.accounts, *at, account, said.clone());
+            let usage = self.usage.of(account).expect("the account's usage was observed");
+            self.ceilings
+                .observe(self.store.as_mut(), account, *at, said.windows(), usage)
+                .map_err(Fault::Store)?;
+        }
+        if let Some(usage) = self.usage.of(account) {
+            self.ceilings
+                .remember_access(self.store.as_mut(), account, usage)
+                .map_err(Fault::Store)?;
+        }
+        self.keep_retained_change(account, retained.as_ref())?;
+        let dispatch = expired || before != (self.ceilings.hold(account), self.reported_limit(account));
+        if dispatch {
+            self.every.get_mut().changed.every_at(Some(now));
+        }
+        Ok(UsageChange {
+            accounts: accounts || dispatch,
+            dispatch,
+        })
+    }
+
+    fn keep_retained_change(&mut self, account: &str, before: Option<&usage::Retained>) -> Result<(), Fault> {
+        let retained = self.usage.retained(account);
+        if retained != before
+            && let Some(either) = retained.or(before)
+        {
+            self.store
+                .keep_retained_provider_limits(either.addition, retained.map(|state| &state.refusals))
+                .map_err(Fault::Store)?;
+        }
+        Ok(())
+    }
+
+    pub fn advance_usage(&mut self, now: Time) -> bool {
+        let provider_expired = self
+            .usage
+            .next_expiry(self.ceilings.time(), |account| self.has_usage_ceiling(account))
+            .is_some_and(|at| at <= now);
+        let expired = self.ceilings.advance(now) || provider_expired;
+        if expired {
+            self.every.get_mut().changed.every_at(Some(now));
+        }
+        expired
+    }
+
+    pub fn usage_expiry(&self) -> Option<Time> {
+        [
+            self.ceilings.next_expiry(),
+            self.usage
+                .next_expiry(self.ceilings.time(), |account| self.has_usage_ceiling(account)),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Usage expires independently of the checks of the outside that may already be under way.
+    pub fn expire_usage(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
+        let scoped = self.open_watch(None)?;
+        let done = self.expire_usage_in_scope(now);
+        self.close_watch_of_fault(scoped, done)
+    }
+
+    fn expire_usage_in_scope(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
+        if !self.advance_usage(now) {
+            return Ok(Vec::new());
+        }
+        self.move_if_due(now).inspect_err(|fault| {
+            self.stop(fault.clone(), false);
+        })?;
+        self.dispatch_after_usage(now)
+    }
+
     /// Takes what the agents' service said of the usage of the account of this name, at the time the caller's clock
     /// gives: the account a call was handed out with, whichever is in use now. Gives whether the pages are to be told: what
     /// it says changed, or they were last told a reading long enough ago ([`usage::Usages::heard`]).
     pub fn heard_usage(&mut self, now: Time, account: &str, said: Said) -> bool {
+        if self.usage.retained(account).is_some() {
+            // The transactional observation path reports any fault before the account's state can change.
+            return self
+                .observe_usage(now, account, &[(now, said)])
+                .is_ok_and(|change| change.accounts);
+        }
+        if self.accounts.is_held(account) {
+            self.usage.provider_report(
+                account,
+                now,
+                now,
+                &said,
+                |window| self.ceilings.in_cycle(account, window),
+                &[],
+            );
+        }
         self.usage.heard(&self.accounts, now, account, said)
     }
 
@@ -4134,7 +4655,8 @@ impl Driver {
     /// said of the usage: a check that a wait asked for is taken whole by [`Driver::tick`] or
     /// [`Driver::tick_candidate`].
     pub fn looked(&mut self, now: Time, account: &str, found: &Found, said: Option<Said>) -> bool {
-        self.usage.looked(&self.accounts, now, account, found, said)
+        let heard = said.is_some_and(|said| self.heard_usage(now, account, said));
+        self.usage.looked(&self.accounts, now, account, found, None) || heard
     }
 
     /// Whether a read of the usage of this account by the program's own start is due at the time the caller's clock
@@ -4163,13 +4685,13 @@ impl Driver {
     pub fn runouts(&self, now: Time) -> Vec<runout::Standing> {
         let mut standing = Vec::new();
         for (name, usage) in self.usage.each() {
-            let Some((heard, Said::Windows(windows))) = usage.seen.as_ref() else {
+            let Some((heard, said)) = usage.seen.as_ref() else {
                 continue;
             };
-            if !self.accounts.is_held(name) {
+            if !self.accounts.is_held(name) || said.refusal().is_some() {
                 continue;
             }
-            for window in windows {
+            for window in said.windows() {
                 let Some(resets) = window.resets.filter(|resets| *resets > now) else {
                     continue;
                 };
@@ -4252,8 +4774,8 @@ impl Driver {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        let changed = self.usage.looked(&self.accounts, now, account, found, said);
-        if *found != Found::Well || !self.accounts.is_held(account) {
+        let changed = self.looked(now, account, found, said);
+        if *found != Found::Well || !self.accounts.is_held(account) || self.reported_limit(account).is_some() {
             return Ok((changed, Vec::new()));
         }
         let held = (self.limits(), self.outages());
@@ -4625,14 +5147,11 @@ impl Driver {
     pub fn outage(&self) -> Option<Outage> {
         let mut outage = self.agents_wait()?;
         outage.may_move = self.moving_on
-            && outage::may_move(
-                &outage,
-                &self.accounts,
-                |name| self.limit_reset(name),
-                &self.checked,
-                // default: before any time is told, the wait's own met time stands in for now, never the start of 1970.
-                self.ticked.unwrap_or(outage.met),
-            );
+            && self.move_wait(Some(&outage)).is_some_and(|wait| {
+                self.move_candidates(&wait, self.ceilings.time())
+                    .iter()
+                    .any(|(_, candidate)| candidate.left())
+            });
         Some(outage)
     }
 
@@ -4844,62 +5363,81 @@ impl Driver {
 
     /// When the driver is to be told the time again, where the outside of the agents' rounds is to be checked, the
     /// acts' host looked at, a session kept warm, or a work's cell has gathered long enough ([`Held::gathered`]); none
-    /// where nothing waits for a time. A wake whose time has come is given until the driver is told that time, and none
-    /// at or before the time it was last told: the works were looked at then, a cell that had gathered long enough by
-    /// then was found so and run, and what still waits waits for a round to end.
+    /// where nothing waits for a time. Clock wakes are given until the driver is told their time. A named check or
+    /// host probe remains due until its result is taken, even if another wake told the driver a later time.
     pub fn wake(&self) -> Option<Wake> {
-        let ticked = self.ticked;
         let (agents, host) = (self.agents_wait(), self.host_outage());
-        let other = self
-            .next_wake(agents.as_ref(), host.as_ref())
-            .filter(|wake| ticked.is_none_or(|at| wake.at > at));
+        let other = self.next_wake(agents.as_ref(), host.as_ref());
         // A check to move to an account is asked for by what has been checked, never by the time it was last told: a
         // check that is taken is kept, and is not asked for again. It goes before another wake no later than it.
-        let checks = [self.next_move_check(agents.as_ref()), self.next_pinned_check()];
+        let checks = [
+            self.next_taken_check(),
+            self.next_move_check(agents.as_ref()),
+            self.next_pinned_check(),
+        ];
         match (checks.into_iter().flatten().min_by_key(|(at, _)| *at), other) {
-            (Some((at, name)), other) if other.as_ref().is_none_or(|wake| at <= wake.at) => Some(Wake {
+            (Some((at, candidate)), other) if other.as_ref().is_none_or(|wake| at <= wake.at) => Some(Wake {
                 at,
                 check: true,
-                candidate: Some(name),
+                candidate: Some(candidate),
                 look_at_host: false,
             }),
             (_, other) => other,
         }
     }
 
+    fn next_taken_check(&self) -> Option<(Time, CandidateCheck)> {
+        let account = self.accounts.in_use()?;
+        let at = self.usage.of(account)?.recheck_after_take?;
+        Some((
+            at,
+            CandidateCheck {
+                account: account.to_string(),
+                purpose: CheckPurpose::Taken(at),
+            },
+        ))
+    }
+
     /// The check of the outside under an account an item is pinned to that is due first, and when: the account whose
     /// usage limit holds the rounds of its items, which no other account's check ends.
-    fn next_pinned_check(&self) -> Option<(Time, String)> {
+    fn next_pinned_check(&self) -> Option<(Time, CandidateCheck)> {
         (self.pinned_accounts().into_iter())
             .filter_map(|account| {
-                let outage = self.pinned_wait(account).filter(|outage| outage.holds())?;
-                match wake_of(&outage, None) {
-                    Some((at, false)) => Some((at, account.to_string())),
-                    _ => None,
-                }
+                let wait = self.pinned_wait(account).filter(|outage| outage.holds());
+                let (at, since) = wait
+                    .as_ref()
+                    .and_then(|outage| {
+                        wake_of(outage, None)
+                            .filter(|(_, look)| !look)
+                            .map(|(at, _)| (at, outage.began))
+                    })
+                    .or_else(|| self.usage.retry_without_reset(account, self.has_usage_ceiling(account)))?;
+                Some((
+                    at,
+                    CandidateCheck {
+                        account: account.to_string(),
+                        purpose: CheckPurpose::Pinned(since),
+                    },
+                ))
             })
             .min_by_key(|(at, _)| *at)
     }
 
     /// The check to move to an account that is due first, and when, where the owner has let the engine move, some work
     /// goes on and the agents' wait is at the in-use account's usage limit ([`outage::move_on`]).
-    fn next_move_check(&self, agents: Option<&Outage>) -> Option<(Time, String)> {
+    fn next_move_check(&self, agents: Option<&Outage>) -> Option<(Time, CandidateCheck)> {
         if !self.moving_on || self.no_work_goes_on() {
             return None;
         }
-        let outage = agents?;
-        // default: before any time is told, the wait's met time stands in for now, never the start of 1970.
-        let now = self.ticked.unwrap_or(outage.met);
-        let reset_of = |name: &str| self.usage.resets_of(name, now);
-        match outage::move_on(
-            outage,
-            &self.accounts,
-            |name| self.limit_reset(name),
-            &self.checked,
-            reset_of,
-            now,
-        ) {
-            Move::Check { name, at } => Some((at, name)),
+        let wait = self.move_wait(agents)?;
+        match self.move_choice(&wait, self.ceilings.time()) {
+            Move::Check { name, at } => Some((
+                at,
+                CandidateCheck {
+                    account: name,
+                    purpose: CheckPurpose::Move(wait.origin),
+                },
+            )),
             Move::Take { .. } | Move::Stay => None,
         }
     }
@@ -4908,25 +5446,30 @@ impl Driver {
     /// shares, of the next keep-warm ping and of the soonest time a work's cell has gathered long enough, with each
     /// check and look that is due then.
     fn next_wake(&self, agents: Option<&Outage>, host: Option<&Outage>) -> Option<Wake> {
+        let pending = |at: &Time| self.ticked.is_none_or(|ticked| *at > ticked);
         let standing = agents.is_some();
-        let agents = agents.and_then(|outage| wake_of(outage, None));
-        let host = host.and_then(|outage| wake_of(outage, self.looked_at_host));
+        let agents = agents
+            .and_then(|outage| wake_of(outage, None).map(|(at, _)| at))
+            .or_else(|| {
+                let account = self.accounts.in_use().filter(|_| !self.no_work_goes_on())?;
+                self.usage
+                    .retry_without_reset(account, self.has_usage_ceiling(account))
+                    .map(|(at, _)| at)
+            })
+            .filter(pending);
+        // The probe is due until the host has been looked at, even after another wake advances the driver's time.
+        let host = host.and_then(|outage| wake_of(outage, self.looked_at_host).map(|(at, _)| at));
         // A keep-warm ping waits as the agents' rounds do: while their wait stands, its own wakes serve.
         let ping = if standing { None } else { self.next_ping() };
-        let at = [
-            agents.map(|(at, _)| at),
-            host.map(|(at, _)| at),
-            ping,
-            self.next_gathered(),
-        ]
-        .into_iter()
-        .flatten()
-        .min()?;
+        let at = [agents, host, ping.filter(pending), self.next_gathered().filter(pending)]
+            .into_iter()
+            .flatten()
+            .min()?;
         Some(Wake {
             at,
-            check: agents.is_some_and(|(a, _)| a == at),
+            check: agents == Some(at),
             candidate: None,
-            look_at_host: host.is_some_and(|(h, look)| look && h == at),
+            look_at_host: host == Some(at),
         })
     }
 
@@ -4955,6 +5498,7 @@ impl Driver {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        self.advance_usage(now);
         let mut passed_over = false;
         let mut kept = false;
         if let Some(Check { under, began, found }) = check
@@ -4989,7 +5533,13 @@ impl Driver {
         }
         // The account in use found at its usage limit leaves the engine to take an account found well in this wait
         // before the in-use account was checked: nothing else asks for that.
-        if kept && let Err(fault) = self.move_if_due(now) {
+        if (kept
+            || self
+                .accounts
+                .in_use()
+                .is_some_and(|account| self.ceilings.hold(account).is_some() || self.reported_limit(account).is_some()))
+            && let Err(fault) = self.move_if_due(now)
+        {
             self.stop(fault.clone(), false);
             return Err(fault);
         }
@@ -5005,85 +5555,134 @@ impl Driver {
         }
     }
 
-    /// Takes what a check under an account other than the one in use found, at the time the caller's clock gives, the
-    /// check having begun at `began` and having been asked for to move to that account ([`Wake::candidate`]), and takes
-    /// the account where the owner has let the engine move and the check found it well; gives what is to be done. The
-    /// check is kept with the `began` of the wait at the in-use account's usage limit; one taken when no such wait
-    /// stands is passed over, and so is one of the account in use, which the owner took while the check was under way:
-    /// it was asked for to move to the account, and says nothing of the wait the account's own rounds met since. It is
-    /// no time the driver was told ([`Driver::tick`]): what is asked for is worked out from what was checked. A check
-    /// under an account an item is pinned to that began before the latest round of the account's own wait failed says
-    /// nothing of that wait either.
-    pub fn tick_candidate(&mut self, now: Time, began: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
+    /// Takes a check for the wait that requested it. A check for pinned work can end only that wait.
+    pub fn tick_candidate(
+        &mut self,
+        now: Time,
+        began: Time,
+        check: &CandidateCheck,
+        found: Found,
+    ) -> Result<Vec<Todo>, Fault> {
         let scoped = self.open_watch(None)?;
-        let done = self.tick_candidate_in_scope(now, began, account, found);
+        let done = self.tick_candidate_in_scope(now, began, check, found, false);
         self.close_watch_of_fault(scoped, done)
     }
 
-    /// [`Driver::tick_candidate`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    /// Keeps a named check's reading together with the decision it caused and reconsiders dispatch after a release.
+    pub fn candidate_read(
+        &mut self,
+        now: Time,
+        began: Time,
+        check: &CandidateCheck,
+        reading: CandidateReading<'_>,
+    ) -> Result<(bool, Vec<Todo>), Fault> {
+        let name = &check.account;
+        self.keep_usage_change(name, true, |driver| {
+            let usage = driver.take_usage(now, name, reading.reports, Some((began, &reading.found)))?;
+            let mut changed = usage.accounts;
+            changed |= driver.looked(now, name, &reading.found, None);
+            changed |= driver.usage_not_read(name, reading.not_read);
+            let found = driver.provider_result(name, reading.found);
+            let todos = driver.tick_candidate_in_scope(now, began, check, found, usage.dispatch)?;
+            Ok((changed, todos))
+        })
+    }
+
     fn tick_candidate_in_scope(
         &mut self,
         now: Time,
         began: Time,
-        account: &str,
+        check: &CandidateCheck,
         found: Found,
+        state_changed: bool,
     ) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        // A check under an account an item is pinned to is of the wait of that item's rounds, and moves nothing.
-        if self.accounts.in_use() != Some(account) && self.pinned_accounts().contains(account) {
-            // A check that began before the latest round of the wait failed says nothing of that wait, as for the check
-            // of the account in use ([`Driver::tick`]).
-            if let Some(outage) = self.pinned_wait(account).filter(|outage| began >= outage.met) {
-                let key = Some(account.to_string());
-                let before = (self.checked.get(&key)).filter(|(of, _)| *of == outage.began);
-                // default: the first check counts as one.
-                let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
-                if found == Found::Well {
-                    self.found_well(key.clone(), began);
-                }
-                self.checked
-                    .insert(key, (outage.began, Checked { taken, at: now, found }));
-            }
-            return match self.look(now) {
-                Ok(todos) => self.filled(now, todos),
-                Err(fault) => {
-                    self.stop(fault.clone(), true);
-                    Err(fault)
-                }
+        let expired = self.advance_usage(now);
+        let account = check.account.as_str();
+        if let CheckPurpose::Taken(taken) = &check.purpose
+            && self.accounts.in_use() == Some(account)
+            && self
+                .usage
+                .of(account)
+                .is_some_and(|usage| usage.recheck_after_take == Some(*taken))
+            && began >= *taken
+        {
+            self.usage.set_recheck(account, None);
+            let result = Check {
+                under: Some(account.to_string()),
+                began,
+                found,
+            };
+            return self.tick_in_scope(now, Some(result), None);
+        }
+        if self.accounts.in_use() == Some(account) || !self.accounts.is_held(account) {
+            return if state_changed || expired {
+                self.dispatch_after_usage(now)
+            } else {
+                Ok(Vec::new())
             };
         }
-        if self.accounts.in_use() != Some(account)
-            && let Some(outage) = self.agents_wait()
-        {
-            let since = outage.began;
-            let key = Some(account.to_string());
-            let before = (self.checked.get(&key)).filter(|(of, _)| *of == since);
-            // default: the first check counts as one.
-            let taken = before.map_or(0, |(_, checked)| checked.taken) + 1;
-            if found == Found::Well {
-                self.found_well(key.clone(), began);
+        let key = Some(account.to_string());
+        let changed = match &check.purpose {
+            CheckPurpose::Taken(_) => false,
+            CheckPurpose::Pinned(since) => {
+                if self
+                    .pinned_wait(account)
+                    .is_some_and(|outage| began >= outage.met && outage.began == *since)
+                {
+                    let before = self.checked.get(&key).filter(|(of, _)| *of == *since);
+                    // default: the first check under a pinned account counts as one.
+                    let taken = before.map_or(1, |(_, checked)| checked.taken + 1);
+                    if found == Found::Well {
+                        self.found_well(key.clone(), began);
+                    }
+                    self.checked.insert(key, (*since, Checked { taken, at: now, found }));
+                    true
+                } else {
+                    false
+                }
             }
-            self.checked.insert(key, (since, Checked { taken, at: now, found }));
-        }
-        let taken = match self.move_if_due(now) {
-            Ok(taken) => taken,
-            Err(fault) => {
-                self.stop(fault.clone(), false);
-                return Err(fault);
+            CheckPurpose::Move(origin) => {
+                if !self
+                    .move_wait(self.agents_wait().as_ref())
+                    .is_some_and(|wait| &wait.origin == origin)
+                    || began < origin.began
+                {
+                    false
+                } else {
+                    if self.move_origin.as_ref() != Some(origin) {
+                        self.move_checked.clear();
+                        self.move_origin = Some(origin.clone());
+                    }
+                    // default: the first check under this candidate in the move counts as one.
+                    let taken = self.move_checked.get(&key).map_or(1, |(_, checked)| checked.taken + 1);
+                    let pinned_wait = self.pinned_wait(account).is_some_and(|wait| began >= wait.met);
+                    let well = found == Found::Well && self.found_well(key.clone(), began);
+                    self.move_checked
+                        .insert(key, (origin.began, Checked { taken, at: now, found }));
+                    match self.move_if_due(now) {
+                        Ok(moved) => moved || (well && pinned_wait),
+                        Err(fault) => {
+                            self.stop(fault.clone(), false);
+                            return Err(fault);
+                        }
+                    }
+                }
             }
         };
-        if !taken {
+        if !changed && !expired && !state_changed {
             return Ok(Vec::new());
         }
-        match self.look(now) {
-            Ok(todos) => self.filled(now, todos),
-            Err(fault) => {
-                self.stop(fault.clone(), true);
-                Err(fault)
-            }
-        }
+        self.dispatch_after_usage(now)
+    }
+
+    fn dispatch_after_usage(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
+        let todos = self.look(now).inspect_err(|fault| {
+            self.stop(fault.clone(), true);
+        })?;
+        self.filled(now, todos)
     }
 
     /// The keep-warm pings due at `now` and not under way, each given once: of every work that has not ended, whoever
@@ -5151,7 +5750,13 @@ impl Driver {
         let now = self.ticked.unwrap_or(Time(0));
         let soonest = Time(now.0.saturating_add(1));
         (self.works.iter())
-            .filter(|(_, held)| held.standing == Standing::Going)
+            .filter(|(_, held)| {
+                held.standing == Standing::Going
+                    && self
+                        .accounts
+                        .of_item(held.pin())
+                        .is_none_or(|account| self.ceilings.hold(account).is_none())
+            })
             .flat_map(|(number, held)| {
                 (warm::as_of(
                     &held.warm,
@@ -5207,7 +5812,8 @@ impl Driver {
             pinned: (self.pinned_accounts().into_iter())
                 .map(|account| {
                     let wait = self.pinned_wait(account);
-                    (account.to_string(), gate_of_waits(wait.as_ref(), host.as_ref()))
+                    let gate = gate_of_waits(wait.as_ref(), host.as_ref());
+                    (account.to_string(), self.gate_at_usage_limit(gate, Some(account)))
                 })
                 .collect(),
         }
@@ -5232,7 +5838,18 @@ impl Driver {
     /// Which rounds may begin now, as the waits every work shares say: the agents' wait holds the agents' rounds until
     /// a check of the outside finds it well, and the acts' wait the acts' until a look at their host reaches it.
     pub fn gate(&self) -> Gate {
-        gate_of_waits(self.agents_wait().as_ref(), self.host_outage().as_ref())
+        let gate = gate_of_waits(self.agents_wait().as_ref(), self.host_outage().as_ref());
+        self.gate_at_usage_limit(gate, self.accounts.in_use())
+    }
+
+    fn gate_at_usage_limit(&self, gate: Gate, account: Option<&str>) -> Gate {
+        if account
+            .is_some_and(|account| self.ceilings.hold(account).is_some() || self.reported_limit(account).is_some())
+        {
+            gate.and(Gate::Agents)
+        } else {
+            gate
+        }
     }
 
     /// Looks at every work that has not ended, in the order of their numbers, each with the gate as it is then and
@@ -5243,6 +5860,7 @@ impl Driver {
     /// shares are worked out from the rounds of every work, which a look changes only in the work it changes, and from
     /// nothing else a look changes. So a look at many works that change nothing works them out once, not once a work.
     fn look(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
+        self.advance_usage(now);
         let mut todos = Vec::new();
         let first = first_turns(self.agents_wait().as_ref(), self.host_outage().as_ref());
         let mut numbers: Vec<WorkNumber> = (self.works.iter())
@@ -6692,6 +7310,20 @@ impl Driver {
             agents: self.outage(),
             host: self.host_outage(),
             pinned: self.pinned_waits(),
+            ceilings: self
+                .accounts
+                .live()
+                .into_iter()
+                .filter_map(|account| {
+                    let hold = self.ceilings.hold(&account.name)?;
+                    Some((account.name, hold))
+                })
+                .collect(),
+            reported_limits: self
+                .usage
+                .each()
+                .filter_map(|(name, _)| Some((name.to_string(), self.provider_hold(name, self.ceilings.time())?)))
+                .collect(),
             in_use: self.accounts.in_use().map(str::to_string),
             taking: self.taking(),
             turn: self.turns(),

@@ -132,7 +132,7 @@ use store::WorkNumber;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 use uuid::Uuid;
-use work::{Back, Fill, Measures, RanOn, Spent, Took, Why, Work};
+use work::{Back, Fill, Measures, RanOn, Spent, Time, Took, Why, Work};
 
 use crate::account::Credential;
 use crate::catch_up::{self, CaughtUp};
@@ -695,12 +695,12 @@ impl Rounds for Agents {
     fn ping(&self, ping: Ping, reply: PingReply) {
         let inner = self.inner.clone();
         tokio::spawn(async move {
-            let mut usage = None;
+            let mut usage = Vec::new();
             let mut left_running = 0;
             let pinged = inner.ping(&ping, &mut usage, &mut left_running).await;
             // Said before the ping's end, under the account the ping was handed out with.
-            if let (Some(account), Some(said)) = (account::named(ping.account.as_ref()).map(str::to_string), usage) {
-                reply.usage(account, said);
+            if let Some(account) = ping.account.as_ref() {
+                reply.usage_observed(account, usage);
             }
             if left_running > 0 {
                 reply.left_behind(left_running);
@@ -714,6 +714,13 @@ impl Rounds for Agents {
 }
 
 impl Inner {
+    fn observe_usage(&self, observations: &mut Vec<(Time, driver::Said)>, said: &driver::Said) {
+        // default: without the clock there is no valid time for the observation.
+        if let Ok(at) = self.clock.now() {
+            observations.push((at, said.clone()));
+        }
+    }
+
     /// The agents' program of this name, which a call runs with, with its table of the settings: the program of the
     /// account the call runs under. Why not, in words, where the binary registers no program of the name, or the
     /// settings give it no table.
@@ -893,10 +900,7 @@ impl Inner {
                             directory: Some(directory),
                             ..on
                         };
-                        // default: a round with no account names none, and `credential_of` has refused it already
-                        // where one is needed.
-                        let name = account::named(round.account.as_ref()).unwrap_or_default().to_string();
-                        Begun::Anew(credential, name, on)
+                        Begun::Anew(credential, on)
                     }
                     Err(why) => {
                         return Ok(Carried::Failed(
@@ -1023,7 +1027,7 @@ impl Inner {
                 let left = *left;
                 (None, left.stream, String::new(), left.compactions)
             }
-            Begun::Anew(credential, under, on) => {
+            Begun::Anew(credential, on) => {
                 // Gather the inputs of either start. A session the program lost must still be able to begin anew.
                 let (written_work, written_item) = (round.work.to_string(), round.item.number.to_string());
                 let about = context::For {
@@ -1162,7 +1166,6 @@ impl Inner {
                     let mut enough = Some(enough);
                     let mut crossed: Option<Crossing> = None;
                     let mut told_answered = false;
-                    let mut told_usage = 0;
                     let mut asks = UsageAsks::default();
                     // Nothing is told of the calls until the first: a try follows another only where the program
                     // refused the session and printed no call (`Stream::refused`), so there are no figures of an
@@ -1170,7 +1173,12 @@ impl Inner {
                     let mut told_going = Going::default();
                     let ran = {
                         let mut each = |line: &[u8]| {
-                            let changed = kept.line(line);
+                            let changed = kept.line_with_usage(line, |said| {
+                                // default: without an account and a readable clock there is no timed observation.
+                                if let (Some(account), Ok(at)) = (round.account.as_ref(), self.clock.now()) {
+                                    teller.usage_observed(account, at, said.clone());
+                                }
+                            });
                             // The usage of the account changes as calls are made under it, which a program whose stream
                             // says none of it says by a start of its own, once the loop finds it due: asked for as each
                             // call comes, the loop reading it at most once in the spacing.
@@ -1185,14 +1193,6 @@ impl Inner {
                             if !told_answered && kept.stream.answered() {
                                 told_answered = true;
                                 teller.answered();
-                            }
-                            // What the service says of the usage of the account the round was handed out with, as it
-                            // says it, whichever account is in use now.
-                            if kept.stream.usages() > told_usage {
-                                told_usage = kept.stream.usages();
-                                if let Some(said) = kept.stream.usage() {
-                                    teller.usage(under.clone(), said.clone());
-                                }
                             }
                             // What the calls have come to so far, against the lines the guard judges the round by, is
                             // told as it changes: a call's tokens come as it begins and again as it ends, so its cost
@@ -2134,7 +2134,7 @@ impl Inner {
     async fn ping(
         &self,
         ping: &Ping,
-        usage: &mut Option<driver::Said>,
+        usage: &mut Vec<(Time, driver::Said)>,
         left_running: &mut usize,
     ) -> Result<Spent, (String, Spent)> {
         let failed = |why: String| (why, Spent::NOTHING);
@@ -2239,7 +2239,9 @@ impl Inner {
             };
         let mut each = |line: &[u8]| {
             calls_in(&mut stream, &mut lines, &mut unread);
-            take(line, &mut stream, &mut lines);
+            stream.line_with_usage(line, |said| self.observe_usage(usage, said));
+            lines.extend_from_slice(line);
+            lines.push(b'\n');
         };
         let mut never = crate::held::Stop::never();
         let ran = process::streamed(command, Some(message), None, &mut never, Some(got_enough), &mut each).await;
@@ -2248,7 +2250,6 @@ impl Inner {
         // there and cannot be taken away.
         let _ = tokio::fs::remove_file(&calls_at).await;
         timer.abort();
-        *usage = stream.usage().cloned();
         let marks = marked(&compacted).await.map_err(|why| (why, Spent::not_known()))?;
         // default: the marks of this ping are taken away after it, and the next try's `cleared` refuses a file that is
         // there and cannot be taken away.
@@ -2682,6 +2683,7 @@ impl Inner {
             expired,
             round: (fork.run, fork.round),
             kept: kept.display().to_string(),
+            account_addition: account.and_then(|account| account.addition),
             // default: a fork that ran on no account names none.
             account: account.map(|account| account.name.clone()).unwrap_or_default(),
             instead,
@@ -2792,10 +2794,14 @@ impl Inner {
         // A program its stream says will not end by itself is stopped, as a round's is.
         let (enough, got_enough) = oneshot::channel();
         let mut enough = Some(enough);
+        let mut usage = Vec::new();
         let mut asks = UsageAsks::default();
         let mut each = |line: &[u8]| {
             calls_in(&mut stream, &mut lines, &mut unread);
-            take(line, &mut stream, &mut lines);
+            if !line.is_empty() {
+                stream.line_with_usage(line, |said| self.observe_usage(&mut usage, said));
+            }
+            lines.push(line);
             // The usage of the account changes as calls are made under it, which the loop is asked to read as each comes,
             // under the account this attempt of the fork runs under.
             if let Some(account) = asks.due(&stream, using.program.as_ref(), under) {
@@ -3036,7 +3042,7 @@ impl Inner {
             took,
             first,
             kept,
-            usage: stream.usage().cloned(),
+            usage,
             left,
         })
     }
@@ -3129,7 +3135,7 @@ struct Forking {
     took: Took,
     first: FirstCall,
     kept: PathBuf,
-    usage: Option<driver::Said>,
+    usage: Vec<(Time, driver::Said)>,
     left: usize,
 }
 
@@ -3816,15 +3822,19 @@ impl Keeping {
     /// Takes a line of the program's output, without its newline, after the lines the hook appended for calls before
     /// it, and says whether any is kept with the round: a line that is not changes nothing of what the stream holds,
     /// calls and cost included.
-    fn line(&mut self, line: &[u8]) -> bool {
+    fn line_with_usage(&mut self, line: &[u8], observe: impl FnMut(&driver::Said)) -> bool {
         let calls = self.calls_in();
-        self.take(line) || calls
+        self.take_with_usage(line, observe) || calls
     }
 
     /// Takes a line of the stream, without its newline, keeping it where the program's reader says it is kept.
     fn take(&mut self, line: &[u8]) -> bool {
+        self.take_with_usage(line, |_| {})
+    }
+
+    fn take_with_usage(&mut self, line: &[u8], observe: impl FnMut(&driver::Said)) -> bool {
         use std::io::Write;
-        let kept = self.stream.line(line);
+        let kept = self.stream.line_with_usage(line, observe);
         if kept && self.fault.is_none() {
             let written = (self.file.write_all(line)).and_then(|()| self.file.write_all(b"\n"));
             self.fault = written.err();
@@ -3897,10 +3907,10 @@ fn measures(
 }
 
 /// How a round's program is begun: going on from the try a process of the engine that ended left, or anew, given the
-/// credential of the account the round was handed out with, by its name.
+/// credential of the account the round was handed out with.
 enum Begun {
     Left(Box<Left>),
-    Anew(Credential, String, RanOn),
+    Anew(Credential, RanOn),
 }
 
 impl Begun {
@@ -5754,6 +5764,7 @@ mod tests {
                 at: work::Time(at),
                 taker: store::AccountTaker::Owner,
                 left_resets: None,
+                left_ceiling: None,
             })
             .collect()
     }
@@ -5790,8 +5801,8 @@ mod tests {
             "none"
         );
         assert_eq!(
-            forked.usage,
-            Some(driver::Said::Windows(vec![driver::Window {
+            forked.usage.into_iter().map(|(_, said)| said).collect::<Vec<_>>(),
+            [driver::Said::Windows(vec![driver::Window {
                 name: "seven_day".to_string(),
                 utilization: Some(0.67),
                 resets: Some(work::Time(1_795_129_200_000)),
@@ -5799,7 +5810,7 @@ mod tests {
                 length: Some(604_800_000),
                 lapses: true,
                 refused: false,
-            }]))
+            }])]
         );
         let mut kept = fork_records();
         kept.ran[0].on.account = Some("home".to_string());
@@ -7876,6 +7887,7 @@ mod tests {
             lines,
             known_tests: Default::default(),
             account: Some(service::Account {
+                addition: None,
                 name: "work".to_string(),
                 kind: store::AccountKind::Token,
                 program: "claude".to_string(),
@@ -8028,13 +8040,14 @@ mod tests {
             item: fork.item.clone(),
             kept: Arc::new(fork_records()),
             account: account.map(|name| service::Account {
+                addition: None,
                 name: name.to_string(),
                 kind: store::AccountKind::Token,
                 program: "claude".to_string(),
             }),
         };
         let given = || std::fs::read_to_string(data.join("token")).ok();
-        let mut usage = None;
+        let mut usage = Vec::new();
         agents
             .inner
             .ping(&ping(Some("work")), &mut usage, &mut 0)
@@ -8054,7 +8067,7 @@ mod tests {
             "none"
         );
         assert!(
-            matches!(&usage, Some(driver::Said::Windows(windows)) if windows.len() == 1),
+            matches!(&usage[..], [(_, driver::Said::Windows(windows))] if windows.len() == 1),
             "the week's window: {usage:?}"
         );
         let args = std::fs::read_to_string(data.join("args")).expect("its arguments");
@@ -8123,9 +8136,9 @@ mod tests {
         assert_eq!(forked.left, 1, "what the fork's program left is counted");
         std::fs::remove_file(data.join("leave")).expect("taken away");
         std::fs::remove_file(data.join("token")).expect("taken away");
-        let (why, _) = (agents.inner.ping(&ping(None), &mut None, &mut 0).await).expect_err("no account");
+        let (why, _) = (agents.inner.ping(&ping(None), &mut Vec::new(), &mut 0).await).expect_err("no account");
         assert_eq!(why, "No account is in use: choose one on the Settings view.");
-        let (why, _) = (agents.inner.ping(&ping(Some("gone")), &mut None, &mut 0).await).expect_err("no token");
+        let (why, _) = (agents.inner.ping(&ping(Some("gone")), &mut Vec::new(), &mut 0).await).expect_err("no token");
         assert!(
             why.starts_with("the token of the account gone could not be read: "),
             "{why}"
@@ -8149,6 +8162,7 @@ mod tests {
             item: fork.item.clone(),
             kept: Arc::new(fork_records()),
             account: Some(service::Account {
+                addition: None,
                 name: "work".to_string(),
                 kind: store::AccountKind::Token,
                 program: "claude".to_string(),
@@ -8159,7 +8173,7 @@ mod tests {
         let _beside = other.lock().await;
         agents
             .inner
-            .ping(&ping("engineer"), &mut None, &mut 0)
+            .ping(&ping("engineer"), &mut Vec::new(), &mut 0)
             .await
             .expect("a ping beside another line's round");
         agents
@@ -8171,7 +8185,7 @@ mod tests {
         let own = agents.inner.lock(fork.work, "engineer");
         let _round = own.lock().await;
         let (why, _) =
-            (agents.inner.ping(&ping("engineer"), &mut None, &mut 0).await).expect_err("a ping beside its round");
+            (agents.inner.ping(&ping("engineer"), &mut Vec::new(), &mut 0).await).expect_err("a ping beside its round");
         assert!(why.contains("under way"), "{why}");
         let refused = agents.inner.fork(&fork).await.expect_err("a fork beside its round").why;
         assert!(refused.contains("line engineer"), "{refused}");

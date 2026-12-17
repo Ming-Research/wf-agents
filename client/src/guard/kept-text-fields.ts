@@ -11,7 +11,10 @@ import { type Finding, type MakeRule, unparenthesized } from './syntax-tree';
 
 // These fields write through the Settings form or keep their own input before it joins that form.
 const settings: Record<string, Record<string, string>> = {
-  'AccountsSection.tsx': { Accounts: 'onChange={(e) => typeName(e.target.value)}' },
+  'AccountsSection.tsx': {
+    Accounts: 'onChange={(e) => typeName(e.target.value)}',
+    CeilingRow: 'onChange={(e) => typeCeiling(e.target.value)}',
+  },
   'KeyTable.tsx': {
     SessionLimit: 'onChange={(e) => onChange(e.target.value)}',
     ValueBox: 'onChange={(e) => onChange(e.target.value)}',

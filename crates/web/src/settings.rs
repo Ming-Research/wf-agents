@@ -418,6 +418,8 @@ pub struct AccountMove {
     pub to: String,
     pub by: AccountMoveBy,
     pub left_resets: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_ceiling: Option<store::CeilingReason>,
 }
 
 /// An account added.
@@ -440,6 +442,8 @@ pub struct Account {
     /// Whether the account is at its usage limit now, by what the service last said of it and the limit the engine's
     /// rounds met, and until when; none where it is not ([`driver::usage::limited`]).
     pub limited: Option<AccountLimited>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ceilings: Vec<AccountCeiling>,
     /// What the agents' service last said of its usage.
     pub usage: AccountUsage,
 }
@@ -467,10 +471,21 @@ pub struct AccountUsage {
 }
 
 /// That an account is at its usage limit now, until when: the latest reset still to come, where one was said.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountLimited {
     pub resets: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<store::CeilingReason>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountCeiling {
+    pub window: String,
+    pub percent: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading_valid_until: Option<u64>,
 }
 
 /// A window of an account's usage, by the name the service gives it: how much of it is used, from 0 to 1, and when it
@@ -522,10 +537,21 @@ pub enum AccountAsked {
         name: String,
         open: bool,
     },
+    /// Sets or clears the owner's ceiling for one window.
+    SetUsageCeiling {
+        name: String,
+        window: String,
+        #[serde(deserialize_with = "ceiling_percent")]
+        percent: Option<f64>,
+    },
     /// Lets the engine move to another account at a usage limit, or does not.
     SetMovingOn {
         on: bool,
     },
+}
+
+fn ceiling_percent<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<f64>, D::Error> {
+    Option::<f64>::deserialize(value)
 }
 
 /// What came of an act on an account: of one added, whether its token met its usage limit as it was checked, and when
@@ -715,6 +741,7 @@ async fn accounts(State(at): State<Accounted>) -> Response {
                     store::AccountTaker::Engine => AccountMoveBy::Engine,
                 },
                 left_resets: moved.left_resets.map(|at| at.0),
+                left_ceiling: moved.left_ceiling,
             })
             .collect();
         (
@@ -768,19 +795,67 @@ async fn accounts(State(at): State<Accounted>) -> Response {
 pub fn accounts_of(driver: &driver::Driver, now: work::Time) -> Vec<Account> {
     let usage = driver.usage();
     (driver.accounts().live().into_iter())
-        .map(|live| Account {
-            limited: driver::usage::limited(driver.latest_limit(&live.name), usage.of(&live.name), now).map(
-                |limited| AccountLimited {
+        .map(|live| {
+            let used = usage.of(&live.name);
+            let provider = driver::usage::limited(driver.latest_limit(&live.name), used, now);
+            let ceiling = driver.ceiling_hold(&live.name).filter(|hold| hold.until > now);
+            let limited = provider
+                .map(|limited| AccountLimited {
                     resets: limited.resets.map(|at| at.0),
-                },
-            ),
-            added: live.added.0,
-            login: live.kind == store::AccountKind::Login,
-            open_to_moves: live.open_to_moves,
-            lasts: None,
-            usage: usage_of(usage.of(&live.name)),
-            program: live.program,
-            name: live.name,
+                    ceiling: None,
+                })
+                .or_else(|| {
+                    ceiling.map(|hold| AccountLimited {
+                        resets: Some(hold.until.0),
+                        ceiling: Some(hold.reason),
+                    })
+                });
+            let mut seen = usage_of(used);
+            for reported in &mut seen.windows {
+                if let Some(access) = used.and_then(|usage| usage.window_access(&reported.name)) {
+                    reported.allowed = access.allowed;
+                    reported.refused = access.refused;
+                }
+            }
+            let ceilings = driver
+                .account_ceilings(&live.name)
+                .map(|(window, percent, reading)| {
+                    let reading = reading.filter(|reading| reading.deadline > now);
+                    if let Some(reported) = seen.windows.iter_mut().find(|reported| reported.name == window) {
+                        reported.utilization = reading.map(|reading| reading.used);
+                        reported.resets = reading.map(|reading| reading.resets.0);
+                    } else if let Some(reading) = reading {
+                        // A reading kept across a restart is shown with the time it was taken, where no report named
+                        // the window since.
+                        seen.read_at.get_or_insert(reading.at.0);
+                        let access = reading.provider_access();
+                        seen.windows.push(UsageWindow {
+                            name: window.to_string(),
+                            utilization: Some(reading.used),
+                            resets: Some(reading.resets.0),
+                            allowed: access.allowed,
+                            refused: access.refused,
+                            lapses: reading.lapses,
+                        });
+                    }
+                    AccountCeiling {
+                        window: window.to_string(),
+                        percent,
+                        reading_valid_until: reading.map(|reading| reading.deadline.0),
+                    }
+                })
+                .collect();
+            Account {
+                limited,
+                ceilings,
+                added: live.added.0,
+                login: live.kind == store::AccountKind::Login,
+                open_to_moves: live.open_to_moves,
+                lasts: None,
+                usage: seen,
+                program: live.program,
+                name: live.name,
+            }
         })
         .collect()
 }
@@ -790,17 +865,18 @@ fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
     // default: an account the service has said nothing of is given with no windows, which the page reads as nothing
     // known.
     let usage = usage.cloned().unwrap_or_default();
-    let (windows, read_at) = match usage.seen {
-        Some((at, driver::Said::Windows(windows))) if !windows.is_empty() => (windows, Some(at.0)),
+    let (windows, read_at): (&[driver::Window], _) = match &usage.seen {
+        Some((at, said)) if !said.windows().is_empty() => (said.windows(), Some(at.0)),
         // default: an account the service refused with no window named, or said none of, has none to say, so no reading
         // to date; `limited` says it is at its limit.
-        _ => (Vec::new(), None),
+        _ => (&[], None),
     };
     AccountUsage {
         read_at,
-        windows: (windows.into_iter())
+        windows: windows
+            .iter()
             .map(|window| UsageWindow {
-                name: window.name,
+                name: window.name.clone(),
                 utilization: window.utilization,
                 resets: window.resets.map(|at| at.0),
                 allowed: window.allowed,
@@ -855,6 +931,11 @@ async fn account(State(at): State<Accounted>, body: Bytes) -> Response {
         AccountAsked::SetOpenToMoves { name, open } => {
             (at.handle.set_account_open_to_moves(name, open).await).map(|()| AccountDone::default())
         }
+        AccountAsked::SetUsageCeiling { name, window, percent } => at
+            .handle
+            .set_usage_ceiling(name, window, percent)
+            .await
+            .map(|()| AccountDone::default()),
         AccountAsked::SetMovingOn { on } => (at.handle.set_moving_on(on).await).map(|()| AccountDone::default()),
         AccountAsked::Remove { name } => (at.handle.remove_account(name).await).map(|left| AccountDone {
             not_let_go: left,

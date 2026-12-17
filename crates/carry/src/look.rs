@@ -15,7 +15,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use driver::{Found, Said};
+use driver::Found;
 use service::{Clock, Heard, Network, Outside, SystemClock, Tokens};
 use uuid::Uuid;
 use work::Time;
@@ -355,23 +355,21 @@ fn heard_said(heard: Heard, under: &str, now: Time) -> Looked {
             looked.faults.push(format!("agents: under {under}: {why}{resets}"));
         }
     }
-    match heard.usage {
-        Some(Said::Windows(windows)) => {
-            for window in windows {
-                let used = window.utilization.map(|share| format!("{:.0}% used", share * 100.0));
-                let resets = window
-                    .resets
-                    .map(|resets| format!("resets in {}", minutes(resets, now)));
-                let warned = (!window.allowed).then(|| "the service warns of its limit".to_string());
-                let said: Vec<String> = [used, resets, warned].into_iter().flatten().collect();
-                looked.found.push(format!(
-                    "agents: under {under}: the usage window {}: {}",
-                    window.name,
-                    said.join(", ")
-                ));
-            }
+    if let Some(said) = heard.usage {
+        for window in said.windows() {
+            let used = window.utilization.map(|share| format!("{:.0}% used", share * 100.0));
+            let resets = window
+                .resets
+                .map(|resets| format!("resets in {}", minutes(resets, now)));
+            let warned = (!window.allowed).then(|| "the service warns of its limit".to_string());
+            let said: Vec<String> = [used, resets, warned].into_iter().flatten().collect();
+            looked.found.push(format!(
+                "agents: under {under}: the usage window {}: {}",
+                window.name,
+                said.join(", ")
+            ));
         }
-        Some(Said::Limit { resets }) => {
+        if let Some(resets) = said.refusal() {
             let resets = match resets {
                 Some(resets) => format!(", which resets in {}", minutes(resets, now)),
                 None => String::new(),
@@ -380,7 +378,6 @@ fn heard_said(heard: Heard, under: &str, now: Time) -> Looked {
                 .faults
                 .push(format!("agents: under {under}: the account is at its limit{resets}"));
         }
-        None => {}
     }
     if let Some(why) = heard.not_read {
         looked.faults.push(format!(
@@ -422,7 +419,7 @@ fn copy_files(from: &Path, to: &Path) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use decide::run::Failure;
-    use driver::Window;
+    use driver::{Said, Window};
 
     use super::*;
 
@@ -452,6 +449,7 @@ mod tests {
             refused: false,
         };
         let well = Heard {
+            observations: None,
             found: Found::Well,
             usage: Some(Said::Windows(vec![week, warned])),
             not_read: None,
@@ -469,6 +467,7 @@ mod tests {
             ]
         );
         let down = Heard {
+            observations: None,
             found: Found::Down {
                 failure: Failure::Offline,
                 why: "The network does not reach the agents' service.".to_string(),
@@ -485,6 +484,7 @@ mod tests {
             ["agents: under no account: The network does not reach the agents' service."]
         );
         let limited = Heard {
+            observations: None,
             found: Found::Down {
                 failure: Failure::UsageLimit,
                 why: "You've hit your weekly limit".to_string(),
@@ -506,6 +506,7 @@ mod tests {
             ]
         );
         let unread = Heard {
+            observations: None,
             found: Found::Well,
             usage: None,
             not_read: Some("the app-server gave no answer".to_string()),
@@ -608,6 +609,7 @@ mod tests {
     /// The account of this name, whose credential is a token.
     fn token_account(name: &str) -> service::Account {
         service::Account {
+            addition: None,
             name: name.to_string(),
             kind: store::AccountKind::Token,
             program: "claude".to_string(),
@@ -777,6 +779,7 @@ mod tests {
         let before = walk(&data);
         let temp = tempfile::tempdir().expect("a directory");
         let login = service::Account {
+            addition: None,
             name: "../outside".to_string(),
             kind: store::AccountKind::Login,
             program: "claude".to_string(),
@@ -804,6 +807,7 @@ mod tests {
         let installed = installed(dir.path(), &command);
         let temp = tempfile::tempdir().expect("a directory");
         let account = service::Account {
+            addition: None,
             name: "work".to_string(),
             kind: store::AccountKind::Token,
             program: "codex".to_string(),
@@ -884,6 +888,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("a directory");
         let under = Under {
             account: Account::Named(service::Account {
+                addition: None,
                 name: "plan".to_string(),
                 kind: store::AccountKind::Login,
                 program: "codex".to_string(),

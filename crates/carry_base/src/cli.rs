@@ -421,21 +421,27 @@ impl Calls {
 
 /// What the stream says of the usage of the account, as the engine knows usage.
 pub fn usage(said: program::UsageSaid) -> Said {
+    let windows = |windows: Vec<program::Window>| {
+        windows
+            .into_iter()
+            .map(|window| Window {
+                name: window.name,
+                utilization: window.utilization,
+                resets: window.resets.map(Time),
+                allowed: window.allowed,
+                refused: window.refused,
+                lapses: window.lapses,
+                length: window.length,
+            })
+            .collect()
+    };
     match said {
-        program::UsageSaid::Windows(windows) => Said::Windows(
-            (windows.into_iter())
-                .map(|window| Window {
-                    name: window.name,
-                    utilization: window.utilization,
-                    resets: window.resets.map(Time),
-                    allowed: window.allowed,
-                    refused: window.refused,
-                    lapses: window.lapses,
-                    length: window.length,
-                })
-                .collect(),
-        ),
+        program::UsageSaid::Windows(read) => Said::Windows(windows(read)),
         program::UsageSaid::Limit { resets } => Said::Limit {
+            resets: resets.map(Time),
+        },
+        program::UsageSaid::WindowsAndLimit { windows: read, resets } => Said::WindowsAndLimit {
+            windows: windows(read),
             resets: resets.map(Time),
         },
     }
@@ -592,6 +598,11 @@ impl Stream {
     /// Takes one line of the stream, without its newline, and says whether the line is kept with the round, as the
     /// program's reader says: a line that is not changes nothing of what the stream holds, calls and cost included.
     pub fn line(&mut self, line: &[u8]) -> bool {
+        self.line_with_usage(line, |_| {})
+    }
+
+    /// Takes a line and gives each usage report to its reader as it comes.
+    pub fn line_with_usage(&mut self, line: &[u8], mut observed: impl FnMut(&Said)) -> bool {
         let read = self.reader.line(line);
         if let Some(from) = read.calls_from {
             self.priced
@@ -603,7 +614,9 @@ impl Stream {
                 program::Said::Tool { id, name, on } => self.tools.push((id, name, on)),
                 program::Said::Compacted => self.own.compacted_first |= self.own.count == 0,
                 program::Said::Usage(said) => {
-                    self.usage = Some(usage(said));
+                    let said = usage(said);
+                    observed(&said);
+                    self.usage = Some(said);
                     self.usages += 1;
                 }
                 program::Said::Stop(kind) => {

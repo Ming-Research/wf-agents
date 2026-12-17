@@ -4,11 +4,12 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { read as readDraft, write as writeDraft } from '../../kept';
 import { AsOf, Button, Coded, Meter, Switch } from '../../parts';
 import { useRunouts } from '../../runouts';
 import { useChanges, useReading } from '../../works/source';
 import { useNow } from '../../works/marks';
-import { clock, duration, fullTime, SETTINGS_ACCOUNT_WORDS as WORDS } from '../../works/words';
+import { clock, duration, fullTime, SETTINGS_ACCOUNT_WORDS as WORDS, usageWindowName } from '../../works/words';
 import {
   type AccountAsked,
   type AccountDone,
@@ -21,6 +22,7 @@ import { ViewTable } from '../parts';
 import { message } from './model';
 
 type Account = AccountsPage['accounts'][number];
+const shareNumber = new Intl.NumberFormat('en', { maximumSignificantDigits: 15, useGrouping: false });
 
 /// A name the owner gives an account: small letters, digits and dashes, beginning with a letter or a digit.
 const NAME = /^[a-z0-9][a-z0-9-]*$/;
@@ -45,8 +47,8 @@ const WEEK = 7 * DAY;
 const ENDING = 30 * DAY;
 
 /// The room each column of the accounts takes: the button, the name, the program, what is used, when it resets, whether
-/// the engine may take it at a limit, Remove.
-const SHARES = [7, 12, 9, 20, 22, 13, 17];
+/// the engine may take it at a limit, the usage ceilings, and Remove.
+const SHARES = [7, 12, 8, 16, 17, 12, 11, 17];
 
 /// The room each column of the moves takes: when, from and to, why.
 const MOVE_SHARES = [22, 30, 48];
@@ -230,13 +232,14 @@ export function Accounts() {
           WORDS.resetsHead,
           { head: WORDS.openHead, title: WORDS.openTitle },
           '',
+          '',
         ]}
         shares={SHARES}
         label={WORDS.tableLabel}
       >
         {page.accounts.map((a) => (
           <AccountRow
-            key={a.name}
+            key={`${a.name}:${a.added}`}
             account={a}
             page={page}
             now={now}
@@ -248,6 +251,12 @@ export function Accounts() {
                 ok: true,
                 words: open ? WORDS.openSaid(a.name) : WORDS.closedSaid(a.name),
               }))
+            }
+            onCeiling={(window, percent, saved) =>
+              ask({ kind: 'setUsageCeiling', name: a.name, window, percent }, () => {
+                saved();
+                return { ok: true, words: percent === null ? WORDS.ceilingCleared(window) : WORDS.ceilingSaved(window, percent) };
+              })
             }
             onAsk={(yes) => setAsking(yes ? a.name : null)}
             onRemove={() =>
@@ -291,7 +300,7 @@ export function Accounts() {
                 ))}
               </select>
             </td>
-            <td colSpan={3}>
+            <td colSpan={4}>
               <input
                 id="account-token"
                 className="field mono"
@@ -418,10 +427,13 @@ export function Accounts() {
 function MoveRow({ move: m }: { move: AccountMove }) {
   // default: a move with no account it left from is said in words, `no account`.
   const from = m.from ?? WORDS.noAccount;
+  const until = m.leftResets === null ? null : clock(m.leftResets);
   const why =
     m.by === 'owner'
       ? WORDS.byHand
-      : WORDS.leftAtLimit(from, m.leftResets === null ? null : clock(m.leftResets));
+      : m.leftCeiling === undefined
+        ? WORDS.leftAtLimit(from, until)
+        : WORDS.leftAtCeiling(from, m.leftCeiling.window, m.leftCeiling.percent, until);
   return (
     <tr>
       <td className="mono muted" title={fullTime(m.at)}>
@@ -443,7 +455,7 @@ function MoveRow({ move: m }: { move: AccountMove }) {
 /// how much of its week is used and when that resets; whether it is open to moves, a switch that acts as it is pressed,
 /// and says on pointing, while the engine is to move to no account, that it takes effect once it is; and Remove, which
 /// the account in use has none of.
-function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk, onRemove }: {
+function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk, onRemove, onCeiling }: {
   account: Account;
   page: AccountsPage;
   now: number;
@@ -453,7 +465,9 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
   onOpen: (open: boolean) => void;
   onAsk: (yes: boolean) => void;
   onRemove: () => void;
+  onCeiling: (window: string, percent: number | null, saved: () => void) => void;
 }) {
+  const [showCeilings, setShowCeilings] = useState(false);
   const left = a.lasts === null ? null : a.lasts - now;
   const ending = left !== null && left <= ENDING;
   const facts = page.programs.find((p) => p.name === a.program);
@@ -465,17 +479,29 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
   const useTitle = WORDS.useTitle(a.name);
   // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
   const useHint = busyWhy ?? page.closed ?? useTitle;
+  const limitedUntil = a.limited?.resets == null ? null : clock(a.limited.resets);
+  const limitedWhy = a.limited?.ceiling;
+  const limitHint = limitedWhy === undefined ? WORDS.limitedUntil(limitedUntil)
+    : WORDS.leftAtCeiling(a.name, limitedWhy.window, limitedWhy.percent, limitedUntil);
+  // default: an account with no saved ceilings adds no windows to the list reported by its service.
+  const windowNames = new Set([...a.usage.windows.map((w) => w.name), ...(a.ceilings ?? []).map((c) => c.window)]);
+  const windows = a.usage.windows.map((window) => {
+    const until = a.ceilings?.find((ceiling) => ceiling.window === window.name)?.readingValidUntil;
+    return until !== undefined && until <= now ? { ...window, utilization: null, resets: null } : window;
+  });
+  const current = { ...a, usage: { ...a.usage, windows } };
   return (
+    <>
     <tr>
       <td>
         {mine ? (
-          <Button taken disabled title={WORDS.runsUnder(a.name)}>
+          <Button taken disabled title={a.limited === null ? WORDS.runsUnder(a.name) : limitHint}>
             {WORDS.inUse}
           </Button>
         ) : (
           <Button
             disabled={busy || page.closed !== null || a.limited !== null}
-            title={a.limited !== null ? WORDS.limitedUntil(a.limited.resets === null ? null : clock(a.limited.resets)) : useHint}
+            title={a.limited !== null ? limitHint : useHint}
             onClick={onUse}
           >
             {WORDS.use}
@@ -503,8 +529,8 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
       >
         {a.program}
       </td>
-      <UsedCell account={a} now={now} reported={reported} />
-      <ResetsCell account={a} now={now} />
+      <UsedCell account={current} now={now} reported={reported} />
+      <ResetsCell account={current} now={now} />
       <td>
         <Switch<'on' | 'off'>
           label={WORDS.openLabel(a.name)}
@@ -517,6 +543,13 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
             { value: 'off', name: WORDS.off, title: moveTitle(WORDS.closed(a.name), page.movingOn) },
           ]}
         />
+      </td>
+      <td className="account-ceilings">
+        {windowNames.size !== 0 && (
+          <Button taken={showCeilings} title={WORDS.ceilingsTitle(a.name)} onClick={() => setShowCeilings(!showCeilings)}>
+            {WORDS.ceilings}
+          </Button>
+        )}
       </td>
       <td className="account-end">
         {mine ? null : asking ? (
@@ -545,6 +578,63 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
         )}
       </td>
     </tr>
+    {showCeilings && [...windowNames].map((name) => (
+      <CeilingRow key={name} account={current} name={name} busy={busy} onCeiling={onCeiling} />
+    ))}
+    </>
+  );
+}
+
+function CeilingRow({ account, name, busy, onCeiling }: {
+  account: Account;
+  name: string;
+  busy: boolean;
+  onCeiling: (window: string, percent: number | null, saved: () => void) => void;
+}) {
+  const window = account.usage.windows.find((w) => w.name === name);
+  const saved = account.ceilings?.find((c) => c.window === name)?.percent;
+  const key = `settings-ceiling:${account.name}:${account.added}:${name}`;
+  const [draft, setDraft] = useState(() => readDraft(key));
+  // default: a window without a draft shows the saved value, or an empty field where no ceiling is set.
+  const value = draft ?? (saved === undefined ? '' : String(saved));
+  const percent = Number(value);
+  const valid = value.trim() !== '' && Number.isFinite(percent) && percent >= 0 && percent <= 100;
+  const accepted = () => {
+    setDraft(null);
+    writeDraft(key, null);
+  };
+  const typeCeiling = (typed: string) => {
+    setDraft(typed);
+    writeDraft(key, typed);
+  };
+  const label = WORDS.ceilingLabel(account.name, name);
+  const why = busy ? WORDS.busy : !valid ? WORDS.ceilingRange : percent === saved ? WORDS.ceilingUnchanged : label;
+  const error = account.usage.notRead === null ? account.usage.failed : account.usage.notRead;
+  return (
+    <tr className="account-form account-ceiling-row">
+      <td />
+      <td colSpan={7}>
+        <div className="account-ceiling-controls">
+          <label>
+            {usageWindowName(name)}{' '}
+            <input className="field mono" type="number" min={0} max={100} step="any" value={value}
+              aria-label={label} title={WORDS.ceilingRange} disabled={busy}
+              onChange={(e) => typeCeiling(e.target.value)} />{' %'}
+          </label>
+          <Button disabled={busy || !valid || percent === saved} title={why}
+            onClick={() => onCeiling(name, percent, accepted)}>{WORDS.saveCeiling}</Button>
+          {saved !== undefined && <Button disabled={busy} title={busy ? WORDS.busy : WORDS.clearCeilingTitle(name)}
+            onClick={() => onCeiling(name, null, accepted)}>{WORDS.clearCeiling}</Button>}
+          {window?.utilization == null ? (
+            <span className="muted" title={error === null ? undefined : WORDS.lookFailed(error)}>{WORDS.ceilingUnavailable}</span>
+          ) : !window.lapses ? (
+            <span className="muted">{WORDS.shareUsed(shareNumber.format(window.utilization * 100))}
+              {window.resets !== null && <> · {WORDS.resetSaid(fullTime(window.resets))}</>}
+            </span>
+          ) : null}
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -568,10 +658,10 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
   const runsOut = useRunouts().find((r) => r.account === a.name && r.resets > now && r.runsOut > now);
   // default: a week whose share the service did not say has no share used, and the cell says so in words, never as an empty bar.
   const used = week?.utilization ?? null;
-  const percent = used === null ? null : Math.round(used * 100);
+  const percent = used === null ? null : shareNumber.format(used * 100);
   const limited = a.limited !== null;
   const lines = a.usage.windows.map((w) => {
-    const share = w.utilization === null ? '' : ` ${Math.round(w.utilization * 100)}%`;
+    const share = w.utilization === null ? '' : ` ${shareNumber.format(w.utilization * 100)}%`;
     const resets = w.resets === null ? '' : ` · ${resetsWords(w.resets, now)}`;
     const how = w.refused ? ' · refused' : warned(w) ? ' · warns' : '';
     return `${w.name}${share}${resets}${how}`;

@@ -179,6 +179,11 @@ export interface Outage {
 export type Maker = { kind: 'owner' } | { kind: 'outside'; source: string } | { kind: 'cell'; cell: string };
 
 /// What a work waits for.
+export interface UsageCeilingReason {
+  window: string;
+  percent: string;
+}
+
 export type Waited =
   /// The result of a halt a run rests at: from this person, or from the engine where there is none; made at this time,
   /// and, for a tool that runs as a CI run, the run's link, as the tool says as it goes, and the runner its run, or the
@@ -212,6 +217,8 @@ export type Waited =
   | { kind: 'slot' }
   /// The wait every work shares: the cell's agent's round does not begin until it is over.
   | { kind: 'agents'; outage: Outage }
+  | { kind: 'usageCeiling'; account: string; ceiling: UsageCeilingReason; since: number; until: number }
+  | { kind: 'providerLimit'; account: string; since: number; until: number | null }
   /// The engine was asked to stop at this time, and no new agent round begins until it has started again.
   | { kind: 'stopping'; since: number }
   /// The owner's answer to the latest version of this question, which the cell asked and waits for.

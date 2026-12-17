@@ -70,7 +70,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use decide::{BlockId, CellId, HaltId, Outsider, Pauser, RunId, Seq};
 use driver::history::{FORK_LATER_LIMIT, LaterRounds, LaterRoundsPage};
-use driver::{Asked, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
+use driver::{Asked, CandidateReading, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountKind, EndHow, Item, ItemNumber, Storage, WorkNumber};
@@ -104,6 +104,13 @@ const CHANGES: usize = 256;
 
 pub use engine::GO_ON;
 
+fn observations_of(now: Time, heard: &Heard) -> std::borrow::Cow<'_, [(Time, Said)]> {
+    match &heard.observations {
+        Some(observations) => std::borrow::Cow::Borrowed(observations),
+        None => std::borrow::Cow::Owned(heard.usage.iter().map(|said| (now, said.clone())).collect()),
+    }
+}
+
 /// The loop: the driver, and what carries out what it gives to be done.
 pub struct Service {
     driver: Driver,
@@ -121,6 +128,8 @@ pub struct Service {
     changed: broadcast::Sender<Changed>,
     /// When the driver is to be told the time next, with the timer that will tell the loop so.
     wake: Option<(Wake, tokio::task::AbortHandle)>,
+    /// The next usage expiry has its own timer so an external check cannot delay it.
+    usage_wake: Option<(Time, tokio::task::AbortHandle)>,
     /// The works a keep-warm ping of which is under way: how many are, for each line of the work, and what is to be
     /// done for the work that waits for them, so that nothing runs beside a ping that it must not: no round of the
     /// ping's line, whose session the ping's program is in, and no letting go of what the work holds, as its
@@ -211,12 +220,22 @@ pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
 /// What the owner does to an account: adds it, with what its credential is and the agents' program it is added for,
 /// removes it, takes it as the one the agents run under, or marks it open to moves (the engine may take it at a usage
 /// limit) or closed to them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AccountChange {
-    Add { kind: AccountKind, program: String },
+    Add {
+        kind: AccountKind,
+        program: String,
+        heard: Option<Heard>,
+    },
     Remove,
     Take,
-    OpenToMoves { open: bool },
+    OpenToMoves {
+        open: bool,
+    },
+    UsageCeiling {
+        window: String,
+        percent: Option<f64>,
+    },
 }
 
 /// What the loop takes, one at a time, in the order it came.
@@ -401,13 +420,24 @@ pub enum Message {
         wake: Wake,
         heard: Option<Heard>,
         under: Option<String>,
+        addition: Option<usize>,
         host_reached: Option<bool>,
+    },
+    /// An account's reading or provider restriction has expired.
+    UsageExpired {
+        at: Time,
     },
     /// The agents' service said this of the usage of the account of this name, under which a call it answered was
     /// handed out.
     Usage {
         account: String,
         said: Said,
+    },
+    /// Ordered observations of the account used by a carrier.
+    UsageObserved {
+        account: String,
+        addition: Option<usize>,
+        observations: Vec<(Time, Said)>,
     },
     /// A call of a try of a round, or of a fork, was made under the account of this name, whose program says nothing of
     /// the usage in its stream: the loop reads the usage by the program's own start where it was last heard of long
@@ -419,6 +449,8 @@ pub enum Message {
     /// read, none where the program has no such read for it.
     UsageRead {
         account: String,
+        addition: Option<usize>,
+        at: Time,
         read: ProgramRead,
     },
     /// The owner opens the accounts: a look is taken under each whose usage was last heard of long enough ago, and the
@@ -429,6 +461,7 @@ pub enum Message {
     /// A look under the account of this name, which began at `began`, heard this.
     Looked {
         account: String,
+        addition: Option<usize>,
         began: Time,
         heard: Heard,
     },
@@ -824,6 +857,7 @@ impl Service {
             to,
             changed,
             wake: None,
+            usage_wake: None,
             pinging: BTreeMap::new(),
             held_back: BTreeMap::new(),
             held_events: BTreeMap::new(),
@@ -1282,41 +1316,71 @@ impl Service {
                 wake,
                 heard,
                 under,
+                addition,
                 host_reached,
             } => {
                 if self.wake.as_ref().is_some_and(|(set, _)| *set == wake) {
                     self.wake = None;
                 }
                 let now = self.now()?;
-                // Every check the engine makes under an account is a look at it: what it found is the account's latest, as
-                // an owner's look at the accounts leaves it, and what it said of the usage is taken as the look's.
+                let heard = heard.filter(|_| {
+                    under
+                        .as_ref()
+                        .is_none_or(|name| addition.is_some() && addition == self.driver.accounts().addition(name))
+                });
+                let in_use = self.driver.accounts().in_use().map(str::to_string);
+                let todos = if let (Some(check), Some(heard)) = (&wake.candidate, &heard) {
+                    let (changed, todos) = self
+                        .driver
+                        .candidate_read(
+                            now,
+                            wake.at,
+                            check,
+                            CandidateReading {
+                                found: heard.found.clone(),
+                                reports: &observations_of(now, heard),
+                                not_read: heard.not_read.clone(),
+                            },
+                        )
+                        .map_err(Fault::Driver)?;
+                    accounts |= changed;
+                    todos
+                } else {
+                    accounts |= self.driver.advance_usage(now);
+                    // A check also tells the Settings page what the service said under that account.
+                    let mut found = heard.as_ref().map(|heard| heard.found.clone());
+                    if let (Some(account), Some(heard)) = (&under, &heard) {
+                        accounts |= self.observe_check(now, wake.at, account, heard)?.accounts;
+                        accounts |= self.driver.looked(now, account, &heard.found, None);
+                        accounts |= self.driver.usage_not_read(account, heard.not_read.clone());
+                        found = Some(self.driver.provider_result(account, heard.found.clone()));
+                    }
+                    let check = found.map(|found| driver::Check {
+                        under: under.clone(),
+                        began: wake.at,
+                        found,
+                    });
+                    self.driver.tick(now, check, host_reached).map_err(Fault::Driver)?
+                };
                 if let (Some(account), Some(heard)) = (&under, &heard) {
-                    accounts = self.driver.looked(now, account, &heard.found, heard.usage.clone());
-                    accounts |= self.driver.usage_not_read(account, heard.not_read.clone());
                     let said = self.say_heard(now, account, heard)?;
                     self.observed |= said;
                 }
-                // A check to move to an account is kept as it was taken, and takes the account where it found it well;
-                // it is no time the driver was told.
-                let in_use = self.driver.accounts().in_use().map(str::to_string);
-                let todos = match (&wake.candidate, heard) {
-                    (Some(account), Some(heard)) => self.driver.tick_candidate(now, wake.at, account, heard.found),
-                    (_, heard) => {
-                        // A check began at the time its wake names, never before, whatever came to the works while it
-                        // ran.
-                        let check = heard.map(|heard| driver::Check {
-                            under,
-                            began: wake.at,
-                            found: heard.found,
-                        });
-                        self.driver.tick(now, check, host_reached)
-                    }
-                }
-                .map_err(Fault::Driver)?;
                 // An account the engine took is the pages' to be told.
                 accounts |= self.driver.accounts().in_use() != in_use.as_deref();
                 // What a check to move to an account found is the engine's own state, which no work's record holds.
-                engine |= wake.candidate.is_some();
+                engine = accounts || wake.candidate.is_some();
+                self.hand(now, todos)?;
+            }
+            Message::UsageExpired { at } => {
+                if self.usage_wake.as_ref().is_none_or(|(set, _)| *set != at) {
+                    return Ok(());
+                }
+                self.usage_wake = None;
+                let now = self.now()?;
+                let todos = self.driver.expire_usage(now).map_err(Fault::Driver)?;
+                accounts = true;
+                engine = true;
                 self.hand(now, todos)?;
             }
             Message::Answered { work, run } => {
@@ -1326,34 +1390,88 @@ impl Service {
                 self.hand(now, todos)?;
             }
             Message::Usage { account, said } => {
-                // No record of a work grew, and nothing that decides a work's next step reads it: the accounts are told
-                // again, and the items where the windows that run out before they reset changed with it.
                 let now = self.now()?;
-                if self.driver.heard_usage(now, &account, said) {
-                    self.tell_accounts(now);
+                let usage = self
+                    .driver
+                    .observe_usage(now, &account, &[(now, said)])
+                    .map_err(Fault::Driver)?;
+                accounts = usage.accounts;
+                engine = usage.dispatch;
+                if engine {
+                    let todos = self.driver.tick(now, None, None).map_err(Fault::Driver)?;
+                    self.hand(now, todos)?;
                 }
-                return Ok(());
+            }
+            Message::UsageObserved {
+                account,
+                addition,
+                observations,
+            } => {
+                let now = self.now()?;
+                if addition.is_some() && addition == self.driver.accounts().addition(&account) {
+                    let usage = self
+                        .driver
+                        .observe_usage(now, &account, &observations)
+                        .map_err(Fault::Driver)?;
+                    engine = usage.dispatch;
+                    accounts = usage.accounts;
+                    if engine {
+                        let todos = self.driver.tick(now, None, None).map_err(Fault::Driver)?;
+                        self.hand(now, todos)?;
+                    }
+                }
             }
             Message::UsageDue { account } => {
                 let now = self.now()?;
                 if self.driver.read_due(now, &account)
                     && let Some(checked) = self.account_named(&account)
                 {
-                    let (to, outside) = (self.to.clone(), self.carriers.outside.clone());
+                    let (to, outside, clock) = (self.to.clone(), self.carriers.outside.clone(), self.clock.clone());
+                    let addition = checked.addition;
                     tokio::spawn(async move {
-                        let read = outside.read_usage(checked).await;
+                        let mut read = outside.read_usage(checked).await;
+                        let at = match clock.now() {
+                            Ok(at) => at,
+                            Err(why) => {
+                                read = Some(Err(format!("The usage could not be timed: {why}")));
+                                now
+                            }
+                        };
                         // default: the send fails only where the loop has ended, and no one is left to hear the read.
-                        let _ = to.send(Message::UsageRead { account, read });
+                        let _ = to.send(Message::UsageRead {
+                            account,
+                            addition,
+                            at,
+                            read,
+                        });
                     });
                 }
                 return Ok(());
             }
-            Message::UsageRead { account, read } => {
+            Message::UsageRead {
+                account,
+                addition,
+                at,
+                read,
+            } => {
                 let now = self.now()?;
-                if self.driver.usage_read(now, &account, read) {
-                    self.tell_accounts(now);
+                if addition.is_none() || addition != self.driver.accounts().addition(&account) {
+                    return Ok(());
                 }
-                return Ok(());
+                // default: a failed read supplies no observation, and usage_read keeps its error for Settings.
+                if let Some(Ok(said)) = &read {
+                    let usage = self
+                        .driver
+                        .observe_usage(now, &account, &[(at, said.clone())])
+                        .map_err(Fault::Driver)?;
+                    engine = usage.dispatch;
+                    accounts = usage.accounts;
+                }
+                accounts |= self.driver.usage_read(at, &account, read);
+                if engine {
+                    let todos = self.driver.tick(now, None, None).map_err(Fault::Driver)?;
+                    self.hand(now, todos)?;
+                }
             }
             Message::Look { reply } => {
                 let now = self.now()?;
@@ -1364,11 +1482,13 @@ impl Service {
                         continue;
                     };
                     let (to, outside, account) = (self.to.clone(), self.carriers.outside.clone(), name.clone());
+                    let addition = checked.addition;
                     tokio::spawn(async move {
                         let heard = outside.check(Some(checked)).await;
                         // default: the send fails only where the loop has ended, and no one is left to hear the look.
                         let _ = to.send(Message::Looked {
                             account,
+                            addition,
                             began: now,
                             heard,
                         });
@@ -1381,18 +1501,33 @@ impl Service {
                 let _ = reply.send(Ok(looks));
                 return Ok(());
             }
-            Message::Looked { account, began, heard } => {
+            Message::Looked {
+                account,
+                addition,
+                began,
+                heard,
+            } => {
                 let now = self.now()?;
+                if addition.is_none() || addition != self.driver.accounts().addition(&account) {
+                    return Ok(());
+                }
+                let usage = self.observe_check(now, began, &account, &heard)?;
+                engine = usage.dispatch;
+                accounts = usage.accounts;
                 // A look that finds the account well is a check that does: it ends the account's usage limit, and the
                 // rounds that held begin.
                 let (changed, todos) = (self.driver)
-                    .look_found(now, began, &account, &heard.found, heard.usage.clone())
+                    .look_found(now, began, &account, &heard.found, None)
                     .map_err(Fault::Driver)?;
-                accounts = changed;
+                accounts |= changed;
                 accounts |= self.driver.usage_not_read(&account, heard.not_read.clone());
                 let said = self.say_heard(now, &account, &heard)?;
                 self.observed |= said;
                 self.hand(now, todos)?;
+                if engine {
+                    let todos = self.driver.tick(now, None, None).map_err(Fault::Driver)?;
+                    self.hand(now, todos)?;
+                }
             }
             Message::Along {
                 work,
@@ -1719,17 +1854,32 @@ impl Service {
             Message::Account { name, change, reply } => {
                 let now = self.now()?;
                 let done = match change {
-                    AccountChange::Add {
-                        kind: AccountKind::Login,
-                        program,
-                    } => (self.driver.add_login_account(now, &name, &program)).map(|()| Vec::new()),
-                    AccountChange::Add {
-                        kind: AccountKind::Token,
-                        program,
-                    } => (self.driver.add_account(now, &name, &program)).map(|()| Vec::new()),
+                    AccountChange::Add { kind, program, heard } => {
+                        let added = match kind {
+                            AccountKind::Login => self.driver.add_login_account(now, &name, &program),
+                            AccountKind::Token => self.driver.add_account(now, &name, &program),
+                        };
+                        let mut todos = Vec::new();
+                        if added.is_ok()
+                            && let Some(heard) = heard
+                        {
+                            let usage = self
+                                .driver
+                                .observe_usage(now, &name, &observations_of(now, &heard))
+                                .map_err(Fault::Driver)?;
+                            if usage.dispatch {
+                                todos = self.driver.tick(now, None, None).map_err(Fault::Driver)?;
+                            }
+                            self.driver.usage_not_read(&name, heard.not_read);
+                        }
+                        added.map(|()| todos)
+                    }
                     AccountChange::Remove => self.driver.remove_account(now, &name).map(|()| Vec::new()),
                     AccountChange::Take => self.driver.take_account(now, &name),
                     AccountChange::OpenToMoves { open } => self.driver.set_open_to_moves(now, &name, open),
+                    AccountChange::UsageCeiling { window, percent } => {
+                        self.driver.set_usage_ceiling(now, &name, &window, percent)
+                    }
                 };
                 match done {
                     Ok(todos) => {
@@ -1884,7 +2034,10 @@ impl Service {
     /// about to tell the loop, and tells it, which costs one look at the works more. Where the driver asks for a check
     /// of the outside or a look at the network, it is taken off the loop as the time comes.
     fn set_wake(&mut self) {
-        let wake = self.driver.wake();
+        let expiry = self.driver.usage_expiry();
+        self.set_usage_wake(expiry);
+        // At the same time, expire the usage first and reconsider checks with the new state.
+        let wake = self.driver.wake().filter(|wake| expiry.is_none_or(|at| wake.at < at));
         if self.wake.as_ref().map(|(w, _)| w) == wake.as_ref() {
             return;
         }
@@ -1899,7 +2052,8 @@ impl Service {
         let Some(wake) = wake else {
             return;
         };
-        let after = self.until(wake.at);
+        // Start the timer here so a delay in polling the task does not postpone the wake.
+        let timer = tokio::time::sleep(self.until(wake.at));
         let (to, outside, host) = (
             self.to.clone(),
             self.carriers.outside.clone(),
@@ -1907,11 +2061,16 @@ impl Service {
         );
         // The outside is checked under the account the wake names, to move to it, else the one in use as the time is
         // set: taking another sets it anew.
-        let under = (wake.candidate.clone()).or_else(|| self.driver.accounts().in_use().map(str::to_string));
+        let under = wake
+            .candidate
+            .as_ref()
+            .map(|check| check.account.clone())
+            .or_else(|| self.driver.accounts().in_use().map(str::to_string));
         let checked = under.as_deref().and_then(|name| self.account_named(name));
+        let addition = checked.as_ref().and_then(|account| account.addition);
         let set = wake.clone();
         let timer = tokio::spawn(async move {
-            tokio::time::sleep(after).await;
+            timer.await;
             let heard = match wake.check {
                 true => Some(outside.check(checked).await),
                 false => None,
@@ -1927,21 +2086,47 @@ impl Service {
                 wake,
                 heard,
                 under,
+                addition,
                 host_reached,
             });
         });
         self.wake = Some((set, timer.abort_handle()));
     }
 
+    fn set_usage_wake(&mut self, at: Option<Time>) {
+        if self.usage_wake.as_ref().map(|(set, _)| *set) == at {
+            return;
+        }
+        if let Some((_, timer)) = self.usage_wake.take() {
+            timer.abort();
+        }
+        let Some(at) = at else { return };
+        let timer = tokio::time::sleep(self.until(at));
+        let to = self.to.clone();
+        let task = tokio::spawn(async move {
+            timer.await;
+            // default: the send fails only where nobody is left to hear it.
+            let _ = to.send(Message::UsageExpired { at });
+        });
+        self.usage_wake = Some((at, task.abort_handle()));
+    }
+
     /// The account of this name as the carriers are handed it, with what its credential is as it was added; none where
     /// no account of the name was ever added.
     fn account_named(&self, name: &str) -> Option<Account> {
-        let kind = self.driver.accounts().kind_of(name)?;
-        Some(Account {
-            name: name.to_string(),
-            kind,
-            program: self.driver.accounts().program_of(name)?,
-        })
+        self.driver.accounts().credential_record(name)
+    }
+
+    fn observe_check(
+        &mut self,
+        now: Time,
+        began: Time,
+        account: &str,
+        heard: &Heard,
+    ) -> Result<driver::UsageChange, Fault> {
+        self.driver
+            .observe_check(now, began, account, &heard.found, &observations_of(now, heard))
+            .map_err(Fault::Driver)
     }
 
     /// The account the rounds of the work of this item run under, as the carriers are handed it: the one the item is
@@ -3459,18 +3644,14 @@ impl Handle {
             Err(e) => return Err(Refusal::NotKept(format!("the token could not be kept: {e}"))),
         }
         self.account(
-            name.clone(),
+            name,
             AccountChange::Add {
                 kind: AccountKind::Token,
                 program,
+                heard: Some(heard),
             },
         )
         .await?;
-        if let Some(said) = heard.usage {
-            // default: the usage said by the check is sent to the loop, which fails only where the loop has ended; the
-            // account is already kept.
-            let _ = (self.to).send(Message::Usage { account: name, said });
-        }
         Ok(added)
     }
 
@@ -3522,18 +3703,14 @@ impl Handle {
             }
         };
         self.account(
-            name.clone(),
+            name,
             AccountChange::Add {
                 kind: AccountKind::Login,
                 program,
+                heard: Some(heard),
             },
         )
         .await?;
-        if let Some(said) = heard.usage {
-            // default: the usage said by the check is sent to the loop, which fails only where the loop has ended; the
-            // account is already added.
-            let _ = (self.to).send(Message::Usage { account: name, said });
-        }
         Ok(added)
     }
 
@@ -3559,6 +3736,11 @@ impl Handle {
     /// them: the engine's own state, which holds when it starts again. It is refused where there is no such account.
     pub async fn set_account_open_to_moves(&self, name: String, open: bool) -> Result<(), Refusal> {
         self.account(name, AccountChange::OpenToMoves { open }).await
+    }
+
+    pub async fn set_usage_ceiling(&self, name: String, window: String, percent: Option<f64>) -> Result<(), Refusal> {
+        self.account(name, AccountChange::UsageCeiling { window, percent })
+            .await
     }
 
     /// Removes the account of this name, which is not the one in use, and then lets go of the token of every account
@@ -4127,16 +4309,9 @@ async fn run_fork(
     let sent = to.clone();
     let task = tokio::spawn(async move {
         let forked = agents.fork(fork).await;
-        // default: `if let Ok` only sends the usage of a fork that answered, while a failed fork is returned to the
-        // caller and still gives its events through `fork_events`; the lost sends mean the loop has ended.
-        if let Ok(forked) = &forked
-            && let Some(said) = forked.usage.clone()
-        {
-            // default: the send fails only where the loop has ended, so no one is left to tell.
-            let _ = sent.send(Message::Usage {
-                account: forked.account.clone(),
-                said,
-            });
+        // default: a failed fork has no completed usage report and still gives its events through fork_events.
+        if let Ok(forked) = &forked {
+            carriers::send_usage(&sent, &forked.account, forked.account_addition, forked.usage.clone());
         }
         for event in fork_events(run, round, &forked, teller.recorded()) {
             // default: the send fails only where the loop has ended, so no one is left to tell.
@@ -4384,7 +4559,8 @@ mod tests {
             kept: "/k/7-1.fork.1.answer".to_string(),
             account: "work".to_string(),
             instead: None,
-            usage: None,
+            usage: Vec::new(),
+            account_addition: None,
             left,
         };
         let took = Event::Forked {
@@ -4819,6 +4995,7 @@ mod tests {
                         program: (what == AccountAct::Added).then(|| program.to_string()),
                         taker: AccountTaker::Owner,
                         left_resets: None,
+                        left_ceiling: None,
                     })
                     .expect("the account operation is kept");
             };

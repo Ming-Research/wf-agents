@@ -1111,6 +1111,19 @@ pub enum Waited {
     Slot {},
     /// The wait every work shares: the cell's agent's round does not begin until it is over.
     Agents { outage: Outage },
+    /// The effective ceiling on the account this work uses.
+    UsageCeiling {
+        account: String,
+        ceiling: store::CeilingReason,
+        since: u64,
+        until: u64,
+    },
+    /// The provider reported that this account has reached its usage limit.
+    ProviderLimit {
+        account: String,
+        since: u64,
+        until: Option<u64>,
+    },
     /// The engine was asked to stop at this time, and no new agent round begins until it has started again.
     Stopping { since: u64 },
     /// The owner's answer to the latest version of this question, which the cell asked and waits for.
@@ -4437,7 +4450,35 @@ impl Now {
             };
             outage.filter(|o| o.holds)
         };
-        let shared = |cell: &CellId| holding(cell).is_some();
+        let usage_wait = |cell: &CellId| {
+            let agent = kept.cell(cell).is_some_and(|cell| cell.agent);
+            if !agent {
+                return None;
+            }
+            let account = kept
+                .item
+                .account
+                .as_ref()
+                .map(|pin| pin.account.as_str())
+                .or(outages.in_use.as_deref())?;
+            if holding(cell).is_none()
+                && let Some((since, limit)) = outages.reported_limits.get(account)
+            {
+                return Some(Waited::ProviderLimit {
+                    account: account.to_string(),
+                    since: since.0,
+                    until: limit.resets.map(|at| at.0),
+                });
+            }
+            let hold = outages.ceilings.get(account)?;
+            Some(Waited::UsageCeiling {
+                account: account.to_string(),
+                ceiling: hold.reason.clone(),
+                since: hold.since.0,
+                until: hold.until.0,
+            })
+        };
+        let shared = |cell: &CellId| holding(cell).is_some() || usage_wait(cell).is_some();
         // Held by the stop of the engine, which holds every round while it stands.
         let stopped = |cell: &CellId| {
             (outages.stopping).map(|since| Now::Waits {
@@ -4465,6 +4506,7 @@ impl Now {
             on: holding(cell)
                 .into_iter()
                 .map(|outage| Waited::Agents { outage: outage.clone() })
+                .chain(usage_wait(cell))
                 .collect(),
         };
         Ok(match decision {
@@ -7159,6 +7201,8 @@ pub struct Outages {
     /// The wait of each account an item is pinned to, by its name, where one stands: the wait of its works' rounds,
     /// which the agents' wait above is not.
     pub pinned: BTreeMap<String, Outage>,
+    pub ceilings: BTreeMap<String, driver::CeilingHold>,
+    pub reported_limits: BTreeMap<String, (work::Time, driver::usage::Limited)>,
     /// The account in use, whose wait the works of the items pinned to none or to it share.
     pub in_use: Option<String>,
     /// When the engine was asked to stop, where a stop stands; none where none does.
@@ -7168,14 +7212,18 @@ pub struct Outages {
 impl Outages {
     /// The waits as the driver works them out, each saying whether it holds its rounds now.
     pub(crate) fn of(at_once: &driver::AtOnce) -> Outages {
-        let gate = at_once.gate();
-        let (agents, host) = (gate.holds_agents(), gate.holds_acts());
+        let host = at_once.gate().holds_acts();
         Outages {
-            agents: at_once.agents.as_ref().map(|outage| Outage::of(outage, agents)),
+            agents: at_once
+                .agents
+                .as_ref()
+                .map(|outage| Outage::of(outage, outage.holds_now())),
             host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
             pinned: (at_once.pinned.iter())
                 .map(|(account, outage)| (account.clone(), Outage::of(outage, outage.holds_now())))
                 .collect(),
+            ceilings: at_once.ceilings.clone(),
+            reported_limits: at_once.reported_limits.clone(),
             in_use: at_once.in_use.clone(),
             stopping: at_once.stopping.map(|stop| stop.since.0),
         }
@@ -11177,6 +11225,7 @@ pub(crate) mod tests {
                 at: Time(0),
                 taker: store::AccountTaker::Owner,
                 left_resets: None,
+                left_ceiling: None,
             }],
             &["claude"],
         );
@@ -11511,6 +11560,8 @@ pub(crate) mod tests {
                 agents: None,
                 host: None,
                 pinned: BTreeMap::new(),
+                ceilings: BTreeMap::new(),
+                reported_limits: BTreeMap::new(),
                 in_use: None,
                 stopping,
             };
@@ -11586,6 +11637,8 @@ pub(crate) mod tests {
             agents: None,
             host: None,
             pinned: BTreeMap::new(),
+            ceilings: BTreeMap::new(),
+            reported_limits: BTreeMap::new(),
             in_use: None,
             stopping: None,
         };
@@ -11621,6 +11674,8 @@ pub(crate) mod tests {
             agents: None,
             host: None,
             pinned: BTreeMap::new(),
+            ceilings: BTreeMap::new(),
+            reported_limits: BTreeMap::new(),
             in_use: None,
             stopping: None,
         };
@@ -11660,6 +11715,8 @@ pub(crate) mod tests {
             agents: None,
             host: None,
             pinned: BTreeMap::new(),
+            ceilings: BTreeMap::new(),
+            reported_limits: BTreeMap::new(),
             in_use: None,
             stopping: None,
         };
@@ -11725,6 +11782,8 @@ pub(crate) mod tests {
             agents: None,
             host: None,
             pinned: BTreeMap::new(),
+            ceilings: BTreeMap::new(),
+            reported_limits: BTreeMap::new(),
             in_use: None,
             stopping: None,
         };
@@ -13257,7 +13316,8 @@ pub(crate) mod tests {
             kept: "/k/7-1.fork.1.answer".to_string(),
             account: "work".to_string(),
             instead: None,
-            usage: None,
+            usage: Vec::new(),
+            account_addition: None,
             left: 0,
         };
         let before = decide::entries_read();

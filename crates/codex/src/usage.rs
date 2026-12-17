@@ -155,7 +155,10 @@ pub fn read(output: &[u8], now: u64) -> Result<UsageSaid, String> {
     }
     named.sort_by(|a, b| a.name.cmp(&b.name));
     if permitted == Some(false) && !named.iter().any(|window| window.refused) {
-        return Ok(UsageSaid::Limit { resets: None });
+        return Ok(UsageSaid::WindowsAndLimit {
+            windows: named,
+            resets: None,
+        });
     }
     Ok(UsageSaid::Windows(named))
 }
@@ -269,12 +272,18 @@ mod tests {
         assert!(!refused[1].allowed);
     }
 
-    // The service saying the usage is not let through while no window is full is the account at its limit, with no
-    // window to say it by. Fails where it reads as windows that are all free.
+    // A whole-account refusal and the measured windows both reach the engine when no window accounts for the refusal.
     #[test]
     fn usage_not_let_through_with_no_full_window_is_the_account_at_its_limit() {
         let denied = BOTH.replace("\"ordinaryUsageAllowed\":true", "\"ordinaryUsageAllowed\":false");
-        assert_eq!(read(&printed(&denied), NOW).unwrap(), UsageSaid::Limit { resets: None });
+        let expected = windows(read(&printed(BOTH), NOW).unwrap());
+        assert_eq!(
+            read(&printed(&denied), NOW).unwrap(),
+            UsageSaid::WindowsAndLimit {
+                windows: expected,
+                resets: None
+            }
+        );
     }
 
     // What the answer cannot give says why, and is no usage of nothing: no answer, an error, no rateLimits, no window,

@@ -808,6 +808,42 @@ impl Storage for Failing {
         self.store.keep_account(record)
     }
 
+    fn account_ceilings(&self) -> Result<Vec<(store::CeilingAccountId, store::AccountCeiling)>, store::Fault> {
+        self.store.account_ceilings()
+    }
+
+    fn keep_account_ceiling(
+        &mut self,
+        ceiling: &store::AccountCeiling,
+    ) -> Result<store::CeilingAccountId, store::Fault> {
+        self.store.keep_account_ceiling(ceiling)
+    }
+
+    fn keep_ceiling_reading(
+        &mut self,
+        account: store::CeilingAccountId,
+        window: &str,
+        reading: &store::CeilingReading,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_ceiling_reading(account, window, reading)
+    }
+
+    fn clear_account_ceiling(&mut self, account: &str, window: &str) -> Result<(), store::Fault> {
+        self.store.clear_account_ceiling(account, window)
+    }
+
+    fn retained_provider_limits(&self) -> Result<Vec<store::RetainedProviderLimits>, store::Fault> {
+        self.store.retained_provider_limits()
+    }
+
+    fn keep_retained_provider_limits(
+        &mut self,
+        account: store::CeilingAccountId,
+        refusals: Option<&store::ProviderRefusals>,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_retained_provider_limits(account, refusals)
+    }
+
     fn stops(&self) -> Result<Vec<store::StopRecord>, store::Fault> {
         self.store.stops()
     }
@@ -1128,6 +1164,7 @@ pub fn take_an_account_of(store: &mut Store, program: &str) {
         at: Time(0),
         taker: store::AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     for kept in [
         record(store::AccountAct::Added, Some(store::AccountKind::Token), Some(program)),
@@ -3178,8 +3215,20 @@ impl H {
     /// The driver is told what a check under this account, asked for to move to it and begun at `began`, found, at this
     /// time, which the harness's clock takes on to; gives what is to be done.
     pub fn tick_candidate_begun(&mut self, at: Time, began: Time, account: &str, found: Found) -> Vec<Todo> {
+        let mut check = (self.d().wake().and_then(|wake| wake.candidate)).expect("a check to move is asked for");
+        check.account = account.to_string();
+        self.finish_candidate(at, began, &check, found)
+    }
+
+    pub fn finish_candidate(
+        &mut self,
+        at: Time,
+        began: Time,
+        check: &driver::CandidateCheck,
+        found: Found,
+    ) -> Vec<Todo> {
         self.clock = self.clock.max(at.0);
-        let todos = (self.dm().tick_candidate(at, began, account, found)).expect("the driver takes the check");
+        let todos = (self.dm().tick_candidate(at, began, check, found)).expect("the driver takes the check");
         self.given(&todos);
         if self.checking {
             self.check();

@@ -189,6 +189,7 @@ async fn taking_another_account_while_the_wait_stands_checks_the_outside_at_once
     let added = AccountChange::Add {
         kind: store::AccountKind::Token,
         program: "claude".to_string(),
+        heard: None,
     };
     for change in [added, AccountChange::Take] {
         let (reply, _answer) = oneshot::channel();
@@ -223,6 +224,7 @@ async fn a_check_of_the_wait_under_the_account_in_use_is_a_look_at_it_and_sets_a
     let added = AccountChange::Add {
         kind: store::AccountKind::Token,
         program: "claude".to_string(),
+        heard: None,
     };
     for change in [added, AccountChange::Take] {
         let (reply, _answer) = oneshot::channel();

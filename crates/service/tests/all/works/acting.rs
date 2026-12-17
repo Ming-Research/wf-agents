@@ -206,6 +206,7 @@ async fn the_architect_can_pin_a_new_comparison_item_in_its_add_batch() {
         change: service::AccountChange::Add {
             kind: store::AccountKind::Token,
             program: "claude".to_string(),
+            heard: None,
         },
         reply,
     });

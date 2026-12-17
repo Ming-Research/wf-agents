@@ -13,6 +13,7 @@ import '../../styles/chart.css';
 import '../../styles/system.css';
 import '../../styles/settings.css';
 
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
@@ -20,7 +21,7 @@ import { page as browserPage, userEvent } from 'vitest/browser';
 import { RunoutsProvider } from '../../runouts';
 import { type Source, SourceContext, sourceOf } from '../../works/source';
 import type { Engine, Runout } from '../../works-api';
-import { type ProjectSettings, type SettingsPage, type SystemSource, SystemSourceContext } from '../api';
+import { type AccountAsked, type ProjectSettings, type SettingsPage, type SystemSource, SystemSourceContext } from '../api';
 import {
   fixtureAccounts,
   fixtureProjects,
@@ -68,6 +69,7 @@ async function drawn(
   width: number,
   settings: SettingsPage = fixtureSettings(),
   runouts: Runout[] = [],
+  accounts?: Pick<SystemSource, 'loadAccounts' | 'account'>,
 ): Promise<HTMLElement> {
   await browserPage.viewport(width, 800);
   const source: SystemSource = {
@@ -80,6 +82,7 @@ async function drawn(
     loadAccounts: async () => fixtureAccounts(),
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
+    ...accounts,
   };
   const works: Source = { ...sourceOf(''), changes: () => () => undefined, loadEngine: async () => ENGINE };
   const view = column();
@@ -138,6 +141,56 @@ function manyProjects(count: number): ProjectSettings[] {
 }
 
 describe('the Settings view', () => {
+  it('sets, edits, and clears a weekly usage ceiling beside the measured account usage', async () => {
+    let percent: number | null = null;
+    const changes: AccountAsked[] = [];
+    const view = await drawn(1024, fixtureSettings(), [], {
+      loadAccounts: async () => {
+        const accounts = fixtureAccounts();
+        const work = accounts.accounts[0];
+        work.usage.windows.find((window) => window.name === 'seven_day')!.utilization = 0.8999;
+        if (percent !== null) work.ceilings = [{ window: 'seven_day', percent }];
+        return accounts;
+      },
+      account: async (asked) => {
+        changes.push(asked);
+        if (asked.kind === 'setUsageCeiling') percent = asked.percent;
+        return { atLimit: false, resets: null, notLetGo: null };
+      },
+    });
+    const opener = () => view.querySelector<HTMLButtonElement>('button[title="Set or clear the usage ceilings for work"]');
+    await expect.poll(opener, { interval: 5 }).not.toBeNull();
+    const control = opener()!;
+    control.scrollIntoView({ block: 'nearest' });
+    const room = control.closest('td')!.getBoundingClientRect();
+    const at = control.getBoundingClientRect();
+    expect(at.width).toBeGreaterThan(0);
+    expect(at.left).toBeGreaterThanOrEqual(room.left - 0.5);
+    expect(at.right).toBeLessThanOrEqual(room.right + 0.5);
+    expect(control.contains(document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2))).toBe(true);
+    flushSync(() => control.click());
+
+    const input = boxOf<HTMLInputElement>(view, 'work weekly ceiling in percent');
+    const editor = input.closest('tr')!;
+    const save = editor.querySelector<HTMLButtonElement>('button')!;
+    const clear = () => editor.querySelector<HTMLButtonElement>('button[title="Remove the weekly ceiling"]');
+    const account = control.closest('tr')!;
+    const reset = account.children[4].getAttribute('title');
+    expect(reset).toMatch(/^Resets /);
+    expect(input.value).toBe('');
+    for (const value of ['90', '92']) {
+      flushSync(() => typed(input, value));
+      expect(save.disabled).toBe(false);
+      flushSync(() => save.click());
+      await expect.poll(() => [input.value, clear()?.disabled, save.disabled], { interval: 5 }).toEqual([value, false, true]);
+    }
+    flushSync(() => clear()!.click());
+    await expect.poll(() => [input.value, clear()], { interval: 5 }).toEqual(['', null]);
+    expect(changes).toEqual([90, 92, null].map((percent) => ({ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent })));
+    expect(account.children[3].querySelector('.num')?.textContent).toBe('89.99%');
+    expect(account.children[4].getAttribute('title')).toBe(reset);
+  });
+
   it('has its five sections in order, the accounts saying that they take effect at once', async () => {
     const page = await drawn(1280);
     expect([...page.querySelectorAll('h3.panel-part-label')].map((h) => h.textContent)).toEqual([

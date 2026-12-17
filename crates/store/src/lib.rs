@@ -58,6 +58,7 @@
 #[macro_use]
 extern crate test_support;
 
+mod account_ceilings;
 mod backups;
 pub mod before_migration;
 mod declarations;
@@ -342,6 +343,120 @@ pub struct AccountRecord {
     /// For an account the engine took, when the usage limit of the account it left resets, where that was said; none
     /// otherwise.
     pub left_resets: Option<Time>,
+    /// The owner's ceiling that prompted an automatic move, when applicable.
+    pub left_ceiling: Option<CeilingReason>,
+}
+
+/// The owner-set ceiling that held an account when it was left.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CeilingReason {
+    pub window: String,
+    pub percent: String,
+}
+
+/// A saved ceiling and the measurement that the installation can still use after reopening.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccountCeiling {
+    pub account: String,
+    pub window: String,
+    pub percent: f64,
+    pub reading: Option<CeilingReading>,
+}
+
+/// The account addition that owns a ceiling or a provider limit retained after a clear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CeilingAccountId(i64);
+
+/// A valid measurement and the deadline established for its cycle.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CeilingReading {
+    pub at: Time,
+    pub used: f64,
+    pub resets: Time,
+    pub deadline: Time,
+    pub length: Option<u64>,
+    pub lapses: bool,
+    pub allowed: bool,
+    pub refused: bool,
+    /// A later word on access can change it without measuring usage again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<WindowAccess>,
+    /// The account-wide access reported with this window or its later confirmed recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole_account: Option<WholeAccountAccess>,
+    /// Reports that let calls through, each with the windows it covered together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permitted: Vec<UsageCoverage>,
+    /// When the latest successful short request began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served: Option<Time>,
+}
+
+impl CeilingReading {
+    pub fn provider_access(&self) -> WindowAccess {
+        // default: without a separate word on access, the measurement itself said how the window was served.
+        self.access.unwrap_or(WindowAccess {
+            at: self.at,
+            resets: Some(self.resets),
+            allowed: self.allowed,
+            refused: self.refused,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WindowAccess {
+    pub at: Time,
+    pub resets: Option<Time>,
+    pub allowed: bool,
+    pub refused: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WholeAccountAccess {
+    pub at: Time,
+    pub windows: Vec<String>,
+    pub state: WholeAccountState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum WholeAccountState {
+    Refused { resets: Option<Time> },
+    RequestRefused { resets: Option<Time> },
+    Allowed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UsageCoverage {
+    pub at: Time,
+    pub windows: Vec<String>,
+}
+
+/// The provider limits already holding dispatch when the owner cleared the last ceiling.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProviderRefusals {
+    pub windows: BTreeMap<String, WindowAccess>,
+    pub whole_account: Option<WholeAccountAccess>,
+}
+
+impl ProviderRefusals {
+    pub fn is_empty(&self) -> bool {
+        self.windows.is_empty() && self.whole_account.is_none()
+    }
+
+    pub fn contains(&self, window: Option<&str>) -> bool {
+        match window {
+            Some(window) => self.windows.contains_key(window),
+            None => self.whole_account.is_some(),
+        }
+    }
+}
+
+pub struct RetainedProviderLimits {
+    pub name: String,
+    pub addition: CeilingAccountId,
+    pub refusals: ProviderRefusals,
 }
 
 /// Who took an account as the one the agents run under.
@@ -709,6 +824,27 @@ pub trait Storage {
 
     /// Keeps that an account was added, removed or taken. Whether it may be is not the store's to judge.
     fn keep_account(&mut self, record: &AccountRecord) -> Result<(), Fault>;
+
+    fn account_ceilings(&self) -> Result<Vec<(CeilingAccountId, AccountCeiling)>, Fault>;
+
+    fn keep_account_ceiling(&mut self, ceiling: &AccountCeiling) -> Result<CeilingAccountId, Fault>;
+
+    fn keep_ceiling_reading(
+        &mut self,
+        account: CeilingAccountId,
+        window: &str,
+        reading: &CeilingReading,
+    ) -> Result<(), Fault>;
+
+    fn clear_account_ceiling(&mut self, account: &str, window: &str) -> Result<(), Fault>;
+
+    fn retained_provider_limits(&self) -> Result<Vec<RetainedProviderLimits>, Fault>;
+
+    fn keep_retained_provider_limits(
+        &mut self,
+        account: CeilingAccountId,
+        refusals: Option<&ProviderRefusals>,
+    ) -> Result<(), Fault>;
 
     /// Every stop of the engine asked for, and every start after one, in the order they were kept; none in a store
     /// that never kept one.
@@ -1208,6 +1344,8 @@ impl Store {
         }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         bring(&tx, known, None)?;
+        account_ceilings::read(&tx)?;
+        account_ceilings::retained(&tx)?;
         tx.commit()?;
         Ok(Store {
             db,
@@ -1509,7 +1647,7 @@ impl Storage for Store {
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {
         let mut query = cached(
             &self.db,
-            "SELECT name, what, time, taker, left_resets, kind, program FROM accounts ORDER BY n",
+            "SELECT name, what, time, taker, left_resets, kind, program, left_ceiling FROM accounts ORDER BY n",
         )?;
         let rows = query.query_map([], |row| {
             Ok((
@@ -1520,11 +1658,12 @@ impl Storage for Store {
                 row.get::<_, Option<u64>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })?;
         let mut records = Vec::new();
         for row in rows {
-            let (name, what, time, taker, left_resets, kind, program) = row?;
+            let (name, what, time, taker, left_resets, kind, program, left_ceiling) = row?;
             records.push(AccountRecord {
                 name,
                 what: tables::from_name("accounts", what)?,
@@ -1533,6 +1672,10 @@ impl Storage for Store {
                 at: Time(time),
                 taker: tables::from_name("accounts", taker)?,
                 left_resets: left_resets.map(Time),
+                left_ceiling: left_ceiling
+                    .as_deref()
+                    .map(|text| tables::parse("accounts", text))
+                    .transpose()?,
             });
         }
         Ok(records)
@@ -1546,11 +1689,16 @@ impl Storage for Store {
             .as_ref()
             .map(|kind| tables::name("accounts", kind))
             .transpose()?;
+        let left_ceiling = record
+            .left_ceiling
+            .as_ref()
+            .map(|why| tables::json("accounts", why))
+            .transpose()?;
         self.write(|db| {
             execute(
                 db,
-                "INSERT INTO accounts (name, what, time, taker, left_resets, kind, program) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO accounts (name, what, time, taker, left_resets, kind, program, left_ceiling) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 rusqlite::params![
                     record.name,
                     what,
@@ -1558,11 +1706,48 @@ impl Storage for Store {
                     taker,
                     record.left_resets.map(|t| t.0),
                     kind,
-                    record.program
+                    record.program,
+                    left_ceiling
                 ],
             )?;
+            if record.what == AccountAct::Removed {
+                account_ceilings::removed(db, &record.name)?;
+            }
             Ok(())
         })
+    }
+
+    fn account_ceilings(&self) -> Result<Vec<(CeilingAccountId, AccountCeiling)>, Fault> {
+        account_ceilings::read(&self.db)
+    }
+
+    fn keep_account_ceiling(&mut self, ceiling: &AccountCeiling) -> Result<CeilingAccountId, Fault> {
+        self.write(|db| account_ceilings::set(db, ceiling))
+    }
+
+    fn keep_ceiling_reading(
+        &mut self,
+        account: CeilingAccountId,
+        window: &str,
+        reading: &CeilingReading,
+    ) -> Result<(), Fault> {
+        self.write(|db| account_ceilings::remember(db, account, window, reading))
+    }
+
+    fn clear_account_ceiling(&mut self, account: &str, window: &str) -> Result<(), Fault> {
+        self.write(|db| account_ceilings::clear(db, account, window))
+    }
+
+    fn retained_provider_limits(&self) -> Result<Vec<RetainedProviderLimits>, Fault> {
+        account_ceilings::retained(&self.db)
+    }
+
+    fn keep_retained_provider_limits(
+        &mut self,
+        account: CeilingAccountId,
+        refusals: Option<&ProviderRefusals>,
+    ) -> Result<(), Fault> {
+        self.write(|db| account_ceilings::keep_retained(db, account, refusals))
     }
 
     fn stops(&self) -> Result<Vec<StopRecord>, Fault> {

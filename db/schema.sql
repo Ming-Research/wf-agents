@@ -599,7 +599,8 @@ CREATE TABLE stops (
 -- It is the installation's, not a work's, and it is the engine's own state and no setting, so that a change takes
 -- effect at once. `taker` says who took the account, the owner or the engine, which takes one only at a usage limit
 -- where the owner has switched that on; `left_resets` is, for an account the engine took, when the usage limit of the
--- account it left resets, where that was said.
+-- account it left resets, where that was said; `left_ceiling` names the window and percentage when that limit was
+-- set by the owner.
 CREATE TABLE accounts (
     n INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -609,9 +610,36 @@ CREATE TABLE accounts (
     left_resets INTEGER,
     kind TEXT CHECK (kind IN ('Token', 'Login')),
     program TEXT CHECK (program <> ''),
+    left_ceiling TEXT,
     CHECK ((what = 'Added') = (kind IS NOT NULL)),
     CHECK ((what = 'Added') = (program IS NOT NULL))
 );
+
+-- Each change to an owner's ceiling, keyed to the row that added the account and the provider's window name.
+-- A null percentage clears the ceiling.
+CREATE TABLE account_usage_ceiling_edits (
+    n INTEGER PRIMARY KEY,
+    account INTEGER NOT NULL REFERENCES accounts(n),
+    window TEXT NOT NULL CHECK (window <> ''),
+    percent REAL CHECK (percent >= 0 AND percent <= 100)
+) STRICT;
+
+-- The active edit and last valid reading of each configured window, including its established deadline.
+-- Hidden from agents.
+CREATE TABLE account_usage_ceilings (
+    account INTEGER NOT NULL REFERENCES accounts(n),
+    window TEXT NOT NULL CHECK (window <> ''),
+    edit INTEGER NOT NULL REFERENCES account_usage_ceiling_edits(n),
+    reading TEXT,
+    PRIMARY KEY (account, window)
+) STRICT;
+
+-- Provider limits still holding an account when its last ceiling was cleared. One private cache row per addition.
+-- Hidden from agents.
+CREATE TABLE account_retained_provider_limits (
+    account INTEGER PRIMARY KEY REFERENCES accounts(n),
+    limits TEXT NOT NULL
+) STRICT;
 
 -- The slots of `project`, which bound how many rounds of agents of its works go on at once, were set to this number at
 -- `time`, as the engine started with them or the owner changed them, `n` counting from one: the latest row of a project

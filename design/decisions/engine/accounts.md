@@ -50,17 +50,21 @@ The engine judges an account's weekly window by its own pace; the console tells 
 - rejected: an agent proposed telling only the project's architect and the assistant, by the existing waiting list, with nothing new on the owner's page; the architect rejected it for the owner, because the owner would learn only if they were told, which is the gap this item is about.
 
 ### decision an-account-the-owner-took-is-checked-before-its-limit-is-read
-An account the owner takes is checked at once by a short request, whatever its record of a usage limit says, and the engine moves off it only after that check.
+An account the owner takes is checked at once by a short request where its provider limit stands, and the engine moves off it for that limit only after the check.
 - replaced: Holding the rounds of an account the owner took back to the reset its usage limit's record said was on main; the owner changed it, because the owner can reset an account before the reset its record says, and the engine then held every round to a reset that no longer stood.
 
 ### decision the-engine-moves-to-the-account-whose-usage-resets-first
-Where the engine moves at a usage limit, it checks every other account open to moves and takes, of those found able to run, the one whose usage resets first, since an unused quota lapses at its reset.
+When moving at a limit, the engine checks other accounts open to moves that are free of a ceiling hold and takes the one found able to run whose usage resets first.
 - replaced: Taking the first account added that a check found able to run was on main; the owner changed it, because an account's unused quota lapses at its reset, so the account that resets first is the one to use first.
 - replaced: Moving among every other account, with no word of the account's own, was on main; the owner changed it, because each account carries a mark, set on the page, that says whether the engine may move to it when usage runs out.
 - rejected: an agent proposed moving only among the accounts of the in-use account's program, leaving a change of program to the owner's Use; the owner rejected it, because works then wait while another program's account is free, and one rule needs no new switch.
 - rejected: an agent proposed an order of the accounts in the installation's settings, with an account kept for another use last; the owner rejected it, because an unused quota lapses at its reset, so the account that resets first is used first, and no new setting is to be added.
 
 ### decision an-account-found-able-to-run-ends-its-usage-limit-for-every-work
-A check that finds an account able to run, a look as the owner opens the accounts included, ends at once the usage limit it met before the check began, so every work's round begins and none waits.
+A check that finds an account able to run ends the provider limit it met before the check began for every work, while each owner-set ceiling still applies to the current reading.
 - replaced: Letting one round go first after such a check, every other round waiting for it to come back, was on main; the owner changed it, because a round takes ten to twenty minutes and one of sixteen slots was used while over a hundred works could begin.
 - rejected: an agent proposed ending the limit only at the check as the owner takes the account; the owner rejected it, because one rule has no special case, and after the engine moved accounts only one round would go and the same wait would stay.
+
+### decision a-usage-ceiling-keeps-the-current-reading-across-restarts
+The engine keeps the latest valid reading of each window with an owner-set ceiling and uses it after restart until a valid reading supersedes it or its cycle expires.
+- rejected: an agent proposed checking each capped account before its first dispatch after a restart; the architect rejected it for the owner, because it adds a request and a wait, and on failure loses the basis for a hold already in force.

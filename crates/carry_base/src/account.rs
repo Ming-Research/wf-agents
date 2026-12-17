@@ -544,6 +544,7 @@ mod tests {
     /// The account of this name whose credential is of this kind.
     fn account(name: &str, kind: AccountKind) -> Account {
         Account {
+            addition: None,
             name: name.to_string(),
             kind,
             program: "codex".to_string(),

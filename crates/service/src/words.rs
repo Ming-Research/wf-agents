@@ -179,6 +179,7 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
             format!("an account named {name} is added already, for {program}: give the new one another name")
         }
         Failed::NoSuchAccount(name) => format!("there is no account named {name}"),
+        Failed::UsageCeiling(why) => why.clone(),
         Failed::ProgramCannotRun { name, program } => format!(
             "{name} was added for {program}, which the settings give no table [agents.programs.{program}]: no round \
              would run under it, so it is not taken; write the table in the settings first"

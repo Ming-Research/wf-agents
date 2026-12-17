@@ -1416,7 +1416,7 @@ async fn output_with(
     limit: Duration,
     pace: Pace,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, stdin, limit, pace, None).await
+    output_ended_by(command, stdin, limit, pace, None, None).await
 }
 
 /// Whether a line of a program's standard output, without its line break, is the answer a program is read until.
@@ -1435,7 +1435,17 @@ pub(crate) async fn output_until(
     limit: Duration,
     answered: Answered<'_>,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, stdin, limit, PACE, Some(answered)).await
+    output_ended_by(command, stdin, limit, PACE, Some(answered), None).await
+}
+
+/// Runs a short command and gives its stdout lines to the reader without keeping a second copy of them.
+pub(crate) async fn output_given_with_lines(
+    command: Command,
+    stdin: &[u8],
+    limit: Duration,
+    lines: Lines<'_>,
+) -> Result<std::process::Output, Unrun> {
+    output_ended_by(command, stdin, limit, PACE, None, Some(lines)).await
 }
 
 /// Runs the program, to its end or, where `answered` is given, until a line of its output is the answer, as
@@ -1446,6 +1456,7 @@ async fn output_ended_by(
     limit: Duration,
     pace: Pace,
     answered: Option<Answered<'_>>,
+    mut lines: Option<Lines<'_>>,
 ) -> Result<std::process::Output, Unrun> {
     let program = crate::programs::named(command.as_std().get_program());
     let piped = !stdin.is_empty() || answered.is_some();
@@ -1464,12 +1475,18 @@ async fn output_ended_by(
     let told = tokio::sync::Notify::new();
     let mut printed = Vec::new();
     let mut answer_seen = false;
+    let stream = lines.is_some() || answered.is_some();
     let mut each = |line: &[u8]| {
         if answer_seen {
             return;
         }
-        printed.extend_from_slice(line);
-        printed.push(b'\n');
+        if let Some(lines) = &mut lines {
+            lines(line);
+        }
+        if answered.is_some() {
+            printed.extend_from_slice(line);
+            printed.push(b'\n');
+        }
         if answered.is_some_and(|answered| answered(line.trim_ascii_end())) {
             answer_seen = true;
             told.notify_one();
@@ -1478,7 +1495,7 @@ async fn output_ended_by(
     let mut pipes = Pipes::of(
         &mut child,
         piped.then(|| stdin.to_vec()),
-        answered.map(|_| &mut each as Lines<'_>),
+        stream.then_some(&mut each as Lines<'_>),
     );
     pipes.keep_input = answered.is_some();
     let ended = async {

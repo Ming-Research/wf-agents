@@ -17,10 +17,12 @@
 //! reading that says what the last said is told to them at most once in [`LOOK_AFTER_MS`], so that a call's report of the
 //! same usage does not make every page read the accounts again, and the time they show is never older than that.
 //!
-//! What it says is kept only in memory, as where a round stands is ([`crate::along`]), and nothing that decides what a
-//! work does reads it but the engine's choice of the account to move to at a usage limit, by when the window a quota
-//! lapses at resets ([`Usages::resets_of`]). Lost in a stop, it is said again at the next call under the account, or
-//! the next look or read, and every account is checked again before one is moved to, which says it. Whether a window
+//! Provider access is tracked by window and observation time. A configured window's current reading carries its
+//! access across a restart. Other usage is kept in memory, as where a round stands is ([`crate::along`]).
+//! A reported refusal can hold dispatch while the account has an owner's ceiling. A refusal already holding dispatch
+//! stays in force after the last ceiling is cleared, until it expires or the provider confirms recovery. For an
+//! account that has never had a ceiling, reports update its usage, and round waits govern dispatch. The engine ranks
+//! eligible accounts by the reset of the window in which unused quota lapses ([`Usages::resets_of`]). Whether a window
 //! runs out before it resets ([`crate::runout`]) is worked out from the account's latest reading, as
 //! [`crate::Driver::runouts`] gives it, and kept nowhere: the browser keeps which cycles it told the owner of. What a look
 //! found of the outside, that it was well, is no usage: the driver takes it as it takes any check's, and it ends
@@ -28,6 +30,10 @@
 
 use std::collections::BTreeMap;
 
+use store::{
+    CeilingAccountId, CeilingReading, ProviderRefusals, RetainedProviderLimits, UsageCoverage, WholeAccountAccess,
+    WholeAccountState, WindowAccess,
+};
 use work::Time;
 
 use crate::Found;
@@ -72,6 +78,31 @@ pub enum Said {
     /// It refused the account's calls and named no window: the account is at its limit, which resets then, where it
     /// said.
     Limit { resets: Option<Time> },
+    /// A whole-account limit and the measured windows reported alongside it.
+    WindowsAndLimit { windows: Vec<Window>, resets: Option<Time> },
+}
+
+impl Said {
+    pub fn windows(&self) -> &[Window] {
+        match self {
+            Self::Windows(windows) | Self::WindowsAndLimit { windows, .. } => windows,
+            Self::Limit { .. } => &[],
+        }
+    }
+
+    pub fn refusal(&self) -> Option<Option<Time>> {
+        match self {
+            Self::Limit { resets } | Self::WindowsAndLimit { resets, .. } => Some(*resets),
+            Self::Windows(_) => None,
+        }
+    }
+
+    pub fn with_refusal(self, resets: Option<Time>) -> Self {
+        match self {
+            Self::Windows(windows) | Self::WindowsAndLimit { windows, .. } => Self::WindowsAndLimit { windows, resets },
+            Self::Limit { .. } => Self::Limit { resets },
+        }
+    }
 }
 
 /// What is known of an account's usage.
@@ -98,13 +129,36 @@ pub struct Usage {
     /// How that look failed, where it did, as the failure of the round it stands for is told apart: with `failed`,
     /// which says why in words.
     pub failure: Option<decide::run::Failure>,
+    /// Latest observation time and usable reset of each window in which unused quota lapses.
+    quota_resets: BTreeMap<String, (Time, Time)>,
+    access: BTreeMap<String, WindowAccess>,
+    whole: Option<WholeAccountAccess>,
+    whole_heard: Option<Time>,
+    permitted: Vec<UsageCoverage>,
+    served: Option<Time>,
+    /// The limits already holding dispatch when the owner cleared the last ceiling.
+    retained: Option<Retained>,
+    /// The manual take that still needs a short request under this account.
+    pub(crate) recheck_after_take: Option<Time>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Retained {
+    pub addition: CeilingAccountId,
+    pub refusals: ProviderRefusals,
+}
+
+struct Restriction<'a> {
+    window: Option<&'a str>,
+    at: Time,
+    resets: Option<Time>,
 }
 
 impl Usage {
     /// When the account's usage was last heard of, by a call that said it, a look that ended or a read that did.
     fn last(&self) -> Option<Time> {
         let seen = self.seen.as_ref().map(|(at, _)| *at);
-        seen.max(self.looked).max(self.read)
+        seen.max(self.looked).max(self.read).max(self.whole_heard)
     }
 
     /// Whether a look or a read is due at `now`: the usage was last heard of more than [`LOOK_AFTER_MS`] before, or
@@ -113,6 +167,122 @@ impl Usage {
         let stale = self.last().is_none_or(|at| now.0.saturating_sub(at.0) > LOOK_AFTER_MS);
         stale && !self.looking
     }
+
+    pub fn window_access(&self, name: &str) -> Option<WindowAccess> {
+        self.access.get(name).copied()
+    }
+
+    /// Keeps the provider's answers with a measurement without changing its observation time.
+    pub(crate) fn keep_access(&self, name: &str, reading: &mut CeilingReading) {
+        reading.access = self
+            .window_access(name)
+            .filter(|access| *access != reading.provider_access())
+            .or(reading.access);
+        reading.whole_account = self
+            .whole
+            .as_ref()
+            .filter(|whole| whole.windows.iter().any(|window| window == name))
+            .cloned();
+        reading.permitted = self
+            .permitted
+            .iter()
+            .filter(|report| report.windows.iter().any(|window| window == name))
+            .cloned()
+            .collect();
+        reading.served = self.served;
+    }
+
+    fn remember_permission(&mut self, report: UsageCoverage) {
+        // Only reports that cover different windows, or add a newer observation, can answer a later refusal.
+        if self
+            .permitted
+            .iter()
+            .any(|previous| previous.at >= report.at && covers(&previous.windows, &report.windows))
+        {
+            return;
+        }
+        self.permitted
+            .retain(|previous| previous.at > report.at || !covers(&report.windows, &previous.windows));
+        self.permitted.push(report);
+    }
+
+    fn restrictions(&self) -> impl Iterator<Item = Restriction<'_>> {
+        self.access
+            .iter()
+            .filter(|(_, access)| access.refused)
+            .map(|(window, access)| Restriction {
+                window: Some(window),
+                at: access.at,
+                resets: access.resets,
+            })
+            .chain(self.whole.as_ref().and_then(|report| match report.state {
+                WholeAccountState::Refused { resets } | WholeAccountState::RequestRefused { resets } => {
+                    Some(Restriction {
+                        window: None,
+                        at: report.at,
+                        resets,
+                    })
+                }
+                WholeAccountState::Allowed => None,
+            }))
+            .filter(|limit| self.served.is_none_or(|served| limit.at >= served))
+    }
+
+    fn dispatch_restrictions(&self, capped: bool) -> impl Iterator<Item = Restriction<'_>> {
+        self.restrictions().filter(move |limit| {
+            capped
+                || self
+                    .retained
+                    .as_ref()
+                    .is_some_and(|retained| retained.refusals.contains(limit.window))
+        })
+    }
+
+    fn active_refusals(&self, now: Time, keep: impl Fn(Option<&str>) -> bool) -> ProviderRefusals {
+        let mut refusals = ProviderRefusals::default();
+        for limit in self
+            .restrictions()
+            .filter(|limit| limit.resets.is_none_or(|at| at > now) && keep(limit.window))
+        {
+            if let Some(window) = limit.window {
+                refusals.windows.insert(window.to_string(), self.access[window]);
+            } else {
+                refusals.whole_account = self.whole.clone();
+            }
+        }
+        refusals
+    }
+
+    pub(crate) fn limited_at(&self, now: Time) -> Option<(Time, Limited)> {
+        limit_at(now, self.restrictions())
+    }
+
+    pub(crate) fn dispatch_limit(&self, now: Time, capped: bool) -> Option<(Time, Limited)> {
+        limit_at(now, self.dispatch_restrictions(capped))
+    }
+}
+
+fn limit_at<'a>(now: Time, restrictions: impl Iterator<Item = Restriction<'a>>) -> Option<(Time, Limited)> {
+    restrictions
+        .filter(|limit| limit.resets.is_none_or(|at| at > now))
+        .fold(
+            None,
+            |previous: Option<(Time, Limited)>, Restriction { at, resets, .. }| {
+                Some(match previous {
+                    Some((began, limit)) => (
+                        began.max(at),
+                        Limited {
+                            resets: limit.resets.max(resets),
+                        },
+                    ),
+                    None => (at, Limited { resets }),
+                })
+            },
+        )
+}
+
+fn covers(reported: &[String], windows: &[String]) -> bool {
+    !windows.is_empty() && windows.iter().all(|window| reported.contains(window))
 }
 
 /// That an account cannot run now, and until when: the latest reset among the limits that stand, where any says one.
@@ -128,25 +298,20 @@ pub struct Limited {
 /// not held by that record. A window the service lets calls through in with a warning is no limit.
 pub fn limited(limit: Option<LatestLimit>, usage: Option<&Usage>, now: Time) -> Option<Limited> {
     let standing = |resets: Option<Time>| resets.is_none_or(|resets| resets > now);
-    let seen = usage.and_then(|usage| usage.seen.as_ref());
-    let mut resets: Vec<Option<Time>> = Vec::new();
-    match seen.map(|(_, said)| said) {
-        Some(Said::Windows(windows)) => (windows.iter())
-            .filter(|window| window.refused && standing(window.resets))
-            .for_each(|window| resets.push(window.resets)),
-        Some(Said::Limit { resets: said }) if standing(*said) => resets.push(*said),
-        _ => {}
+    let provider = usage.and_then(|usage| usage.limited_at(now)).map(|(_, limit)| limit);
+    let round = limit.filter(|limit| {
+        let spoken_since = usage.is_some_and(|usage| {
+            usage.seen.as_ref().is_some_and(|(seen, _)| *seen > limit.met)
+                || usage.served.is_some_and(|served| served > limit.met)
+        });
+        standing(limit.resets) && (provider.is_some() || !spoken_since)
+    });
+    match (provider, round) {
+        (Some(provider), Some(round)) => Some(Limited {
+            resets: provider.resets.max(round.resets),
+        }),
+        (provider, round) => provider.or_else(|| round.map(|round| Limited { resets: round.resets })),
     }
-    let service_refuses = !resets.is_empty();
-    if let Some(limit) = limit.filter(|limit| standing(limit.resets)) {
-        let spoken_since = seen.is_some_and(|(at, _)| *at > limit.met);
-        if !(spoken_since && !service_refuses) {
-            resets.push(limit.resets);
-        }
-    }
-    (!resets.is_empty()).then(|| Limited {
-        resets: resets.into_iter().flatten().max(),
-    })
 }
 
 /// The usage of every account, by its name.
@@ -159,6 +324,224 @@ impl Usages {
         self.0.get(name)
     }
 
+    pub(crate) fn restore(&mut self, name: &str, previous: Option<Usage>) {
+        if let Some(previous) = previous {
+            self.0.insert(name.to_string(), previous);
+        } else {
+            self.0.remove(name);
+        }
+    }
+
+    pub(crate) fn retained(&self, name: &str) -> Option<&Retained> {
+        self.of(name)?.retained.as_ref()
+    }
+
+    pub(crate) fn retain_limits(&mut self, name: &str, addition: CeilingAccountId, now: Time) {
+        if let Some(usage) = self.0.get_mut(name) {
+            let refusals = usage.active_refusals(now, |_| true);
+            usage.retained = (!refusals.is_empty()).then_some(Retained { addition, refusals });
+        }
+    }
+
+    pub(crate) fn refresh_retained(&mut self, name: &str, now: Time) {
+        if let Some(usage) = self.0.get_mut(name)
+            && let Some(previous) = usage.retained.take()
+        {
+            let refusals = usage.active_refusals(now, |window| previous.refusals.contains(window));
+            usage.retained = (!refusals.is_empty()).then_some(Retained {
+                addition: previous.addition,
+                refusals,
+            });
+        }
+    }
+
+    pub(crate) fn restore_retained(&mut self, saved: RetainedProviderLimits, now: Time) {
+        let usage = self.0.entry(saved.name.clone()).or_default();
+        for (window, &access) in &saved.refusals.windows {
+            if access.at <= now && usage.access.get(window).is_none_or(|current| current.at < access.at) {
+                usage.access.insert(window.clone(), access);
+            }
+        }
+        if let Some(whole) = &saved.refusals.whole_account
+            && whole.at <= now
+            && usage.whole.as_ref().is_none_or(|current| current.at < whole.at)
+        {
+            usage.whole = Some(whole.clone());
+        }
+        usage.retained = Some(Retained {
+            addition: saved.addition,
+            refusals: saved.refusals,
+        });
+        self.refresh_retained(&saved.name, now);
+    }
+
+    pub(crate) fn set_recheck(&mut self, name: &str, at: Option<Time>) {
+        if let Some(usage) = self.0.get_mut(name) {
+            usage.recheck_after_take = at;
+        }
+    }
+
+    pub(crate) fn next_expiry(&self, now: Time, capped: impl Fn(&str) -> bool) -> Option<Time> {
+        self.0
+            .iter()
+            .flat_map(|(name, usage)| usage.dispatch_restrictions(capped(name)))
+            .filter_map(|limit| limit.resets)
+            .filter(|at| *at > now)
+            .min()
+    }
+
+    pub(crate) fn retry_without_reset(&self, name: &str, capped: bool) -> Option<(Time, Time)> {
+        let usage = self.of(name)?;
+        let began = usage
+            .dispatch_restrictions(capped)
+            .filter_map(|limit| limit.resets.is_none().then_some(limit.at))
+            .max()?;
+        // default: a restored refusal supplies the first time to retry when no read has run since opening.
+        let last = usage.last().unwrap_or(began).max(began);
+        Some((Time(last.0.saturating_add(LOOK_AFTER_MS)), began))
+    }
+
+    /// A request succeeded after the provider refused the account. Keep the measured windows and their times.
+    pub(crate) fn served(&mut self, name: &str, began: Time) -> bool {
+        let usage = self.0.entry(name.to_string()).or_default();
+        usage.served = usage.served.max(Some(began));
+        let mut changed = false;
+        if let Some(report) = &mut usage.whole
+            && report.at <= began
+            && report.state != WholeAccountState::Allowed
+        {
+            report.at = began;
+            report.state = WholeAccountState::Allowed;
+            changed = true;
+        }
+        for access in usage
+            .access
+            .values_mut()
+            .filter(|access| access.refused && access.at <= began)
+        {
+            *access = WindowAccess {
+                at: began,
+                allowed: true,
+                refused: false,
+                ..*access
+            };
+            changed = true;
+        }
+        changed
+    }
+
+    pub(crate) fn restore_window(&mut self, name: &str, window: &str, reading: &CeilingReading) {
+        let usage = self.0.entry(name.to_string()).or_default();
+        if reading.lapses {
+            usage
+                .quota_resets
+                .insert(window.to_string(), (reading.at, reading.resets));
+        }
+        usage.access.insert(window.to_string(), reading.provider_access());
+        if let Some(whole) = &reading.whole_account
+            && usage.whole.as_ref().is_none_or(|previous| previous.at < whole.at)
+        {
+            usage.whole = Some(whole.clone());
+        }
+        for coverage in &reading.permitted {
+            usage.remember_permission(coverage.clone());
+        }
+        usage.served = usage.served.max(reading.served);
+    }
+
+    /// Reports on unnamed access can be superseded by a later report covering all the windows sent with it.
+    /// A report naming no windows can only be cleared by a successful request or its own reset.
+    pub(crate) fn provider_report(
+        &mut self,
+        name: &str,
+        now: Time,
+        at: Time,
+        said: &Said,
+        in_cycle: impl Fn(&Window) -> bool,
+        request_windows: &[String],
+    ) -> bool {
+        let usage = self.0.entry(name.to_string()).or_default();
+        let before_success = usage.served.is_some_and(|served| at < served);
+        let current_window = |window: &Window| in_cycle(window) && window.resets.is_none_or(|resets| resets > now);
+        let mut changed = false;
+        for window in said.windows().iter().filter(|window| current_window(window)) {
+            if window.lapses
+                && let Some(resets) = window.resets
+                && usage
+                    .quota_resets
+                    .get(&window.name)
+                    .is_none_or(|(previous, _)| *previous <= at)
+            {
+                let previous = usage.quota_resets.insert(window.name.clone(), (at, resets));
+                changed |= previous.is_none_or(|(_, reset)| reset != resets);
+            }
+            if before_success {
+                continue;
+            }
+            let access = WindowAccess {
+                at,
+                resets: window.resets,
+                allowed: window.allowed,
+                refused: window.refused,
+            };
+            if usage.access.get(&window.name).is_none_or(|previous| previous.at <= at) {
+                changed |= usage.access.get(&window.name).is_none_or(|previous| {
+                    (previous.allowed, previous.refused, previous.resets)
+                        != (access.allowed, access.refused, access.resets)
+                });
+                usage.access.insert(window.name.clone(), access);
+            }
+        }
+        if before_success {
+            return changed;
+        }
+        let current = usage.whole.as_ref().is_none_or(|previous| at >= previous.at);
+        if let Some(resets) = said.refusal() {
+            let windows = said.windows();
+            let names: Vec<_> = windows.iter().map(|window| window.name.clone()).collect();
+            let superseded = usage
+                .permitted
+                .iter()
+                .any(|report| report.at > at && covers(&report.windows, &names));
+            if current
+                && !superseded
+                // A window can be expired in a current report. Evidence of a previous cycle makes the report stale.
+                && windows.iter().all(in_cycle)
+                && resets.is_none_or(|reset| reset > now)
+            {
+                let (windows, state) = if names.is_empty() && !request_windows.is_empty() {
+                    (request_windows.to_vec(), WholeAccountState::RequestRefused { resets })
+                } else {
+                    (names, WholeAccountState::Refused { resets })
+                };
+                usage.whole_heard = Some(at);
+                usage.whole = Some(WholeAccountAccess { at, state, windows });
+                changed = true;
+            }
+        } else {
+            let windows: Vec<_> = said
+                .windows()
+                .iter()
+                .filter(|window| !window.refused && current_window(window))
+                .map(|window| window.name.clone())
+                .collect();
+            if current
+                && let Some(report) = &mut usage.whole
+                && matches!(report.state, WholeAccountState::Refused { .. })
+                && covers(&windows, &report.windows)
+            {
+                report.state = WholeAccountState::Allowed;
+                report.at = at;
+                usage.whole_heard = Some(at);
+                changed = true;
+            }
+            if !windows.is_empty() {
+                usage.remember_permission(UsageCoverage { at, windows });
+            }
+        }
+        changed
+    }
+
     /// Takes what the service said of the usage of the account of this name at `now`, where it is added and not
     /// removed; gives whether it is news to tell the pages: what it says changed, or the pages were last told a reading
     /// more than [`LOOK_AFTER_MS`] before. The same said again, as each call of a round says it, moves the time it was
@@ -168,6 +551,12 @@ impl Usages {
             return false;
         }
         let usage = self.0.entry(name.to_string()).or_default();
+        if usage.seen.as_ref().is_some_and(|(at, _)| *at > now) {
+            return false;
+        }
+        if said.windows().is_empty() && usage.seen.as_ref().is_some_and(|(_, was)| !was.windows().is_empty()) {
+            return false;
+        }
         let differs = usage.seen.as_ref().map(|(_, was)| was) != Some(&said);
         let told_long_ago = usage
             .told
@@ -221,7 +610,9 @@ impl Usages {
         usage.read = Some(now);
         match read {
             Some(Ok(said)) => {
-                usage.seen = Some((now, said));
+                if usage.seen.as_ref().is_none_or(|(at, _)| *at <= now) {
+                    usage.seen = Some((now, said));
+                }
                 usage.not_read = None;
                 usage.told = Some(now);
                 true
@@ -272,20 +663,15 @@ impl Usages {
         changed
     }
 
-    /// When the usage of the account of this name resets, as of its window that the program says a quota lapses at, in
-    /// what the service last said of it: none where it said nothing, named no such window, or that reset is not after
-    /// `now`. Accounts are compared by this one window alone: another window's reset says nothing of when the account's
-    /// quota lapses.
+    /// The latest usable reset reported for the window in which the account's unused quota lapses.
     pub fn resets_of(&self, name: &str, now: Time) -> Option<Time> {
-        let (_, said) = self.0.get(name)?.seen.as_ref()?;
-        match said {
-            Said::Windows(windows) => (windows.iter())
-                .filter(|window| window.lapses)
-                .filter_map(|window| window.resets)
-                .filter(|resets| *resets > now)
-                .max(),
-            Said::Limit { .. } => None,
-        }
+        self.0
+            .get(name)?
+            .quota_resets
+            .values()
+            .map(|&(_, resets)| resets)
+            .filter(|resets| *resets > now)
+            .max()
     }
 
     /// What is known of each account, by its name in the order of the names.
@@ -316,6 +702,7 @@ mod tests {
                     at: Time(0),
                     taker: AccountTaker::Owner,
                     left_resets: None,
+                    left_ceiling: None,
                 })
                 .collect(),
             &["claude", "codex"],
@@ -490,10 +877,44 @@ mod tests {
         }
     }
 
+    fn heard_report(at: u64, said: Said) -> Usage {
+        let mut usages = Usages::default();
+        usages.provider_report("work", Time(at), Time(at), &said, |_| true, &[]);
+        usages.heard(&accounts(&["work"]), Time(at), "work", said);
+        usages.0.remove("work").unwrap()
+    }
+
     fn heard_at(at: u64, windows: Vec<Window>) -> Usage {
-        Usage {
-            seen: Some((Time(at), Said::Windows(windows))),
-            ..Usage::default()
+        heard_report(at, Said::Windows(windows))
+    }
+
+    #[test]
+    fn separate_window_reports_do_not_clear_an_account_refusal_in_either_arrival_order() {
+        let weekly = named("seven_day", "allowed", Some(10_000));
+        let short = named("five_hour", "allowed", Some(8_000));
+        let reports = [
+            (
+                Time(100),
+                Said::Windows(vec![weekly.clone(), short.clone()]).with_refusal(None),
+            ),
+            (Time(200), Said::Windows(vec![weekly.clone()])),
+            (Time(300), Said::Windows(vec![short.clone()])),
+            (Time(400), Said::Windows(vec![weekly, short])),
+        ];
+        let now = Time(500);
+        let held = Some((Time(100), Limited { resets: None }));
+        for (order, expected) in [
+            (&[0, 1, 2][..], held),
+            (&[1, 2, 0][..], held),
+            (&[0, 1, 2, 3][..], None),
+            (&[3, 1, 2, 0][..], None),
+        ] {
+            let mut usage = Usages::default();
+            for index in order {
+                let (at, said) = &reports[*index];
+                usage.provider_report("work", now, *at, said, |_| true, &[]);
+            }
+            assert_eq!(usage.of("work").unwrap().limited_at(now), expected, "{order:?}");
         }
     }
 
@@ -552,15 +973,12 @@ mod tests {
             "refused with no reset said"
         );
         assert_eq!(
-            at(Usage {
-                seen: Some((
-                    Time(900),
-                    Said::Limit {
-                        resets: Some(Time(3_000))
-                    }
-                )),
-                ..Usage::default()
-            }),
+            at(heard_report(
+                900,
+                Said::Limit {
+                    resets: Some(Time(3_000))
+                }
+            )),
             Some(Limited {
                 resets: Some(Time(3_000))
             }),
@@ -640,42 +1058,48 @@ mod tests {
     // no window gives one.
     #[test]
     fn the_reset_of_an_account_is_that_of_the_window_a_quota_lapses_at_and_after_now() {
-        let accounts = accounts(&["work", "home", "away", "gone"]);
         let mut usages = Usages::default();
-        let windows = |list: Vec<Window>| Said::Windows(list);
-        usages.heard(
-            &accounts,
-            Time(1),
-            "work",
-            windows(vec![window("long", 8_000, true), window("short", 2_000, false)]),
-        );
+        let missing = Window {
+            resets: None,
+            ..window("long", 0, true)
+        };
+        for (account, at, said) in [
+            ("work", 2, Said::Windows(vec![window("long", 8_000, true)])),
+            ("work", 3, Said::Windows(vec![window("short", 2_000, false)])),
+            ("work", 1, Said::Windows(vec![window("long", 9_000, true)])),
+            ("work", 4, Said::Windows(vec![missing])),
+            ("home", 1, Said::Windows(vec![window("short", 2_000, false)])),
+            (
+                "away",
+                1,
+                Said::Limit {
+                    resets: Some(Time(5_000)),
+                },
+            ),
+        ] {
+            usages.provider_report(account, Time(5), Time(at), &said, |_| true, &[]);
+        }
         assert_eq!(
             usages.resets_of("work", Time(1_000)),
             Some(Time(8_000)),
-            "the window that lapses, not the sooner one that does not"
+            "the latest usable reset of the window that lapses"
         );
         assert_eq!(
             usages.resets_of("work", Time(8_000)),
             None,
             "a reset not after now is no reset"
         );
-        usages.heard(&accounts, Time(1), "home", windows(vec![window("short", 2_000, false)]));
         assert_eq!(
             usages.resets_of("home", Time(1_000)),
             None,
             "no window that lapses was named"
         );
-        usages.heard(
-            &accounts,
-            Time(1),
-            "away",
-            Said::Limit {
-                resets: Some(Time(5_000)),
-            },
-        );
         assert_eq!(usages.resets_of("away", Time(1_000)), None, "a limit names no window");
-        assert_eq!(usages.resets_of("gone", Time(1_000)), None, "nothing was said of it");
-        assert_eq!(usages.resets_of("nobody", Time(1_000)), None, "no such account");
+        assert_eq!(
+            usages.resets_of("nobody", Time(1_000)),
+            None,
+            "no reports for this account"
+        );
     }
 
     // Microseconds, nothing run: a read of the usage by the program's own start is due under an account added whose usage

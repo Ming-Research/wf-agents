@@ -344,7 +344,7 @@ pub enum Candidate {
 
 impl Candidate {
     /// Whether the account may still be moved to in this wait, unless its limit stands until a time to come.
-    fn left(self) -> bool {
+    pub(crate) fn left(self) -> bool {
         matches!(self, Candidate::Open | Candidate::Well | Candidate::Spaced { .. })
     }
 }
@@ -361,9 +361,6 @@ pub fn candidates(
     checked: &BTreeMap<Option<String>, (Time, Checked)>,
     now: Time,
 ) -> Vec<(String, Candidate)> {
-    let Some(in_use) = accounts.in_use() else {
-        return Vec::new();
-    };
     // Another account's limit holds the rounds until the account in use is checked: it is not moved on from before.
     if outage.service != Service::Agents
         || !outage.holds()
@@ -372,16 +369,36 @@ pub fn candidates(
     {
         return Vec::new();
     }
+    candidates_for(outage.began, accounts, limit_reset, checked, |_| None, now)
+}
+
+/// Where another runnable, open account stands in this wait, including any owner ceiling that holds it.
+pub(crate) fn candidates_for(
+    began: Time,
+    accounts: &Accounts,
+    limit_reset: impl Fn(&str) -> Option<Time>,
+    checked: &BTreeMap<Option<String>, (Time, Checked)>,
+    restriction: impl Fn(&str) -> Option<Option<Time>>,
+    now: Time,
+) -> Vec<(String, Candidate)> {
+    let Some(in_use) = accounts.in_use() else {
+        return Vec::new();
+    };
     // Read the latest recorded reset only for a candidate with no check of this wait.
     (accounts.live_runnable().into_iter())
         .filter(|live| live.name != in_use && live.open_to_moves)
         .map(|live| {
+            let held = restriction(&live.name);
+            if let Some(at) = held.flatten() {
+                return (live.name, Candidate::Waiting { at });
+            }
             let own = checked
                 .get(&Some(live.name.clone()))
-                .filter(|(of, _)| *of == outage.began)
+                .filter(|(of, _)| *of == began)
                 .map(|(_, check)| check);
             let state = match own {
-                Some(Checked { found: Found::Well, .. }) => Candidate::Well,
+                Some(Checked { found: Found::Well, .. }) if held.is_none() => Candidate::Well,
+                Some(Checked { found: Found::Well, .. }) => Candidate::Open,
                 Some(Checked {
                     found: Found::Down { failure, resets, .. },
                     at,
@@ -430,6 +447,15 @@ pub fn move_on(
     now: Time,
 ) -> Move {
     let candidates = candidates(outage, accounts, limit_reset, checked, now);
+    choose_move(&candidates, outage.met, outage.reset(), reset_of)
+}
+
+pub(crate) fn choose_move(
+    candidates: &[(String, Candidate)],
+    met: Time,
+    left_resets: Option<Time>,
+    reset_of: impl Fn(&str) -> Option<Time>,
+) -> Move {
     // Each account is checked before one is taken, so that the one taken is the one whose usage resets first of all that
     // can run: an account that is found at its limit, refused or at a cause that is not its own waits for no check.
     if !candidates.iter().any(|(_, candidate)| *candidate == Candidate::Open) {
@@ -443,12 +469,12 @@ pub fn move_on(
         if let Some((_, (name, _))) = best {
             return Move::Take {
                 name: name.clone(),
-                left_resets: outage.reset(),
+                left_resets,
             };
         }
     }
     let due = |candidate: &Candidate| match candidate {
-        Candidate::Open => Some(outage.met),
+        Candidate::Open => Some(met),
         Candidate::Spaced { at } | Candidate::Waiting { at } => Some(*at),
         Candidate::Well | Candidate::Passed => None,
     };
@@ -1635,6 +1661,7 @@ mod tests {
                 at: Time(0),
                 taker: AccountTaker::Owner,
                 left_resets: None,
+                left_ceiling: None,
             })
             .collect();
         records.push(AccountRecord {
@@ -1645,6 +1672,7 @@ mod tests {
             at: Time(1),
             taker: AccountTaker::Owner,
             left_resets: None,
+            left_ceiling: None,
         });
         Accounts::new(records, &["claude"])
     }

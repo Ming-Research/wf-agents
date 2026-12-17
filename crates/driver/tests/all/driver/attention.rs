@@ -2003,6 +2003,7 @@ fn an_account_the_engine_moved_to_is_a_move_and_no_line_and_one_the_owner_took_i
         to: "second".to_string(),
         by: store::AccountTaker::Engine,
         left_resets: Some(resets),
+        left_ceiling: None,
     };
     assert_eq!(h.engine_moves(), vec![moved.clone()]);
     assert_eq!(

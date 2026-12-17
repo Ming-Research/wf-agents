@@ -54,6 +54,7 @@ fn the_check_asks_the_program_under_the_account_named_else_the_one_in_use_else_n
         at: work::Time(1_795_000_000_000 + at),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     store.keep_account(&record("work", AccountAct::Added, 0)).expect("kept");
     drop(store);

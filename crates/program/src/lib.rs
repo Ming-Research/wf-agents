@@ -305,6 +305,8 @@ pub enum UsageSaid {
     Windows(Vec<Window>),
     /// That the account is at its limit, naming no window, with when it resets where said.
     Limit { resets: Option<u64> },
+    /// A whole-account limit and the windows the provider reported alongside it.
+    WindowsAndLimit { windows: Vec<Window>, resets: Option<u64> },
 }
 
 /// What one line of the stream said that the carrier tells as it comes.

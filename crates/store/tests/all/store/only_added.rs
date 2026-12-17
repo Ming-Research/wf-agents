@@ -1,5 +1,5 @@
-//! Records are only inserted. The current observation index is derived from those records. Only the named trigger
-//! may change or take out its rows, using the statements listed here.
+//! Records are only inserted. The observation index and current account readings are maintained by the listed
+//! statements in their own sources.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,17 @@ const INDEX_WRITES: [&str; 4] = [
     "UPDATE current_observations SET taken_in_by = json_extract(NEW.change, '$.TakenIn') WHERE observation = NEW.observation AND json_type(NEW.change, '$.TakenIn') = 'integer';",
     r#"DELETE FROM current_observation_tags WHERE observation = NEW.observation AND (NEW.change = '"Deleted"' OR tag = json_extract(NEW.change, '$.Untagged'));"#,
     r#"DELETE FROM current_observations WHERE observation = NEW.observation AND NEW.change = '"Deleted"';"#,
+];
+const CEILING_SOURCE: &str = "crates/store/src/account_ceilings.rs";
+const CEILING_WRITES: [&str; 6] = [
+    r#"r"INSERT INTO account_usage_ceilings (account, window, edit, reading) VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (account, window) DO UPDATE SET edit = excluded.edit, reading = excluded.reading""#,
+    r#"r"UPDATE account_usage_ceilings SET reading = ?3 WHERE account = ?1 AND window = ?2""#,
+    r#"r"DELETE FROM account_usage_ceilings WHERE account = ?1 AND window = ?2""#,
+    r#"r"DELETE FROM account_usage_ceilings WHERE account = ?1""#,
+    r#"r"INSERT INTO account_retained_provider_limits (account, limits) VALUES (?1, ?2)
+ON CONFLICT (account) DO UPDATE SET limits = excluded.limits""#,
+    r#"r"DELETE FROM account_retained_provider_limits WHERE account = ?1""#,
 ];
 
 /// The words of the text, lowercase: runs of letters, digits and underscores.
@@ -57,6 +68,11 @@ fn changing_words(file: &Path, text: &str) -> Vec<String> {
         }
         checked.push_str(after);
     }
+    if file == Path::new(CEILING_SOURCE) {
+        for sql in CEILING_WRITES {
+            checked = checked.replacen(sql, "", 1);
+        }
+    }
     let words = words(&checked);
     let mut found: Vec<_> = words
         .iter()
@@ -67,6 +83,26 @@ fn changing_words(file: &Path, text: &str) -> Vec<String> {
         found.push("on conflict".to_string());
     }
     found
+}
+
+#[test]
+fn only_the_named_usage_cache_statements_may_change_its_rows() {
+    let file = Path::new(CEILING_SOURCE);
+    let allowed = CEILING_WRITES.join("\n");
+    assert!(changing_words(file, &allowed).is_empty());
+    assert!(!changing_words(Path::new("crates/store/src/lib.rs"), &allowed).is_empty());
+    let statements = [
+        allowed.replace("account_usage_ceilings", "account_usage_ceiling_edits"),
+        allowed.replace("account_retained_provider_limits", "account_usage_ceiling_edits"),
+        format!("{allowed}\nUPDATE accounts SET left_ceiling = NULL;"),
+        format!("{allowed}\n{}", CEILING_WRITES[1]),
+        format!("{allowed}\nDELETE FROM account_retained_provider_limits;"),
+        format!("{allowed}\nUPDATE account_retained_provider_limits SET limits = '[]' WHERE account = ?1;"),
+        format!("{allowed}\n{}", CEILING_WRITES[5]),
+    ];
+    for text in statements {
+        assert!(!changing_words(file, &text).is_empty(), "{text}");
+    }
 }
 
 #[test]

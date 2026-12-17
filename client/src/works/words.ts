@@ -585,6 +585,10 @@ export function waitedWords(waited: Waited): string {
       }
       return `the agents' rounds to begin again, as ${failureWords(outageDown(outage).failure)}`;
     }
+    case 'usageCeiling':
+      return `${waited.account}'s ${waited.ceiling.percent}% ${usageWindowName(waited.ceiling.window)} ceiling to reset at ${clock(waited.until)}`;
+    case 'providerLimit':
+      return waited.until === null ? `${waited.account}'s provider to lift its usage limit` : `${waited.account}'s provider limit to reset at ${clock(waited.until)}`;
     case 'stopping':
       return `the engine to start again, as it was asked to stop at ${clock(waited.since)}`;
     case 'answer':
@@ -1210,6 +1214,8 @@ function whoGives(w: Waited): string | null {
     }
     case 'slot':
     case 'agents':
+    case 'usageCeiling':
+    case 'providerLimit':
     case 'stopping':
     case 'gathering':
       return 'the engine';
@@ -2494,6 +2500,8 @@ export const SETTINGS_ACCOUNT_WORDS = {
   noAccount: 'no account',
   leftAtLimit: (from: string, usableAgain: string | null): string =>
     `${from} at its limit${usableAgain === null ? '' : `, usable again ${usableAgain}`}`,
+  leftAtCeiling: (from: string, window: string, percent: string, until: string | null): string =>
+    `${from} reached its ${percent}% ${usageWindowName(window)} ceiling${until === null ? '' : `, held until ${until}`}`,
   /// The form's boxes and buttons.
   nameLabel: 'Name',
   namePlaceholder: 'name',
@@ -2526,9 +2534,22 @@ export const SETTINGS_ACCOUNT_WORDS = {
   removeLoginTitle: (name: string): string =>
     `Remove ${name} and delete its login directory, which keeps the sign-in; its sessions stay`,
   removeTokenTitle: (name: string): string => `Remove ${name} and delete its token from the keychain`,
+  ceilings: 'Ceilings',
+  ceilingsTitle: (account: string): string => `Set or clear the usage ceilings for ${account}`,
+  ceilingLabel: (account: string, window: string): string => `${account} ${usageWindowName(window)} ceiling in percent`,
+  ceilingSaved: (window: string, percent: number): string => `Saved ${percent}% ${usageWindowName(window)} ceiling`,
+  ceilingCleared: (window: string): string => `Cleared the ${usageWindowName(window)} ceiling`,
+  ceilingRange: 'Enter a percentage from 0 to 100',
+  ceilingUnchanged: 'This ceiling is already saved',
+  ceilingUnavailable: 'Current usage unavailable',
+  shareUsed: (percent: string): string => `${percent}% used`,
+  resetSaid: (time: string): string => `resets ${time}`,
+  saveCeiling: 'Save ceiling',
+  clearCeiling: 'Clear ceiling',
+  clearCeilingTitle: (window: string): string => `Remove the ${usageWindowName(window)} ceiling`,
   /// The cells of what is used and when it resets.
   lookFailed: (why: string): string => `The latest look under it failed: ${why}`,
-  weekUsed: (percent: number): string => `${percent}% of the week's limit used`,
+  weekUsed: (percent: string | number): string => `${percent}% of the week's limit used`,
   /// The mark on an account whose week the latest reading says runs out before it resets, short so that it fits the cell
   /// of the share, and what it says on pointing, with when.
   runsOut: 'runs out',
@@ -2547,6 +2568,14 @@ export const SETTINGS_ACCOUNT_WORDS = {
   /// What the resets cell says, on pointing, where no reset is known.
   resetsNotSaid: 'The service has not said when the account\'s week resets',
 };
+
+export function usageWindowName(window: string): string {
+  switch (window) {
+    case 'seven_day': return 'weekly';
+    case 'five_hour': return 'five-hour';
+    default: return window;
+  }
+}
 
 /// What the Settings view says of a key's value being left out of the file: the one word the page says it by.
 const KEY_LEFT_OUT = 'left out';

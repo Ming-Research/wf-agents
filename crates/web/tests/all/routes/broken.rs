@@ -150,6 +150,42 @@ impl Storage for Unreadable {
         self.store.keep_account(record)
     }
 
+    fn account_ceilings(&self) -> Result<Vec<(store::CeilingAccountId, store::AccountCeiling)>, store::Fault> {
+        self.store.account_ceilings()
+    }
+
+    fn keep_account_ceiling(
+        &mut self,
+        ceiling: &store::AccountCeiling,
+    ) -> Result<store::CeilingAccountId, store::Fault> {
+        self.store.keep_account_ceiling(ceiling)
+    }
+
+    fn keep_ceiling_reading(
+        &mut self,
+        account: store::CeilingAccountId,
+        window: &str,
+        reading: &store::CeilingReading,
+    ) -> Result<(), Fault> {
+        self.store.keep_ceiling_reading(account, window, reading)
+    }
+
+    fn clear_account_ceiling(&mut self, account: &str, window: &str) -> Result<(), store::Fault> {
+        self.store.clear_account_ceiling(account, window)
+    }
+
+    fn retained_provider_limits(&self) -> Result<Vec<store::RetainedProviderLimits>, store::Fault> {
+        self.store.retained_provider_limits()
+    }
+
+    fn keep_retained_provider_limits(
+        &mut self,
+        account: store::CeilingAccountId,
+        refusals: Option<&store::ProviderRefusals>,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_retained_provider_limits(account, refusals)
+    }
+
     fn stops(&self) -> Result<Vec<StopRecord>, Fault> {
         self.store.stops()
     }

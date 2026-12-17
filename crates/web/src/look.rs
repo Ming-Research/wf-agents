@@ -964,6 +964,36 @@ impl Said<'_> {
                     ("why", &self.free(&outage.why, short)),
                 ],
             ),
+            Waited::UsageCeiling {
+                account,
+                ceiling,
+                since,
+                until,
+            } => self.text(
+                "waited_agents",
+                &[
+                    ("since", &self.moment(*since)),
+                    (
+                        "why",
+                        &format!(
+                            "{account} reached its {}% ceiling for {}; it is held until {}",
+                            ceiling.percent,
+                            ceiling.window,
+                            self.moment(*until)
+                        ),
+                    ),
+                ],
+            ),
+            Waited::ProviderLimit { account, since, until } => {
+                let why = match until {
+                    Some(at) => format!(
+                        "the provider reported a usage limit for {account} until {}",
+                        self.moment(*at)
+                    ),
+                    None => format!("the provider reported a usage limit for {account}"),
+                };
+                self.text("waited_agents", &[("since", &self.moment(*since)), ("why", &why)])
+            }
             Waited::Stopping { since } => self.text("waited_stopping", &[("since", &self.moment(*since))]),
             Waited::Answer { question } => self.text("waited_question", &[("question", question)]),
             Waited::Outside { source, cell, why } => self.text(

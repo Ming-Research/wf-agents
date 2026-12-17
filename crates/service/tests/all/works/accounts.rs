@@ -29,6 +29,7 @@ fn holding_for(records: &[(&str, AccountAct, &str)]) -> (tempfile::TempDir, Stor
             at: Time(START.0 + n),
             taker: store::AccountTaker::Owner,
             left_resets: None,
+            left_ceiling: None,
         };
         store.keep_account(&record).expect("the record is kept");
     }

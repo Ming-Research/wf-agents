@@ -71,6 +71,7 @@ fn check_of(dir: &Path, app_server: &str) -> carry::outside::Check {
 
 fn plan() -> Account {
     Account {
+        addition: None,
         name: "plan".to_string(),
         kind: store::AccountKind::Login,
         program: "codex".to_string(),

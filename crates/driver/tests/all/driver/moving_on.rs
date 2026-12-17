@@ -45,7 +45,14 @@ fn at_limit(resets: Option<Time>) -> Found {
 fn asked(h: &H) -> Option<(Time, String)> {
     let wake = h.d().wake()?;
     let at = wake.at;
-    wake.candidate.map(|account| (at, account))
+    wake.candidate.map(|check| (at, check.account))
+}
+
+/// The check to move that is asked for now, as it is under way under `account` when something else happens.
+fn under_way(h: &H, account: &str) -> driver::CandidateCheck {
+    let mut check = (h.d().wake().and_then(|wake| wake.candidate)).expect("a check is asked for");
+    check.account = account.to_string();
+    check
 }
 
 // The switch is off until the owner switches it on: the same history that moves with it on moves nothing with it off,
@@ -68,8 +75,12 @@ fn with_the_switch_off_the_same_history_moves_nothing() {
         }),
         "only the wait's own check, at the reset"
     );
+    h.set_moving_on(true);
+    let wake = h.d().wake().expect("a candidate check is asked for");
+    let check = wake.candidate.expect("the check for a move");
+    h.set_moving_on(false);
     let at = Time(h.clock + 1);
-    assert_eq!(h.tick_candidate(at, "second", Found::Well), vec![]);
+    assert_eq!(h.finish_candidate(at, wake.at, &check, Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
     assert_eq!(h.engine_moves(), vec![]);
     assert!(h.d().outage().expect("the wait stands").holds());
@@ -91,7 +102,10 @@ fn with_the_switch_on_a_usage_limit_moves_the_agents_to_an_account_found_well_on
     assert!(outage.may_move && outage.holds());
     // The accounts are checked in the order they were added, the first at once, none before the one before it.
     let wake = h.d().wake().expect("a check is asked for");
-    assert_eq!((wake.at, wake.candidate.as_deref()), (outage.met, Some("second")));
+    assert_eq!(
+        (wake.at, wake.candidate.as_ref().map(|check| check.account.as_str())),
+        (outage.met, Some("second"))
+    );
     assert!(wake.check && !wake.look_at_host);
     assert_eq!(h.tick_candidate(wake.at, "second", Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"), "the third was never checked");
@@ -115,6 +129,7 @@ fn with_the_switch_on_a_usage_limit_moves_the_agents_to_an_account_found_well_on
             to: "second".to_string(),
             by: AccountTaker::Engine,
             left_resets: Some(resets),
+            left_ceiling: None,
         }]
     );
     let record = h
@@ -439,8 +454,8 @@ fn a_candidate_whose_token_is_refused_is_passed_over_for_the_wait() {
     assert_eq!(h.d().accounts().in_use(), Some("first"));
 }
 
-// Only a usage limit of the account in use is moved off: a cause every account shares is waited out as it is, and a
-// check found well under another account takes nothing then.
+// Only a usage limit of the account in use is moved off: a cause every account shares is waited out as it is, and no
+// check under another account is asked for then.
 #[test]
 fn nothing_moves_for_a_cause_that_is_not_the_usage_limit_of_the_account_in_use() {
     for failure in [Failure::Offline, Failure::CannotRun, Failure::Unavailable] {
@@ -449,8 +464,6 @@ fn nothing_moves_for_a_cause_that_is_not_the_usage_limit_of_the_account_in_use()
         fails(&mut h, a, failure, None);
         assert_eq!(asked(&h), None, "{failure:?}");
         assert!(!h.d().outage().expect("the wait stands").may_move, "{failure:?}");
-        let at = Time(h.clock + 1);
-        assert_eq!(h.tick_candidate(at, "second", Found::Well), vec![], "{failure:?}");
         assert_eq!(h.d().accounts().in_use(), Some("first"), "{failure:?}");
         assert_eq!(h.engine_moves(), vec![], "{failure:?}");
     }
@@ -465,9 +478,11 @@ fn nothing_moves_while_every_work_is_paused_and_the_account_found_well_is_taken_
     let resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
     let (at, _) = asked(&h).expect("a check is asked for");
+    let check = under_way(&h, "second");
     h.pause_all();
     assert_eq!(asked(&h), None, "no check is asked for while every work is paused");
-    assert_eq!(h.tick_candidate(at, "second", Found::Well), vec![]);
+    // The check that was under way as the works were paused comes back found well.
+    assert_eq!(h.finish_candidate(at, at, &check, Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
     let todos = h.start_all();
     assert_eq!(h.d().accounts().in_use(), Some("second"));
@@ -483,8 +498,9 @@ fn the_account_found_well_while_every_work_was_paused_is_taken_when_one_work_is_
     let resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
     let (at, _) = asked(&h).expect("a check is asked for");
+    let check = under_way(&h, "second");
     h.pause_all();
-    assert_eq!(h.tick_candidate(at, "second", Found::Well), vec![]);
+    assert_eq!(h.finish_candidate(at, at, &check, Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
     let todos = h.let_on(a);
     assert_eq!(h.d().accounts().in_use(), Some("second"));
@@ -499,10 +515,13 @@ fn the_account_found_well_while_every_work_was_paused_is_taken_when_one_work_is_
 fn an_account_found_well_in_an_earlier_wait_is_not_taken_in_a_later_one() {
     let (mut h, a, b) = under(&["first", "second"]);
     let first_resets = Time(h.clock + HOUR);
+    h.set_moving_on(true);
     fails(&mut h, a, Failure::UsageLimit, Some(first_resets));
-    // Found well while the switch is off: kept, and taken by nobody.
+    let check = under_way(&h, "second");
+    // Found well after the switch was turned off while the check was under way: kept, and taken by nobody.
+    h.set_moving_on(false);
     let at = Time(h.clock + 1);
-    assert_eq!(h.tick_candidate(at, "second", Found::Well), vec![]);
+    assert_eq!(h.finish_candidate(at, at, &check, Found::Well), vec![]);
     // The first's own check at its reset finds it well, the round is handed out again, and it comes back: the wait ends.
     let todos = h.tick(first_resets, Some(Found::Well));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
@@ -528,9 +547,12 @@ fn an_account_found_well_in_an_earlier_wait_is_not_taken_in_a_later_one() {
 fn an_account_removed_after_it_was_found_well_is_not_taken() {
     let (mut h, a, _) = under(&["first", "second", "third"]);
     let resets = Time(h.clock + 3 * HOUR);
+    h.set_moving_on(true);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let check = under_way(&h, "second");
+    h.set_moving_on(false);
     let at = Time(h.clock + 1);
-    h.tick_candidate(at, "second", Found::Well);
+    h.finish_candidate(at, at, &check, Found::Well);
     h.remove_account("second");
     let todos = h.set_moving_on(true);
     assert_eq!(agents_rounds(&todos), vec![]);
@@ -560,7 +582,10 @@ fn the_move_records_the_latest_reset_the_wait_said_of_the_account_it_left() {
         }),
     );
     let wake = h.d().wake().expect("a check is asked for");
-    assert_eq!(wake.candidate.as_deref(), Some("second"));
+    assert_eq!(
+        wake.candidate.as_ref().map(|check| check.account.as_str()),
+        Some("second")
+    );
     let todos = h.tick_candidate(Time(wake.at.0.max(first_resets.0 + 1)), "second", Found::Well);
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
     let moves = h.engine_moves();
@@ -666,6 +691,7 @@ fn a_check_to_move_to_an_account_that_was_taken_while_it_ran_ends_nothing() {
     fails(&mut h, a, Failure::UsageLimit, Some(first_resets));
     let (_, account) = asked(&h).expect("a check is asked for");
     assert_eq!(account, "second");
+    let check = under_way(&h, "second");
     // While it is under way the owner takes the account, which is checked at once, and the round run again under it
     // meets its limit.
     h.take_account("second");
@@ -677,7 +703,7 @@ fn a_check_to_move_to_an_account_that_was_taken_while_it_ran_ends_nothing() {
     assert!(outage.holds());
     // The check's answer comes late: it does not end the wait of the account's own limit.
     let late = Time(h.clock + 1);
-    assert_eq!(h.tick_candidate(late, "second", Found::Well), vec![]);
+    assert_eq!(h.finish_candidate(late, late, &check, Found::Well), vec![]);
     let after = h.d().outage().expect("the wait stands still");
     assert!(after.holds(), "{after:?}");
     assert_eq!(after.checked, outage.checked, "the late check was passed over");
@@ -779,6 +805,7 @@ fn the_engine_does_not_move_off_an_account_the_owner_took_before_it_is_checked()
     let resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
     let wake = h.d().wake().expect("a check is asked for");
+    let check = under_way(&h, "second");
     h.tick_candidate(wake.at, "second", Found::Well);
     assert_eq!(h.d().accounts().in_use(), Some("second"), "the engine moved");
     h.ran_under(a, "second");
@@ -790,7 +817,8 @@ fn the_engine_does_not_move_off_an_account_the_owner_took_before_it_is_checked()
     let outage = h.d().outage().expect("the first's own limit stands");
     assert!(outage.holds() && outage.unchecked(), "{outage:?}");
     let late = Time(h.clock + 1);
-    assert_eq!(h.tick_candidate(late, "second", Found::Well), vec![]);
+    // The check asked for in the earlier wait comes back found well in this one.
+    assert_eq!(h.finish_candidate(late, late, &check, Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
     assert_eq!(h.engine_moves().len(), 1, "no second move before the first is checked");
     assert!(!h.d().outage().expect("the wait stands").may_move);

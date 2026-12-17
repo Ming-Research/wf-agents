@@ -308,6 +308,7 @@ fn an_account_the_engine_took_keeps_who_took_it_and_the_reset_of_the_limit_it_le
         at: Time(START + at),
         taker,
         left_resets: left_resets.map(|t| Time(START + t)),
+        left_ceiling: None,
     };
     let kept = [
         record("work", AccountAct::Added, AccountTaker::Owner, None, 0),
@@ -337,6 +338,7 @@ fn every_account_added_removed_and_taken_is_given_back_in_order_with_its_name_an
         at: Time(START + at),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     let kept = [
         record("work", AccountAct::Added, 0),
@@ -368,6 +370,7 @@ fn an_account_added_keeps_what_its_credential_is_and_the_table_refuses_a_kind_on
         at: Time(START + at),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     let kept = [
         record("key", AccountAct::Added, Some(AccountKind::Token), 0),
@@ -432,6 +435,7 @@ fn an_account_added_in_a_file_made_before_its_kind_was_kept_is_read_as_a_token()
         at: Time(START + n * 1000),
         taker,
         left_resets: left_resets.map(|t| Time(START + t)),
+        left_ceiling: None,
     };
     assert_eq!(
         store.accounts(),
@@ -592,6 +596,7 @@ fn the_table_refuses_an_account_added_with_no_program_and_a_program_on_any_other
         at: Time(START),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     for refused in [
         record(AccountAct::Added, None),
@@ -621,6 +626,7 @@ fn the_accounts_of_a_file_are_read_without_opening_it_to_write_and_the_file_is_l
             at: Time(START),
             taker: AccountTaker::Owner,
             left_resets: None,
+            left_ceiling: None,
         },
         AccountRecord {
             name: "work".to_string(),
@@ -630,6 +636,7 @@ fn the_accounts_of_a_file_are_read_without_opening_it_to_write_and_the_file_is_l
             at: Time(START + 1000),
             taker: AccountTaker::Engine,
             left_resets: Some(Time(START + 900_000)),
+            left_ceiling: None,
         },
     ];
     for record in &kept {
@@ -670,6 +677,7 @@ fn the_accounts_a_process_has_kept_in_its_log_are_read_while_it_has_the_store_op
         at: Time(START),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     store.keep_account(&record).expect("it is kept");
     let mut log = db.path.clone().into_os_string();
@@ -697,6 +705,7 @@ fn the_accounts_of_a_file_whose_path_holds_the_characters_of_a_uri_are_read() {
         at: Time(START),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     let mut store = Store::open(&path).expect("the store opens");
     store.keep_account(&record).expect("it is kept");
@@ -725,6 +734,7 @@ fn the_accounts_of_a_closed_file_with_a_non_utf8_name_are_read() {
         at: Time(START),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     let mut store = Store::open(&path).expect("the store opens by its filename bytes");
     store.keep_account(&record).expect("the account is kept");
@@ -820,6 +830,7 @@ fn keep_accounts_of_the_first_schema(file: &Connection) -> Vec<AccountRecord> {
                 AccountTaker::Engine
             },
             left_resets: left_resets.map(|t: u64| Time(START + t)),
+            left_ceiling: None,
         });
     }
     kept
@@ -1121,6 +1132,7 @@ fn an_account_marked_open_or_closed_to_moves_is_kept_in_order_and_read_back_acro
         at: Time(START + at),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     let kept = [
         record("work", AccountAct::Added, 0),
@@ -1210,6 +1222,7 @@ fn the_accounts_of_a_file_made_before_they_could_be_marked_are_kept_and_the_migr
         at: Time(START + 6000),
         taker: AccountTaker::Owner,
         left_resets: None,
+        left_ceiling: None,
     };
     store
         .keep_account(&marked)

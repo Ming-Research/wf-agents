@@ -582,7 +582,8 @@ mod tests {
             kept: String::new(),
             account: String::new(),
             instead: None,
-            usage: None,
+            usage: Vec::new(),
+            account_addition: None,
             left: 0,
         }
     }
@@ -735,7 +736,8 @@ mod tests {
             kept: String::new(),
             account: String::new(),
             instead: None,
-            usage: None,
+            usage: Vec::new(),
+            account_addition: None,
             left: 0,
         };
         let tool = tool();
@@ -825,7 +827,8 @@ mod tests {
             kept: String::new(),
             account: String::new(),
             instead: None,
-            usage: None,
+            usage: Vec::new(),
+            account_addition: None,
             left: 0,
         };
         let tool = tool();

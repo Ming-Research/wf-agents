@@ -7,8 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountDone, AccountMove, AccountUsage, AccountsPage } from '../api';
 import { fixtureAccounts } from '../fixtures';
 import {
+  DONE,
   accountBox,
   accountRows,
+  box,
   button,
   buttons,
   cleanUp,
@@ -58,7 +60,7 @@ describe("the Settings view's accounts", () => {
     await settle();
     const rows = accountRows(page);
     const heads = [...page.querySelectorAll('table[aria-label="The accounts"] thead th')].map((h) => h.textContent);
-    expect(heads).toEqual(['', 'Account', 'Program', 'Used this week', 'Resets', 'Open to moves', '']);
+    expect(heads).toEqual(['', 'Account', 'Program', 'Used this week', 'Resets', 'Open to moves', '', '']);
     expect(rows.map((r) => cell(r, 1).querySelector('.mono')?.textContent)).toEqual(['work', 'home', 'old']);
     expect(rows.map((r) => cell(r, 2).textContent)).toEqual(['claude', 'claude', 'claude']);
     // The account in use is a button that says so and cannot be pressed; the others say Use.
@@ -100,8 +102,41 @@ describe("the Settings view's accounts", () => {
     expect(page.textContent).not.toContain('Said by the service');
     expect(page.textContent).not.toContain('No account is');
     // Remove: none on the row of the account in use.
-    expect(buttons(rows[0] as HTMLElement)).toEqual(['In use', 'On', 'Off']);
-    expect(buttons(rows[1] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
+    expect(buttons(rows[0] as HTMLElement)).toEqual(['In use', 'On', 'Off', 'Ceilings']);
+    expect(buttons(rows[1] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Ceilings', 'Remove']);
+    expect(buttons(rows[2] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
+  });
+
+  it('keeps a saved ceiling editable when its current reading is unavailable', async () => {
+    const s = settingsSource();
+    const [work, ...others] = s.accounts.accounts;
+    s.accounts = {
+      ...s.accounts,
+      accounts: [{
+        ...work,
+        usage: { ...quiet, notRead: 'The app-server gave no answer' },
+        ceilings: [{ window: 'seven_day', percent: 90 }],
+      }, ...others],
+    };
+    s.answer = async (asked) => {
+      if (asked.kind !== 'setUsageCeiling') throw new Error('expected a ceiling edit');
+      s.accounts = { ...s.accounts, accounts: [{ ...s.accounts.accounts[0], ceilings: [] }, ...others] };
+      return DONE;
+    };
+    const page = draw(s.source, s.works);
+    await settle();
+    const row = accountRows(page)[0];
+    act(() => button(row, 'Ceilings').click());
+    const input = box(page, 'work weekly ceiling in percent');
+    const editor = input.closest('tr')!;
+    expect(input.value).toBe('90');
+    expect(editor.querySelector('.muted')?.textContent).toBe('Current usage unavailable');
+    expect(editor.querySelector('.muted')?.getAttribute('title')).toBe('The latest look under it failed: The app-server gave no answer');
+
+    act(() => button(editor, 'Clear ceiling').click());
+    await settle();
+    expect(s.asked).toEqual([{ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent: null }]);
+    expect(box(page, 'work weekly ceiling in percent')).toBeNull();
   });
 
   // An account at its limit, however the engine knows it, cannot be taken: its Use is off and says until when, and its
@@ -237,6 +272,31 @@ describe("the Settings view's accounts", () => {
       act(() => vi.advanceTimersByTime(10 * 60_000));
       expect(resets.querySelector('.num')?.textContent).toBe('1h 20m');
       expect(Number.parseFloat(fill())).toBeLessThan(Number.parseFloat(before));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops showing a capped reading at the deadline kept by the engine', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const s = settingsSource();
+      const account = s.accounts.accounts[0];
+      account.usage.windows = [week({ utilization: 0.5, resets: s.accounts.now + 10_000 })];
+      account.ceilings = [{ window: 'seven_day', percent: 90, readingValidUntil: s.accounts.now + 11_000 }];
+      const page = draw(s.source);
+      await settle();
+      const row = accountRows(page)[0];
+      act(() => button(row, 'Ceilings').click());
+      act(() => vi.advanceTimersByTime(10_000));
+      // The time the reading was taken is shown after the share, so the share is read from its own element.
+      expect(cell(row, 3).querySelector('.num')?.textContent).toBe('50%');
+      expect(page.textContent).not.toContain('Current usage unavailable');
+      act(() => vi.advanceTimersByTime(1_000));
+      expect(cell(row, 3).querySelector('.num')).toBeNull();
+      expect(cell(row, 3).textContent).toContain('share not said');
+      expect(page.textContent).toContain('Current usage unavailable');
+      expect(box(page, 'work weekly ceiling in percent').value).toBe('90');
     } finally {
       vi.useRealTimers();
     }
@@ -703,6 +763,10 @@ describe("the Settings view's accounts", () => {
     const moves = (now: number): AccountMove[] => [
       { at: now - 60_000, from: 'work', to: 'home', by: 'owner', leftResets: null },
       { at: now - 9 * hour, from: 'home', to: 'work', by: 'engine', leftResets: now + 2 * DAY },
+      {
+        at: now - 18 * hour, from: 'work', to: 'home', by: 'engine', leftResets: now + DAY,
+        leftCeiling: { window: 'seven_day', percent: '90' },
+      },
       { at: now - 30 * hour, from: 'old', to: 'home', by: 'engine', leftResets: null },
       { at: now - 50 * hour, from: null, to: 'old', by: 'owner', leftResets: null },
     ];
@@ -714,7 +778,7 @@ describe("the Settings view's accounts", () => {
       const page = draw(s.source, s.works);
       await settle();
       const fold = page.querySelector('.moves-line button.fold') as HTMLElement;
-      expect(fold.textContent).toBe('Moves in the last 7 days (4)');
+      expect(fold.textContent).toBe('Moves in the last 7 days (5)');
       expect(fold.getAttribute('aria-expanded')).toBe('false');
       // The arrow is drawn: no character of it is in the text, and it is hidden from a reader of the page.
       const caret = fold.querySelector('.caret') as HTMLElement;
@@ -725,7 +789,7 @@ describe("the Settings view's accounts", () => {
       const table = page.querySelector('table[aria-label="The accounts taken in the last 7 days"]') as HTMLElement;
       expect([...table.querySelectorAll('thead th')].map((h) => h.textContent)).toEqual(['At', 'From → to', 'Why']);
       const cells = [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent));
-      expect(cells).toHaveLength(4);
+      expect(cells).toHaveLength(5);
       // The owner's take is by hand; the engine's, that the account it left was at its limit, with when it is usable
       // again where that was said.
       expect(cells[0].slice(1)).toEqual(['work → home', 'by hand']);
@@ -733,8 +797,12 @@ describe("the Settings view's accounts", () => {
         'home → work',
         expect.stringMatching(/^home at its limit, usable again \d\d-\d\d \d\d:\d\d$/),
       ]);
-      expect(cells[2].slice(1)).toEqual(['old → home', 'old at its limit']);
-      expect(cells[3].slice(1)).toEqual(['no account → old', 'by hand']);
+      expect(cells[2].slice(1)).toEqual([
+        'work → home',
+        expect.stringMatching(/^work reached its 90% weekly ceiling, held until \d\d-\d\d \d\d:\d\d$/),
+      ]);
+      expect(cells[3].slice(1)).toEqual(['old → home', 'old at its limit']);
+      expect(cells[4].slice(1)).toEqual(['no account → old', 'by hand']);
       expect(cells[0][0]).toMatch(/^\d\d-\d\d \d\d:\d\d$/);
       act(() => fold.click());
       expect(page.querySelector('table[aria-label="The accounts taken in the last 7 days"]')).toBeNull();

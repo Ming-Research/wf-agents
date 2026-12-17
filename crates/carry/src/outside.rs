@@ -240,14 +240,18 @@ impl Check {
     /// what was read names no window the service refuses, says the account is at its limit, as the request did, and
     /// the check says that of itself in an observation.
     async fn request(&self, credential: &Credential, account: Option<&str>) -> Heard {
+        let request = async {
+            let asked = self.asked(credential).await;
+            (asked, self.clock.now())
+        };
         let (asked, read) = match self.usage_start(credential) {
             Some(start) => {
-                let (asked, read) = tokio::join!(self.asked(credential), self.read(credential, &start));
+                let (asked, read) = tokio::join!(request, self.read(credential, &start));
                 (asked, Some(read))
             }
-            None => (self.asked(credential).await, None),
+            None => (request.await, None),
         };
-        let (found, mut said) = asked;
+        let ((found, mut said, mut observations), asked_at) = asked;
         let found = match (found, credential.token()) {
             (Found::Down { failure, why, resets }, Some(token)) if !token.secret().is_empty() => Found::Down {
                 failure,
@@ -258,12 +262,11 @@ impl Check {
         };
         let (mut not_read, mut observed) = (None, None);
         match read {
-            Some(Ok(read)) => {
+            Some(Ok((at, read))) => {
                 let read = cli::usage(read);
-                let refuses = match &read {
-                    Said::Windows(windows) => windows.iter().any(|window| window.refused),
-                    Said::Limit { .. } => true,
-                };
+                observations.push((at, read.clone()));
+                observations.sort_by_key(|(at, _)| *at);
+                let refuses = read.refusal().is_some() || read.windows().iter().any(|window| window.refused);
                 let met = matches!(
                     &found,
                     Found::Down {
@@ -273,28 +276,42 @@ impl Check {
                 );
                 if met && !refuses {
                     observed = account.map(|account| self.unlike(account));
-                } else {
-                    said = Some(read);
                 }
+                said = Some(read);
             }
             Some(Err(why)) => not_read = Some(why),
             None => {}
         }
         let usage = match (&found, said) {
-            (_, Some(said)) => Some(said),
             (
                 Found::Down {
                     failure: decide::run::Failure::UsageLimit,
                     resets,
                     ..
                 },
-                None,
-            ) => Some(Said::Limit { resets: *resets }),
+                said,
+            ) => Some(match said {
+                Some(said) if said.refusal().is_some() || said.windows().iter().any(|window| window.refused) => said,
+                said => {
+                    let refusal = Said::Limit { resets: *resets };
+                    // default: without a clock reading there is no valid observation time for the refusal.
+                    if let Ok(at) = asked_at {
+                        observations.push((at, refusal.clone()));
+                        observations.sort_by_key(|(at, _)| *at);
+                    }
+                    match said {
+                        Some(said) => said.with_refusal(*resets),
+                        None => refusal,
+                    }
+                }
+            }),
+            (_, Some(said)) => Some(said),
             (_, None) => None,
         };
         Heard {
             found,
             usage,
+            observations: Some(observations),
             not_read,
             observed,
         }
@@ -315,7 +332,7 @@ impl Check {
 
     /// What the program's own start says of the account's usage, read as the program reads it; or why it could not be
     /// read, in words that say what the program printed on its standard error where it answered nothing.
-    async fn read(&self, credential: &Credential, start: &Start) -> Result<program::UsageSaid, String> {
+    async fn read(&self, credential: &Credential, start: &Start) -> Result<(Time, program::UsageSaid), String> {
         let command = self.command(start, credential, Purpose::OutsideUsage(&self.command));
         let answered = |line: &[u8]| self.program.usage_answered(line);
         let output = process::output_until(command, &start.stdin, USAGE_WAIT, &answered)
@@ -327,13 +344,16 @@ impl Check {
             .clock
             .now()
             .map_err(|clock| format!("the usage was not read, as the clock cannot be read: {clock}"))?;
-        self.program.usage_read(&output.stdout, now.0).map_err(|why| {
-            let said = process::tail(String::from_utf8_lossy(&output.stderr).trim().as_bytes());
-            match said.is_empty() {
-                true => why,
-                false => format!("{why}; the program said: {said}"),
-            }
-        })
+        self.program
+            .usage_read(&output.stdout, now.0)
+            .map(|said| (now, said))
+            .map_err(|why| {
+                let said = process::tail(String::from_utf8_lossy(&output.stderr).trim().as_bytes());
+                match said.is_empty() {
+                    true => why,
+                    false => format!("{why}; the program said: {said}"),
+                }
+            })
     }
 
     /// The observation that says, of the account of this name, that the service refused the short request at its usage
@@ -348,13 +368,23 @@ impl Check {
 
     /// What the short request found: well where the service answered it with a message that is no error, else what
     /// is down as its failure tells it; with what its stream said of the usage, where it said anything.
-    async fn asked(&self, credential: &Credential) -> (Found, Option<Said>) {
+    async fn asked(&self, credential: &Credential) -> (Found, Option<Said>, Vec<(Time, Said)>) {
         let start = self.program.check(&CheckStart {
             model: &self.model,
             message: &self.said.request,
         });
         let command = self.command(&start, credential, Purpose::OutsideCheck(&self.command));
-        let output = match process::output_given(command, &start.stdin, REQUEST_WAIT).await {
+        let mut stream = cli::Stream::of(&self.program);
+        let mut observations = Vec::new();
+        let mut line = |line: &[u8]| {
+            stream.line_with_usage(line, |said| {
+                // default: without a clock reading there is no valid observation time for the ceiling.
+                if let Ok(at) = self.clock.now() {
+                    observations.push((at, said.clone()));
+                }
+            });
+        };
+        let output = match process::output_given_with_lines(command, &start.stdin, REQUEST_WAIT, &mut line).await {
             Ok(output) => output,
             Err(unrun) => {
                 // One that did not end in time had no answer from the service; one that cannot be started is the
@@ -370,20 +400,16 @@ impl Check {
                     why: unrun.into(),
                     resets: None,
                 };
-                return (down, None);
+                return (down, None, Vec::new());
             }
         };
-        let mut stream = cli::Stream::of(&self.program);
-        for line in output.stdout.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
-            stream.line(line);
-        }
         let said = stream.usage().cloned();
         if stream.answered() {
-            return (Found::Well, said);
+            return (Found::Well, said, observations);
         }
         let had_result = stream.has_result();
         let no = match stream.read(&self.words) {
-            Ok(_) => return (Found::Well, said),
+            Ok(_) => return (Found::Well, said, observations),
             Err(no) => no,
         };
         // What it said, as a round's failure says it: its result's error, or else the end of what it wrote of itself.
@@ -411,7 +437,7 @@ impl Check {
             }
             None => None,
         };
-        (Found::Down { failure, why, resets }, said)
+        (Found::Down { failure, why, resets }, said, observations)
     }
 }
 
@@ -504,7 +530,7 @@ impl Outside for Check {
                 Err(why) => return Some(Err(why)),
             };
             let start = self.usage_start(&credential)?;
-            Some(self.read(&credential, &start).await.map(cli::usage))
+            Some(self.read(&credential, &start).await.map(|(_, said)| cli::usage(said)))
         })
     }
 }
@@ -521,6 +547,7 @@ mod tests {
     /// The account of this name, whose credential is a token, as the carriers are handed it.
     fn token_account(name: &str) -> Account {
         Account {
+            addition: None,
             name: name.to_string(),
             kind: store::AccountKind::Token,
             program: "claude".to_string(),
@@ -644,6 +671,7 @@ mod tests {
     /// The account of this name, whose credential is a login directory.
     fn login_account(name: &str) -> Account {
         Account {
+            addition: None,
             name: name.to_string(),
             kind: store::AccountKind::Login,
             program: "codex".to_string(),
@@ -700,6 +728,59 @@ mod tests {
             lapses: true,
             refused: false,
         }
+    }
+
+    #[tokio::test]
+    async fn one_check_keeps_ordered_observations_from_each_usage_event() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        struct EachLine(AtomicU64);
+        impl Clock for EachLine {
+            fn now(&self) -> Result<Time, String> {
+                Ok(Time(self.0.fetch_add(1, Ordering::Relaxed)))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let reading = |name, share, resets| {
+            serde_json::json!({
+                "type": "rate_limit_event", "rate_limit_info": {
+                    "status": "allowed", "rateLimitType": name, "utilization": share, "resetsAt": resets,
+                }
+            })
+        };
+        let output = ANSWERED.replace(
+            ANSWERED.lines().nth(1).unwrap(),
+            &format!(
+                "{}\n{}\n{}",
+                reading("seven_day", 0.90, 1_798_019_659_u64),
+                reading("seven_day", 0.91, 1_798_019_658_u64),
+                reading("five_hour", 0.3, 1_797_431_200_u64),
+            ),
+        );
+        let mut check = check(dir.path(), &answering(&output), true);
+        let start = 1_797_416_116_000;
+        check.clock = Arc::new(EachLine(AtomicU64::new(start)));
+        let heard = check.check(Some(token_account("work"))).await;
+        assert_eq!(heard.found, Found::Well);
+        let observed = heard.observations.expect("the check stamped its usage");
+        let windows: Vec<_> = observed
+            .iter()
+            .map(|(time, said)| {
+                let [window] = said.windows() else {
+                    panic!("one window per event: {said:?}")
+                };
+                (*time, window.name.as_str(), window.utilization, window.resets)
+            })
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                (Time(start), "seven_day", Some(0.90), Some(Time(1_798_019_659_000))),
+                (Time(start + 1), "seven_day", Some(0.91), Some(Time(1_798_019_658_000))),
+                (Time(start + 2), "five_hour", Some(0.3), Some(Time(1_797_431_200_000))),
+            ]
+        );
     }
 
     // Each takes a few milliseconds: a shell script run once or twice.
@@ -1306,9 +1387,8 @@ mod tests {
         assert_eq!((heard.not_read, heard.observed), (None, None));
     }
 
-    // Where the short request met the usage limit and the read names no window the service refuses, the check keeps what
-    // the request said, that the account is at its limit with no reset, shows no window, and adds an observation of
-    // itself that names the account. Fails where the account is taken as able to run for its windows, or nothing says it.
+    // A refusal that the windows do not explain keeps both the refusal and the measurements and still reports the
+    // disagreement.
     #[tokio::test]
     async fn a_usage_limit_the_windows_read_do_not_show_is_kept_and_says_so_in_an_observation() {
         let dir = tempfile::tempdir().unwrap();
@@ -1325,7 +1405,18 @@ mod tests {
             ),
             "{heard:?}"
         );
-        assert_eq!(heard.usage, Some(Said::Limit { resets: None }));
+        let Some(Said::WindowsAndLimit { windows, resets: None }) = &heard.usage else {
+            panic!("{heard:?}")
+        };
+        let observations = heard.observations.as_ref().expect("the timed measurement");
+        assert_eq!(windows.len(), 2);
+        assert_eq!(observations.len(), 2);
+        assert!(observations.iter().any(|(_, said)| said.windows() == windows));
+        assert!(
+            observations
+                .iter()
+                .any(|(_, said)| *said == Said::Limit { resets: None })
+        );
         let slots = [("account", "plan")];
         assert_eq!(
             heard.observed,

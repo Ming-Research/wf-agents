@@ -519,10 +519,27 @@ pub struct Forked {
     pub kept: String,
     pub account: String,
     pub instead: Option<Instead>,
-    pub usage: Option<Said>,
+    pub usage: Vec<(Time, Said)>,
+    pub account_addition: Option<usize>,
     /// How many processes its program left running in its group as it ended, which were stopped: kept with the work
     /// and said with the answer, as what it cost is.
     pub left: usize,
+}
+
+pub(crate) fn send_usage(
+    to: &mpsc::UnboundedSender<Message>,
+    account: &str,
+    addition: Option<usize>,
+    observations: Vec<(Time, Said)>,
+) {
+    if !observations.is_empty() {
+        // default: the send fails only when the service loop has ended.
+        let _ = to.send(Message::UsageObserved {
+            account: account.to_string(),
+            addition,
+            observations,
+        });
+    }
 }
 
 /// What an agents' program says of the accounts added for it, which the owner's page shows beside the form that adds
@@ -599,6 +616,10 @@ impl PingReply {
     pub fn usage(&self, account: String, said: Said) {
         // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
         let _ = self.to.send(Message::Usage { account, said });
+    }
+
+    pub fn usage_observed(&self, account: &Account, observations: Vec<(Time, Said)>) {
+        send_usage(&self.to, &account.name, account.addition, observations);
     }
 
     /// The ping's program ended by itself and left these many processes running in its group, which the carrier
@@ -1099,6 +1120,8 @@ pub trait Outside: Send + Sync {
 pub struct Heard {
     pub found: Found,
     pub usage: Option<Said>,
+    /// The usage events in the check, at the times they were observed.
+    pub observations: Option<Vec<(Time, Said)>>,
     /// Why the program's own read of the account's usage could not be made or read, where the check made it and it
     /// failed.
     pub not_read: Option<String>,
@@ -1114,6 +1137,7 @@ impl From<Found> for Heard {
         Heard {
             found,
             usage: None,
+            observations: None,
             not_read: None,
             observed: None,
         }
@@ -2007,6 +2031,10 @@ impl Teller {
     pub fn usage(&self, account: String, said: Said) {
         // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
         let _ = self.to.send(Message::Usage { account, said });
+    }
+
+    pub fn usage_observed(&self, account: &Account, at: Time, said: Said) {
+        send_usage(&self.to, &account.name, account.addition, vec![(at, said)]);
     }
 
     /// A call of the round was made under the account of this name, whose program says nothing of the usage in its stream:

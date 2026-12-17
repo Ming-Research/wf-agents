@@ -184,6 +184,11 @@ shows. If a newer decision replaces it, the old action is refused. The item's re
     tells the same once for each cycle by a browser notification, which opens this view. Neither is a wait, and neither
     is in the count of what waits.
 
+    Ceilings opens the reported windows of the account in its row. A window can have one percentage ceiling. Save
+    applies it at once and Clear removes it. The account still shows the provider's measured usage and reported reset.
+    A wait or automatic move says which ceiling was reached and when its hold ends. Where the current cycle has no valid
+    reading, its ceiling still shows and the measurement says it is unavailable.
+
 25. Add account opens a row of the table, with a name, a program, a token or key, Add and Cancel; the words of the picked
     program on getting a token, and, where it has accounts of a login, the command that signs one in and a button that
     adds it, stand under the table. Under them is one line, folded, "Moves in the last 7 days (N)", its arrow drawn: it

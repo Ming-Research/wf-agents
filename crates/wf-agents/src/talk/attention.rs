@@ -76,6 +76,28 @@ fn attention(answer: &Attention, now: u64) -> String {
 /// One thing for the planner: the item and its work, what it does, and since when.
 pub(super) fn heed(line: &Line, now: u64) -> String {
     let (of, said) = match line {
+        Line::UsageCeiling {
+            account,
+            ceiling,
+            until,
+            ..
+        } => {
+            return format!(
+                "{account} reached its {}% ceiling for {}. New rounds wait until {}.",
+                ceiling.percent,
+                ceiling.window,
+                utc(*until)
+            );
+        }
+        Line::ProviderLimit { account, until, .. } => {
+            return match until {
+                Some(at) => format!(
+                    "The provider reported a usage limit for {account}. New rounds wait until {}.",
+                    utc(*at)
+                ),
+                None => format!("New rounds wait for the provider to lift {account}'s usage limit."),
+            };
+        }
         Line::Together {
             since,
             by_owner,
@@ -124,8 +146,15 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             from,
             to,
             left_resets,
+            left_ceiling,
         } => {
-            return account_moved(from.as_deref(), to, *left_resets, duration(now.saturating_sub(*since)));
+            return account_moved(
+                from.as_deref(),
+                to,
+                *left_resets,
+                left_ceiling.as_ref(),
+                duration(now.saturating_sub(*since)),
+            );
         }
         // The engine added an observation, for a work or for none, which stands until handled.
         Line::Observed {
@@ -594,13 +623,28 @@ fn counted(names: &[&str], left_out: u64) -> String {
 
 /// That the engine moved the agents from one account to another, how long ago, and why: the usage limit of the account
 /// it left was reached, which resets at the time said where it was said.
-fn account_moved(from: Option<&str>, to: &str, left_resets: Option<u64>, held: String) -> String {
+fn account_moved(
+    from: Option<&str>,
+    to: &str,
+    left_resets: Option<u64>,
+    ceiling: Option<&store::CeilingReason>,
+    held: String,
+) -> String {
     let (left, limit) = match from {
         Some(from) => (
             format!("from {from} "),
-            match left_resets {
-                Some(at) => format!("{from}'s usage limit was reached, and resets at {}", utc(at)),
-                None => format!("{from}'s usage limit was reached, and when it resets was not said"),
+            match (ceiling, left_resets) {
+                (Some(ceiling), Some(at)) => format!(
+                    "{from} reached its {}% ceiling for {}, which resets at {}",
+                    ceiling.percent,
+                    ceiling.window,
+                    utc(at)
+                ),
+                (Some(ceiling), None) => {
+                    format!("{from} reached its {}% ceiling for {}", ceiling.percent, ceiling.window)
+                }
+                (None, Some(at)) => format!("{from}'s usage limit was reached, and resets at {}", utc(at)),
+                (None, None) => format!("{from}'s usage limit was reached, and when it resets was not said"),
             },
         ),
         None => (String::new(), "no account was in use".to_string()),
@@ -1082,21 +1126,43 @@ mod tests {
     #[test]
     fn wait_says_the_engines_move_to_another_account_from_which_to_which_how_long_ago_and_why() {
         let hour = 3_600_000;
-        let line = |from: Option<&str>, left_resets| Line::Moved {
+        let line = |from: Option<&str>, left_resets, left_ceiling| Line::Moved {
             since: hour,
             from: from.map(str::to_string),
             to: "second".to_string(),
             left_resets,
+            left_ceiling,
         };
         assert_eq!(
-            heed(&line(Some("first"), Some(3 * hour)), hour + hour / 2),
+            heed(&line(Some("first"), Some(3 * hour), None), hour + hour / 2),
             "The engine moved the agents from first to second, 30m 00s ago: first's usage limit was reached, and resets at \
              1970-01-01 03:00 UTC."
         );
         assert_eq!(
-            heed(&line(Some("first"), None), 2 * hour),
+            heed(&line(Some("first"), None, None), 2 * hour),
             "The engine moved the agents from first to second, 1h 00m ago: first's usage limit was reached, and when \
              it resets was not said."
+        );
+        let ceiling = store::CeilingReason {
+            window: "seven_day".to_string(),
+            percent: "90".to_string(),
+        };
+        assert_eq!(
+            heed(&line(Some("first"), Some(3 * hour), Some(ceiling.clone())), 2 * hour),
+            "The engine moved the agents from first to second, 1h 00m ago: first reached its 90% ceiling for \
+             seven_day, which resets at 1970-01-01 03:00 UTC."
+        );
+        assert_eq!(
+            heed(
+                &Line::UsageCeiling {
+                    account: "first".to_string(),
+                    since: hour,
+                    until: 3 * hour,
+                    ceiling,
+                },
+                2 * hour
+            ),
+            "first reached its 90% ceiling for seven_day. New rounds wait until 1970-01-01 03:00 UTC."
         );
     }
 

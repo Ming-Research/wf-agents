@@ -125,6 +125,7 @@ impl Outside for ByToken {
                 Some(_) => Heard {
                     found: Found::Well,
                     usage: Some(used.map_or_else(|| week(0.3, true), week_of_a_cycle)),
+                    observations: None,
                     not_read: None,
                     observed: None,
                 },
@@ -208,6 +209,7 @@ impl Outside for ByToken {
             Heard {
                 found,
                 usage,
+                observations: None,
                 not_read: None,
                 observed: None,
             }
@@ -299,6 +301,11 @@ fn serving_over(
     .unwrap();
     let handle = service.handle();
     tokio::spawn(service.run(inbox));
+    let router = settings_over(&dir, handle.clone());
+    (router, dir, by_token, handle)
+}
+
+fn settings_over(dir: &tempfile::TempDir, handle: service::Handle) -> Router {
     let file = dir.path().join("install.toml");
     std::fs::write(&file, "[agents]\ncommand = \"claude\"\n").unwrap();
     let install = Install {
@@ -312,7 +319,7 @@ fn serving_over(
         keys: Vec::new(),
         start: Box::new(|_| web::settings::StartReading::default()),
     };
-    (web::settings::router(install, handle.clone()), dir, by_token, handle)
+    web::settings::router(install, handle)
 }
 
 /// The routes of the items, over the engine's loop whose handle this is.
@@ -1010,7 +1017,10 @@ fn settings_reads_the_latest_failure_for_the_accounts_limit() {
         .iter()
         .find(|account| account.name == "in-use")
         .expect("the account is shown");
-    assert_eq!(account.limited.expect("its round met the limit").resets, Some(resets.0));
+    assert_eq!(
+        account.limited.as_ref().expect("its round met the limit").resets,
+        Some(resets.0)
+    );
     assert_eq!(reads.earliest_searches, 0, "Settings only needs the latest failure");
     assert_eq!(reads.failures, 1, "Settings reads the latest failure");
 }
@@ -1143,6 +1153,48 @@ async fn an_account_is_open_to_moves_as_added_and_the_owner_marks_it_closed_and_
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_owner_can_set_and_clear_a_usage_ceiling_without_changing_the_services_reading() {
+    let (router, _dir, outside) = serving_counted(Arc::new(KeptTokens::new()));
+    assert_eq!(
+        post(&router, PATH, &add("work", "sk-ant-oat01-good")).await.0,
+        StatusCode::OK
+    );
+    let set = |percent: Option<u8>| json!({ "kind": "setUsageCeiling", "name": "work", "window": "seven_day", "percent": percent });
+    for (ceiling, limited) in [(Some(11), false), (Some(10), true), (None, false)] {
+        assert_eq!(post(&router, PATH, &set(ceiling)).await, (StatusCode::OK, nothing()));
+        let page = get_json(&router, PATH).await;
+        let account = &page["accounts"][0];
+        assert_eq!(account["limited"] != Value::Null, limited);
+        if limited {
+            assert_eq!(account["limited"]["resets"], START + WEEK_MS);
+            assert_eq!(
+                account["limited"]["ceiling"],
+                json!({ "window": "seven_day", "percent": "10" })
+            );
+        }
+        if let Some(percent) = ceiling {
+            assert_eq!(
+                account["ceilings"],
+                json!([{ "window": "seven_day", "percent": f64::from(percent), "readingValidUntil": START + WEEK_MS }])
+            );
+        } else {
+            assert!(account.get("ceilings").is_none());
+        }
+        assert_eq!(usage_of(&page, "work")["windows"], week_shown(0.1, true));
+    }
+    let (status, _) = post(&router, PATH, &set(Some(101))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = post(
+        &router,
+        PATH,
+        &json!({ "kind": "setUsageCeiling", "name": "work", "window": "seven_day" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(outside.checks.load(Ordering::SeqCst), 0);
+}
+
 // The page lists every account taken in the last seven days, the owner's takes as well as the engine's, newest first,
 // each with the account it left, who took it, and, of the engine's, when the limit of the account it left resets, where
 // that was said; one taken before the seven days is not listed.
@@ -1158,9 +1210,10 @@ async fn the_page_lists_every_account_taken_in_the_last_seven_days_newest_first_
         at: work::Time(at),
         taker,
         left_resets: left_resets.map(work::Time),
+        left_ceiling: None,
     };
     let long_ago = START - 9 * day;
-    let records = vec![
+    let mut records = vec![
         record("work", AccountAct::Added, AccountTaker::Owner, None, long_ago),
         record("home", AccountAct::Added, AccountTaker::Owner, None, long_ago + 1),
         record("work", AccountAct::Taken, AccountTaker::Owner, None, long_ago + 2),
@@ -1183,7 +1236,54 @@ async fn the_page_lists_every_account_taken_in_the_last_seven_days_newest_first_
         record("work", AccountAct::Taken, AccountTaker::Engine, None, START - day),
         record("home", AccountAct::Taken, AccountTaker::Owner, None, START - hour),
     ];
-    let (router, _dir, _) = serving_holding(Arc::new(KeptTokens::new()), &records);
+    let original = store::CeilingReason {
+        window: "seven_day".to_string(),
+        percent: "90".to_string(),
+    };
+    records[5].left_ceiling = Some(original.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    for record in &records {
+        store.keep_account(record).unwrap();
+    }
+    let deadline = START + WEEK_MS;
+    let reported = deadline - 1_000;
+    for name in ["work", "home"] {
+        store
+            .keep_account_ceiling(&store::AccountCeiling {
+                account: name.to_string(),
+                window: original.window.clone(),
+                percent: 90.0,
+                reading: Some(store::CeilingReading {
+                    at: work::Time(START),
+                    used: 0.91,
+                    resets: work::Time(reported),
+                    deadline: work::Time(deadline),
+                    length: Some(WEEK_MS),
+                    lapses: true,
+                    allowed: true,
+                    refused: false,
+                    access: None,
+                    whole_account: None,
+                    permitted: Vec::new(),
+                    served: None,
+                }),
+            })
+            .unwrap();
+    }
+    drop(store);
+    let (running, _, handle) = crate::routes::running_kept(
+        Box::new(Store::open(&path).unwrap()),
+        dir,
+        Scripted::new(trial_script()).carriers(&crate::routes::projects()),
+        &trial_flow(),
+        crate::routes::levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = settings_over(&running._dir, handle);
+    let edit = json!({ "kind": "setUsageCeiling", "name": "work", "window": "seven_day", "percent": 95 });
+    assert_eq!(post(&router, PATH, &edit).await, (StatusCode::OK, nothing()));
     let page = get_json(&router, PATH).await;
     let shown: Vec<Value> = page["moves"].as_array().expect("the moves").clone();
     assert_eq!(
@@ -1191,11 +1291,46 @@ async fn the_page_lists_every_account_taken_in_the_last_seven_days_newest_first_
         vec![
             json!({ "at": START - hour, "from": "work", "to": "home", "by": "owner", "leftResets": null }),
             json!({ "at": START - day, "from": "home", "to": "work", "by": "engine", "leftResets": null }),
-            json!({ "at": START - 2 * day, "from": "work", "to": "home", "by": "engine", "leftResets": START - 2 * day + hour }),
+            json!({ "at": START - 2 * day, "from": "work", "to": "home", "by": "engine",
+                "leftResets": START - 2 * day + hour, "leftCeiling": original }),
             json!({ "at": START - 3 * day, "from": "home", "to": "work", "by": "owner", "leftResets": null }),
         ]
     );
     assert_eq!(page["inUse"], "home");
+    assert_eq!(page["accounts"][0]["ceilings"][0]["percent"], json!(95.0));
+    assert_eq!(usage_of(&page, "home")["windows"][0]["resets"], reported);
+    assert_eq!(
+        usage_of(&page, "home")["readAt"],
+        json!(START),
+        "a share kept across the restart is shown with the time it was read"
+    );
+    assert_eq!(page["accounts"][1]["limited"]["resets"], deadline);
+
+    let (status, item) = crate::routes::add_item(
+        &running.router,
+        &json!({
+            "title": "Wait for the weekly ceiling",
+            "dependsOn": [],
+            "project": "trial",
+            "flow": "trial",
+            "writes": [{ "block": "request", "content": "Greet the user.", "value": null }],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    let work = item["work"].as_u64().unwrap();
+    let route = format!("/api/v1/works/{work}");
+    assert_eq!(
+        post(&running.router, &format!("{route}/acts"), &json!({ "kind": "resume" })).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    let work = get_json(&running.router, &route).await;
+    assert_eq!(
+        work["summary"]["now"]["on"],
+        json!([{
+            "kind": "usageCeiling", "account": "home", "ceiling": original, "since": START, "until": deadline,
+        }])
+    );
 }
 
 /// Opens the accounts, and gives the page once the looks under them are back.

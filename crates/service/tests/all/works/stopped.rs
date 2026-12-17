@@ -28,6 +28,10 @@ struct Failing {
     observations: Arc<AtomicBool>,
     /// Whether every record of what the owner did to an account fails to be kept.
     accounts: Arc<AtomicBool>,
+    /// Whether the next scope fails at its commit, after recording any account move it caused.
+    commit: Arc<AtomicBool>,
+    /// Whether writing a ceiling reading with an account-wide refusal fails.
+    ceiling_refusals: Arc<AtomicBool>,
     /// The contents a save of a work that holds one of them is refused for, as the store refuses a work that differs
     /// from the rows it keeps, every time.
     refuse: Arc<Mutex<Vec<String>>>,
@@ -42,6 +46,8 @@ struct Rigs {
     diverge: Arc<AtomicBool>,
     observations: Arc<AtomicBool>,
     accounts: Arc<AtomicBool>,
+    commit: Arc<AtomicBool>,
+    ceiling_refusals: Arc<AtomicBool>,
     refuse: Arc<Mutex<Vec<String>>>,
     untimed: Arc<Mutex<Option<WorkNumber>>>,
 }
@@ -156,6 +162,50 @@ impl Storage for Failing {
         self.store.keep_account(record)
     }
 
+    fn account_ceilings(&self) -> Result<Vec<(store::CeilingAccountId, store::AccountCeiling)>, store::Fault> {
+        self.store.account_ceilings()
+    }
+
+    fn keep_account_ceiling(
+        &mut self,
+        ceiling: &store::AccountCeiling,
+    ) -> Result<store::CeilingAccountId, store::Fault> {
+        self.store.keep_account_ceiling(ceiling)
+    }
+
+    fn keep_ceiling_reading(
+        &mut self,
+        account: store::CeilingAccountId,
+        window: &str,
+        reading: &store::CeilingReading,
+    ) -> Result<(), store::Fault> {
+        if self.ceiling_refusals.load(Ordering::SeqCst)
+            && reading
+                .whole_account
+                .as_ref()
+                .is_some_and(|whole| whole.state != store::WholeAccountState::Allowed)
+        {
+            return Err(full());
+        }
+        self.store.keep_ceiling_reading(account, window, reading)
+    }
+
+    fn clear_account_ceiling(&mut self, account: &str, window: &str) -> Result<(), store::Fault> {
+        self.store.clear_account_ceiling(account, window)
+    }
+
+    fn retained_provider_limits(&self) -> Result<Vec<store::RetainedProviderLimits>, store::Fault> {
+        self.store.retained_provider_limits()
+    }
+
+    fn keep_retained_provider_limits(
+        &mut self,
+        account: store::CeilingAccountId,
+        refusals: Option<&store::ProviderRefusals>,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_retained_provider_limits(account, refusals)
+    }
+
     fn stops(&self) -> Result<Vec<store::StopRecord>, store::Fault> {
         self.store.stops()
     }
@@ -176,6 +226,17 @@ impl Storage for Failing {
     }
 
     fn commit_scope(&mut self) -> Result<(), store::Fault> {
+        if self.commit.swap(false, Ordering::SeqCst) {
+            assert!(
+                self.store
+                    .accounts()?
+                    .iter()
+                    .any(|record| record.taker == store::AccountTaker::Engine),
+                "the engine recorded its move inside the transaction"
+            );
+            self.store.roll_back_scope()?;
+            return Err(full());
+        }
         self.store.commit_scope()
     }
 
@@ -440,31 +501,50 @@ fn rigged() -> (Service, Rigs, tempfile::TempDir) {
 
 /// The loop as [`rigged`] has it, and what the carriers send to it, for a test that takes it as the loop does.
 fn rigged_with_inbox() -> (Service, Inbox, Rigs, tempfile::TempDir) {
+    rigged_with_rounds(None)
+}
+
+fn rigged_with_rounds(rounds: Option<Arc<dyn service::Rounds>>) -> (Service, Inbox, Rigs, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("a directory for the store");
     let rigs = Rigs {
         saves: Arc::new(Mutex::new(None)),
         diverge: Arc::new(AtomicBool::new(false)),
         observations: Arc::new(AtomicBool::new(false)),
         accounts: Arc::new(AtomicBool::new(false)),
+        commit: Arc::new(AtomicBool::new(false)),
+        ceiling_refusals: Arc::new(AtomicBool::new(false)),
         refuse: Arc::default(),
         untimed: Arc::default(),
     };
-    let (service, inbox) = opened_on(&dir, &rigs).expect("the loop opens");
+    let (service, inbox) = opened_with_rounds(&dir, &rigs, rounds).expect("the loop opens");
     (service, inbox, rigs, dir)
 }
 
 /// The loop opened on the file of the directory, through a store that fails as the rigs say.
 fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), service::Fault> {
+    opened_with_rounds(dir, rigs, None)
+}
+
+fn opened_with_rounds(
+    dir: &tempfile::TempDir,
+    rigs: &Rigs,
+    rounds: Option<Arc<dyn service::Rounds>>,
+) -> Result<(Service, Inbox), service::Fault> {
     let store = Failing {
         store: Store::open(dir.path().join("store.sqlite")).expect("the store opens"),
         saves: rigs.saves.clone(),
         diverge: rigs.diverge.clone(),
         observations: rigs.observations.clone(),
         accounts: rigs.accounts.clone(),
+        commit: rigs.commit.clone(),
+        ceiling_refusals: rigs.ceiling_refusals.clone(),
         refuse: rigs.refuse.clone(),
         untimed: rigs.untimed.clone(),
     };
-    let carriers = Scripted::new(crate::works::trial_script()).carriers(&crate::works::projects());
+    let mut carriers = Scripted::new(crate::works::trial_script()).carriers(&crate::works::projects());
+    if let Some(rounds) = rounds {
+        carriers.agents = rounds;
+    }
     let clock = Arc::new(TokioClock::new(START));
     Service::open(
         Box::new(store),
@@ -1177,6 +1257,7 @@ async fn an_account_the_store_could_not_record_stops_the_engine_and_is_not_liste
             change: AccountChange::Add {
                 kind: AccountKind::Token,
                 program: "claude".to_string(),
+                heard: None,
             },
             reply,
         };
@@ -1191,6 +1272,228 @@ async fn an_account_the_store_could_not_record_stops_the_engine_and_is_not_liste
     assert!(service.take(message).is_err(), "the engine goes on");
     assert_eq!(answer.try_recv().expect("answered"), Err(stopped(false)));
     assert!(!service.driver().accounts().is_held("home"));
+}
+
+fn account_change(
+    service: &mut Service,
+    name: &str,
+    change: AccountChange,
+) -> (Result<(), Refusal>, Result<(), service::Fault>) {
+    let (reply, mut answer) = oneshot::channel();
+    let taken = service.take(Message::Account {
+        name: name.to_string(),
+        change,
+        reply,
+    });
+    (answer.try_recv().expect("the account act was answered"), taken)
+}
+
+fn ceiling(percent: f64) -> AccountChange {
+    AccountChange::UsageCeiling {
+        window: "seven_day".to_string(),
+        percent: Some(percent),
+    }
+}
+
+fn measured(share: f64) -> driver::Said {
+    driver::Said::Windows(vec![driver::Window {
+        name: "seven_day".to_string(),
+        utilization: Some(share),
+        resets: Some(Time(START.0 + 86_400_000)),
+        allowed: true,
+        length: Some(604_800_000),
+        lapses: true,
+        refused: false,
+    }])
+}
+
+// The first account holds work, the second was checked and can run, and the third still awaits a check.
+fn during_a_ceiling_move() -> (Service, Rigs, tempfile::TempDir, WorkNumber) {
+    struct NoRounds;
+
+    impl service::Rounds for NoRounds {
+        fn give(&self, round: service::Round, _: service::RoundReply) {
+            panic!(
+                "work {} was given a round before the account move committed",
+                round.work.0
+            );
+        }
+
+        fn stop(&self, round: service::Round, _: service::RoundReply) {
+            panic!("work {} was given no round to stop", round.work.0);
+        }
+    }
+
+    let (mut service, _inbox, rigs, dir) = rigged_with_rounds(Some(Arc::new(NoRounds)));
+    for (name, share) in [("first", 0.91), ("second", 0.1), ("third", 0.8)] {
+        assert_eq!(
+            account_change(
+                &mut service,
+                name,
+                AccountChange::Add {
+                    kind: AccountKind::Token,
+                    program: "claude".to_string(),
+                    heard: None,
+                }
+            ),
+            (Ok(()), Ok(()))
+        );
+        service
+            .take(Message::Usage {
+                account: name.to_string(),
+                said: measured(share),
+            })
+            .unwrap();
+    }
+    assert_eq!(
+        account_change(&mut service, "first", AccountChange::Take),
+        (Ok(()), Ok(()))
+    );
+    assert_eq!(account_change(&mut service, "first", ceiling(90.0)), (Ok(()), Ok(())));
+    assert_eq!(account_change(&mut service, "third", ceiling(95.0)), (Ok(()), Ok(())));
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert_eq!(act_on(&mut service, work, Act::Resume { why: None }).1, Ok(()));
+    let (reply, mut answer) = oneshot::channel();
+    service.take(Message::SetMovingOn { moving: true, reply }).unwrap();
+    assert_eq!(answer.try_recv().unwrap(), Ok(()));
+    let wake = service.driver().wake().expect("a candidate is due");
+    assert_eq!(wake.candidate.as_ref().unwrap().account, "second");
+    let addition = service.driver().accounts().addition("second");
+    service
+        .take(Message::Tick {
+            wake,
+            heard: Some(driver::Found::Well.into()),
+            under: Some("second".to_string()),
+            addition,
+            host_reached: None,
+        })
+        .unwrap();
+    assert_eq!(
+        service.driver().accounts().in_use(),
+        Some("first"),
+        "the third account is still open to a check"
+    );
+    (service, rigs, dir, work)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ceiling_edit_with_a_failed_commit_keeps_the_previous_reading_and_publishes_no_move() {
+    let (mut service, rigs, dir, work) = during_a_ceiling_move();
+    let mut changes = service.handle().changes();
+    rigs.commit.store(true, Ordering::SeqCst);
+    assert_eq!(
+        account_change(&mut service, "third", ceiling(80.0)),
+        (Err(stopped(false)), Err(service::Fault::Driver(Fault::Store(full()))))
+    );
+    while let Ok(changed) = changes.try_recv() {
+        assert!(!changed.accounts, "the tentative account move was announced");
+    }
+    assert_eq!(service.driver().accounts().in_use(), Some("first"));
+    assert!(
+        service
+            .driver()
+            .moves_since(START)
+            .all(|moved| moved.by == store::AccountTaker::Owner)
+    );
+    drop(service);
+    let (service, _) = opened_on(&dir, &rigs).expect("the loop reopens");
+    let driver = service.driver();
+    let (_, percent, reading) = driver.account_ceilings("third").next().unwrap();
+    assert_eq!((percent, reading.unwrap().used), (95.0, 0.8));
+    assert_eq!(driver.accounts().in_use(), Some("first"));
+    assert!(
+        driver
+            .moves_since(START)
+            .all(|moved| moved.by == store::AccountTaker::Owner)
+    );
+    assert!(driver.work(work).unwrap().work.records.rounds.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_candidate_read_rolls_back_when_its_resulting_move_fails_to_save() {
+    let (mut service, rigs, dir, work) = during_a_ceiling_move();
+    let wake = service.driver().wake().unwrap();
+    assert_eq!(wake.candidate.as_ref().unwrap().account, "third");
+    let addition = service.driver().accounts().addition("third");
+    rigs.accounts.store(true, Ordering::SeqCst);
+    let done = service.take(Message::Tick {
+        wake,
+        heard: Some(service::Heard {
+            usage: Some(measured(0.99)),
+            ..driver::Found::Well.into()
+        }),
+        under: Some("third".to_string()),
+        addition,
+        host_reached: None,
+    });
+    assert_eq!(done, Err(service::Fault::Driver(Fault::Store(full()))));
+    drop(service);
+    let (service, _) = opened_on(&dir, &rigs).expect("the loop reopens");
+    let driver = service.driver();
+    let (_, percent, reading) = driver.account_ceilings("third").next().unwrap();
+    assert_eq!((percent, reading.unwrap().used), (95.0, 0.8));
+    assert_eq!(driver.accounts().in_use(), Some("first"));
+    assert!(driver.work(work).unwrap().work.records.rounds.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_settings_check_rolls_back_its_reading_when_the_refusal_fails_to_save() {
+    let (mut service, rigs, dir) = rigged();
+    let account = "first".to_string();
+    assert_eq!(
+        account_change(
+            &mut service,
+            &account,
+            AccountChange::Add {
+                kind: AccountKind::Token,
+                program: "claude".to_string(),
+                heard: None,
+            }
+        ),
+        (Ok(()), Ok(()))
+    );
+    assert_eq!(
+        account_change(&mut service, &account, AccountChange::Take),
+        (Ok(()), Ok(()))
+    );
+    service
+        .take(Message::Usage {
+            account: account.clone(),
+            said: measured(0.97),
+        })
+        .unwrap();
+    assert_eq!(account_change(&mut service, &account, ceiling(95.0)), (Ok(()), Ok(())));
+    let (_, work) = add_to(&mut service, new_item("Wait under the ceiling", &[]));
+    assert_eq!(act_on(&mut service, work, Act::Resume { why: None }).1, Ok(()));
+    assert!(service.driver().work(work).unwrap().work.records.rounds.is_empty());
+
+    let addition = service.driver().accounts().addition(&account);
+    let low = measured(0.89);
+    rigs.ceiling_refusals.store(true, Ordering::SeqCst);
+    let done = service.take(Message::Looked {
+        account: account.clone(),
+        addition,
+        began: START,
+        heard: service::Heard {
+            found: driver::Found::Down {
+                failure: decide::run::Failure::UsageLimit,
+                why: "The short request was refused.".to_string(),
+                resets: None,
+            },
+            usage: Some(low.clone().with_refusal(None)),
+            observations: Some(vec![(START, low), (START, driver::Said::Limit { resets: None })]),
+            not_read: None,
+            observed: None,
+        },
+    });
+    assert_eq!(done, Err(service::Fault::Driver(Fault::Store(full()))));
+    drop(service);
+    let (service, _) = opened_on(&dir, &rigs).expect("the loop reopens");
+    let driver = service.driver();
+    let (_, percent, reading) = driver.account_ceilings(&account).next().unwrap();
+    assert_eq!((percent, reading.unwrap().used), (95.0, 0.97));
+    assert!(driver.gate().holds_agents());
+    assert!(driver.work(work).unwrap().work.records.rounds.is_empty());
 }
 
 // A beginning of a fork that the store did not keep is answered as none, and is not among what the store did not keep
