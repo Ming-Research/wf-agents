@@ -56,8 +56,14 @@ choice = ", a choice, one of {values}"
 shown = " (the owner reads it)"
 must_write = " (hand it in every time)"
 owner_reads = '''
-Write what the owner reads in `owner.language`, with technical terms in their English original. If a diagram says
-it more plainly than words, draw it in a small ```mermaid or ```dot fence, and do not say it again in words.'''
+Write what the owner reads in `owner.language`, with technical terms in their English original, for a programmer who
+knows what the project is for but has not read its code. Where the matter is something the project's users write or
+run, such as a program in the project's language, a query, a command or a configuration, show the smallest real case in
+a code block, with what it does now and what it should do; mark a case that did not run as a sketch. Explain a design
+by its parts and what each choice gains and costs. Leave out how a change is carried out: the code that does it (its
+files, types, functions and calls), its steps and their order, and its tests. Give only what the reader needs to see
+the problem and judge the choice, and say each thing once. If a diagram says it more plainly than words, draw it in a
+small ```mermaid or ```dot fence, and do not say it again in words.'''
 
 # What each round of a cell is told of the rules the engine holds its return to, from the same list the engine checks
 # a return by: after the heading, an `item` for each rule the check holds that round to, in the order of the blocks

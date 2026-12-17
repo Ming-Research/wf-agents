@@ -1,5 +1,5 @@
 what = "The plan for the owner, in `owner.language`, with technical terms in English: what will be done, how and why, and no longer than that. Where another way was a real choice, it says what is chosen between, what each way gains and costs, and where the plan is better. Where the facts differ from what the item says, it says that too."
 shown = true
 words = '''
-`plan_owner`: write the plan as it now stands, not how it came to be. Use none of the code's names (its files, types
-and functions): those belong in `plan_agent`.'''
+`plan_owner`: write the plan as it now stands, not how it came to be. How the change is carried out belongs in
+`plan_agent`.'''
