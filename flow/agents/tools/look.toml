@@ -500,7 +500,8 @@ nightly_not_due = "- {workflow}: not run yet, {why}{run}"
 # as `accounts_in_use` says it of the account in use, `{moves}` as `accounts_open` or `accounts_closed` says whether the
 # engine may move to it, `{limit}` as `accounts_not_limited`, `accounts_limited` (`{at}`, when the limit resets) or
 # `accounts_limited_unknown` says it, and `{usage}`: `accounts_no_usage_said` of an account whose program says no usage,
-# `accounts_usage_unknown` of one that has said none yet, or `accounts_usage` with `{windows}`, each `accounts_window`
+# `accounts_usage_unknown` of one that has said none yet, or `accounts_usage` with `{at}`, when the engine took the
+# reading, and `{windows}`, each `accounts_window`
 # (`{name}`, `{used}` as `accounts_used` or `accounts_used_unknown` says it, `{resets}` as `accounts_resets` says it,
 # `{refused}` as `accounts_refused` says it where the service refuses its calls in the window); and, where the latest look
 # at its usage failed or the program's own read of the usage could not be made, `accounts_look_failed` with `{why}`, and
@@ -518,7 +519,7 @@ accounts_limited = "at a usage limit until {at}"
 accounts_limited_unknown = "at a usage limit, its reset not said"
 accounts_no_usage_said = "{program} says no usage"
 accounts_usage_unknown = "usage not known yet"
-accounts_usage = "usage: {windows}"
+accounts_usage = "usage as of {at}: {windows}"
 accounts_window = "{name} {used}{resets}{refused}"
 accounts_used = "{percent}% used"
 accounts_used_unknown = "used not said"

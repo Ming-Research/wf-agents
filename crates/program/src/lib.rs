@@ -577,7 +577,7 @@ pub trait Program: Send + Sync {
     }
     /// The short start that asks the service for the usage of the account the program runs under, for a program whose
     /// stream does not say it; none where the stream does, or where the program has none to ask. It is made beside the
-    /// check's short request, and alone once a try of a round has ended under the account.
+    /// check's short request, and alone once a call has been made under the account.
     fn usage_start(&self) -> Option<Start> {
         None
     }

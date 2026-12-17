@@ -84,6 +84,23 @@ async function drawn(
 }
 
 describe('the accounts of the Settings view', () => {
+  it('shows when the displayed usage was read beside its weekly share', async () => {
+    const accounts = fixtureAccounts();
+    const readAt = accounts.now - 3 * 60 * 60 * 1000;
+    const [work, home, old] = accounts.accounts;
+    const usage = { ...work.usage, readAt };
+    const page = await drawn(1280, '', fixtureSettings(), {
+      ...accounts,
+      accounts: [{ ...work, usage }, home, old],
+    }, false);
+    const table = page.querySelector('table[aria-label="The accounts"]')!;
+    const used = table.querySelector('[role="meter"][aria-label="67% of the week\'s limit used"]')!.closest('td')!;
+    const read = used.querySelector('time');
+    expect(read?.dateTime, 'the weekly share shows the time of its reading').toBe(new Date(readAt).toISOString());
+    expect(read?.textContent?.trim()).toBeTruthy();
+    expect(table.querySelector('tbody tr:last-child time')).toBeNull();
+  });
+
   it('keeps the command that signs a login in inside a narrow window, with its button beside it, however long the path', async () => {
     // A data directory whose path is one long word, which a command that names it twice cannot break at a space.
     const path = `/Users/someone/${'a-directory-with-a-long-name/'.repeat(5)}wf-agents-data/logins/{name}`;
@@ -141,6 +158,15 @@ describe('the accounts at the widths of the window', () => {
       expect(fills).toHaveLength(2);
       expect(fills[0]).toBeCloseTo(0.67, 1);
       expect(fills[1]).toBeCloseTo(4 / 7, 1);
+      // The time each weekly share was read at is beside it, on its cell's one line and inside the table: one for each
+      // account whose usage the service named, none for the account of which nothing is known.
+      const reads = [...table.querySelectorAll<HTMLElement>('tbody td time')];
+      expect(reads, 'a time for each of the two rows that have a reading').toHaveLength(2);
+      for (const read of reads) {
+        expect(read.getBoundingClientRect().right, 'the time ends inside its cell').toBeLessThanOrEqual(
+          read.closest('td')!.getBoundingClientRect().right,
+        );
+      }
     });
   }
 

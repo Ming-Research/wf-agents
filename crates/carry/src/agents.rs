@@ -1163,6 +1163,7 @@ impl Inner {
                     let mut crossed: Option<Crossing> = None;
                     let mut told_answered = false;
                     let mut told_usage = 0;
+                    let mut asks = UsageAsks::default();
                     // Nothing is told of the calls until the first: a try follows another only where the program
                     // refused the session and printed no call (`Stream::refused`), so there are no figures of an
                     // earlier try to be shown over.
@@ -1170,6 +1171,16 @@ impl Inner {
                     let ran = {
                         let mut each = |line: &[u8]| {
                             let changed = kept.line(line);
+                            // The usage of the account changes as calls are made under it, which a program whose stream
+                            // says none of it says by a start of its own, once the loop finds it due: asked for as each
+                            // call comes, the loop reading it at most once in the spacing.
+                            if let Some(account) = asks.due(
+                                &kept.stream,
+                                using.program.as_ref(),
+                                account::named(round.account.as_ref()),
+                            ) {
+                                teller.usage_due(account);
+                            }
                             // The service serves the round: a wait every work shares need not wait for its end.
                             if !told_answered && kept.stream.answered() {
                                 told_answered = true;
@@ -1227,8 +1238,16 @@ impl Inner {
                         let stdin = Some(start.stdin);
                         process::streamed(command, stdin, Some(&group), stop, Some(got_enough), &mut each).await
                     };
-                    // What the hook wrote for the calls after the program's last line is the try's too.
+                    // What the hook wrote for the calls after the program's last line is the try's too, and so is the
+                    // account's usage they took.
                     kept.calls_in();
+                    if let Some(account) = asks.due(
+                        &kept.stream,
+                        using.program.as_ref(),
+                        account::named(round.account.as_ref()),
+                    ) {
+                        teller.usage_due(account);
+                    }
                     // Each compaction of the try is recorded while the round is still under
                     // way, however the try ended; and so is what the calls of a try whose program ran came to. A round
                     // the guard stopped printed no result: what it took is its calls at their models' prices. So is
@@ -1240,11 +1259,6 @@ impl Inner {
                     let priced = got_enough || (ran_to_its_end && kept.stream.estimated());
                     let measures = kept.measures(given, before, crossed.is_some(), priced);
                     tell_try(teller, line, n, compactions, measures);
-                    // The usage of the account changed as the try ran, which a program whose stream says none of it says
-                    // by a start of its own, once the loop finds it due.
-                    if let Some(account) = usage_due(using.program.as_ref(), account::named(round.account.as_ref())) {
-                        teller.usage_due(account);
-                    }
                     // The session the program said it runs in, by its own id, which a program that names its sessions
                     // is gone on in under at the line's next round.
                     if let Some(id) = kept.stream.session() {
@@ -2591,7 +2605,13 @@ impl Inner {
         }
         let mut prices = None;
         let mut asked = self
-            .forked(fork, &made, begins.as_deref(), (&place.dir, &credential), &mut prices)
+            .forked(
+                fork,
+                &made,
+                begins.as_deref(),
+                (&place.dir, &credential, account::named(account)),
+                &mut prices,
+            )
             .await;
         // Its session's account at a usage limit the engine did not know of: once more under the one in use, which it
         // says, what the first cost and left counted with what the second does.
@@ -2608,8 +2628,14 @@ impl Inner {
             account = Some(fallback);
             asked = match credential {
                 Ok(credential) => {
-                    self.forked(fork, &made, begins.as_deref(), (&place.dir, &credential), &mut prices)
-                        .await
+                    self.forked(
+                        fork,
+                        &made,
+                        begins.as_deref(),
+                        (&place.dir, &credential, account::named(account)),
+                        &mut prices,
+                    )
+                    .await
                 }
                 Err(why) => Err(ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable).into()),
             };
@@ -2665,15 +2691,17 @@ impl Inner {
     }
 
     /// Runs the fork's program in this directory on the session's command line, forked, begun at the message `begins`
-    /// names where it names one, given the credential of the account it runs under, keeping what it was told, its stream and
-    /// its answer beside the round's; gives its return, what its program said at its end, what it cost, what its first
-    /// call read from the cache, the file its answer is kept in, and what its stream said of the usage.
+    /// names where it names one, given the credential of the account it runs under, which it names, keeping what it was
+    /// told, its stream and its answer beside the round's; asks the loop to read the account's usage as each call is made
+    /// under it, where the program says none of it in its stream; gives its return, what its program said at its end, what
+    /// it cost, what its first call read from the cache, the file its answer is kept in, and what its stream said of the
+    /// usage.
     async fn forked(
         &self,
         fork: &Fork,
         made: &SessionLine,
         begins: Option<&str>,
-        (dir, credential): (&Path, &Credential),
+        (dir, credential, under): (&Path, &Credential, Option<&str>),
         prices: &mut Option<driver::prices::ForkPrices>,
     ) -> Result<Forking, Unforked> {
         let using = self.using(&made.on.program)?;
@@ -2689,7 +2717,7 @@ impl Inner {
         // the engine is to stop. Another start of the same fork, under another account, is of the same record.
         let prices = match prices {
             Some(prices) => prices,
-            None => prices.insert(fork.began.begins(fork.run, fork.round, n).await?),
+            None => prices.insert(fork.teller.begins(fork.run, fork.round, n).await?),
         };
         let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
         if let Some(parent) = base.parent() {
@@ -2764,9 +2792,15 @@ impl Inner {
         // A program its stream says will not end by itself is stopped, as a round's is.
         let (enough, got_enough) = oneshot::channel();
         let mut enough = Some(enough);
+        let mut asks = UsageAsks::default();
         let mut each = |line: &[u8]| {
             calls_in(&mut stream, &mut lines, &mut unread);
             take(line, &mut stream, &mut lines);
+            // The usage of the account changes as calls are made under it, which the loop is asked to read as each comes,
+            // under the account this attempt of the fork runs under.
+            if let Some(account) = asks.due(&stream, using.program.as_ref(), under) {
+                fork.teller.usage_due(account);
+            }
             if stream.stopped().is_some()
                 && let Some(enough) = enough.take()
             {
@@ -2779,6 +2813,9 @@ impl Inner {
         let mut cut = crate::held::Stop::told_by(fork.cut.clone());
         let ran = process::streamed(command, Some(start.stdin), None, &mut cut, Some(got_enough), &mut each).await;
         calls_in(&mut stream, &mut lines, &mut unread);
+        if let Some(account) = asks.due(&stream, using.program.as_ref(), under) {
+            fork.teller.usage_due(account);
+        }
         stream.learned = self.fork_prices(using.program.as_ref(), prices, &stream);
         for file in [&compacted, &words.waiting, &calls_at] {
             // default: the files are taken away after the fork, and one that is not there is what is wanted.
@@ -3910,12 +3947,33 @@ struct Left {
     guarded: Option<Carried>,
 }
 
-/// The account whose usage the loop is to read by the program's own start now that a try ended under it: the account
-/// the round was handed out with, where the program says nothing of the usage in its stream and has a start of its own that
+/// The account whose usage the loop is to read by the program's own start now that a call was made under it: the account
+/// the start runs under, where the program says nothing of the usage in its stream and has a start of its own that
 /// reads it ([`program::Program::usage_start`]); none otherwise.
 fn usage_due(program: &dyn Program, account: Option<&str>) -> Option<String> {
     program.usage_start()?;
     account.map(str::to_string)
+}
+
+/// How many calls of a start's stream the loop has been told of, so that it is told once for each call that comes and
+/// for none again: a try of a round and a fork each have one for their start.
+#[derive(Default)]
+struct UsageAsks {
+    calls: usize,
+}
+
+impl UsageAsks {
+    /// The account whose usage is due now ([`usage_due`]), where the stream holds more calls than it did when this
+    /// was last asked, the calls of a subagent among them: they are made under the same account, and take its usage.
+    /// None where no call came since, as at the end of a start whose last line the stream took before its last call.
+    fn due(&mut self, stream: &cli::Stream, program: &dyn Program, account: Option<&str>) -> Option<String> {
+        let calls = stream.calls_made();
+        if calls <= self.calls {
+            return None;
+        }
+        self.calls = calls;
+        usage_due(program, account)
+    }
 }
 
 /// Says to the loop what came of the try of this number: each of these compactions of the session during it as the
@@ -5412,7 +5470,7 @@ mod tests {
             into: "found".to_string(),
             ended: false,
             accounts: Default::default(),
-            began: service::ForkBegins::to_none(WorkNumber(3), Default::default()),
+            teller: service::ForkTeller::to_none(WorkNumber(3), Default::default()),
             cut: tokio::sync::watch::channel(false).1,
         };
         let fork = with_fork_accounts(
@@ -5473,7 +5531,7 @@ mod tests {
         let fork = Fork {
             origin,
             results: service::ForkResultFile::of_round(&tally, work, fork.run, fork.round),
-            began: service::ForkBegins::to_none(fork.work, prices.clone()),
+            teller: service::ForkTeller::to_none(fork.work, prices.clone()),
             ..fork.clone()
         };
         (fork, prices)
@@ -6752,7 +6810,7 @@ mod tests {
         let (cut_by, cut) = tokio::sync::watch::channel(false);
         let (fork, prices) = fork_inputs(&agents, &fork, &with_reports(fork_records()));
         let fork = Fork {
-            began: service::ForkBegins::new(WorkNumber(3), to),
+            teller: service::ForkTeller::new(WorkNumber(3), to),
             cut,
             ..fork
         };
@@ -6994,7 +7052,7 @@ mod tests {
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let (fork, prices) = fork_inputs(&agents, &fork, &with_reports(kept));
         let fork = Fork {
-            began: service::ForkBegins::new(WorkNumber(3), to),
+            teller: service::ForkTeller::new(WorkNumber(3), to),
             ..fork
         };
         let fork = with_fork_accounts(fork, default_fork_accounts(), None);
@@ -7413,7 +7471,7 @@ mod tests {
             (number, fixture.run, Some(1)),
             (fixture.question, fixture.into),
             (
-                service::ForkBegins::to_none(number, Default::default()),
+                service::ForkTeller::to_none(number, Default::default()),
                 tokio::sync::watch::channel(false).1,
             ),
         )
@@ -8876,15 +8934,90 @@ mod tests {
         }
     }
 
-    // The loop is asked to read the usage of the account a try ended under only where the program says none of it in its
-    // stream and has a start of its own to read it: Codex's, not Claude's, whose stream says it with each call, and not for
-    // a round handed out with no account. Fails where Claude's try asks for a read, Codex's does not, or no account is
+    // The loop is asked to read the usage of the account a call was made under only where the program says none of it in its
+    // stream and has a start of its own to read it: Codex's, not Claude's, whose stream says it with each call, and not
+    // for a start run under no account. Fails where Claude's call asks for a read, Codex's does not, or no account is
     // named. Well under a millisecond; no other test holds the choice.
     #[test]
-    fn a_try_asks_for_a_read_of_the_usage_only_under_an_account_of_a_program_that_has_a_start_to_read_it() {
+    fn a_call_asks_for_a_read_of_the_usage_only_under_an_account_of_a_program_that_has_a_start_to_read_it() {
         assert_eq!(usage_due(&codex::Codex, Some("plan")).as_deref(), Some("plan"));
         assert_eq!(usage_due(&codex::Codex, None), None);
         assert_eq!(usage_due(&claude::Claude, Some("work")), None);
+    }
+
+    /// The line a Codex hook appends after a call, of the thread named.
+    fn hooked_call(thread: &str) -> String {
+        serde_json::json!({ "hook_event_name": "PostModelRequest", "thread_id": thread, "model": "gpt-6.2-sol",
+            "status": "completed", "error": null, "token_usage": { "input_tokens": 100, "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0, "output_tokens": 10 } })
+        .to_string()
+    }
+
+    // A start's stream asks for a read of the account's usage once for the calls that came since it last asked, and for
+    // none where none came: as a line of the program is taken after the hook's line for a call, as the program's last
+    // line is taken after its last call, and again at the end of the start, where the hook's last lines are drained. A
+    // call of a subagent, of another thread, is a call under the same account and is asked for too. Fails where a call
+    // asks for no read, one call asks twice, the drain at the end asks where no call came after the last ask, or a
+    // subagent's call asks for none. Well under a millisecond; the tests of the try and of the fork hold the asking
+    // while they run.
+    #[test]
+    fn a_stream_asks_for_a_read_once_for_each_call_that_came_and_for_none_again() {
+        let program: Arc<dyn Program> = Arc::new(codex::Codex);
+        let mut stream = cli::Stream::of(&program);
+        let mut asks = UsageAsks::default();
+        let mut ask = |stream: &cli::Stream| asks.due(stream, program.as_ref(), Some("plan"));
+        stream.line(br#"{"type":"thread.started","thread_id":"main"}"#);
+        assert_eq!(ask(&stream), None, "no call yet");
+        stream.line(hooked_call("main").as_bytes());
+        assert_eq!(ask(&stream).as_deref(), Some("plan"), "a call came");
+        assert_eq!(ask(&stream), None, "the same call is not asked for twice");
+        stream.line(br#"{"type":"item.completed","item":{"type":"agent_message","text":"done"}}"#);
+        assert_eq!(ask(&stream), None, "a line that is no call asks for none");
+        stream.line(hooked_call("subagent").as_bytes());
+        assert_eq!(
+            ask(&stream).as_deref(),
+            Some("plan"),
+            "a subagent's call is a call under the account"
+        );
+        stream.line(hooked_call("main").as_bytes());
+        stream.line(hooked_call("main").as_bytes());
+        assert_eq!(ask(&stream).as_deref(), Some("plan"), "two calls together ask once");
+        assert_eq!(
+            ask(&stream),
+            None,
+            "and the drain at the end, which brought no call, asks for none"
+        );
+    }
+
+    // The account a start runs under is the one asked for, whichever account an earlier ask of the same stream named, and a
+    // program whose stream says the usage asks for none whatever calls come. Fails where the account is kept from the
+    // first ask, or Claude's calls ask. Well under a millisecond; no other test holds that the helper is given the
+    // account of each ask.
+    #[test]
+    fn a_stream_asks_under_the_account_it_is_given_and_a_program_that_says_its_usage_asks_for_none() {
+        let program: Arc<dyn Program> = Arc::new(codex::Codex);
+        let mut stream = cli::Stream::of(&program);
+        let mut asks = UsageAsks::default();
+        stream.line(hooked_call("main").as_bytes());
+        assert_eq!(
+            asks.due(&stream, program.as_ref(), Some("first")).as_deref(),
+            Some("first")
+        );
+        stream.line(hooked_call("main").as_bytes());
+        assert_eq!(
+            asks.due(&stream, program.as_ref(), Some("second")).as_deref(),
+            Some("second")
+        );
+        stream.line(hooked_call("main").as_bytes());
+        assert_eq!(
+            asks.due(&stream, program.as_ref(), None),
+            None,
+            "under no account none is asked for"
+        );
+        let claude: Arc<dyn Program> = Arc::new(claude::Claude);
+        let mut stream = cli::Stream::of(&claude);
+        stream.line(called(1).as_bytes());
+        assert_eq!(UsageAsks::default().due(&stream, claude.as_ref(), Some("work")), None);
     }
 
     // A round stopped after the process of the engine that gave it ended, whose left try printed its result, takes

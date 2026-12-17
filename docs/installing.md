@@ -187,10 +187,14 @@ so the figure is a conversion and not what was spent. Codex's stream says nothin
 plan has two usage windows, five hours and a week, which the engine reads for an account of a login: each check under
 it, the owner's look included, starts the program's app-server beside its short request, with the same sign-in, and asks
 it for the windows (`account/rateLimits/read`), so that the row shows them as it does Claude's. The engine reads them
-once more after each round that ended under the account, by the app-server alone, with no short request and no use of
-the account's quota, and at most once in five minutes for an account, so that a running account has a reading to warn
-from (see below). A read that cannot be
-made or read says why on the row and in `look`, and the check's finding stands: so does one whose values a window
+again after each call made under the account, one of a fork included, by the app-server alone, with no short request and
+no use of the account's quota, and at most once in five minutes for an account, so that a running account has a reading
+to warn from (see below) while a long round is still under way. Calls within five minutes of a reading share it, and
+Codex may show a call's use a little after it. The row and `look` say when the engine took the reading they show, and a
+reading that finds what the last did moves that time, so the time shown is never more than five minutes older than the
+engine's latest. A read that cannot be
+made or read says why on the row and in `look`, keeps the windows and the time of the last read that found them, and the
+check's finding stands: so does one whose values a window
 cannot have, such as a share outside 0 to 100, a window with no length, or a reset that is not within the window's
 length from now, which is how a wrong unit of the reset shows. An API key has no windows, so the row of
 an account of one says the program says no usage, and the engine moves at a usage limit by the words of the failure, as

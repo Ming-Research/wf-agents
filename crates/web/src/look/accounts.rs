@@ -76,7 +76,8 @@ fn line(said: &Said<'_>, programs: &[AccountProgram], account: &Account, in_use:
     )
 }
 
-/// What the service said of an account's usage, where its program says any, and why the latest look failed where it did.
+/// What the service said of an account's usage and when it was read, where its program says any, and why the latest look
+/// failed where it did.
 fn usage(said: &Said<'_>, programs: &[AccountProgram], account: &Account) -> String {
     // default: a program the carriers do not give is one whose usage the engine cannot say it reads.
     let reports = (programs.iter()).any(|program| {
@@ -86,14 +87,18 @@ fn usage(said: &Said<'_>, programs: &[AccountProgram], account: &Account) -> Str
                 false => program.usage_by_token,
             }
     });
-    let mut text = match (reports, account.usage.windows.is_empty()) {
+    // The time the windows were read at is given with them, and with them alone.
+    let mut text = match (reports, account.usage.read_at) {
         (false, _) => said.text("accounts_no_usage_said", &[("program", &account.program)]),
-        (true, true) => said.text("accounts_usage_unknown", &[]),
-        (true, false) => {
+        (true, None) => said.text("accounts_usage_unknown", &[]),
+        (true, Some(read_at)) => {
             let windows: Vec<String> = (account.usage.windows.iter())
                 .map(|window| window_of(said, window))
                 .collect();
-            said.text("accounts_usage", &[("windows", &windows.join("; "))])
+            said.text(
+                "accounts_usage",
+                &[("at", &engine_log::utc(read_at)), ("windows", &windows.join("; "))],
+            )
         }
     };
     if let Some(failed) = &account.usage.failed {

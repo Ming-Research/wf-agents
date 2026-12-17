@@ -26,7 +26,7 @@ afterEach(cleanUp);
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-const quiet: AccountUsage = { windows: [], looking: false, failed: null, notRead: null, cannotRun: false };
+const quiet: AccountUsage = { windows: [], readAt: null, looking: false, failed: null, notRead: null, cannotRun: false };
 
 /// An account as the page lists it.
 type Row = AccountsPage['accounts'][number];
@@ -40,6 +40,10 @@ const week = (own: Partial<AccountUsage['windows'][number]> = {}) => ({
   lapses: true,
   ...own,
 });
+
+/// A share as the cell of an account whose usage was read shows it: the share, then when it was read, `as of 11:57`, with
+/// its day where that is not the day the page is read on.
+const READ_SHARE = (share: string) => new RegExp(`^${share} as of (\\d\\d-\\d\\d )?\\d\\d:\\d\\d$`);
 
 /// The button in the first cell of a row, and the cells after it.
 const useOf = (row: Element) => row.children[0].querySelector('button') as HTMLButtonElement;
@@ -65,7 +69,7 @@ describe("the Settings view's accounts", () => {
     expect(useOf(rows[2]).disabled).toBe(false);
     // Used: a bar of the week's share and the share; a bar is drawn for none that is not said.
     const used = cell(rows[0], 3);
-    expect(used.textContent).toBe('67%');
+    expect(used.textContent).toMatch(READ_SHARE('67%'));
     const bar = used.querySelector('[role="meter"]') as HTMLElement;
     expect([bar.getAttribute('aria-valuenow'), (bar.querySelector('.meter-fill') as HTMLElement).style.width]).toEqual([
       '67',
@@ -144,8 +148,8 @@ describe("the Settings view's accounts", () => {
 
   // An account whose week the items the page reads say runs out before it resets is marked beside its share, in the warning
   // colour; on pointing it says why, and no other row is marked. That an account the items say nothing of has no mark is
-  // held by the test of the table above, whose cell of the week is the share alone. Fails where a row without an entry is
-  // marked or the mark has no words.
+  // held by the test of the table above, whose cell of the week is the share and when it was read, and no more. Fails
+  // where a row without an entry is marked or the mark has no words.
   it('marks the account whose week runs out before it resets beside its share, says why on pointing, and marks no other', async () => {
     const s = settingsSource();
     const base = fixtureAccounts();
@@ -177,7 +181,7 @@ describe("the Settings view's accounts", () => {
     ];
     const page = draw(s.source, s.works, runouts);
     await settle();
-    expect(cell(accountRows(page)[0], 3).textContent).toBe('67%');
+    expect(cell(accountRows(page)[0], 3).textContent).toMatch(READ_SHARE('67%'));
   });
 
   it('says in words, never as an empty bar, what is known where the service named no week, and says a week that is not said and one that has reset', async () => {

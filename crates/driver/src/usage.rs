@@ -10,8 +10,12 @@
 //! whose usage was last heard of more than [`LOOK_AFTER_MS`] before, or never; all at once, none twice at a time, with
 //! none in use as well, that being when the owner chooses one. Each look that ends says whether it failed, and why.
 //! Where the program says nothing of the usage in its stream, as Codex's does not, its own read is also made alone, with
-//! no short request, once a try of a round has ended under the account and its usage was last heard of more than
-//! [`LOOK_AFTER_MS`] before ([`Usages::read_due`]): the usage changes as rounds run.
+//! no short request, once a call has been made under the account and its usage was last heard of more than
+//! [`LOOK_AFTER_MS`] before ([`Usages::read_due`]): the usage changes as calls are made.
+//!
+//! The pages show when each account's usage was heard of, which is the time of the latest reading kept with it. A
+//! reading that says what the last said is told to them at most once in [`LOOK_AFTER_MS`], so that a call's report of the
+//! same usage does not make every page read the accounts again, and the time they show is never older than that.
 //!
 //! What it says is kept only in memory, as where a round stands is ([`crate::along`]), and nothing that decides what a
 //! work does reads it but the engine's choice of the account to move to at a usage limit, by when the window a quota
@@ -79,9 +83,13 @@ pub struct Usage {
     pub looking: bool,
     /// When the latest look under the account ended, whatever it found.
     pub looked: Option<Time>,
-    /// When the latest read of its usage by the program's own start alone ended, whatever it found: made after a try of
-    /// a round, for a program whose stream says nothing of the usage, apart from a look.
+    /// When the latest read of its usage by the program's own start alone ended, whatever it found: made after a call
+    /// under the account, for a program whose stream says nothing of the usage, apart from a look.
     pub read: Option<Time>,
+    /// When the pages were last told a reading of its usage: the time of the latest hearing, look or read that said it
+    /// changed. The time of a reading that says what the last said is moved without telling them, so that a page's time
+    /// is never more than [`LOOK_AFTER_MS`] older than the reading ([`Usages::heard`]).
+    pub told: Option<Time>,
     /// Why the latest look under the account failed, where it did.
     pub failed: Option<String>,
     /// Why the program's own read of the account's usage in the latest look could not be made or read, where the look
@@ -152,15 +160,23 @@ impl Usages {
     }
 
     /// Takes what the service said of the usage of the account of this name at `now`, where it is added and not
-    /// removed; gives whether what it says changed: the same said again, as each call of a round says it, changes only
-    /// when it was said, which is no news to tell.
+    /// removed; gives whether it is news to tell the pages: what it says changed, or the pages were last told a reading
+    /// more than [`LOOK_AFTER_MS`] before. The same said again, as each call of a round says it, moves the time it was
+    /// heard at, which `due`, `limited` and the runouts read, and is told only so often.
     pub fn heard(&mut self, accounts: &Accounts, now: Time, name: &str, said: Said) -> bool {
         if !accounts.is_held(name) {
             return false;
         }
         let usage = self.0.entry(name.to_string()).or_default();
-        let changed = usage.seen.as_ref().map(|(_, was)| was) != Some(&said);
+        let differs = usage.seen.as_ref().map(|(_, was)| was) != Some(&said);
+        let told_long_ago = usage
+            .told
+            .is_none_or(|told| now.0.saturating_sub(told.0) > LOOK_AFTER_MS);
         usage.seen = Some((now, said));
+        let changed = differs || told_long_ago;
+        if changed {
+            usage.told = Some(now);
+        }
         changed
     }
 
@@ -193,28 +209,30 @@ impl Usages {
 
     /// Takes what a read of the usage of the account of this name by the program's own start found at `now`: the usage
     /// it said, or why it could not be read, none where the program has no such read for the account. Gives whether
-    /// what is known of the usage changed.
+    /// what the pages show changed: a read that found the usage always does, since the time it was read at is new, even
+    /// where it says what the last said; one that failed keeps the usage and its time, and changes only the reason it
+    /// says; none where the program has no such read changes nothing.
     pub fn read(&mut self, accounts: &Accounts, now: Time, name: &str, read: ProgramRead) -> bool {
         if !accounts.is_held(name) {
             return self.0.remove(name).is_some();
         }
         let usage = self.0.entry(name.to_string()).or_default();
-        let (seen, not_read) = (
-            usage.seen.as_ref().map(|(_, said)| said.clone()),
-            usage.not_read.clone(),
-        );
         usage.looking = false;
         usage.read = Some(now);
         match read {
             Some(Ok(said)) => {
                 usage.seen = Some((now, said));
                 usage.not_read = None;
+                usage.told = Some(now);
+                true
             }
-            Some(Err(why)) => usage.not_read = Some(why),
-            None => {}
+            Some(Err(why)) => {
+                let changed = usage.not_read.as_ref() != Some(&why);
+                usage.not_read = Some(why);
+                changed
+            }
+            None => false,
         }
-        let now_seen = usage.seen.as_ref().map(|(_, said)| said);
-        seen.as_ref() != now_seen || not_read != usage.not_read
     }
 
     /// Takes what a look under the account of this name found at `now`, with what the service said of its usage, where
@@ -231,6 +249,7 @@ impl Usages {
         usage.looked = Some(now);
         if let Some(said) = said {
             usage.seen = Some((now, said));
+            usage.told = Some(now);
         }
         (usage.failed, usage.failure) = match found {
             Found::Down { failure, why, .. } if *failure != decide::run::Failure::UsageLimit => {
@@ -663,7 +682,7 @@ mod tests {
     // was last heard of, by a call, a look or a read, more than the spacing before, or never, and none is under way; a
     // read that failed holds the next off as one that found the usage does, and what it found is kept as a look's is.
     // Fails where a second read is due while one is under way, the spacing is counted from nothing a read ended, an
-    // account not added is read, or the same said again is news.
+    // account not added is read, or a read that found the usage again is not news.
     #[test]
     fn a_read_by_the_programs_own_start_is_due_after_the_spacing_and_none_is_under_way() {
         let accounts = accounts(&["work"]);
@@ -687,8 +706,13 @@ mod tests {
         );
         assert!(!kept.looking, "the read ended");
         assert!(
-            !usages.read(&accounts, Time(at.0 + 1), "work", Some(Ok(week(0.04, true)))),
-            "the same said again is no news"
+            usages.read(&accounts, Time(at.0 + 1), "work", Some(Ok(week(0.04, true)))),
+            "the same usage read again is news: the time it was read at is new"
+        );
+        assert_eq!(
+            usages.of("work").unwrap().seen,
+            Some((Time(at.0 + 1), week(0.04, true))),
+            "and the time is the later read's"
         );
         assert!(
             !usages.read(&accounts, Time(at.0 + 2), "work", None),
@@ -703,5 +727,103 @@ mod tests {
             !usages.read_due(&accounts, Time(at.0 + 4 * LOOK_AFTER_MS), "work"),
             "a call under the account is a hearing of its usage too"
         );
+    }
+
+    // Microseconds, nothing run: a read that found the same usage as the last moves the time the usage was read at and
+    // says it changed, since the page shows that time; a read that failed keeps the usage and its time, and says the
+    // reason, changed only where the reason is. Fails where the time stays at the earlier read, where a read that
+    // failed moves the time, or where the same failure said again is news.
+    #[test]
+    fn a_read_that_found_the_same_usage_moves_its_time_and_one_that_failed_keeps_both() {
+        let accounts = accounts(&["work"]);
+        let mut usages = Usages::default();
+        assert!(usages.read(&accounts, Time(1_000), "work", Some(Ok(week(0.04, true)))));
+        assert!(usages.read(&accounts, Time(2_000), "work", Some(Ok(week(0.04, true)))));
+        assert_eq!(usages.of("work").unwrap().seen, Some((Time(2_000), week(0.04, true))));
+        assert!(usages.read(&accounts, Time(3_000), "work", Some(Err("no answer".to_string()))));
+        let kept = usages.of("work").unwrap();
+        assert_eq!(
+            (kept.seen.clone(), kept.not_read.as_deref()),
+            (Some((Time(2_000), week(0.04, true))), Some("no answer")),
+            "the usage and its time are those of the last read that found it"
+        );
+        assert!(
+            !usages.read(&accounts, Time(4_000), "work", Some(Err("no answer".to_string()))),
+            "the same failure said again is no news"
+        );
+        assert_eq!(usages.of("work").unwrap().seen, Some((Time(2_000), week(0.04, true))));
+        assert!(
+            usages.read(&accounts, Time(5_000), "work", Some(Ok(week(0.04, true)))),
+            "a read that finds the usage after a failure is news, and clears the reason"
+        );
+        assert_eq!(usages.of("work").unwrap().not_read, None);
+    }
+
+    // Microseconds, nothing run: a look that brought a reading is the last time the pages were told one, as a hearing and a
+    // read are, and one that brought none is not. A report of the same usage within the spacing after the look is no news,
+    // and one after it is; a look that brought none leaves the spacing counted from the reading told before it. Fails where
+    // a look leaves the time the pages were told as it was (the report after it is told again at once), or where a look
+    // that brought no reading moves it.
+    #[test]
+    fn a_look_that_brought_a_reading_counts_as_the_pages_last_telling_and_one_that_brought_none_does_not() {
+        let accounts = accounts(&["work", "home"]);
+        let mut usages = Usages::default();
+        assert!(usages.looked(&accounts, Time(1_000), "work", &Found::Well, Some(week(0.04, true))));
+        assert!(
+            !usages.heard(&accounts, Time(1_000 + LOOK_AFTER_MS), "work", week(0.04, true)),
+            "within the spacing since the look told the pages"
+        );
+        assert!(
+            usages.heard(&accounts, Time(1_001 + LOOK_AFTER_MS), "work", week(0.04, true)),
+            "past the spacing since the look, the same said again is news"
+        );
+        // A look that brought no reading is a look, and tells nothing of the usage.
+        assert!(usages.heard(&accounts, Time(1_000), "home", week(0.1, true)));
+        assert!(usages.looked(&accounts, Time(1_000 + LOOK_AFTER_MS - 1), "home", &Found::Well, None));
+        assert!(
+            usages.heard(&accounts, Time(1_001 + LOOK_AFTER_MS), "home", week(0.1, true)),
+            "the spacing is counted from the reading the pages were told, not from a look that brought none"
+        );
+    }
+
+    // Microseconds, nothing run: what a call's report of the same usage tells the pages. The usage as the service said
+    // it is told as it changes, and the same said again within the spacing since the pages were last told is no news,
+    // while the time `due` and `limited` read moves with every report; once the spacing has passed since the pages were
+    // told, the same said again is news, so that the time the pages show stays within the spacing of the latest report.
+    // Fails where a report within the spacing is told, one after it is not, or the time of a report that is not told
+    // stays at the earlier one.
+    #[test]
+    fn the_same_usage_said_again_is_told_to_the_pages_once_in_the_spacing_and_moves_its_time_always() {
+        let accounts = accounts(&["work"]);
+        let mut usages = Usages::default();
+        assert!(usages.heard(&accounts, Time(1_000), "work", week(0.04, true)));
+        assert!(
+            !usages.heard(&accounts, Time(1_000 + LOOK_AFTER_MS), "work", week(0.04, true)),
+            "within the spacing since the pages were told"
+        );
+        assert_eq!(
+            usages.of("work").unwrap().seen,
+            Some((Time(1_000 + LOOK_AFTER_MS), week(0.04, true))),
+            "yet the time a report was heard at is the latest"
+        );
+        assert!(
+            usages.heard(&accounts, Time(1_001 + LOOK_AFTER_MS), "work", week(0.04, true)),
+            "past the spacing since the pages were told, the same said again is news"
+        );
+        assert!(
+            !usages.heard(&accounts, Time(1_002 + LOOK_AFTER_MS), "work", week(0.04, true)),
+            "and the spacing is counted from there"
+        );
+        assert!(
+            usages.heard(&accounts, Time(1_003 + LOOK_AFTER_MS), "work", week(0.05, true)),
+            "a usage that changed is news at once"
+        );
+        // What the pages were told by a read counts too: a call's report of the same usage soon after is no news.
+        assert!(usages.read(&accounts, Time(9_000_000), "work", Some(Ok(week(0.05, true)))));
+        assert!(
+            !usages.heard(&accounts, Time(9_000_000 + LOOK_AFTER_MS), "work", week(0.05, true)),
+            "within the spacing since a read told the pages"
+        );
+        assert!(usages.heard(&accounts, Time(9_000_001 + LOOK_AFTER_MS), "work", week(0.05, true)));
     }
 }

@@ -168,9 +168,15 @@ shows. If a newer decision replaces it, the old action is refused. The item's re
     Cancel. Open to moves is a switch, On or Off, that acts as it is pressed: On says the engine may take the account at a
     usage limit, as it may every account added; Off says the engine takes it at none, though the owner may still take it
     and the items pinned to it still run under it. While Move on at the limit is Off, each choice says on pointing that it
-    takes effect once that is On. When the service last said the usage
-    is not shown, since the owner chooses an account by how much is used and when it resets, and a look at it that failed,
-    or a read of its usage that could not be made, is said in words on its row. A Codex account of an API key has no usage
+    takes effect once that is On. After the share, in small muted words, is when the
+    engine took the reading, as the System view says when All time was read ("as of 14:32", with the day too where it is
+    not today, and in full on pointing): the owner reads the share by how old it is. It is the time the engine took the
+    reading, not the time the service said it. A Codex account's usage is read again after each call under it, at most once
+    in five minutes, and each read that finds the usage moves the time, though it finds what the last did. What Claude's
+    stream says again of the same usage moves it too, and tells the page at most once in five minutes, so the time shown is
+    at most five minutes older than the engine's latest reading. A row with no reading has no time, and neither has one the service
+    refused naming no window. A read that failed leaves the earlier share and its time, and says why in words on the row,
+    as a look at it that failed does. A Codex account of an API key has no usage
     windows, and its row says it reports none; one of a login has them, and is said not seen until they are read. Where the
     latest reading of an account says its week, at the pace the account has used it in this cycle, is all used before it
     resets, the share is followed by "runs out", in orange, and on pointing it says the window, the share, about when it

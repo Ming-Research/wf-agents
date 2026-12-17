@@ -76,7 +76,7 @@ const SIGNED: StandIn = StandIn {
 };
 
 /// The program that reports its cost and has a start of its own that reads an account's usage, which the script answers
-/// with the one line `{"usage":0.4}` and keeps a line of in the file `usages` of the calls' directory.
+/// with the one line `{"usage":0.4}`.
 const READING: StandIn = StandIn {
     reports: true,
     login: false,
@@ -520,13 +520,14 @@ impl Reader for Read {
 /// its start had written before it, and where a file `stop` is beside what it keeps, it says it will not end by itself
 /// and waits to be stopped, having made the file of its calls a directory, which cannot be read, where a file
 /// `unreadable` is there too. Where a file `hold` is beside what it keeps, it makes the file `<n>.held` as it begins and
-/// waits, once its call is made, until a file `go` is.
+/// waits, once its call is made and a line of its stream printed after it, until a file `go` is. Where a file `silent` is
+/// there, it makes no call before its last line; where a file `late` is, it makes one more after its last line, as
+/// `late_call` in the script says.
 fn script(dir: &Path, calls: &Path) -> PathBuf {
     let script = format!(
         r#"#!/bin/sh
-# The short start that reads the account's usage keeps a line of its own and prints the share used, apart from the starts.
+# The short start that reads the account's usage prints the share used, apart from the starts.
 if [ "$1" = --usage ]; then
-    echo usage >> '{calls}/usages'
     printf '{{"usage":{used}}}\n'
     exit 0
 fi
@@ -568,11 +569,24 @@ fi
 call() {{
     printf '{{"call":{{"model":"%s","input":100,"read":1000,"written":0,"output":10}}}}\n' "$model" >> "$calls"
 }}
+# Where a file `late` is beside what it keeps, a call is made after the program's last line, as a hook appends the line of
+# the last call of a program that ends at once: the start makes the file `<n>.printed` once its last line is printed, waits
+# until the file `<n>.released` or the file `released` is, and makes its call as it ends.
+late_call() {{
+    if [ -e "$log/late" ]; then
+        : > "$log/$n.printed"
+        while [ ! -e "$log/$n.released" ] && [ ! -e "$log/released" ]; do sleep 0.01; done
+        call
+    fi
+}}
 if [ -e "$log/hold" ]; then
     : > "$log/$n.held"
 fi
-call
+[ -e "$log/silent" ] || call
 if [ -e "$log/hold" ]; then
+    # A line after the call, as the stream of a program that makes more than one call has: the carrier takes the call
+    # its hook appended as the next line of the stream comes.
+    printf '{{"note":"called"}}\n'
     while [ ! -e "$log/go" ]; do sleep 0.01; done
 fi
 if [ -e "$log/stop" ]; then
@@ -585,6 +599,7 @@ if [ -e "$log/stop" ]; then
 fi
 if [ "$kind" != round ]; then
     printf '{{"return":{{"reply":{{"%s":"of %s"}}}}}}\n' "$kind" "$resume"
+    late_call
     exit 0
 fi
 # Read with one program: the title of the first line that is a cell's heading, and each name that a line beginning
@@ -606,6 +621,7 @@ case "$first" in
     Review) out='"verdict":{{"value":"yes","why":"Fine."}}' ;;
 esac
 printf '{{"return":{{"reply":{{"outcome":{{"dealt_with":[%s],"meaning_unchanged":[],"outputs":{{%s}}}}}}}}}}\n' "$dealt" "$out"
+late_call
 "#,
         calls = calls.display(),
         used = USED_OF_WEEK,
@@ -984,7 +1000,7 @@ fn fork_request(real: &Real, work: WorkNumber, run: RunId, question: &str) -> se
         (work, run, Some(1)),
         (question.to_string(), "code".to_string()),
         (
-            service::ForkBegins::to_none(work, real.service.driver().fork_prices(work, run, 1)),
+            service::ForkTeller::to_none(work, real.service.driver().fork_prices(work, run, 1)),
             tokio::sync::watch::channel(false).1,
         ),
     )
@@ -1517,24 +1533,189 @@ async fn a_round_under_a_login_whose_directory_is_gone_fails_saying_to_sign_in_a
     assert_eq!(starts(&real), 0, "the program was run");
 }
 
-// A try that ended under an account of a program that says nothing of its usage in its stream and has a start of its own
-// to read it makes the loop read the usage by that start, once, and keeps what it said under the account. Fails where
-// the carrier does not ask the loop for the read as a try ends (the usage is then never read), where the read is made
-// more than once, or where what the start printed is not kept under the account. About a second, with git; no other test holds the carrier's asking for
-// the read, the loop's test of it being given the ask by hand.
+// A call made under an account of a program that says nothing of its usage in its stream and has a start of its own to
+// read it makes the loop read the usage by that start while the try is still running, and keeps what it said under the
+// account: the program is held after its first call and a line printed after it, and the usage is read and kept before
+// it is let go. Fails where the carrier asks for the read only once the try has ended (nothing is read while the program
+// is held), or where what the start printed is not kept under the account. About a second, with git; no other test holds
+// that the read follows a call and not the end of the try, the loop's test of the spacing being given the ask by hand.
 #[tokio::test]
-async fn a_try_that_ended_under_an_account_of_a_program_with_a_start_to_read_its_usage_has_it_read_once_and_kept() {
+async fn a_call_made_under_an_account_of_a_program_with_a_start_to_read_its_usage_has_it_read_while_the_try_runs() {
     let mut real = reading();
+    std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
     let work = real.add().await;
     real.act(work, Act::Resume { why: None });
-    let_on_until_finished(&mut real, work, "plan").await;
     let kept = |real: &Real| (real.service.driver().usage().of(ACCOUNT)).and_then(|usage| usage.seen.clone());
-    real.until(|real| kept(real).is_some()).await;
-    let Some((_, driver::Said::Windows(windows))) = kept(&real) else {
-        panic!("the usage the start printed is kept under the account");
+    // The held program says nothing more to the loop but what its call makes the carrier ask, so the loop is taken from
+    // for a few milliseconds at a time until the usage is kept (taking only the messages the loop is sent would wait for
+    // one that never comes).
+    for _ in 0..500 {
+        if kept(&real).is_some() {
+            break;
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(20), real.until(|real| kept(real).is_some())).await;
+    }
+    let seen = kept(&real);
+    let plan_ended = real.finished(work).iter().any(|c| c == "plan");
+    // The round is let go before the answers are judged, so that a wrong one does not leave it held.
+    std::fs::write(calls(&real).join("go"), "").expect("the script is let go");
+    let Some((_, driver::Said::Windows(windows))) = seen else {
+        panic!("the usage was not read while the try was held: {seen:?}");
+    };
+    assert!(
+        !plan_ended,
+        "the plan's round was still under way as the usage was read"
+    );
+    let shares: Vec<(&str, Option<f64>)> = windows.iter().map(|w| (w.name.as_str(), w.utilization)).collect();
+    assert_eq!(shares, [("week", Some(USED_OF_WEEK))]);
+    let_on_until_finished(&mut real, work, "plan").await;
+}
+
+/// Whether a stream the carrier keeps of a start of the program holds its return already: of a try where `fork` is not
+/// set, of a fork where it is. The carrier writes each line of the stream as it takes it, after the lines the hook
+/// appended before it, so a call appended once this holds is taken only where the start has ended.
+fn stream_has_returned(real: &Real, fork: bool) -> bool {
+    let Ok(works) = std::fs::read_dir(real.data.join(carry::ROUNDS)) else {
+        return false;
+    };
+    (works.filter_map(Result::ok))
+        .flat_map(|work| {
+            std::fs::read_dir(work.path())
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+        })
+        .filter(|file| {
+            let name = file.file_name().to_string_lossy().to_string();
+            name.ends_with(".stream.jsonl") && name.contains(".fork.") == fork
+        })
+        .any(|file| {
+            std::fs::read_to_string(file.path()).is_ok_and(|text| text.lines().any(|l| l.starts_with(r#"{"return""#)))
+        })
+}
+
+// The call a try's program makes after its last line, whose line the hook appends once the carrier has taken that line, is
+// taken as the program ends, and has the account's usage read too: no line of the program comes after it to ask for it. The
+// first start prints its last line and waits, the carrier takes it, and the call is made as the start is let go; no other
+// start makes a call before then, so only the asking as the try ends can read the usage. Fails where the try asks for the
+// read only as lines come (the usage is never read), or where the call is made before the last line. About a second, with
+// git; no other test holds the asking after the program's last line.
+#[tokio::test]
+async fn a_call_the_hook_appended_after_the_programs_last_line_has_its_usage_read_as_the_try_ends() {
+    let mut real = reading();
+    for flag in ["silent", "late"] {
+        std::fs::write(calls(&real).join(flag), "").expect("the script is told to call after its last line only");
+    }
+    let work = real.add().await;
+    real.act(work, Act::Resume { why: None });
+    let kept = |real: &Real| (real.service.driver().usage().of(ACCOUNT)).and_then(|usage| usage.seen.clone());
+    let printed = calls(&real).join("1.printed");
+    let ready = |real: &Real| printed.exists() && stream_has_returned(real, false);
+    for _ in 0..500 {
+        if ready(&real) {
+            break;
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(20), real.until(|real| ready(real))).await;
+    }
+    let before = (ready(&real), kept(&real));
+    // Only the first start is let go: the rounds after it wait with no call made.
+    std::fs::write(calls(&real).join("1.released"), "").expect("the first start is let go");
+    for _ in 0..500 {
+        if kept(&real).is_some() {
+            break;
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(20), real.until(|real| kept(real).is_some())).await;
+    }
+    let seen = kept(&real);
+    // The rounds are let go before the answers are judged, so that a wrong one does not leave them held.
+    std::fs::write(calls(&real).join("released"), "").expect("the script is let go");
+    assert_eq!(
+        before,
+        (true, None),
+        "the last line was taken, and no call had come with it"
+    );
+    let Some((_, driver::Said::Windows(windows))) = seen else {
+        panic!("the usage was not read as the try ended: {seen:?}");
     };
     let shares: Vec<(&str, Option<f64>)> = windows.iter().map(|w| (w.name.as_str(), w.utilization)).collect();
     assert_eq!(shares, [("week", Some(USED_OF_WEEK))]);
-    let reads = std::fs::read_to_string(calls(&real).join("usages")).unwrap_or_default();
-    assert_eq!(reads.lines().count(), 1, "one read for the round's try: {reads:?}");
+    let_on_until_finished(&mut real, work, "plan").await;
+}
+
+/// Gives the loop what a fork says to it as it comes (that it began, which it waits to have recorded) and keeps, in order, the
+/// accounts whose usage it says is due, until `done` says so or ten seconds have passed.
+async fn hear_fork(
+    real: &mut Real,
+    told: &mut tokio::sync::mpsc::UnboundedReceiver<Message>,
+    due: &mut Vec<String>,
+    done: impl Fn(&Real, &[String]) -> bool,
+) {
+    for _ in 0..500 {
+        while let Ok(message) = told.try_recv() {
+            match message {
+                Message::UsageDue { account } => due.push(account),
+                other => real.take(other),
+            }
+        }
+        if done(real, due) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+// A fork under an account of a program that says nothing of its usage in its stream and has a start of its own to read it
+// has the account's usage asked for as each call comes, while the fork is still running, and again for a call made after
+// its last line, which no line follows: the loop is told, by the way a fork says things to it, that the usage is due, once
+// for each. The fork's program is held after its first call and a line printed after it; let go, it prints its last line and
+// waits, the carrier takes that line, and its second call is made as it is let go again. Fails where a fork asks for no
+// read, asks under another account than the one it runs under, asks only once it has ended (the first never comes while it
+// is held), or asks for the call after its last line not at all (the second never comes). A work to its build and one fork
+// of its session: a few seconds.
+#[tokio::test]
+async fn a_fork_under_an_account_of_a_program_with_a_start_to_read_its_usage_has_it_asked_for_as_each_call_comes_and_as_it_ends()
+ {
+    let mut real = reading();
+    let work = real.add().await;
+    real.act(work, Act::Resume { why: None });
+    let_on_until_finished(&mut real, work, "build").await;
+    for flag in ["hold", "late"] {
+        std::fs::write(calls(&real).join(flag), "").expect("the script is told to hold and to call late");
+    }
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let build = real.run_of(work, "build");
+    let request = service::Fork {
+        teller: service::ForkTeller::new(work, to),
+        ..fork_request(&real, work, build, "Why the build?")
+    };
+    let carriers = handing(&real);
+    let fork = tokio::spawn(async move { carriers.agents.fork(request).await });
+    let mut due = Vec::new();
+    // The first call, while the fork is held.
+    hear_fork(&mut real, &mut told, &mut due, |_, due| !due.is_empty()).await;
+    let held = (due.len(), fork.is_finished());
+    // Let go, the fork prints its last line and waits with its second call not made: nothing more is asked for.
+    std::fs::write(calls(&real).join("go"), "").expect("the fork is let go");
+    hear_fork(&mut real, &mut told, &mut due, |real, _| {
+        stream_has_returned(real, true)
+    })
+    .await;
+    let printed = (due.len(), fork.is_finished(), stream_has_returned(&real, true));
+    // The second call is made as it ends.
+    std::fs::write(calls(&real).join("released"), "").expect("the fork is let go again");
+    hear_fork(&mut real, &mut told, &mut due, |_, due| due.len() >= 2).await;
+    // What the fork answers is not this test's: its second call came after its result, which belongs to no message.
+    let ended = fork.await.expect("the fork's task ends");
+    assert_eq!(held, (1, false), "the first call was asked for while the fork was held");
+    assert_eq!(
+        printed,
+        (1, false, true),
+        "the last line was taken, and nothing was asked for with it"
+    );
+    assert_eq!(
+        due,
+        [ACCOUNT, ACCOUNT],
+        "the usage of the account the fork ran under was asked for twice"
+    );
+    drop(ended);
 }

@@ -551,7 +551,7 @@ async fn a_fork_recovers_the_prices_acknowledged_at_its_start() {
         request: &service::Fork,
         n: usize,
     ) -> driver::prices::ForkPrices {
-        let (answer, ()) = tokio::join!(request.began.begins(request.run, request.round, n), async {
+        let (answer, ()) = tokio::join!(request.teller.begins(request.run, request.round, n), async {
             trial.take(inbox.recv().await.expect("the carrier asks to begin"));
         });
         answer.expect("the beginning was kept")
@@ -576,7 +576,7 @@ async fn a_fork_recovers_the_prices_acknowledged_at_its_start() {
             (work, run, Some(1)),
             ("Which reports apply?".to_string(), "found".to_string()),
             (
-                service::ForkBegins::new(work, to.clone()),
+                service::ForkTeller::new(work, to.clone()),
                 tokio::sync::watch::channel(false).1,
             ),
         )

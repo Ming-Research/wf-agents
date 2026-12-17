@@ -4060,7 +4060,8 @@ impl Driver {
     }
 
     /// Takes what the agents' service said of the usage of the account of this name, at the time the caller's clock
-    /// gives: the account a call was handed out with, whichever is in use now. Gives whether what it says changed.
+    /// gives: the account a call was handed out with, whichever is in use now. Gives whether the pages are to be told: what
+    /// it says changed, or they were last told a reading long enough ago ([`usage::Usages::heard`]).
     pub fn heard_usage(&mut self, now: Time, account: &str, said: Said) -> bool {
         self.usage.heard(&self.accounts, now, account, said)
     }
@@ -4086,7 +4087,7 @@ impl Driver {
     }
 
     /// Takes what a read of the usage of this account by the program's own start found, at the time the caller's clock
-    /// gives; gives whether what is known changed ([`usage::Usages::read`]).
+    /// gives; gives whether what the pages show changed ([`usage::Usages::read`]).
     pub fn usage_read(&mut self, now: Time, account: &str, read: ProgramRead) -> bool {
         self.usage.read(&self.accounts, now, account, read)
     }

@@ -780,12 +780,14 @@ export interface Account {
   usage: AccountUsage;
 }
 
-/// What the agents' service last said of an account's usage: each window it named; whether a look under it is under
-/// way; why the latest look under it failed, where it did, and whether that was the program that could not run under
-/// the account (what a new sign-in of a login mends, which a network that is down is not); and why the program's own
-/// read of its usage in the latest look could not be made or read, where the look made it and it failed.
+/// What the agents' service last said of an account's usage: each window it named, and when the engine took that reading,
+/// none where no window was named; whether a look under it is under way; why the latest look under it failed, where it
+/// did, and whether that was the program that could not run under the account (what a new sign-in of a login mends,
+/// which a network that is down is not); and why the program's own read of its usage in the latest look could not be
+/// made or read, where the look made it and it failed.
 export interface AccountUsage {
   windows: UsageWindow[];
+  readAt: number | null;
   looking: boolean;
   failed: string | null;
   notRead: string | null;

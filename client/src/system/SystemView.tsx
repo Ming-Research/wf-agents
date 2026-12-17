@@ -14,7 +14,7 @@
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { CHOICE_KEYS, write } from '../kept';
-import { Coded, PanelPart, ReadFailed, RoundLink, SpanLinks, Switch } from '../parts';
+import { AsOf, Coded, PanelPart, ReadFailed, RoundLink, SpanLinks, Switch } from '../parts';
 import { hashOf, type Period } from '../route';
 import type { Copies, Engine, Item, Items, Spent } from '../works-api';
 import { NowLine } from '../works/marks';
@@ -23,7 +23,6 @@ import { waitingCount } from '../works/waiting';
 import {
   allTokens,
   andMoreWords,
-  asOf,
   atMostWords,
   CANCELLED_WHY,
   clock,
@@ -252,11 +251,7 @@ function SystemDetails({ period, active, back }: { period: Period; active: boole
             choices={sections.map((entry) => ({ ...entry, title: SYSTEM_CHARTS.jump(entry.name) }))} />
         </span>
         <span className="view-end">
-          {all && span.value !== null && (
-            <span className="muted small" title={fullTime(span.value.now)}>
-              {asOf(span.value.now, Date.now())}
-            </span>
-          )}
+          {all && span.value !== null && <AsOf at={span.value.now} now={Date.now()} />}
           <SpanLinks<Period>
             label={SYSTEM_WORDS.spanLabel}
             value={period}

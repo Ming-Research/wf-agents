@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-import { Button, Coded, Meter, Switch } from '../../parts';
+import { AsOf, Button, Coded, Meter, Switch } from '../../parts';
 import { useRunouts } from '../../runouts';
 import { useChanges, useReading } from '../../works/source';
 import { useNow } from '../../works/marks';
@@ -559,7 +559,8 @@ function moveTitle(says: string, moving: boolean): string {
 /// that says why on pointing; and where the service named no week, what is known instead, in words, never an empty bar:
 /// that a look is under way, or that none was seen or the program reports none, or that the account is at its limit. A
 /// look that failed says so, and why on pointing. On pointing, every window the service named, and what a warning's look
-/// means.
+/// means. Last, where the service named windows, when the engine took that reading, which gives way first as the column
+/// narrows.
 function UsedCell({ account: a, now, reported }: { account: Account; now: number; reported: boolean }) {
   const week = weekOf(a);
   // A window that has reset, or that was to run out by now, is no longer one that runs out: the page's clock says so
@@ -617,6 +618,12 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
         <span className="muted">{reported ? WORDS.notSeen : WORDS.noUsageReported}</span>
       ) : null}
       {(a.usage.failed !== null || a.usage.notRead !== null) && <span className="failed">{WORDS.failed}</span>}
+      {a.usage.readAt !== null && (
+        <>
+          {' '}
+          <AsOf at={a.usage.readAt} now={now} />
+        </>
+      )}
     </td>
   );
 }

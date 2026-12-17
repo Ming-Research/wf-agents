@@ -635,7 +635,7 @@ export function fixtureAccounts(): AccountsPage {
   const now = Date.UTC(2026, 10, 19, 12);
   const day = 24 * 60 * 60 * 1000;
   const hour = 60 * 60 * 1000;
-  const unknown: AccountUsage = { windows: [], looking: false, failed: null, notRead: null, cannotRun: false };
+  const unknown: AccountUsage = { windows: [], readAt: null, looking: false, failed: null, notRead: null, cannotRun: false };
   const account = (
     name: string,
     addedDaysAgo: number,
@@ -656,6 +656,7 @@ export function fixtureAccounts(): AccountsPage {
       { name: 'five_hour', utilization: 0.2, resets: now + 2 * hour, allowed: true, refused: false, lapses: false },
       { name: 'seven_day', utilization: 0.67, resets: now + 4 * day, allowed: true, refused: false, lapses: true },
     ],
+    readAt: now - 3 * 60 * 1000,
     looking: false,
     failed: null,
     notRead: null,
@@ -663,6 +664,7 @@ export function fixtureAccounts(): AccountsPage {
   };
   const home: AccountUsage = {
     windows: [{ name: 'seven_day', utilization: 1, resets: now + 3 * hour, allowed: false, refused: true, lapses: true }],
+    readAt: now - 2 * 60 * 1000,
     looking: false,
     failed: null,
     notRead: null,

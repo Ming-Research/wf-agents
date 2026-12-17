@@ -453,13 +453,15 @@ async fn a_look_the_owner_opens_that_finds_the_account_well_ends_its_limit_and_l
     assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
 }
 
-// The loop, asked to read the usage of the account a try ended under (`Message::UsageDue`, which the carrier sends as a try
-// ends, held by `real::program` in the carrier's tests), reads it by the program's own start, once for the account while
-// its usage was heard of less than the spacing ago and none is under way; each account is read on its own, one not added is
-// read for none, a read that found the usage keeps it, one that failed says why, and the accounts are said changed.
-// Milliseconds of the paused clock, nothing run: the one test of the loop's reading once it is asked.
+// The loop, asked to read the usage of the account a call was made under (`Message::UsageDue`, which the carrier sends as a
+// call of a try or of a fork is told, held by `real::program` in the carrier's tests), reads it by the program's own start,
+// once for the account while its usage was heard of less than the spacing ago and none is under way, however many calls
+// ask; each account is read on its own, one not added is read for none, a read that found the usage keeps it, one that
+// failed says why, and the accounts are said changed; a read after the spacing that finds the same usage is said changed
+// too, since the time it was read at is what the pages show. Milliseconds of the paused clock, nothing run: the one test of
+// the loop's reading once it is asked.
 #[tokio::test(start_paused = true)]
-async fn a_try_ended_under_an_account_makes_one_read_of_its_usage_in_the_spacing_and_none_while_one_is_under_way() {
+async fn calls_made_under_an_account_make_one_read_of_its_usage_in_the_spacing_and_none_while_one_is_under_way() {
     let looks = Arc::new(Looks::default());
     let mut trial = Trial::with_outside(trial_script(), looks.clone());
     for name in ["plan", "other", "bad"] {
@@ -496,8 +498,18 @@ async fn a_try_ended_under_an_account_makes_one_read_of_its_usage_in_the_spacing
     due(&mut trial, "bad");
     assert!(trial.step().await.is_none(), "nothing is read within the spacing");
     assert_eq!(looks.reads.lock().unwrap().len(), 3);
+    assert!(!told_accounts(&mut changes), "nothing was read, nothing is told");
     tokio::time::advance(Duration::from_millis(LOOK_AFTER_MS + 1)).await;
     due(&mut trial, "plan");
     assert!(trial.step().await.is_some(), "a read ends");
     assert_eq!(looks.reads.lock().unwrap().len(), 4, "one more, after the spacing");
+    assert_eq!(
+        said(&trial, "plan"),
+        Some(week(0.3)),
+        "the same usage as the read before"
+    );
+    assert!(
+        told_accounts(&mut changes),
+        "the same usage read again is said changed: the pages show the time it was read at"
+    );
 }

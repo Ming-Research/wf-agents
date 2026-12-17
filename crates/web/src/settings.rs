@@ -444,13 +444,18 @@ pub struct Account {
     pub usage: AccountUsage,
 }
 
-/// What the agents' service last said of an account's usage: each window it named; whether a look under it is
-/// under way; and why the latest look under it failed, where it did, and whether that was the program that could not run
-/// under the account.
+/// What the agents' service last said of an account's usage: each window it named, and when the engine took that
+/// reading; whether a look under it is under way; and why the latest look under it failed, where it did, and whether
+/// that was the program that could not run under the account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsage {
     pub windows: Vec<UsageWindow>,
+    /// When the engine took the reading the windows are of, in milliseconds since 1970: none where it named no window,
+    /// as where nothing was said or the account was refused with none named. It is the time the engine took it, not the
+    /// time the service said it, and a report of the same usage again moves it, within the spacing the pages are told in
+    /// ([`driver::LOOK_AFTER_MS`]).
+    pub read_at: Option<u64>,
     pub looking: bool,
     pub failed: Option<String>,
     /// Why the program's own read of the account's usage in the latest look could not be made or read, where the look
@@ -785,13 +790,14 @@ fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
     // default: an account the service has said nothing of is given with no windows, which the page reads as nothing
     // known.
     let usage = usage.cloned().unwrap_or_default();
-    let windows = match usage.seen {
-        Some((_, driver::Said::Windows(windows))) => windows,
-        // default: an account the service refused with no window named has none to say; `limited` says it is at its
-        // limit.
-        Some((_, driver::Said::Limit { .. })) | None => Vec::new(),
+    let (windows, read_at) = match usage.seen {
+        Some((at, driver::Said::Windows(windows))) if !windows.is_empty() => (windows, Some(at.0)),
+        // default: an account the service refused with no window named, or said none of, has none to say, so no reading
+        // to date; `limited` says it is at its limit.
+        _ => (Vec::new(), None),
     };
     AccountUsage {
+        read_at,
         windows: (windows.into_iter())
             .map(|window| UsageWindow {
                 name: window.name,

@@ -57,23 +57,27 @@ fn accounts(driver: &driver::Driver, at: u64) -> String {
 }
 
 // The view lists each account added and not removed, in the order they were added, with its program, the one in use, whether
-// the engine may move to it, whether it is at a usage limit and until when, and each window of its usage. Fails
-// where the view is refused as naming no view, or where an account is missing, unmarked or has another state.
+// the engine may move to it, whether it is at a usage limit and until when, and each window of its usage with the time it
+// was read. Fails where the view is refused as naming no view, or where an account is missing, unmarked or has another
+// state, or where the usage is given with no time it was read at.
 #[test]
 fn the_accounts_view_lists_each_registered_account_with_its_state_and_usage() {
     let (_dir, driver) = with_accounts();
     let seen = accounts(&driver, START + HOUR);
     let week = engine_log::utc(START + 7 * 24 * HOUR);
     let spare_resets = engine_log::utc(START + 2 * HOUR);
+    // Both were heard of at the start, which the line says beside their windows.
+    let read = engine_log::utc(START);
     let want = [
         "Registered accounts, 4. In use: in-use. The engine does not move to another account at a usage limit."
             .to_string(),
         format!(
-            "- in-use (claude), in use: open to moves; not at a usage limit; usage: seven_day 30% used, resets {week}"
+            "- in-use (claude), in use: open to moves; not at a usage limit; usage as of {read}: seven_day 30% used, \
+             resets {week}"
         ),
         format!(
-            "- spare (claude): closed to moves; at a usage limit until {spare_resets}; usage: seven_day 100% used, \
-             resets {spare_resets}, calls refused"
+            "- spare (claude): closed to moves; at a usage limit until {spare_resets}; usage as of {read}: seven_day \
+             100% used, resets {spare_resets}, calls refused"
         ),
         "- codex-main (codex): open to moves; not at a usage limit; codex says no usage".to_string(),
         "- fresh (claude): open to moves; not at a usage limit; usage not known yet".to_string(),

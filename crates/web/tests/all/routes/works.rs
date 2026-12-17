@@ -35,7 +35,7 @@ async fn fork_posts_and_continuations_page_the_same_range_and_only_posts_can_for
             let calls = self.0.fetch_add(1, Ordering::Relaxed);
             assert!(calls < 2, "only the two accepted POSTs can ask for a fork");
             Box::pin(async move {
-                fork.began.begins(fork.run, fork.round, 1).await?;
+                fork.teller.begins(fork.run, fork.round, 1).await?;
                 Ok(Forked {
                     into: fork.into,
                     answer: None,

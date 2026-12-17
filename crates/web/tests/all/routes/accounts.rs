@@ -897,6 +897,19 @@ async fn each_account_shows_the_services_latest_word_on_its_usage_and_an_opening
     );
     let spent = usage_of(&page, "spent");
     assert_eq!(spent["windows"], json!([]), "refused naming no window");
+    // Each account's windows are given with the time they were read at: the engine's clock at the check that said them,
+    // none where no window was named, whatever else the service said of the account.
+    let read_at = |page: &Value, name: &str| usage_of(page, name)["readAt"].clone();
+    for name in ["work", "max"] {
+        let at = read_at(&page, name)
+            .as_u64()
+            .unwrap_or_else(|| panic!("{name}'s windows have no time read"));
+        assert!(
+            (START..START + LOOK_AFTER_MS).contains(&at),
+            "{name} was read at {at}, not as it was added"
+        );
+    }
+    assert_eq!(read_at(&page, "spent"), Value::Null, "no window named, so none read");
     // What says an account is at its limit is one answer: the week it names, or the refusal of the whole account, until
     // when it resets; none for an account the service lets run.
     let limited = |name: &str| {
@@ -935,6 +948,11 @@ async fn each_account_shows_the_services_latest_word_on_its_usage_and_an_opening
             usage_of(&page, name)["windows"],
             week_shown(0.3, true),
             "{name} looked under"
+        );
+        let at = usage_of(&page, name)["readAt"].as_u64();
+        assert!(
+            at.is_some_and(|at| at > START + LOOK_AFTER_MS),
+            "{name}'s windows are those of the look, read at {at:?}"
         );
         let account = page["accounts"]
             .as_array()

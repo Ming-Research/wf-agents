@@ -11,8 +11,8 @@
 //! ([`Check::check_token`]). What the short request's stream says of the account's usage is heard with what was found.
 //! Where the program reads the usage of an account of a login by a start of its own
 //! ([`program::Program::usage_start`]), that start is made beside the short request, and what it says of the usage is
-//! heard too, or why it cannot be read. The same start is made alone ([`Check::read_usage`]) once a try of a round has
-//! ended under such an account, where the usage was last heard of long enough ago. The owner's look at the accounts is
+//! heard too, or why it cannot be read. The same start is made alone ([`Check::read_usage`]) once a call has been made under
+//! such an account, by a try of a round or by a fork, where the usage was last heard of long enough ago. The owner's look at the accounts is
 //! this check, under each account looked under. An account of a login directory is checked the same way before it is added ([`Check::check_login`]), its
 //! directory made and the program found with no sign-in in it, or with what would change the rounds, as a command line
 //! that cannot run.

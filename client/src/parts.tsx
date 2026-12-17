@@ -20,7 +20,7 @@ import {
 import { useKeptPlace } from './place';
 import { hashOf } from './route';
 import { SIGN_WORDS } from './words';
-import { NEW_WORD, NO_PROJECT, PARTS_WORDS, workName } from './works/words';
+import { asOf, fullTime, NEW_WORD, NO_PROJECT, PARTS_WORDS, workName } from './works/words';
 
 /// The bar: the page's name, the views as text tabs (the one shown marked), and at its right what belongs to the page
 /// as a whole.
@@ -440,6 +440,17 @@ export function ReadFailed({ children }: { children: ReactNode }) {
     <p className="read-failed" role="alert">
       {children}
     </p>
+  );
+}
+
+/// When what a view shows was read, where it is not read again by itself: its minute where it was read the day `now` is
+/// in, else its day too (`asOf`), small and muted; the time in full on pointing, and as an instant for what reads the
+/// page. The one look of such a time, wherever the page shows one.
+export function AsOf({ at, now }: { at: number; now: number }) {
+  return (
+    <time className="muted small" dateTime={new Date(at).toISOString()} title={fullTime(at)}>
+      {asOf(at, now)}
+    </time>
   );
 }
 

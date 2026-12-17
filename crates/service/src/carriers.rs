@@ -206,8 +206,9 @@ pub struct Fork {
     pub into: String,
     pub ended: bool,
     pub accounts: SessionAccounts,
-    /// The way to say to the loop that the fork began, which it records before the fork's program is started.
-    pub began: ForkBegins,
+    /// The way for the fork to say to the loop that it began, which it records before the fork's program is started,
+    /// and that an account's usage is due.
+    pub teller: ForkTeller,
     /// Told, by being set, once whoever asked has given the fork up, or never where the way to tell it was dropped: the
     /// fork's program is stopped, and the fork ends having taken what its stream says.
     pub cut: watch::Receiver<bool>,
@@ -240,22 +241,23 @@ impl ForkResultFile {
     }
 }
 
-/// The way for a fork to say to the loop that it began, and to wait for the loop to have recorded it ([`Event::ForkBegan`]).
+/// The way for a fork to say to the loop what it does: that it began, and to wait for the loop to have recorded it
+/// ([`Event::ForkBegan`]), and that a call it made under an account has the account's usage due ([`Message::UsageDue`]).
 #[derive(Clone, Debug)]
-pub struct ForkBegins {
+pub struct ForkTeller {
     work: WorkNumber,
     /// The loop's channel; none where no loop records what a fork says, as where a carrier is tested alone.
     to: Option<mpsc::UnboundedSender<Message>>,
     fixture_prices: driver::prices::ForkPrices,
     /// Whether the loop recorded that the fork began, which every copy of this says: a fork it recorded is ended by
-    /// an entry of what it took, whatever it took ([`ForkBegins::recorded`]).
+    /// an entry of what it took, whatever it took ([`ForkTeller::recorded`]).
     recorded: Arc<AtomicBool>,
 }
 
-impl ForkBegins {
+impl ForkTeller {
     /// The way that says it down this channel, as the loop makes it.
     pub fn new(work: WorkNumber, to: mpsc::UnboundedSender<Message>) -> Self {
-        ForkBegins {
+        ForkTeller {
             work,
             to: Some(to),
             fixture_prices: driver::prices::ForkPrices::default(),
@@ -266,7 +268,7 @@ impl ForkBegins {
     /// The way that says it to none, which agrees to every fork at once: for whoever tests a carrier with no loop to
     /// record the forks it asks.
     pub fn to_none(work: WorkNumber, prices: driver::prices::ForkPrices) -> Self {
-        ForkBegins {
+        ForkTeller {
             work,
             to: None,
             fixture_prices: prices,
@@ -299,6 +301,17 @@ impl ForkBegins {
     /// Whether the loop has recorded that the fork began.
     pub fn recorded(&self) -> bool {
         self.recorded.load(Ordering::Relaxed)
+    }
+
+    /// A call was made by the fork under the account of this name, whose program says nothing of the usage in its
+    /// stream: the account's usage may have changed, and is read by the program's own start ([`Outside::read_usage`])
+    /// where it was last heard of long enough ago. Said to none where no loop records what a fork says.
+    pub fn usage_due(&self, account: String) {
+        if let Some(to) = &self.to {
+            // default: the send fails only where the loop has ended and the process is stopping, so no one is left to
+            // tell.
+            let _ = to.send(Message::UsageDue { account });
+        }
     }
 }
 
@@ -1070,10 +1083,10 @@ pub trait Outside: Send + Sync {
     /// What the program says of the usage of this account by its own start alone, with no short request to the service
     /// beside it, so that it spends no request of the model and none of the account's usage: the usage it says, or why
     /// it could not be read; none where the program has no such read for an account that signs in as this one does,
-    /// as by default. It is made once a try of a round ended under an account whose program says nothing of the usage
-    /// in its stream, which changes as rounds run, and no more often than the usage of the account is looked at
-    /// ([`driver::LOOK_AFTER_MS`]). One start of the program more, which only the program can make: its stream and
-    /// hooks say nothing of the usage, and what it keeps in its own files is a format it does not give.
+    /// as by default. It is made once a call, of a try of a round or of a fork, was made under an account whose program
+    /// says nothing of the usage in its stream, which changes as calls are made, and no more often than the usage of the
+    /// account is looked at ([`driver::LOOK_AFTER_MS`]). One start of the program more, which only the program can make:
+    /// its stream and hooks say nothing of the usage, and what it keeps in its own files is a format it does not give.
     fn read_usage(&self, _account: Account) -> Pin<Box<dyn Future<Output = ProgramRead> + Send + '_>> {
         Box::pin(async { None })
     }
@@ -1996,8 +2009,8 @@ impl Teller {
         let _ = self.to.send(Message::Usage { account, said });
     }
 
-    /// A try of the round ended under the account of this name, whose program says nothing of the usage in its stream: its
-    /// usage may have changed, and is read by the program's own start ([`Outside::read_usage`]) where it was last heard
+    /// A call of the round was made under the account of this name, whose program says nothing of the usage in its stream:
+    /// its usage may have changed, and is read by the program's own start ([`Outside::read_usage`]) where it was last heard
     /// of long enough ago.
     pub fn usage_due(&self, account: String) {
         // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.

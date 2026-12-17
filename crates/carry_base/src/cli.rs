@@ -711,6 +711,12 @@ impl Stream {
         self.usages
     }
 
+    /// How many calls to the model the stream holds, those of a subagent among them: a count that grows as each call
+    /// comes, by which each is told once while the stream comes. [`Calls`] counts the session's own agent's alone.
+    pub fn calls_made(&self) -> usize {
+        self.reader.calls().len()
+    }
+
     /// Whether the service has answered a call of the round's main loop with a message that is no error: it serves
     /// the round, whatever comes of it.
     pub fn answered(&self) -> bool {
