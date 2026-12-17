@@ -1508,6 +1508,7 @@ mod tests {
                 ends: web::works::Ends::OwnerPause {
                     pause: 17,
                     overlaid_why: None,
+                    can_deliver: false,
                 },
             }],
             now: Now::Next {

@@ -503,12 +503,14 @@ CREATE TABLE pauses (
     PRIMARY KEY (work, at)
 );
 
--- A request for the owner to decide was withdrawn, without lifting the pause that made it.
+-- A request for the owner to decide was withdrawn or replaced by a question, without lifting the pause that made it.
 -- `pause` identifies the marked pause. The actor and time are kept in `acted` and `moments`.
 CREATE TABLE owner_wait_withdrawals (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     pause INTEGER NOT NULL,
+    -- The talk message that replaced this request. NULL records a withdrawal.
+    item_question INTEGER CHECK (item_question IS NULL OR item_question > 0),
     PRIMARY KEY (work, at),
     UNIQUE (work, pause),
     CHECK (at > pause),
@@ -1724,6 +1726,8 @@ CREATE TABLE item_talk (
     after INTEGER NOT NULL,
     text TEXT NOT NULL,
     place INTEGER NOT NULL,
+    -- A question a project architect posted in this message, as JSON. Text messages have NULL here.
+    question TEXT CHECK (question IS NULL OR (who = 'Architect' AND text = '' AND after = 0)),
     PRIMARY KEY (item, n),
     UNIQUE (item, place)
 );
@@ -1731,6 +1735,17 @@ CREATE TABLE item_talk (
 -- How far each side of an item's talk had read, the furthest of its messages: what is answered is worked out of it, by
 -- this index, without reading the messages of a talk that grows for as long as its item lives.
 CREATE INDEX item_talk_read ON item_talk (item, who, after);
+
+-- The owner's selected option for the question and version in a message of the work's item. Hidden from agents.
+CREATE TABLE item_talk_answers (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    message INTEGER NOT NULL CHECK (message > 0),
+    version INTEGER NOT NULL CHECK (version > 0),
+    option INTEGER NOT NULL CHECK (option > 0),
+    PRIMARY KEY (work, at),
+    UNIQUE (work, message, version)
+);
 
 -- A message between the overseer and the architect of a project, its nth counting from one within the project, said at
 -- `at` by the side `who`: a request of the architect's (`Architect`), kept with the batch of the tool `act` that made

@@ -155,6 +155,7 @@ fn every_list() -> Work {
                 .push_owner_wait_withdrawals(decide::records::OwnerWaitWithdrawal {
                     at: withdrawal,
                     pause: place,
+                    item_question: None,
                 });
         }
     }
@@ -434,6 +435,7 @@ fn every_list() -> Work {
         who: store::Who::Owner,
         after: 0,
         text: "Why?".to_string(),
+        question: None,
     });
     // What came back of the first round of the first run, which its observation belongs to.
     w.back.insert(
@@ -500,6 +502,8 @@ fn put(made: &mut Work, part: Work) {
         readings,
         kept_time,
         talked,
+        item_answers,
+        talk_questions: _,
         remarks,
         acted,
     } = part;
@@ -623,7 +627,12 @@ fn put(made: &mut Work, part: Work) {
     made.flows.extend(flows);
     made.readings.extend(readings);
     made.kept_time.extend(kept_time);
-    made.talked.extend(talked);
+    for message in talked {
+        work::talk::keep_message(made, message);
+    }
+    for answer in item_answers {
+        work::talk::keep_answer(made, answer);
+    }
     made.remarks.extend(remarks);
     made.acted.extend(acted);
 }

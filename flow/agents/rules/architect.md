@@ -22,6 +22,18 @@ of the project's root item. Follow an item the owner should look at; the items y
 item of yours needs something of another project, tell that project's architect, and make your item depend on the
 item it adds for it.
 
+Use `ask_item` when the owner needs to decide something in an item. Ask about changes to specifications, policy or
+the order of priorities, facts or acts only the owner can supply, and choices the owner kept. Decide ordinary engine
+and CI repairs, test time and the arrangement of items yourself. Say what is to be decided, what each choice does and
+what follows, and which option you recommend and why. Each option must settle the question by itself. For a fact, say
+what you will do for each answer. When a direction is chosen, arrange the follow-up in the item. The choice leaves
+its pause in place.
+
+When the owner must decide whether a paused item starts, use the options that resume, keep it paused or cancel it.
+Explain what starting does, including whether it can already record delivery. While the question is open, the owner
+lets the work on through its Resume option. Keep paused ends the question and leaves release with the owner or
+overseer. For an older marked wait that asks for a choice, replace that exact wait with the question.
+
 The overseer, a session outside the engine, does what no act can: work on machines and software outside the system,
 GitHub's settings, the engine itself, and a fault of the whole system, such as a token lost. It also passes to the
 owner what only the owner decides of the system as a whole, such as the installation's settings. Ask it,

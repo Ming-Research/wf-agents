@@ -1297,6 +1297,8 @@ enum Writing {
     /// same already, as two things that happened may be told in the same words, and only into a block that is a record
     /// of entries.
     Entry,
+    /// An entry that must be kept with the action it describes. Refusing or failing to save it fails the action too.
+    RequiredEntry,
 }
 
 /// Why a step of a work did not go through.
@@ -1503,6 +1505,8 @@ pub struct FirstWrite {
 pub enum Fault {
     /// The store failed, or holds what the driver cannot go on from.
     Store(store::Fault),
+    /// A work refused to keep an entry that had to be written with the action it describes.
+    RequiredEntryRefused { work: WorkNumber, why: String },
     /// Two of the flows the driver was given have this name.
     FlowTwice(String),
     /// The block of the flow that names [`DEPENDENCIES`] as its source is not what the driver writes: a choice that
@@ -1601,6 +1605,8 @@ pub enum Failed {
     /// The store did not take the work as the engine held it, for this reason, and nothing of what was asked was kept:
     /// the work is as the store keeps it.
     Unsaved(store::Fault),
+    /// The architect could not be told of a choice. The answer was rolled back with its action and notice.
+    AnswerNoticeRefused { work: WorkNumber, why: String },
     /// The driver is stopped, by this fault. `kept` says whether what it was asked was kept before the fault: where
     /// it was, it has happened and is not to be given again once the driver is opened again, and what follows from
     /// it is given then; where it was not, it has not happened.
@@ -3156,6 +3162,18 @@ impl Driver {
         self.happened_by(now, work, None, event)
     }
 
+    /// Checks the exact marked request before an owner chooses what happens to the paused item.
+    pub fn item_for_owner_wait(&self, work: WorkNumber, pause: Seq, by: &Actor) -> Result<ItemNumber, Failed> {
+        let kept = self.work(work).ok_or(Failed::NoSuchWork(work))?;
+        if !by.can_release_owner_pause() {
+            return Err(Failed::refused(kept.flow, Refused::CannotReleaseOwnerPause));
+        }
+        if decide::owner_wait_before(&kept.work.records, None).is_none_or(|current| current.at != pause) {
+            return Err(Failed::refused(kept.flow, Refused::OwnerWaitChanged));
+        }
+        Ok(kept.item.number)
+    }
+
     /// Takes one thing that happened to a work as [`Driver::happened`] does, where a person did it, as `acted` says: the
     /// work keeps who did it, and the reason given for a text they wrote, with the thing.
     pub fn happened_by(
@@ -3217,10 +3235,30 @@ impl Driver {
         };
         let outages = self.outages();
         // A cancel or a reopen may move a main dependency, which the store keeps as it saves the work.
-        let moves_mains = matches!(&event, Event::Cancelled { .. } | Event::Reopened { .. });
+        let (item_action, item) = match &event {
+            Event::AnsweredInTalk {
+                message,
+                version,
+                option,
+            } => {
+                let held = &self.works[&work];
+                (
+                    work::talk::action_of_answer(&held.work, *message, *version, *option),
+                    Some(held.item.number),
+                )
+            }
+            _ => (None, None),
+        };
+        let cancels_item = item_action == Some(work::talk::ChoiceAction::Cancel);
+        if cancels_item && let Some(item) = item {
+            changes::judge(&self.planned(), &[(item, Asked::Cancel)])
+                .map_err(|refused| Failed::NotChanged { asked: 1, refused })?;
+        }
+        let moves_mains = cancels_item || matches!(&event, Event::Cancelled { .. } | Event::Reopened { .. });
         // A work let on while every work was paused may be the first to need the account a check found well: the move is
         // looked at once it goes on, as it is where every work is let on.
-        let resumes = matches!(&event, Event::Resumed | Event::ResumeOwnerWait { .. });
+        let resumes = item_action == Some(work::talk::ChoiceAction::Resume)
+            || matches!(&event, Event::Resumed | Event::ResumeOwnerWait { .. });
         if resumes
             && acted.is_some_and(|acted| !acted.by.can_release_owner_pause())
             && decide::owner_hold(&self.works[&work].work.records).is_some()
@@ -3246,6 +3284,10 @@ impl Driver {
         // one scope of the store with the message, so that a stop keeps both or neither ([`entries`]).
         let talked = self.talked(work, &event);
         let scoped = talked.is_some();
+        let before_answer = match &talked {
+            Some(talk) if item_action.is_some() => self.copies_for_talk_answer(work, talk),
+            _ => Vec::new(),
+        };
         if scoped && let Err(fault) = self.store.open_scope() {
             return Err(self.stop(Fault::Store(fault), false));
         }
@@ -3269,14 +3311,22 @@ impl Driver {
             Err(StepFailed::Refused(refused)) => {
                 let refused = Failed::refused(&held.flow, refused);
                 drop(change);
-                return Err(self.unscoped(scoped, refused));
+                let failed = self.unscoped(scoped, refused);
+                if !matches!(failed, Failed::Stopped { .. }) {
+                    self.restore_talk_answer(before_answer);
+                }
+                return Err(failed);
             }
             // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
             // is as the store keeps it, and what was asked is refused. Whoever asked pauses the work
             // ([`Driver::pause_unsaved`]), as it does for a refusal.
             Err(StepFailed::Unsaved(fault)) => {
                 drop(change);
-                return Err(self.unscoped(scoped, Failed::Unsaved(fault)));
+                let failed = self.unscoped(scoped, Failed::Unsaved(fault));
+                if !matches!(failed, Failed::Stopped { .. }) {
+                    self.restore_talk_answer(before_answer);
+                }
+                return Err(failed);
             }
             Err(StepFailed::Store(fault)) => {
                 drop(change);
@@ -3288,7 +3338,13 @@ impl Driver {
         if let Some(talk) = &talked
             && let Err(fault) = self.talks_entry(now, talk, &mut todos)
         {
-            return Err(self.stop(fault, false));
+            return Err(match fault {
+                Fault::RequiredEntryRefused { work, why } => {
+                    self.restore_talk_answer(before_answer);
+                    Failed::AnswerNoticeRefused { work, why }
+                }
+                fault => self.stop(fault, false),
+            });
         }
         if moves_mains {
             match self.store.mains() {
@@ -3413,6 +3469,7 @@ impl Driver {
         let numbers: Vec<WorkNumber> = (self.works.iter())
             .filter(|(_, held)| held.standing == Standing::Going)
             .filter(|(_, held)| decide::pause(&held.work.records).is_some_and(|pause| pause.batch.is_some()))
+            .filter(|(_, held)| work::talk::start_question(&held.work).is_none())
             .filter(|(_, held)| by.can_release_owner_pause() || decide::owner_hold(&held.work.records).is_none())
             .map(|(number, _)| *number)
             .collect();
@@ -5364,7 +5421,6 @@ impl Driver {
             Ok(_) => self.filled(now, todos),
             // What was written before the fault is kept; being said again, it is written nowhere twice.
             Err((fault, written)) => {
-                let fault = Fault::Store(fault);
                 self.stop(fault.clone(), written);
                 Err(fault)
             }
@@ -5374,9 +5430,8 @@ impl Driver {
     /// Writes what a source outside the works says of the project of this name into the block of that source of each
     /// work of an item of that project that has not ended and whose flow has one, as `said` says, at the time the
     /// caller's clock gives: each block is written what `content` makes of its definition. Adds what is to be done to
-    /// `todos`. What a work refuses pauses it, and nothing else: the works after it are written as they were. Gives
-    /// whether a work was written. Where the store fails, nothing more is written, and it gives the fault and whether a
-    /// work was written before it.
+    /// `todos`. A refused or unsaved write pauses that work. A required entry must be kept by every work whose flow
+    /// records the source, or the caller rolls back the scope. Gives whether a work was written before any fault.
     fn write_outside(
         &mut self,
         now: Time,
@@ -5384,7 +5439,7 @@ impl Driver {
         writing: Writing,
         content: &dyn Fn(&flow::Block) -> String,
         todos: &mut Vec<Todo>,
-    ) -> Result<bool, (store::Fault, bool)> {
+    ) -> Result<bool, (Fault, bool)> {
         let mut written = false;
         let holding = self.holding();
         let gates: BTreeMap<WorkNumber, Hold> = (self.works.keys())
@@ -5402,7 +5457,9 @@ impl Driver {
             // default: works of other projects or sources are skipped as documented, every work has a gate, and a head
             // said now ends the unreadable record.
             let gate = gates.get(number).cloned().unwrap_or_default();
-            if held.standing != Standing::Going || held.item.project.as_deref() != Some(project) {
+            if held.item.project.as_deref() != Some(project)
+                || (held.standing != Standing::Going && writing != Writing::RequiredEntry)
+            {
                 continue;
             }
             let ours = (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(source));
@@ -5411,8 +5468,12 @@ impl Driver {
             };
             let block = block.clone();
             // An entry is written only into a record of entries.
-            if writing == Writing::Entry && !held.flow.flow.adds_entries(&block) {
+            if writing != Writing::Now && !held.flow.flow.adds_entries(&block) {
                 continue;
+            }
+            if held.standing != Standing::Going {
+                let why = "the receiving work has ended or is held at fault".to_string();
+                return Err((Fault::RequiredEntryRefused { work: *number, why }, written));
             }
             let text = content(declared);
             if writing == Writing::Now {
@@ -5423,6 +5484,7 @@ impl Driver {
                 }
             }
             let from = Source::OutsideWrite { block: block.clone() };
+            let required = (writing == Writing::RequiredEntry).then(|| (block.clone(), held.work.tick()));
             let event = Event::Wrote {
                 block,
                 by: Outsider::Outside,
@@ -5431,7 +5493,6 @@ impl Driver {
                 value: None,
             };
             let leave = (room, gate.clone());
-            // What the work refuses pauses it, and nothing else: the works after it are written as they were.
             let paused = match step(
                 self.store.as_mut(),
                 held,
@@ -5442,9 +5503,22 @@ impl Driver {
                 None,
             ) {
                 Ok((effects, _)) => {
+                    // A step can hold a work at fault in memory and give no effects without saving the write.
+                    if required.is_some_and(|entry| !held.work.contents.contains_key(&entry)) {
+                        let why = "the step kept no entry".to_string();
+                        return Err((Fault::RequiredEntryRefused { work: *number, why }, written));
+                    }
                     written = true;
                     todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
                     continue;
+                }
+                Err(StepFailed::Unsaved(fault)) if writing == Writing::RequiredEntry => {
+                    let why = format!("the store did not take the entry: {fault}");
+                    return Err((Fault::RequiredEntryRefused { work: *number, why }, written));
+                }
+                Err(StepFailed::Refused(refused)) if writing == Writing::RequiredEntry => {
+                    let why = refused::clause(&held.flow.waits, &refused);
+                    return Err((Fault::RequiredEntryRefused { work: *number, why }, written));
                 }
                 Err(StepFailed::Store(fault)) => Err(fault),
                 Err(StepFailed::Refused(refused)) => pause_refused_in(
@@ -5465,7 +5539,7 @@ impl Driver {
                     written = true;
                     todos.extend(more);
                 }
-                Err(fault) => return Err((fault, written)),
+                Err(fault) => return Err((Fault::Store(fault), written)),
             }
         }
         Ok(written)
@@ -6584,7 +6658,7 @@ impl Driver {
         kept.on.installed() && sends_back(kept.flow, kept.work, run)
     }
 
-    /// What the work waits on the owner for now, as the one definition of it says ([`owner::waits`]), of its view and
+    /// What the item waits on the owner for now, as the one definition of it says ([`owner::waits_now`]), of its view and
     /// what holds back its next round as the reader has them, with what holds every work at once: the agents' wait where
     /// their command line cannot run. None where there is no such work.
     pub fn waits_on_owner_at(
@@ -6597,7 +6671,7 @@ impl Driver {
         let Some(kept) = self.work(number) else {
             return Vec::new();
         };
-        owner::waits(&kept, &kept.work.records, None, &view.decision, held, at_once.shared())
+        owner::waits_now(&kept, &view.decision, held, at_once.shared())
     }
 
     /// What the installation waits on the owner for as the works paused in a batch stand ([`owner::installation_waits`]),
@@ -7902,6 +7976,7 @@ fn step_following(
         return Ok((effects, grew));
     }
     let (number, item, on) = (held.head.number, &held.item, &held.on);
+    let chose_in_talk = matches!(&event, Event::AnsweredInTalk { .. });
     // The run whose round this event ends, whether it came back or failed.
     let ended = match &event {
         Event::Returned { run, .. } | Event::Failed { run, .. } => Some(*run),
@@ -7929,10 +8004,14 @@ fn step_following(
         Ok(effects) => effects,
         // The deciding code goes round without end on the work's records: what was done to the work for this is let
         // go, the work is held at fault as the store keeps it, nothing more is decided of it, and the rest go on.
-        Err(engine::Refused::WithoutEnd(_)) => {
+        Err(refused @ engine::Refused::WithoutEnd(_)) => {
             let mut kept = store.load(held.head.number).map_err(StepFailed::Store)?;
             kept.read_through(&held.work.readings);
             held.hold_at_fault(kept, policy);
+            // The driver may send the answer's notice only once the selected option and its action were kept.
+            if chose_in_talk {
+                return Err(StepFailed::Refused(refused));
+            }
             return Ok((Vec::new(), true));
         }
         Err(refused) => {

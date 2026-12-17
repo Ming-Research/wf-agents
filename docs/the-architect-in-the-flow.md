@@ -152,9 +152,18 @@ sees on the chart (Article 7).
 
 **K1 Keep the items** (agent). Run by `happened`, `owner_waits`, `talks`, `architects`, `policy` and `answering`. It is given the policy,
 the notes and `main`, and, as every agent cell of the flow is, P1's questions and words; of the data that run it, it is given what
-it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`, and asks the
-owner no question: what concerns an item it writes in that item's talk, and a change of the policy goes through P1, so
-it never stops to wait for an answer. It gathers `happened` (its file's `[gathers]`, decision
+it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`. It uses
+`ask_item` for choices that belong in an item's talk. The choice appears once among the owner's waits and the owner
+answers it in that talk. The answer gives K1 the question, the option chosen and what follows even after the question
+has moved off the latest page of the talk. Choosing a direction leaves the work as it stands. A change of policy
+still goes through P1.
+
+A start question binds to a pause. Resume lifts it, Keep paused ends the request and retains the owner or overseer's
+release authority, and Cancel ends the item while paused. The selection, its effect and the entry sent to K1 are kept
+together. The architect can also replace its marked wait by its exact reference. The item then shows the question
+as its wait and keeps the original pause and its release authority.
+
+K1 gathers `happened` (its file's `[gathers]`, decision
 a-cell-may-gather-what-runs-it): while only new versions of it run K1, it waits until twenty of them are
 new or the earliest has waited ten minutes, and runs once for all that is new to it. A change to `talks`, `architects`, `policy` or `answering`, or an entry of `owner_waits`, runs it at once and brings what was gathered too. A round costs about the same for
 one entry as for twenty, which is why it gathers (decision the-architect-gathers-what-happened).
@@ -169,9 +178,9 @@ about. Where an item fits none of the policy's classes, or the reasoning of a cl
 move between the policy's classes, and hand them in whole when you change them.
 ```
 
-Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "The owner
-wrote in an item's talk, which comes with the item whole: read the item and the items it names, then answer in the
-talk, and change the items where the answer needs it."; for `architects`, "Another project's architect or the overseer
+Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, read the
+item and the items it names, reply to words in the talk, and use the exact question and selected option to arrange
+what follows; for `architects`, "Another project's architect or the overseer
 wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
 `policy`, "The
 policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."; for
@@ -234,7 +243,7 @@ Unlike what happened, the owner's words and what the overseer or another archite
 | `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
 | `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a pause a person made for the owner to decide, a question's version, a limit) is handed once, and one that stands again once its work's cell has run, or while a pause holds its sent-back round, is the same wait and is not handed again, but at a handoff (the switch turned on, a flow installed) | those new to K1, the earliest twenty |
-| `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
+| `talks` | the engine | the owner's words and selections in the talks of the project's items, the root's included | those new to K1, the earliest three, with each decision and each item once, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
 
@@ -945,6 +954,7 @@ abandoned.
 ### The other items' windows
 
 - An item's talk stays in its Architect section; its answers now come from the project's architect.
+- A wait to resume a delivery says beside Resume that the item can be marked delivered once its dependencies are complete.
 - The item's record of changes, which the engine keeps, is shown, each change with who made it and why, so that the
   owner reads the architect's changes where they happened.
 - The architect's remark on a question stays where it is.

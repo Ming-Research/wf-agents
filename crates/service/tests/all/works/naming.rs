@@ -327,6 +327,191 @@ async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it
     assert!(round.named_items.is_empty(), "{:?}", round.named_items);
 }
 
+// An item's overview only gives recent talk and is sent once. Even when the latest entry is ordinary talk, each answer
+// carries its own original question and chosen consequences in the round. A repeated click queues no second answer.
+#[tokio::test(start_paused = true)]
+async fn a_round_gets_each_exact_item_choice_beside_a_single_current_view_of_the_item() {
+    let mut opened = opened();
+    let service = &mut opened.service;
+    let (root, keeping) = add_to(
+        service,
+        NewItem {
+            title: "Keep the items".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
+            project: "trial".to_string(),
+            flow: "keeper".to_string(),
+            root: true,
+            ..NewItem::default()
+        },
+    );
+    let (item, study) = add_to(
+        service,
+        NewItem {
+            under: vec![root],
+            ..new_item("Study one of the cases", &[])
+        },
+    );
+    let (marked, taken) = act_on(
+        service,
+        study,
+        Act::Pause {
+            why: Some("Choose what the study covers.".to_string()),
+            waits_for: Vec::new(),
+            waits_on_owner: true,
+        },
+    );
+    assert!(marked.is_ok() && taken.is_ok());
+    let mark = decide::owner_hold(&service.driver().work(study).unwrap().work.records)
+        .unwrap()
+        .at;
+    for (position, ask) in ["Which case comes first?", "Which result goes into the report?"]
+        .into_iter()
+        .enumerate()
+    {
+        let question = work::talk::ItemQuestion {
+            version: 1,
+            ask: ask.to_string(),
+            options: vec![
+                work::Way {
+                    does: "Use the first".to_string(),
+                    follows: "It can go ahead now.".to_string(),
+                }
+                .into(),
+                work::Way {
+                    does: "Use both".to_string(),
+                    follows: "Compare both results before proceeding.".to_string(),
+                }
+                .into(),
+            ],
+            recommends: 1,
+            why: "The first is ready.".to_string(),
+            pause: None,
+        };
+        service
+            .take(Message::Happened {
+                work: study,
+                event: if position == 0 {
+                    Event::AskedAtPause {
+                        question,
+                        replaces: Some(mark),
+                        by: work::Actor::Owner,
+                    }
+                } else {
+                    Event::AskedInTalk { question }
+                },
+            })
+            .unwrap();
+    }
+    for after in 2..14 {
+        service
+            .take(Message::Happened {
+                work: study,
+                event: Event::Talked {
+                    who: Who::Architect,
+                    after,
+                    text: format!("A later message after {after}."),
+                },
+            })
+            .unwrap();
+    }
+    for (message, option) in [(1, 2), (2, 1), (1, 2)] {
+        let (acted, taken) = act_on(
+            service,
+            study,
+            Act::AnswerItemQuestion {
+                message,
+                version: 1,
+                option,
+            },
+        );
+        assert!(acted.is_ok() && taken.is_ok(), "{acted:?} {taken:?}");
+    }
+    says(service, study, 14, "One more thing.");
+    let talks = entries(service, keeping);
+    assert_eq!(talks.len(), 3, "two answers and one ordinary message");
+    let handed = opened.clock.now().unwrap();
+    lets_on(service, keeping);
+    let (round, _reply) = opened.rounds.take(keeping);
+    let key = |index: usize| (BlockId::from(TALKS), talks[index]);
+    assert_eq!(
+        round.named_items,
+        BTreeMap::from([
+            (key(0), "Question: Which case comes first?\nThe owner chose: Use both\nWhat follows from this choice: Compare both results before proceeding.".to_string()),
+            (key(1), "Question: Which result goes into the report?\nThe owner chose: Use the first\nWhat follows from this choice: It can go ahead now.".to_string()),
+            (key(2), shown(&(keeping, Some("trial".to_string()), handed, item, 15))),
+        ])
+    );
+    let kept = service.driver().work(study).unwrap();
+    assert!(decide::paused(&kept.work.records));
+    assert!(kept.work.records.started.is_empty());
+    assert_eq!(decide::owner_hold(&kept.work.records).unwrap().at, mark);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_answer_tells_the_architect_the_effect_that_was_kept() {
+    let mut opened = opened();
+    let service = &mut opened.service;
+    let (root, keeping) = add_to(
+        service,
+        NewItem {
+            title: "Keep the items".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
+            flow: "keeper".to_string(),
+            project: "trial".to_string(),
+            root: true,
+            ..NewItem::default()
+        },
+    );
+    let (_, work) = add_to(
+        service,
+        NewItem {
+            under: vec![root],
+            ..new_item("Greet the user", &[])
+        },
+    );
+    let question = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "ask": "Should work start?",
+        "options": [
+            { "does": "Start", "follows": "Begin preparing the greeting.", "action": "resume" },
+            { "does": "Keep paused", "follows": "Wait for the owner to release it.", "action": "keep_paused" }
+        ],
+        "recommends": 2,
+        "why": "The owner still has to review the greeting."
+    }))
+    .unwrap();
+    service
+        .take(Message::Happened {
+            work,
+            event: Event::AskedAtPause {
+                question,
+                replaces: None,
+                by: work::Actor::Owner,
+            },
+        })
+        .unwrap();
+    let (acted, taken) = act_on(
+        service,
+        work,
+        Act::AnswerItemQuestion {
+            message: 1,
+            version: 1,
+            option: 2,
+        },
+    );
+    assert!(acted.is_ok() && taken.is_ok(), "{acted:?} {taken:?}");
+    assert!(decide::paused(&service.driver().work(work).unwrap().work.records));
+    lets_on(service, keeping);
+    let (round, _reply) = opened.rounds.take(keeping);
+    assert_eq!(round.named_items.len(), 1, "{:?}", round.named_items);
+    let material = round.named_items.values().next().unwrap();
+    assert!(material.starts_with(
+        "Question: Should work start?\nThe owner chose: Keep paused\nWhat follows from this choice: Wait for the owner to release it.\nThe work stayed paused.\n"
+    ), "{material}");
+}
+
 // Reads: the owner speaks once in the talks of three items and of the root while the architect's work is paused, and
 // its cell takes the owner's words as a queue of three; let on, its first round is given the three earliest entries,
 // each with its item, and not the root, whose entry is the fourth. Once the round dealt with them, the next is given

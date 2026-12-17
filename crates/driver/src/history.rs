@@ -4799,6 +4799,7 @@ mod tests {
                 who: work::talk::Who::Owner,
                 after: 0,
                 text: "A message.".to_string(),
+                question: None,
             });
         }
         tally.catch_up_outline(&outline, &grown.work, &as_named);

@@ -268,7 +268,8 @@ fn a_pause_resume_go_on_cancel_reopen_and_follow_each_read_into_their_own_act() 
 }
 
 // The acts of questions, talks, other projects, observations and pull requests each read into their own act: a remark
-// and an answer, each of a version of a question; a talk after the message read; words to another project's
+// and an answer, each of a version of a question; a talk after the message read; an item question with two choices;
+// words to another project's
 // architect, and a request of the overseer, named by its own name; an observation of the project's, and one of the
 // engine's project where it says so; observations taken into an item, one act each, and deleted; and a pull request
 // closed with the act's `comment` said on it, or the batch's reason where it gives none. Fails where one is read as
@@ -279,6 +280,10 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
         r##"{"remark": "#2", "question": "scope", "version": 3, "text": "Take the first."}, "##,
         r##"{"answer": "#2", "question": "split", "version": 1, "option": 2}, "##,
         r##"{"talk": "#2", "after": 4, "text": "Done."}, "##,
+        r##"{"ask_item": "#2", "choice": {"ask": "Which study should we start?", "options": ["##,
+        r##"{"does": "Study one case", "follows": "The first question is answered."}, "##,
+        r##"{"does": "Study two cases", "follows": "Both cases get an answer."}], "##,
+        r##""recommends": 2, "why": "A comparison would help."}}, "##,
         r##"{"tell": "two", "text": "Your item waits."}, "##,
         r##"{"tell": "overseer", "text": "Install the linker."}, "##,
         r##"{"observe": "Slow start", "text": "It took a minute.", "tags": ["speed"], "engine": true}, "##,
@@ -307,6 +312,29 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
                 item: item(2),
                 after: 4,
                 text: "Done.".to_string(),
+            },
+            BatchAct::AskItem {
+                item: item(2),
+                replaces: None,
+                question: work::talk::ItemQuestion {
+                    version: 1,
+                    ask: "Which study should we start?".to_string(),
+                    options: vec![
+                        work::Way {
+                            does: "Study one case".to_string(),
+                            follows: "The first question is answered.".to_string(),
+                        }
+                        .into(),
+                        work::Way {
+                            does: "Study two cases".to_string(),
+                            follows: "Both cases get an answer.".to_string(),
+                        }
+                        .into(),
+                    ],
+                    recommends: 2,
+                    why: "A comparison would help.".to_string(),
+                    pause: None,
+                },
             },
             BatchAct::Tell {
                 to: Hearer::Architect("two".to_string()),
@@ -346,6 +374,98 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
                 said: comment("Tidy."),
             },
         ]
+    );
+}
+
+#[test]
+fn the_item_choice_is_held_to_the_byte_bound_of_the_tool() {
+    let most = acting()
+        .tool
+        .question_bytes
+        .expect("the repository bounds item questions");
+    let act = serde_json::json!({
+        "ask_item": "#2",
+        "choice": {
+            "ask": "读".repeat(most / 3),
+            "options": [
+                { "does": "Study one", "follows": "The study is small." },
+                { "does": "Study both", "follows": "Both cases are covered." }
+            ],
+            "recommends": 1,
+            "why": "One case is enough."
+        }
+    });
+    let said = refused(&request(&act.to_string()));
+    assert!(
+        said.contains(&format!(
+            "the item question and its options may take at most {most} bytes"
+        )),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_item_choice_can_replace_its_own_mark_and_state_each_effect() {
+    use work::talk::ChoiceAction;
+    let input = request(
+        r##"{
+        "ask_item": "#1357",
+        "choice": {
+            "ask": "Will you still need to open backups made before the migration change?",
+            "options": [
+                {"does": "I will not need them", "follows": "Start removing the compatibility code.", "action": "resume"},
+                {"does": "I may still need them", "follows": "Cancel this removal.", "action": "cancel"},
+                {"does": "I need to check", "follows": "Keep the item paused.", "action": "keep_paused"}
+            ],
+            "recommends": 3,
+            "why": "Only the owner can check copies kept elsewhere.",
+            "replaces": "#1357/decide/1"
+        }
+    }"##,
+    );
+    let acts = acts(&input);
+    let [
+        BatchAct::AskItem {
+            item: Named::Item(ItemNumber(1357)),
+            replaces: Some(decide::Seq(1)),
+            question,
+        },
+    ] = acts.as_slice()
+    else {
+        panic!("expected an exact request for item 1357: {acts:?}");
+    };
+    let actions: Vec<_> = question.options.iter().map(|option| option.action).collect();
+    assert_eq!(
+        actions,
+        [ChoiceAction::Resume, ChoiceAction::Cancel, ChoiceAction::KeepPaused]
+    );
+    assert!(refused(&input.replace("#1357/decide/1", "#1358/decide/1")).contains("reference of a marked pause"));
+}
+
+// An item choice that holds keys it does not take is refused with every one of them named, as a request is, and not
+// at the first as a derived reader would. Fails where a key is left unsaid, or where the choice is read.
+#[test]
+fn an_item_choice_names_every_key_it_does_not_take() {
+    let input = request(
+        r##"{
+        "ask_item": "#1357",
+        "choice": {
+            "ask": "Which way?",
+            "options": [
+                {"does": "Left", "follows": "Go left."},
+                {"does": "Right", "follows": "Go right."}
+            ],
+            "recommends": 1,
+            "why": "It is shorter.",
+            "extra_one": 1,
+            "extra_two": 2
+        }
+    }"##,
+    );
+    let said = refused(&input);
+    assert!(
+        said.contains("it holds keys it does not take: extra_one, extra_two"),
+        "{said}"
     );
 }
 

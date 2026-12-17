@@ -10,12 +10,15 @@ import './console.css';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
+import { page as browserPage } from 'vitest/browser';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import { outlineOf } from '../testing';
 import { FIXTURES, SourceContext } from '../works/source';
-import { PART_WORDS } from '../works/words';
-import { TALK_PAGE, type Item, type TalkMessage, type WorkPage } from '../works-api';
+import { PART_WORDS, TALK_WORDS } from '../works/words';
+import {
+  TALK_MOST, TALK_PAGE, type Act, type Item, type NewTalkMessage, type TalkAsked, type TalkMessage, type WorkPage,
+} from '../works-api';
 import { FLOW, fixtureItems } from './fixtures';
 import { ItemPanel } from './ItemWindow';
 import { talkOf, talkPageOf } from './talk';
@@ -43,7 +46,14 @@ const long = (count: number): TalkMessage[] =>
 /// The window of an item with a talk of `count` messages, drawn as the console draws it in a panel of a fixed height that
 /// scrolls it; the owner follows the item and has not read the architect's messages `unread`, and `m` asks for the
 /// first of the item's unread messages where `walk`.
-function draw(count: number, unread: number[] = [], walk = false): HTMLElement {
+function draw(count: number, unread: number[] = [], walk = false, question?: {
+  messages: () => TalkMessage[];
+  waits: Item['work']['waits'];
+  wait: string;
+  read?: (asked?: TalkAsked) => void;
+  act: (work: number, action: Act) => void;
+  say: (message: NewTalkMessage) => void;
+}) {
   const i = fixtureItems().items.find((x) => x.number === 2) as Item;
   const item: Item = {
     ...i,
@@ -53,6 +63,7 @@ function draw(count: number, unread: number[] = [], walk = false): HTMLElement {
       followed: true,
       news: [],
       unreadMessages: unread.map((n) => ({ kind: 'talk' as const, n })),
+      ...(question === undefined ? {} : { waits: question.waits }),
     },
   };
   const page: WorkPage = {
@@ -75,18 +86,26 @@ function draw(count: number, unread: number[] = [], walk = false): HTMLElement {
   host.style.overflowY = 'auto';
   document.body.append(host);
   const root = createRoot(host);
-  const talk = talkOf(item.number, item.title, item.project, long(count));
-  flushSync(() =>
+  const loadTalk = async (_: number, asked?: TalkAsked) => {
+    question?.read?.(asked);
+    return talkPageOf(talkOf(item.number, item.title, item.project, question?.messages() ?? long(count)), asked);
+  };
+  let saidCount = 0;
+  const show = (talked = count, waits = item.work.waits, seen = item.work.seen) => flushSync(() =>
     root.render(
       <SourceContext.Provider value={FIXTURES}>
         <ItemTitlesProvider items={null}>
           <ItemPanel
-            item={item}
+            item={{ ...item, work: { ...item.work, talked, waits, seen } }}
             page={{ page }}
-            act={async () => null}
-            loadTalk={async (_, asked) => talkPageOf(talk, asked)}
-            sayInTalk={async () => null}
+            act={async (work, action) => question?.act(work, action)}
+            loadTalk={loadTalk}
+            sayInTalk={async (_, said) => {
+              question?.say(said);
+              return question === undefined ? null : { n: count + ++saidCount };
+            }}
             onTitle={() => undefined}
+            wait={question?.wait}
             area={walk ? { way: 1, begin: true, seq: 1 } : undefined}
           />
         </ItemTitlesProvider>
@@ -94,11 +113,19 @@ function draw(count: number, unread: number[] = [], walk = false): HTMLElement {
     ),
   );
   unmount = () => flushSync(() => root.unmount());
-  return host;
+  show();
+  return { host, show };
 }
 
 /// The message of the talk of this number, where it is drawn.
 const message = (host: HTMLElement, n: number) => host.querySelector<HTMLElement>(`[data-talk="${n}"]`);
+
+function writeInTalk(box: HTMLTextAreaElement, text: string) {
+  flushSync(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 
 /// Whether the element stands whole in what scrolls it, the nearest ancestor whose content is taller than it.
 function inView(el: HTMLElement): boolean {
@@ -115,7 +142,7 @@ function inView(el: HTMLElement): boolean {
 
 describe('the talk with the architect read a page at a time', () => {
   it('draws the page before the oldest message above it at a press, the message the owner read standing where it stood', async () => {
-    const host = draw(30);
+    const { host } = draw(30);
     await expect.poll(() => message(host, 23)).not.toBeNull();
     expect(message(host, 22)).toBeNull();
     // The owner reads the oldest message drawn, half way down the panel.
@@ -135,10 +162,152 @@ describe('the talk with the architect read a page at a time', () => {
   });
 
   it('brings a message of the architect the owner has not read into view as m reads back to it, after the place is kept', async () => {
-    const host = draw(30, [4], true);
+    const { host } = draw(30, [4], true);
     await expect.poll(() => message(host, 4)).not.toBeNull();
     await expect.poll(() => inView(message(host, 4) as HTMLElement)).toBe(true);
     // The pages before the latest were read down to it, and no further.
     expect(message(host, 3)).toBeNull();
+  });
+});
+
+describe('an item question in the architect’s talk', () => {
+  it('opens an older question, keeps it open after a follow-up and answers only that question in place', async () => {
+    const first = 'Choose the scope of the follow-up.';
+    const second = 'Choose which case to study.';
+    const why = 'This case was left open by the study.';
+    const options = [
+      { does: 'Study the smaller case', follows: 'The next item covers one case.' },
+      { does: 'Study both cases', follows: 'The next item covers both cases.' },
+    ];
+    const payload = (ask: string, answer: number | null) => ({ version: 1, ask, options, recommends: 1, why, answer });
+    const sent: Array<[number, Act]> = [];
+    const spoken: NewTalkMessage[] = [];
+    let answer: number | null = null;
+    const count = TALK_MOST + 5;
+    const shown = long(count);
+    const wishes: NonNullable<Item['work']['waits']> = [
+      { key: 'item-question-1', why: first, ends: { kind: 'itemAnswer', message: 1 } },
+      { key: 'item-question-2', why: second, ends: { kind: 'itemAnswer', message: 2 } },
+    ];
+    const { host, show } = draw(count, [], false, {
+      messages: () => shown.map((m) => m.n <= 2 ? {
+        ...m, from: 'architect' as const, text: '', question: payload(m.n === 1 ? first : second, m.n === 2 ? answer : null),
+      } : m),
+      waits: wishes,
+      wait: 'item-question-2',
+      act: (work, action) => {
+        sent.push([work, action]);
+        answer = 1;
+      },
+      say: (said) => {
+        spoken.push(said);
+        shown.push({ ...said, n: count + 1, from: 'owner', at: Date.now(), answered: false });
+      },
+    });
+    const question = () => message(host, 2)?.querySelector('[data-wait="item-question-2"]');
+    await expect.poll(() => question()?.textContent ?? '').toContain(second);
+    expect(question()?.textContent).toContain(why);
+    expect(question()?.textContent).toContain(options[0].follows);
+    expect(question()?.textContent).toContain(options[1].follows);
+    const discuss = [...(question()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Discuss');
+    expect(discuss).toBeDefined();
+    discuss?.click();
+    const box = browserPage.getByRole('textbox', { name: TALK_WORDS.box }).element() as HTMLTextAreaElement;
+    writeInTalk(box, 'Does this cover the missing case?');
+    const send = box.closest('.cw-compose')?.querySelector<HTMLButtonElement>('.write-line button');
+    expect(send?.disabled).toBe(false);
+    send?.click();
+    await expect.poll(() => spoken.length).toBe(1);
+    show(count + 1);
+    expect(spoken[0]?.text).toContain(second);
+    expect(question()?.textContent).toContain(second);
+    expect(sent).toEqual([]);
+
+    const controls = question()?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    expect(controls?.[0]?.textContent).toContain('Recommended');
+    controls?.[0]?.click();
+    await expect.poll(() => message(host, 2)?.querySelector('.cw-settled-taken')?.textContent).toContain(options[0].does);
+    expect(sent).toEqual([[fixtureItems().items.find((i) => i.number === 2)?.work.number, {
+      kind: 'answerItemQuestion', message: 2, version: 1, option: 1,
+    }]]);
+    expect(message(host, 1)?.querySelector('[data-wait="item-question-1"]')).not.toBeNull();
+    expect(message(host, 2)?.querySelector('[data-wait="item-question-2"]')).toBeNull();
+    expect(host.querySelectorAll('[role="radio"]')).toHaveLength(options.length);
+    const latest = [...host.querySelectorAll('button')].find((b) => b.textContent === TALK_WORDS.latest);
+    expect(latest).toBeDefined();
+    latest?.click();
+    // The just-sent reply can be visible before the page loads. Wait for a message only the latest page has.
+    await expect.poll(() => message(host, count)).not.toBeNull();
+    expect(message(host, count + 1)).not.toBeNull();
+    expect(message(host, 2)).toBeNull();
+  });
+
+  it('keeps the read position across two replies from an old question', async () => {
+    const ask = 'Which case should we study?';
+    const shown = long(30);
+    const spoken: NewTalkMessage[] = [];
+    const wait = { key: 'item-question-2', why: ask, ends: { kind: 'itemAnswer' as const, message: 2 } };
+    const question = {
+      version: 1, ask, options: [{ does: 'One case', follows: 'Cover one.' }, { does: 'Both', follows: 'Cover both.' }],
+      recommends: 1, why: 'Start small.', answer: null,
+    };
+    const { host } = draw(30, [], false, {
+      messages: () => shown.map((m) => m.n === 2 ? { ...m, text: '', question } : m),
+      waits: [wait],
+      wait: wait.key,
+      act: () => { throw new Error('no option was picked'); },
+      say: (m) => {
+        spoken.push(m);
+        shown.push({ ...m, n: shown.length + 1, from: 'owner', at: Date.now(), answered: false });
+      },
+    });
+    await expect.poll(() => message(host, 2)?.querySelector('[data-wait]')?.textContent, { interval: 10 }).toContain(ask);
+    const box = browserPage.getByRole('textbox', { name: TALK_WORDS.box }).element() as HTMLTextAreaElement;
+    const send = box.closest('.cw-compose')?.querySelector<HTMLButtonElement>('.write-line button');
+    writeInTalk(box, 'Does this include the older results?');
+    send?.click();
+    await expect.poll(() => message(host, 31), { interval: 10 }).not.toBeNull();
+    writeInTalk(box, 'Who will check them?');
+    send?.click();
+    await expect.poll(() => message(host, 32), { interval: 10 }).not.toBeNull();
+    expect(spoken.map((m) => m.after)).toEqual([2, 2]);
+    expect(message(host, 30)).toBeNull();
+  });
+
+  it('retries a failed read of an answer from another window and shows it in the old question', async () => {
+    const ask = 'Which case should we study?';
+    const options = [
+      { does: 'Study one case', follows: 'The next item covers one case.' },
+      { does: 'Study both cases', follows: 'The next item covers both cases.' },
+    ];
+    let answer: number | null = null;
+    const shown = long(30);
+    const wait = { key: 'item-question-2', why: ask, ends: { kind: 'itemAnswer' as const, message: 2 } };
+    let reads = 0;
+    const unavailable = 'The talk could not be read.';
+    const { host, show } = draw(30, [], false, {
+      messages: () => shown.map((m) => m.n === 2 ? {
+        ...m, text: '', question: { version: 1, ask, options, recommends: 1, why: 'Start small.', answer },
+      } : m),
+      waits: [wait],
+      wait: wait.key,
+      read: (asked) => {
+        if (asked?.before === 3 && asked.count === 1 && ++reads === 1) throw new Error(unavailable);
+      },
+      act: () => { throw new Error('the answer was sent from another window'); },
+      say: () => { throw new Error('no message was sent'); },
+    });
+    await expect.poll(() => message(host, 2)?.querySelector('[data-wait]')?.textContent, { interval: 10 }).toContain(ask);
+    answer = 2;
+    show(30, [], 10);
+    await expect.poll(() => host.textContent, { interval: 10 }).toContain(unavailable);
+    expect(reads).toBe(1);
+    show(30, [], 11);
+    await expect.poll(() => message(host, 2)?.querySelector('.cw-settled-taken')?.textContent, { interval: 10 })
+      .toContain(options[1].does);
+    expect(message(host, 2)?.querySelector('[data-wait]')).toBeNull();
+    show(30, [], 12);
+    expect(reads).toBe(2);
+    expect(host.textContent).not.toContain(unavailable);
   });
 });

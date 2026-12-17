@@ -17,19 +17,23 @@ export interface TalkHeld {
   latest: number;
   answered: TalkAnswered;
   most: number;
+  /// The owner opened a question on an earlier page. New messages leave that page in view.
+  atQuestion: boolean;
 }
 
 /// How a read of a page of the talk is taken: as the latest page, in place of what is held; as the messages said after
-/// the newest held, added after them; or as the page before the oldest held, added before it.
-export type TalkRead = 'latest' | 'after' | 'before';
+/// the newest held, added after them; as the page before the oldest held, added before it; or at a question.
+export type TalkRead = 'latest' | 'after' | 'before' | 'question';
 
 /// What the window reads of the talk when the number of its latest message is `talked`: the latest page, where nothing
 /// of this item's talk is held; else the messages said after the newest held, up to `talked`, so that they join what is
 /// held with no gap and what is in view stays where it is (principle owner-keeps-their-place); past the most a page
-/// holds, the latest page again, in place of what is held. None where nothing was said since the newest held.
+/// holds, the latest page again, in place of what is held. None where nothing was said since the newest held or the
+/// owner is reading a question on an earlier page.
 export function nextRead(held: TalkHeld | null, item: number, talked: number): { asked: TalkAsked; how: TalkRead } | null {
   const latest = { asked: { count: TALK_PAGE }, how: 'latest' as const };
   if (held === null || held.item !== item) return latest;
+  if (held.atQuestion) return null;
   // default: a talk held with no message has its newest at none, 0.
   const newest = held.messages.at(-1)?.n ?? 0;
   const since = talked - newest;
@@ -51,8 +55,9 @@ export function took(held: TalkHeld | null, page: TalkPage, how: TalkRead): Talk
     latest: page.latest,
     answered: page.answered,
     most: TALK_MOST,
+    atQuestion: how === 'question' && page.messages.at(-1)?.n !== page.latest,
   };
-  if (held === null || held.item !== page.item || how === 'latest') return latest;
+  if (held === null || held.item !== page.item || how === 'latest' || how === 'question') return latest;
   const standing = page.latest >= held.latest ? { latest: page.latest, answered: page.answered } : held;
   if (how === 'after') {
     // default: a talk held with no message has its newest at none, 0.
@@ -85,6 +90,7 @@ export function reachBack(held: TalkHeld | null, unread: number[]): { before: nu
 /// The message as the talk stands now: answered where the other side had read it at the furthest, which a page read
 /// later says of a message read earlier.
 export function answeredNow(m: TalkMessage, answered: TalkAnswered): TalkMessage {
+  if (m.question !== undefined) return m;
   const upTo = m.from === 'owner' ? answered.owner : answered.architect;
   return m.answered === m.n <= upTo ? m : { ...m, answered: m.n <= upTo };
 }

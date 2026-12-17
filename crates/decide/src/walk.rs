@@ -1322,11 +1322,12 @@ pub fn owner_hold_before(records: &Records, before: Option<Seq>) -> Option<&Paus
 }
 
 /// The marked pause containing the current request, read at a historical boundary when one is given.
+/// A cancellation ends that request even if the work was later reopened.
 pub fn owner_wait_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
     let marked = owner_hold_before(records, before)?;
-    last_owner_wait_withdrawal(records, before)
-        .is_none_or(|e| e.pause < marked.at)
-        .then_some(marked)
+    (last_owner_wait_withdrawal(records, before).is_none_or(|e| e.pause < marked.at)
+        && !cancelled_after_wait(records, marked.at, before))
+    .then_some(marked)
 }
 
 /// The recorded marked pause at this place, including a mark that no longer stands.
@@ -1343,18 +1344,41 @@ pub fn owner_wait_at(records: &Records, at: Seq) -> Option<&Pause> {
 
 /// Whether the recorded withdrawal names this particular request.
 pub fn owner_wait_was_withdrawn(records: &Records, at: Seq) -> bool {
+    owner_wait_disposition(records, at).is_some_and(|entry| entry.item_question.is_none())
+}
+
+/// The recorded disposition of the exact marked request, if it was withdrawn or replaced.
+pub fn owner_wait_disposition(records: &Records, at: Seq) -> Option<&crate::records::OwnerWaitWithdrawal> {
     let entries = &records.owner_wait_withdrawals;
     // Each withdrawal ends the current request. The next request must be marked at a later place.
     entries
         .get(entries.partition_point(|e| e.pause < at))
-        .is_some_and(|e| e.pause == at)
+        .filter(|e| e.pause == at)
 }
 
-/// Whether a marked request ended by resume, replacement or withdrawal.
+/// Whether a marked request ended by resume, cancellation, replacement or withdrawal.
 pub fn owner_wait_ended(records: &Records, at: Seq) -> bool {
     records.resumed_at().is_some_and(|resumed| resumed > at)
         || owner_hold(records).is_some_and(|marked| marked.at > at)
         || last_owner_wait_withdrawal(records, None).is_some_and(|e| e.pause >= at)
+        || cancelled_after_wait(records, at, None)
+}
+
+fn cancelled_after_wait(records: &Records, at: Seq, before: Option<Seq>) -> bool {
+    if records.cancels.is_empty() {
+        return false;
+    }
+    read_then(records, before, |ix| {
+        ix.last_read(&records.cancels, |place| *place)
+            .is_some_and(|cancel| *cancel > at)
+    })
+    // default: where the index cannot read the records in order, check the cancels within the same boundary.
+    .unwrap_or_else(|| {
+        records
+            .cancels
+            .iter()
+            .any(|cancel| *cancel > at && before.is_none_or(|boundary| *cancel < boundary))
+    })
 }
 
 fn last_owner_wait_withdrawal(records: &Records, before: Option<Seq>) -> Option<&crate::records::OwnerWaitWithdrawal> {

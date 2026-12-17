@@ -396,13 +396,21 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         Act::Pause { .. } => format!("Work {work} is paused."),
         Act::Resume { .. } => format!("Work {work} goes on."),
         Act::WithdrawOwnerWait { .. } => format!("Withdrew the owner wait. Work {work} stays paused."),
-        Act::Cancel { .. } => format!("Work {work} is cancelled."),
+        Act::DeferOwnerWait { .. } => format!("Work {work} stays paused."),
+        Act::Cancel { .. } | Act::CancelOwnerWait { .. } => format!("Work {work} is cancelled."),
         Act::Answer {
             question,
             version,
             option,
             ..
         } => format!("Version {version} of the question {question} of work {work} is answered with option {option}."),
+        Act::AnswerItemQuestion {
+            message,
+            version,
+            option,
+        } => {
+            format!("Option {option} answered version {version} of question {message} in the talk of work {work}.")
+        }
         Act::Remark { question, version, .. } => {
             format!("The remark on version {version} of the question {question} of work {work} is kept.")
         }
@@ -961,7 +969,24 @@ fn history_entries(record: &RecordPart, fit: Fit, held: Option<&Held>) -> Vec<Ve
                         format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref()))
                     }
                 },
-                Step::OwnerWaitWithdrawn { time, actor, .. } => {
+                Step::OwnerWaitWithdrawn {
+                    time,
+                    actor,
+                    item_question: Some(message),
+                    ..
+                } => {
+                    format!(
+                        "  {}: moved the owner wait to question {message} in the talk, by {}",
+                        utc(*time),
+                        who(actor.as_ref())
+                    )
+                }
+                Step::OwnerWaitWithdrawn {
+                    time,
+                    actor,
+                    item_question: None,
+                    ..
+                } => {
                     format!("  {}: withdrew the owner wait, by {}", utc(*time), who(actor.as_ref()))
                 }
                 Step::Resumed { time, actor, why, .. } => {

@@ -38,6 +38,7 @@ import { ENDS_WORDS, NOTIFY, clock, itemName, plain, waitCount } from './works/w
 export function actionOf(ends: Ends): string {
   switch (ends.kind) {
     case 'answer':
+    case 'itemAnswer':
       return ENDS_WORDS.answer.action;
     case 'goOn':
       return ENDS_WORDS.goOn.action;

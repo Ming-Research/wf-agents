@@ -40,6 +40,13 @@ words = '''
     answer.
   - `{"talk": "#n", "after": n, "text": "..."}`: your message in the item's talk, `after` the latest message you read.
     Give `"wait": "reference"` if the message explains why that delivered wait needs the owner.
+  - `{"ask_item": "#n", "choice": {"ask": "...", "options": [{"does": "...", "follows": "..."}, ...],
+    "recommends": n, "why": "..."}}`: asks the owner in the item's talk. Number the recommended option from one
+    and give its reason. Each option must give you a complete decision from the selection alone.
+    Options record the decision by default. To let the owner decide whether a paused item starts, set each option's
+    `action` to `resume`, `keep_paused` or `cancel` where it should do that on selection. State the consequence in
+    the option. The pause is reserved for the owner while the question is open. To move an existing marked wait to
+    this question, use `"replaces": "#n/decide/place"` inside `choice`, with the exact reference from `look`.
   - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB. With
     `"tell": "overseer"`, your words to the overseer.
   - `{"observe": "title", "text": "...", "tags": [...]}`: adds an observation of your project; `"engine": true` for a
@@ -96,6 +103,7 @@ new_request_is_progress = true
 # The most bytes of the words of one `tell`: another project's architect is given twenty such entries in a round at
 # most, so 80 KB, less than one request of `look` gives.
 tell_bytes = 4096
+question_bytes = 4096
 
 [texts]
 unreadable = "Nothing was done: the request is not `{\"why\": \"...\", \"acts\": [...]}`: {error}."
@@ -127,6 +135,9 @@ on_root = "{item} is your root: on it you only `talk` and change which items it 
 root_flow = "no item is added on the flow {flow}, whose items stand at a root"
 main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
 main_failure_not_current = "that failure is no longer confirmed on your project's main. Read `look main` for a current failure ID"
+no_question_bound = "the flow gives no bound for an item question"
+question_too_long = "the item question and its options may take at most {most} bytes"
+bad_item_choice = "the item choice could not be read: {why}"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
 held_for_owner = "{item} has a pause only the owner or overseer can release"
 owner_wait_reference = "`{act}` needs the reference of a marked pause, as `look` gives it"
@@ -204,6 +215,7 @@ follow = { type = "string" }
 remark = { type = "string" }
 answer = { type = "string" }
 talk = { type = "string" }
+ask_item = { type = "string" }
 tell = { type = "string" }
 observe = { type = "string" }
 observations = { type = "array", items = { type = "string" } }
@@ -234,6 +246,12 @@ comment = { type = "string" }
 engine = { type = "boolean" }
 take_into = { type = "string" }
 delete = { type = "boolean" }
+
+[request.properties.acts.items.properties.choice]
+type = "object"
+properties = { ask = { type = "string" }, options = { type = "array", items = { type = "object", properties = { action = { type = "string", enum = ["record", "resume", "keep_paused", "cancel"] }, does = { type = "string" }, follows = { type = "string" } }, required = ["does", "follows"], additionalProperties = false } }, recommends = { type = "integer" }, replaces = { type = "string" }, why = { type = "string" } }
+required = ["ask", "options", "recommends", "why"]
+additionalProperties = false
 
 [request.properties.acts.items.properties.continues]
 type = "object"

@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { page as browserPage } from 'vitest/browser';
 
 import { ItemTitlesProvider } from '../itemNumbers';
+import { stateKeyOf } from '../testing';
 import {
   type Act,
   type DidBlock,
@@ -103,6 +104,18 @@ function draw(
   document.body.append(host);
   const r = createRoot(host);
   root = r;
+  show(r, item, page, contents, loadTalk, act);
+  return host;
+}
+
+function show(
+  r: Root,
+  item: Item,
+  page: WorkPage,
+  contents: Record<string, string>,
+  loadTalk: (item: number) => Promise<TalkPage>,
+  act: (work: number, what: Act) => Promise<unknown>,
+) {
   flushSync(() =>
     r.render(
       <SourceContext.Provider
@@ -129,7 +142,6 @@ function draw(
       </SourceContext.Provider>,
     ),
   );
-  return host;
 }
 
 describe('the authors of an item talk in the browser', () => {
@@ -158,6 +170,103 @@ describe('the authors of an item talk in the browser', () => {
     expect([...el.querySelectorAll('[data-talk] .status-word')].map((word) => word.textContent)).toEqual([
       'the owner', 'the session architect', 'the architect of wf-agents', 'someone who was not kept',
     ]);
+  });
+});
+
+describe('a delivery paused for the owner in the browser', () => {
+  const pause = 17;
+  function pausedDelivery(
+    act: (work: number, what: Act) => Promise<unknown> = () => Promise.resolve(null),
+  ) {
+    const now = Date.now();
+    const { item: rootItem, page: rootPage } = architectPage(now);
+    const { item: base } = letOnItem(rootItem, now);
+    const why = 'The research is complete. Decide whether the delivery is ready.';
+    const standing: Item['work']['now'] = { kind: 'paused', at: 'V1', by: 'owner', ran: false, why };
+    const waits: NonNullable<Item['work']['waits']> = [
+      { key: 'owner-decides', why, ends: { kind: 'ownerPause', pause, canDeliver: true } },
+    ];
+    const item: Item = {
+      ...base,
+      work: {
+        ...base.work,
+        item: base.number,
+        flow: 'deliver',
+        delivers: true,
+        paused: 'owner',
+        now: standing,
+        cells: [],
+        waits,
+        state: stateKeyOf({ now: standing, cells: [], waits }),
+      },
+    };
+    const page: WorkPage = {
+      ...rootPage,
+      summary: item.work,
+      outline: { ...rootPage.outline, card: [] },
+      cells: [],
+      blocks: [],
+      steps: [{ kind: 'paused', at: pause, time: now, by: 'owner', why, actor: 'Owner' }],
+    };
+    const el = draw(item, page, CONTENTS, TALK, act);
+    const afterResume = () => {
+      if (root === undefined) throw new Error('The delivery window was not drawn.');
+      const delivered: Item['work']['now'] = { kind: 'merged', time: now + 1 };
+      const work: Item['work'] = {
+        ...item.work,
+        now: delivered,
+        paused: null,
+        waits: [],
+        state: stateKeyOf({ now: delivered, cells: [], waits: [] }),
+      };
+      show(root, { ...item, work }, {
+        ...page,
+        summary: work,
+        steps: [{ kind: 'resumed', at: pause + 1, time: now + 1, why: null, actor: 'Owner' }, ...page.steps],
+      }, CONTENTS, TALK, act);
+    };
+    return { host: el, why, work: item.work.number, afterResume };
+  }
+
+  it('shows what resuming can deliver beside the decision and its button', async () => {
+    const { host, why } = pausedDelivery();
+    const card = host.querySelector('[data-wait="owner-decides"]');
+    expect([...(card?.querySelectorAll('button') ?? [])].map((button) => button.textContent)).toContain('Resume work');
+    expect(card?.textContent).toContain(why);
+    expect(card?.textContent).toMatch(/mark this item as delivered/i);
+    await expect.element(browserPage.getByText(/mark this item as delivered/i)).toBeVisible();
+  });
+
+  it('offers deferral and cancellation at the existing wait and sends deferral in one press', async () => {
+    const sent: [number, Act][] = [];
+    const { host, work } = pausedDelivery(async (number, what) => {
+      sent.push([number, what]);
+      return null;
+    });
+    const choices = [...host.querySelectorAll<HTMLButtonElement>('[data-wait="owner-decides"] button')];
+    const defer = choices.find((button) => button.textContent === 'Keep paused');
+    expect(defer, 'the owner can defer at the wait').toBeDefined();
+    expect(choices.map((button) => button.textContent)).toContain('Cancel item');
+    await browserPage.getByRole('button', { name: 'Keep paused', exact: true }).click();
+    expect(sent).toEqual([[work, { kind: 'deferOwnerWait', pause }]]);
+  });
+
+  it('resumes the displayed pause once and clears its card when the item refreshes', async () => {
+    const sent: [number, Act][] = [];
+    const { host, work, afterResume } = pausedDelivery(async (number, what) => {
+      sent.push([number, what]);
+      return null;
+    });
+    const card = '[data-wait="owner-decides"]';
+    const resume = [...host.querySelectorAll<HTMLButtonElement>(`${card} button`)].find(
+      (button) => /^Resume(?: work)?$/.test(button.textContent ?? ''),
+    );
+    expect(resume).toBeDefined();
+    resume?.click();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent).toEqual([[work, { kind: 'resume', ownerWait: pause }]]);
+    afterResume();
+    expect(host.querySelector(card)).toBeNull();
   });
 });
 

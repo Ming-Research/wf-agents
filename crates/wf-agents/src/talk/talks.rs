@@ -201,7 +201,11 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
             utc(message.at),
             message.after
         ));
-        let text = message.text.trim();
+        let words = match &message.question {
+            Some(question) => &question.asked.ask,
+            None => &message.text,
+        };
+        let text = words.trim();
         let length = text.chars().count();
         if whole || length <= TALK_MESSAGE {
             lines.extend(text.lines().map(|line| format!("  {line}")));
@@ -308,6 +312,7 @@ mod tests {
                     after: n.saturating_sub(1),
                     text: format!("Words {n}.\nMore words."),
                     answered: n < count,
+                    question: None,
                 })
                 .collect(),
         }

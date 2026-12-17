@@ -202,6 +202,12 @@ pub enum BatchAct {
         text: String,
         wait: Option<String>,
     },
+    /// Puts a choice to the owner in the named item's talk.
+    AskItem {
+        item: Named,
+        question: work::talk::ItemQuestion,
+        replaces: Option<decide::Seq>,
+    },
     /// Tells these words to the architect of a project, as an entry of what other projects' architects said to it, in
     /// each work of that project that keeps that record, its root's; or to the overseer, as a request the store keeps.
     Tell {
@@ -1469,6 +1475,7 @@ impl OnCopies<'_> {
                             result: engine::GO_ON.to_string(),
                         },
                         Ends::Answer { .. }
+                        | Ends::ItemAnswer { .. }
                         | Ends::Write { .. }
                         | Ends::Resume
                         | Ends::OwnerPause { .. }
@@ -1530,6 +1537,27 @@ impl OnCopies<'_> {
                     text,
                 };
                 self.happened(at, item, talked, &acted, copies)
+            }
+            BatchAct::AskItem {
+                item,
+                question,
+                replaces,
+            } => {
+                let item = self.named(copies, adds, item)?;
+                self.own(copies, item)?;
+                let event = if question.controls_start() || replaces.is_some() {
+                    if self.at_root(copies, item) {
+                        return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
+                    }
+                    Event::AskedAtPause {
+                        question,
+                        replaces,
+                        by: acted.by.clone(),
+                    }
+                } else {
+                    Event::AskedInTalk { question }
+                };
+                self.happened(at, item, event, &acted, copies)
             }
             BatchAct::Tell {
                 to: Hearer::Architect(project),

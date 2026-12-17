@@ -912,6 +912,334 @@ fn an_act_reaches_only_the_projects_own_items() {
     );
 }
 
+// A question about direction is said by the architect through its batch, on a work that is already going. A batch
+// that tries to ask another project's owner in its talk is refused in full. Neither talking nor recording a choice
+// asks the walk to pause or let the work on.
+#[test]
+fn a_direction_question_belongs_to_the_architects_project_and_can_be_asked_as_the_work_goes_on() {
+    let mut h = harness();
+    let (home, keeping) = root(&mut h);
+    let (item, work) = under(&mut h, "Study the first case", home);
+    let (other, other_work) = of_another_project(&mut h, "Say goodbye");
+    h.let_on(work);
+    let before = h.d().work(work).unwrap().work.records.clone();
+    assert!(!decide::paused(&before));
+    let ask = |item| BatchAct::AskItem {
+        item: Named::Item(item),
+        replaces: None,
+        question: work::talk::ItemQuestion {
+            version: 1,
+            ask: "Which case should the follow-up study?".to_string(),
+            options: vec![
+                Way {
+                    does: "Study the first case".to_string(),
+                    follows: "The follow-up covers one case.".to_string(),
+                }
+                .into(),
+                Way {
+                    does: "Compare both cases".to_string(),
+                    follows: "The follow-up records both results.".to_string(),
+                }
+                .into(),
+            ],
+            recommends: 1,
+            why: "The first case is still open.".to_string(),
+            pause: None,
+        },
+    };
+    let denied = asks(&mut h, keeping);
+    let result = h.act_batch(keeping, denied, "Choose the scope.", vec![ask(item), ask(other)]);
+    assert_eq!(refusals(&result), [out(1, OutOfReach::OtherProject(other))]);
+    assert!(h.d().work(work).unwrap().work.talked.is_empty());
+    assert!(h.d().work(other_work).unwrap().work.talked.is_empty());
+
+    let call = asks(&mut h, keeping);
+    let result = h.act_batch(keeping, call, "Choose the scope.", vec![ask(item)]);
+    assert!(result.made(), "{result:?}");
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(kept.work.records.pauses, before.pauses);
+    assert_eq!(kept.work.records.started, before.started);
+    let pending: Vec<_> = work::talk::pending(kept.work).collect();
+    let [(1, question)] = pending.as_slice() else {
+        panic!("expected one pending question: {pending:?}");
+    };
+    assert_eq!(question.ask, "Which case should the follow-up study?");
+    let message = kept.work.talked.first().unwrap();
+    let actor = &kept.work.acted_for(message.at).unwrap().by;
+    assert!(
+        matches!(
+            actor,
+            Actor::Architect { project, work, call: made_by, .. }
+                if kept.item.project.as_ref() == Some(project) && *work == keeping.0 && *made_by == call
+        ),
+        "{actor:?}"
+    );
+    h.on(
+        work,
+        Event::AnsweredInTalk {
+            message: 1,
+            version: 1,
+            option: 2,
+        },
+    );
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(kept.work.records.pauses, before.pauses);
+    assert_eq!(kept.work.records.started, before.started);
+    assert_eq!(work::talk::answer(kept.work, 1, 1).unwrap().option, 2);
+    assert!(work::talk::pending(kept.work).next().is_none());
+}
+
+pub(super) fn start_choice() -> work::talk::ItemQuestion {
+    use work::talk::{ChoiceAction, ItemOption, ItemQuestion};
+    ItemQuestion {
+        version: 1,
+        ask: "Should the item start?".to_string(),
+        options: [
+            ("Start", "The work begins.", ChoiceAction::Resume),
+            (
+                "Keep paused",
+                "The work waits for a later release.",
+                ChoiceAction::KeepPaused,
+            ),
+            (
+                "Cancel",
+                "The item is cancelled before work begins.",
+                ChoiceAction::Cancel,
+            ),
+        ]
+        .into_iter()
+        .map(|(does, follows, action)| ItemOption {
+            way: Way {
+                does: does.to_string(),
+                follows: follows.to_string(),
+            },
+            action,
+        })
+        .collect(),
+        recommends: 2,
+        why: "The owner may need time to check.".to_string(),
+        pause: None,
+    }
+}
+
+#[test]
+fn a_start_choice_reserves_the_pause_from_the_add_and_only_its_resume_option_starts_the_work() {
+    let mut h = harness();
+    let (root, keeping) = root(&mut h);
+    h.set_architect_answers(true);
+    let call = asks(&mut h, keeping);
+    let result = h.act_batch(
+        keeping,
+        call,
+        "Ask before starting.",
+        vec![
+            adding("Prepare the user's greeting", "plain", vec![Named::Item(root)]),
+            BatchAct::AskItem {
+                item: Named::Added(0),
+                question: start_choice(),
+                replaces: None,
+            },
+        ],
+    );
+    assert!(result.made(), "{result:?}");
+    let item = result.added[0];
+    let work = h.d().work_of_item(item).unwrap();
+    assert_eq!(
+        owner_waits(&h, work).iter().map(|wait| &wait.ends).collect::<Vec<_>>(),
+        [&driver::owner::Ends::ItemAnswer {
+            message: 1,
+            starts: true
+        }]
+    );
+    let kept = h.d().work(work).unwrap();
+    let pause = decide::owner_hold(&kept.work.records).unwrap().at;
+    assert!(kept.planning_pause().is_none());
+    let call = asks(&mut h, keeping);
+    let refused = h.act_batch(
+        keeping,
+        call,
+        "Fill a free slot.",
+        vec![BatchAct::Resume {
+            item: Named::Item(item),
+        }],
+    );
+    assert_eq!(refusals(&refused), [out(0, OutOfReach::HeldForOwner(item))]);
+    h.refused(|driver, now| driver.happened(now, work, Event::Resumed).map(|_| ()));
+    let call = asks(&mut h, keeping);
+    let refused = h.act_batch(
+        keeping,
+        call,
+        "Ask the owner to let it on another way.",
+        vec![BatchAct::Pause {
+            item: Named::Item(item),
+            why: "Let the work on.".to_string(),
+            waits_for: Vec::new(),
+            waits_on_owner: true,
+        }],
+    );
+    assert!(!refused.made(), "{refused:?}");
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(decide::owner_hold(&kept.work.records).unwrap().at, pause);
+    assert_eq!(work::talk::start_question(kept.work), Some(1));
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Person,
+            why: Some("While the owner checks.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+    let choose = || Event::AnsweredInTalk {
+        message: 1,
+        version: 1,
+        option: 1,
+    };
+    assert_eq!(rounds(&h.on(work, choose())).len(), 1);
+    assert!(h.on(work, choose()).is_empty());
+    let kept = h.d().work(work).unwrap();
+    assert!(owner_waits(&h, work).is_empty());
+    assert_eq!(kept.work.item_answers.len(), 1);
+    assert_eq!(
+        kept.work
+            .records
+            .pauses
+            .iter()
+            .filter(|p| !p.paused && p.at > pause)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_nonrecommended_direction_replaces_only_its_mark_and_keeps_delivery_paused() {
+    let mut h = H::with(vec![plain(), short(), deliver(), keeper()]);
+    let (root, keeping) = root(&mut h);
+    let (study, studied) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Study the examples", &[], "short")
+    });
+    // Set up the completed dependency through the engine's existing path for work finished outside it.
+    h.on(studied, Event::MergedOutside { pull: 1, why: None });
+    assert_eq!(h.decision(studied), Decision::Ended(End::MergedOutside));
+    let (delivery, work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Deliver what we learned", &[study], "deliver")
+    });
+    let call = asks(&mut h, keeping);
+    let marked = h.act_batch(
+        keeping,
+        call,
+        "Wait for the owner.",
+        vec![BatchAct::Pause {
+            item: Named::Item(delivery),
+            why: "Choose what to study next.".to_string(),
+            waits_for: Vec::new(),
+            waits_on_owner: true,
+        }],
+    );
+    assert!(marked.made(), "{marked:?}");
+    let before = &h.d().work(work).unwrap().work.records;
+    let mark = decide::owner_wait_before(before, None).unwrap().at;
+    let original = before.pauses.clone();
+    let mut question = start_choice();
+    question.ask = "Which example should we study next?".to_string();
+    question.options = vec![
+        Way {
+            does: "Study one example".to_string(),
+            follows: "The next study is shorter.".to_string(),
+        }
+        .into(),
+        Way {
+            does: "Study all examples".to_string(),
+            follows: "The next study compares them.".to_string(),
+        }
+        .into(),
+    ];
+    question.recommends = 1;
+    let asked = |by| Event::AskedAtPause {
+        question: question.clone(),
+        replaces: Some(mark),
+        by,
+    };
+    h.refused(|driver, now| {
+        driver
+            .happened(now, work, asked(Actor::Session("planner".to_string())))
+            .map(|_| ())
+    });
+    let call = asks(&mut h, keeping);
+    let replaced = h.act_batch(
+        keeping,
+        call,
+        "Show the owner the directions.",
+        vec![BatchAct::AskItem {
+            item: Named::Item(delivery),
+            question,
+            replaces: Some(mark),
+        }],
+    );
+    assert!(replaced.made(), "{replaced:?}");
+    h.refused(|driver, now| {
+        let let_on_by_another_question = driver.happened(
+            now,
+            work,
+            Event::AskedAtPause {
+                question: start_choice(),
+                replaces: None,
+                by: Actor::Owner,
+            },
+        );
+        assert_eq!(
+            refusal(let_on_by_another_question.unwrap_err()),
+            engine::Refused::OwnerWaitChanged
+        );
+        driver
+            .happened(now, work, Event::ResumeOwnerWait { pause: mark })
+            .map(|_| ())
+    });
+    assert_eq!(
+        owner_waits(&h, work).iter().map(|wait| &wait.ends).collect::<Vec<_>>(),
+        [&driver::owner::Ends::ItemAnswer {
+            message: 1,
+            starts: false
+        }]
+    );
+    h.on(
+        work,
+        Event::AnsweredInTalk {
+            message: 1,
+            version: 1,
+            option: 2,
+        },
+    );
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(kept.item.number, delivery);
+    assert_eq!(work::talk::answer(kept.work, 1, 1).unwrap().option, 2);
+    assert!(owner_waits(&h, work).is_empty());
+    assert_eq!(kept.work.records.pauses, original);
+    assert_eq!(decide::owner_hold(&kept.work.records).unwrap().at, mark);
+    assert_eq!(
+        decide::owner_wait_disposition(&kept.work.records, mark)
+            .unwrap()
+            .item_question,
+        Some(1)
+    );
+    assert!(kept.work.records.started.is_empty());
+    assert!(matches!(h.decision(work), Decision::Paused { .. }));
+    assert!(kept.planning_pause().is_none());
+    let call = asks(&mut h, keeping);
+    let refused = h.act_batch(
+        keeping,
+        call,
+        "Fill a free slot.",
+        vec![BatchAct::Resume {
+            item: Named::Item(delivery),
+        }],
+    );
+    assert_eq!(refusals(&refused), [out(0, OutOfReach::HeldForOwner(delivery))]);
+}
+
 // On the project's root the architect only says something in its talk and changes which items it depends on: a pause,
 // a letting on, a cancel, a change of its title, a text written and a follow are each refused, all said at once; a
 // talk and a dependency are made.

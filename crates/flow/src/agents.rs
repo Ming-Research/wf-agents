@@ -98,6 +98,9 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "main_failure_not_current",
             "held_by_engine",
             "held_for_owner",
+            "bad_item_choice",
+            "no_question_bound",
+            "question_too_long",
             "owner_wait_reference",
             "not_at_limit",
             "limit_removed",
@@ -338,6 +341,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "course_paused",
             "course_resumed",
             "course_owner_wait_withdrawn",
+            "course_owner_wait_replaced",
             "course_wrote",
             "course_cancelled",
             "course_merged",
@@ -3074,6 +3078,8 @@ pub struct Tool {
     /// one architect says to another is given to the other's rounds, as many entries at once as its bound lets. Every
     /// other tool says none.
     pub tell_bytes: Option<usize>,
+    /// Of `act`, the most bytes of the question and its options in one `ask_item`.
+    pub question_bytes: Option<usize>,
     /// What fills each place of its words that the engine fills by how the installation runs the tool, by the place's
     /// name: the words for each way, by the way's name, which the engine chooses.
     #[serde(default)]
@@ -4677,9 +4683,11 @@ fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Re
             )
         };
         let required = |key| match (*name, key) {
+            ("act", "bad_item_choice" | "no_question_bound" | "question_too_long") => act_has("ask_item"),
             ("act", "controls_off") => ["account", "hold_before_merge", "new_session"].into_iter().any(act_has),
             ("act", "merge_check_started" | "hold_set_by_someone_else") => act_has("hold_before_merge"),
             ("look", "course_new_session") => act_has("new_session"),
+            ("look", "course_owner_wait_replaced") => act_has("ask_item"),
             _ if withdrawal_text(key) => withdraws_owner_wait,
             _ => true,
         };

@@ -910,6 +910,7 @@ mod tests {
             who,
             after: 0,
             text: format!("message {n}"),
+            question: None,
         });
     }
 

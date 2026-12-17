@@ -105,6 +105,124 @@ fn a_message_that_says_nothing_or_reads_past_the_talk_is_refused_and_keeps_nothi
     assert_eq!(w.work.talked.len(), 2);
 }
 
+#[test]
+fn a_talk_answer_keeps_its_exact_question_and_leaves_the_work_as_it_stood() {
+    let (mut w, ..) = W::requested();
+    let decision = w.decision();
+    let ask = |name: &str| Event::AskedInTalk {
+        question: work::talk::ItemQuestion {
+            version: 1,
+            ask: format!("Which approach should {name} use?"),
+            options: vec![
+                work::Way {
+                    does: "Use one case".into(),
+                    follows: "The follow-up covers one case.".into(),
+                }
+                .into(),
+                work::Way {
+                    does: "Use two cases".into(),
+                    follows: "The follow-up covers both cases.".into(),
+                }
+                .into(),
+            ],
+            recommends: 1,
+            why: "One case is still open.".into(),
+            pause: None,
+        },
+    };
+    w.on(ask("the first item"));
+    w.on(ask("the second item"));
+    w.on(says(Side::Owner, 2, "Which case is open?"));
+    assert!(w.work.item_answers.is_empty());
+    let choose = |version, option| Event::AnsweredInTalk {
+        message: 1,
+        version,
+        option,
+    };
+    assert_eq!(
+        w.refused(choose(2, 1)),
+        Refused::NotTheLatest {
+            question: "1".into(),
+            version: 2,
+            latest: Some(1)
+        }
+    );
+    assert_eq!(
+        w.refused(choose(1, 0)),
+        Refused::NotAnOption {
+            question: "1".into(),
+            option: 0
+        }
+    );
+    w.on(choose(1, 1));
+    w.on(choose(1, 1));
+    assert_eq!(w.work.item_answers.len(), 1);
+    assert_eq!(work::talk::answer(&w.work, 1, 1).unwrap().option, 1);
+    assert!(work::talk::answer(&w.work, 2, 1).is_none());
+    assert_eq!(w.decision(), decision);
+}
+
+#[test]
+fn a_direction_question_replacing_a_mark_cannot_answer_a_later_paused_interval() {
+    let (mut w, ..) = W::requested();
+    let pause = |waits_on_owner| Event::Paused {
+        by: decide::Pauser::Person,
+        why: Some("Waiting for a direction.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+        waits_on_owner,
+    };
+    w.on(pause(true));
+    let first = decide::owner_hold(&w.work.records).unwrap().at;
+    let question = work::talk::ItemQuestion {
+        version: 1,
+        ask: "Which direction should the study take?".to_string(),
+        options: vec![
+            work::Way {
+                does: "Study one".to_string(),
+                follows: "One case is covered.".to_string(),
+            }
+            .into(),
+            work::Way {
+                does: "Study both".to_string(),
+                follows: "Both cases are covered.".to_string(),
+            }
+            .into(),
+        ],
+        recommends: 1,
+        why: "One case is open.".to_string(),
+        pause: None,
+    };
+    w.on(Event::AskedAtPause {
+        question: question.clone(),
+        replaces: Some(first),
+        by: work::Actor::Owner,
+    });
+    assert!(decide::owner_wait_before(&w.work.records, None).is_none());
+    w.on(Event::Resumed);
+    w.on(pause(true));
+    let second = decide::owner_wait_before(&w.work.records, None).unwrap().at;
+    assert!(second > first);
+    assert_eq!(
+        w.refused(Event::AskedAtPause {
+            question,
+            replaces: Some(first),
+            by: work::Actor::Owner
+        }),
+        Refused::OwnerWaitChanged
+    );
+    assert_eq!(
+        w.refused(Event::AnsweredInTalk {
+            message: 1,
+            version: 1,
+            option: 1
+        }),
+        Refused::OwnerWaitChanged
+    );
+    assert_eq!(decide::owner_wait_before(&w.work.records, None).unwrap().at, second);
+    assert!(w.work.item_answers.is_empty());
+}
+
 // Reference: the talk needs no work that goes on (decision an-items-talk-is-the-owners-and-the-architects-alone): a work
 // that has ended takes a message, and the owner's word follows its item as it would one going on. Fails where an ended
 // work refuses a message or keeps no follow for the owner's.

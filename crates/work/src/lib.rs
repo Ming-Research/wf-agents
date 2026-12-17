@@ -156,6 +156,10 @@ pub struct Work {
     pub kept_time: List<KeptTime>,
     /// Each message said in its item's talk between the owner and the architect, in order (module [`talk`]).
     pub talked: List<Talked>,
+    /// Each accepted answer to an item question, in order.
+    pub item_answers: List<talk::ItemAnswer>,
+    /// The index made from the talk's questions and answers.
+    pub talk_questions: talk::Questions,
     /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
     pub remarks: List<Remark>,
     /// Who did each thing a person did to the work, and why where they gave a reason of the thing's own, by the place
@@ -290,6 +294,7 @@ macro_rules! own_lists {
             $w.flows,
             $w.kept_time,
             $w.talked,
+            $w.item_answers,
             $w.remarks,
             $w.made_again
         )
@@ -363,6 +368,8 @@ impl Work {
             readings,
             kept_time,
             talked,
+            item_answers,
+            talk_questions,
             remarks,
             acted,
         } = self;
@@ -402,6 +409,8 @@ impl Work {
             readings: readings.clone(),
             kept_time: kept_time.clone(),
             talked: talked.clone(),
+            item_answers: item_answers.clone(),
+            talk_questions: talk_questions.clone(),
             remarks: remarks.clone(),
             acted: acted.clone(),
         }
@@ -452,6 +461,7 @@ impl Work {
         hold(&mut self.readings, place, |e| e.at);
         hold(&mut self.kept_time, place, |e| e.at);
         hold(&mut self.talked, place, |e| e.at);
+        hold(&mut self.item_answers, place, |e| e.at);
         hold(&mut self.remarks, place, |e| e.at);
         let r = &self.records;
         self.asked_at_finish
@@ -488,6 +498,7 @@ impl Work {
             && self.readings.held_from() == 0
             && self.kept_time.held_from() == 0
             && self.talked.held_from() == 0
+            && self.item_answers.held_from() == 0
             && self.remarks.held_from() == 0
             && self.asked_at_finish.held_from().is_none()
             && self.why_cancelled.held_from().is_none()
@@ -1461,6 +1472,7 @@ mod tests {
             who: talk::Who::Architect,
             after: 0,
             text: "Which goes first?".into(),
+            question: None,
         });
         assert_eq!(work.tick(), Seq(7), "a message's place");
         assert_eq!(talk::latest(&work), 1);
@@ -1482,6 +1494,7 @@ mod tests {
                 who: talk::Who::Architect,
                 after: 0,
                 text: "Which goes first?".into(),
+                question: None,
             });
         }
         work.tick();

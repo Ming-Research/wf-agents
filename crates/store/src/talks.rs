@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Statement, params};
+use work::talk::ItemQuestion;
 use work::{Actor, Time};
 
 pub use work::talk::Who;
@@ -58,6 +59,8 @@ pub struct Message {
     pub text: String,
     /// Whether a message of the other side has answered it, as that side had read the talk.
     pub answered: bool,
+    pub question: Option<ItemQuestion>,
+    pub option: Option<u64>,
 }
 
 /// What one side has said that the other has not answered.
@@ -150,11 +153,13 @@ const LATEST: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 ORDER BY 
 const FURTHEST: &str = "SELECT MAX(after) FROM item_talk WHERE item = ?1 AND who = ?2";
 
 /// The item's messages numbered past this, in the order they were said: what is said after the furthest read of a side.
-const AFTER: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 AND n > ?2 ORDER BY n";
+const AFTER: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 AND n > ?2 AND question IS NULL ORDER BY n";
 
 /// The latest messages of the item numbered below this, at most so many, the latest first.
-const PAGE: &str =
-    "SELECT n, at, who, after, text, place FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
+const PAGE: &str = "SELECT n, at, who, after, text, place, question,
+    (SELECT option FROM item_talk_answers WHERE work = ?4 AND message = item_talk.n
+     AND version = json_extract(item_talk.question, '$.version'))
+    FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
 
 const PLACE: &str = "SELECT place FROM item_talk WHERE item = ?1 AND n = ?2";
 
@@ -360,7 +365,7 @@ impl Talks {
         let mut actor = db.prepare(ACTOR_AT)?;
         // default: with no `before` the page is of the latest messages, which no number reaches past.
         let below = before.map_or(i64::MAX, sql);
-        let kept = query.query_map(params![sql(item.0), below, sql(count)], |row| {
+        let kept = query.query_map(params![sql(item.0), below, sql(count), work.0], |row| {
             Ok((
                 row.get::<_, u64>(0)?,
                 row.get::<_, u64>(1)?,
@@ -368,12 +373,18 @@ impl Talks {
                 row.get::<_, u64>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, u64>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<u64>>(7)?,
             ))
         })?;
         let mut messages = Vec::new();
         for row in kept {
-            let (n, at, who, after, text, place) = row?;
+            let (n, at, who, after, text, place, question, option) = row?;
             let who = who_of(&who)?;
+            let question = question
+                .as_deref()
+                .map(|text| crate::tables::parse("item_talk", text))
+                .transpose()?;
             messages.push(Message {
                 n,
                 at: Time(at),
@@ -381,7 +392,13 @@ impl Talks {
                 actor: actor_at(&mut actor, work, place)?,
                 after,
                 text,
-                answered: n <= answered.of(who),
+                answered: if question.is_some() {
+                    option.is_some()
+                } else {
+                    n <= answered.of(who)
+                },
+                question,
+                option,
             });
         }
         messages.reverse();

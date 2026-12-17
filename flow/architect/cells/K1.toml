@@ -36,7 +36,7 @@ versions = 20
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]
 happened = """Deal with each new entry as the architect's rules say for it."""
-talks = """The owner wrote in an item's talk, which comes with the item whole: read the item and the items it names, then answer in the talk, and change the items where the answer needs it."""
+talks = """The owner wrote or chose an option in an item's talk. Read the item and the items it names. Reply to words in the talk. For a choice, use the original question and the selected option given with the entry, then arrange what follows."""
 architects = """Another project's architect or the overseer wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."""
 policy = """The policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."""
 owner_waits = """Clear each current wait you can by the architect's rules before marking the entries dealt with."""
@@ -47,7 +47,9 @@ owner_waits = """Clear each current wait you can by the architect's rules before
 # alone, and dealing with the datum consumes only those: the later ones come in the next run, and the round is told how
 # many wait. What happened is short, one line an entry. Each of the owner's words comes with its item whole, as the
 # view `item` of `look` gives it, at most 32 KB, so three of them bound the items a round is given to 96 KB, what one
-# request of `look` gives. Another architect's words may be long, so their bound is lower than that of what happened.
+# request of `look` gives. An answer also carries the question and selected option, bounded at publication by
+# `question_bytes` in the tool `act`. Another architect's words may be long, so their bound is lower than that of
+# what happened.
 [kinds]
 notes = "latest"
 # The head of main the work's directory is at.

@@ -560,15 +560,17 @@ export type Ends =
   /// Answers this version of the work's question by one of its options, on its card in the item's window: the version
   /// by its number among the versions of its cell's questions, none where it has none.
   | { kind: 'answer'; question: string; version: number | null }
+  /// Answers the question in this message of the item's talk.
+  | { kind: 'itemAnswer'; message: number; starts?: boolean }
   /// Lets the run at its limit go on, as the result of this call.
   | { kind: 'goOn'; halt: number }
   /// Lets the cell go on past its limit.
   | { kind: 'letGo'; cell: string }
   /// Writes the block with this value, which makes the precondition hold; none where its values do not make it plain.
   | { kind: 'write'; block: string; value: string | null }
-  /// Lets the work go on, lifting the engine's pause.
-  | { kind: 'resume' }
-  | { kind: 'ownerPause'; pause: number; overlaidWhy?: string }
+  /// Lifts the pause, which may record delivery where `canDeliver` is true.
+  | { kind: 'resume'; canDeliver?: boolean }
+  | { kind: 'ownerPause'; pause: number; overlaidWhy?: string; canDeliver?: boolean }
   /// Does what this says, which no control of the page does.
   | { kind: 'outside'; what: string };
 
@@ -1238,7 +1240,7 @@ export type Step =
   | { kind: 'paused'; at: number; time: number; by: Pauser; why: string | null; actor?: Actor | null }
   /// The work was let on again, for this reason where whoever let it on gave one.
   | { kind: 'resumed'; at: number; time: number; actor?: Actor | null; why?: string | null }
-  | { kind: 'ownerWaitWithdrawn'; at: number; time: number; pause: number; actor?: Actor | null }
+  | { kind: 'ownerWaitWithdrawn'; at: number; time: number; pause: number; itemQuestion?: number; actor?: Actor | null }
   /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
   | { kind: 'cancelled'; at: number; time: number; why: string | null; actor?: Actor | null }
   /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
@@ -1611,10 +1613,14 @@ export type Act =
   | { kind: 'pause' }
   | { kind: 'resume'; ownerWait?: number }
   | { kind: 'withdrawOwnerWait'; pause: number }
+  | { kind: 'deferOwnerWait'; pause: number }
+  | { kind: 'cancelOwnerWait'; pause: number }
   /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
   | { kind: 'cancel'; why?: string | null }
   /// Answers a version of a question, by its number, taking an option counted from one, and nothing else.
   | { kind: 'answer'; question: string; version: number; option: number }
+  /// Answers the indicated version of one question in the item's talk, with a one-based option.
+  | { kind: 'answerItemQuestion'; message: number; version: number; option: number }
   /// Follows the work's item: what is written to it from now on is new to the owner.
   | { kind: 'follow'; why?: string | null }
   /// Stops following the work's item: nothing is new in it any more.
@@ -1681,6 +1687,17 @@ export interface TalkMessage {
   after: number;
   text: string;
   answered: boolean;
+  question?: TalkQuestion;
+}
+
+/// A choice the architect put to the owner. Its answer is independent of the talk's message receipts.
+export interface TalkQuestion {
+  version: number;
+  ask: string;
+  options: { does: string; follows: string }[];
+  recommends: number;
+  why: string;
+  answer: number | null;
 }
 
 /// What is said in an item's talk, as having read the talk up to the message of this number, none being 0, and what.

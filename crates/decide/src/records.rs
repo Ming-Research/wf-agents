@@ -1024,11 +1024,14 @@ pub struct Pause {
     pub waits_on_owner: bool,
 }
 
-/// A marked pause's request was withdrawn without lifting the pause.
+/// A marked pause's request was withdrawn or replaced by an item question without lifting the pause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnerWaitWithdrawal {
     pub at: Seq,
     pub pause: Seq,
+    /// The message of the question that took over the wait, where one did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_question: Option<u64>,
 }
 
 /// Who pauses a work: a person, or the engine itself, as when a round failed or the work spent more than it may. Which

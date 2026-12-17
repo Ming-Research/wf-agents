@@ -129,7 +129,7 @@ pub struct InstallationWait {
 
 impl InstallationWait {
     pub(crate) fn of(waiting: driver::owner::InstallationWaiting) -> InstallationWait {
-        let wait = Wait::of(waiting.waiting, None);
+        let wait = Wait::of(waiting.waiting, None, false);
         InstallationWait {
             key: wait.key,
             why: wait.why,
@@ -805,6 +805,12 @@ pub enum Ends {
     /// Answers this version of the work's question of this name, by one of its options: the version by its number
     /// among the versions of its cell's questions, none where it has none.
     Answer { question: String, version: Option<u64> },
+    /// Chooses an option of this question in the item's talk.
+    ItemAnswer {
+        message: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        starts: bool,
+    },
     /// Lets the run that reached its limit go on, as the result of this halt.
     GoOn { halt: u64 },
     /// Lets the cell go on past its limit.
@@ -812,21 +818,26 @@ pub enum Ends {
     /// Writes the block with this value, which makes the precondition hold; none where the block's values do not make
     /// that plain.
     Write { block: String, value: Option<String> },
-    /// Lets the work go on, lifting the engine's pause.
-    Resume {},
+    /// Lifts the pause, which may record delivery on a work that only delivers.
+    Resume {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_deliver: bool,
+    },
     /// The two ways the owner can end the request associated with this marked pause.
     OwnerPause {
         pause: u64,
         /// A different reason from the later ordinary pause that release will also lift.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         overlaid_why: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_deliver: bool,
     },
     /// Does what this says, which no control of the page does.
     Outside { what: String },
 }
 
 impl Wait {
-    fn of(waiting: driver::owner::Waiting, architect: Option<&str>) -> Wait {
+    fn of(waiting: driver::owner::Waiting, architect: Option<&str>, can_deliver: bool) -> Wait {
         use driver::owner::Ends as EndsOf;
         Wait {
             key: waiting.key,
@@ -834,16 +845,18 @@ impl Wait {
             architect: architect.map(str::to_string),
             ends: match waiting.ends {
                 EndsOf::Answer { question, version } => Ends::Answer { question, version },
+                EndsOf::ItemAnswer { message, starts } => Ends::ItemAnswer { message, starts },
                 EndsOf::GoOn { halt } => Ends::GoOn { halt: halt.0 },
                 EndsOf::LetGo { cell } => Ends::LetGo { cell: cell.to_string() },
                 EndsOf::Write { block, value } => Ends::Write {
                     block: block.to_string(),
                     value,
                 },
-                EndsOf::Resume => Ends::Resume {},
+                EndsOf::Resume => Ends::Resume { can_deliver },
                 EndsOf::OwnerPause { pause } => Ends::OwnerPause {
                     pause: pause.0,
                     overlaid_why: None,
+                    can_deliver,
                 },
                 EndsOf::Outside { what } => Ends::Outside { what },
             },
@@ -852,13 +865,18 @@ impl Wait {
 }
 
 fn waits_of(driver: &Driver, kept: Kept<'_>, view: &View, held: Option<Holder>, at_once: &driver::AtOnce) -> Vec<Wait> {
+    let can_deliver = !matches!(view.decision, Decision::Ended(_))
+        && matches!(kept.flow.cells.as_slice(), [cell] if cell.act.as_deref() == Some("deliver"));
     driver
         .waits_on_owner_at(kept.head.number, view, held, at_once)
         .into_iter()
         .map(|waiting| {
             let architect = driver.architect_for_wait(kept, &waiting.ends);
-            let mut wait = Wait::of(waiting, architect);
-            if let Ends::OwnerPause { pause, overlaid_why } = &mut wait.ends {
+            let mut wait = Wait::of(waiting, architect, can_deliver);
+            if let Ends::OwnerPause {
+                pause, overlaid_why, ..
+            } = &mut wait.ends
+            {
                 let records = &kept.work.records;
                 let marked = Seq(*pause);
                 *overlaid_why = decide::pause(records)
@@ -2050,6 +2068,8 @@ pub enum Step {
         at: u64,
         time: u64,
         pause: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item_question: Option<u64>,
         #[serde(default)]
         actor: Option<work::Actor>,
     },
@@ -2867,9 +2887,13 @@ pub enum Act {
         why: Option<String>,
     },
     /// Lets the cell go on at its limit.
-    LetGo { cell: String },
+    LetGo {
+        cell: String,
+    },
     /// Lets the run at its limit go on, as the engine's own result of this halt.
-    GoOn { halt: u64 },
+    GoOn {
+        halt: u64,
+    },
     /// Pauses the work, saying why where the owner will, and the items the pause waits for to merge or be cancelled.
     Pause {
         #[serde(default)]
@@ -2899,6 +2923,12 @@ pub enum Act {
         #[serde(default)]
         why: Option<String>,
     },
+    DeferOwnerWait {
+        pause: u64,
+    },
+    CancelOwnerWait {
+        pause: u64,
+    },
     /// Answers a version of a question, the one the page shows, by its number among the versions of its cell's
     /// questions, taking an option, counted from one, and nothing else.
     Answer {
@@ -2906,9 +2936,18 @@ pub enum Act {
         version: u64,
         option: u64,
     },
+    /// Chooses an option of this question in the item's talk.
+    AnswerItemQuestion {
+        message: u64,
+        version: u64,
+        option: u64,
+    },
     /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's
     /// page shows (`speaking`), and which the act answers with ([`Said`]).
-    Say { to: SpokenTo, words: String },
+    Say {
+        to: SpokenTo,
+        words: String,
+    },
     /// Writes the architect's remark on a version of a question, by its number among the versions of its cell's
     /// questions, for the owner to read with it.
     Remark {
@@ -2929,10 +2968,15 @@ pub enum Act {
     },
     /// Clears what is new in the sections of the work's item's card: all that was written up to this place, which the
     /// summary's `seen` says, is read. A place the work has not reached is refused.
-    Clear { upto: u64 },
+    Clear {
+        upto: u64,
+    },
     /// Marks a message of the work's item's conversation read or unread. An item not followed, and a message the work
     /// does not have, are refused.
-    Mark { of: Message, read: bool },
+    Mark {
+        of: Message,
+        read: bool,
+    },
 }
 
 /// A message of an item's conversation, as an act names it: a cell's reply to the owner's words, by its words block and
@@ -6082,6 +6126,7 @@ fn step_of(
                 at: e.at.0,
                 time: time(work, e.at)?,
                 pause: e.pause.0,
+                item_question: e.item_question,
                 actor: actor_of(work, e.at),
             }
         }
@@ -6342,12 +6387,23 @@ impl Act {
                 item: item.map(ItemNumber),
             },
             Act::Cancel { why } => service::Act::Cancel { why },
+            Act::DeferOwnerWait { pause } => service::Act::DeferOwnerWait { pause: Seq(pause) },
+            Act::CancelOwnerWait { pause } => service::Act::CancelOwnerWait { pause: Seq(pause) },
             Act::Answer {
                 question,
                 version,
                 option,
             } => service::Act::Answer {
                 question,
+                version,
+                option,
+            },
+            Act::AnswerItemQuestion {
+                message,
+                version,
+                option,
+            } => service::Act::AnswerItemQuestion {
+                message,
                 version,
                 option,
             },
@@ -7587,7 +7643,7 @@ pub(crate) mod tests {
             key: "pause".to_string(),
             why: "The engine paused the work.".to_string(),
             architect: None,
-            ends: Ends::Resume {},
+            ends: Ends::Resume { can_deliver: false },
         }
     }
 

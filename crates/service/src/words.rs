@@ -60,6 +60,7 @@ impl fmt::Display for Refusal {
                 write!(f, "{stopped} {kept}")
             }
             Refusal::Failed(failed) => f.write_str(&sentence(&failed_words(failed))),
+            Refusal::ItemAnswerNeedsOwner => f.write_str("The owner answers the question in the item's talk."),
             Refusal::OwnerWaitForAnotherItem { named, actual } => {
                 write!(
                     f,
@@ -169,6 +170,9 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
             "the store did not take it: {}. What was asked was not kept",
             store_fault_words(fault)
         ),
+        Failed::AnswerNoticeRefused { work, why } => {
+            format!("the choice could not be sent to {work}: {why}. The answer was not kept")
+        }
         Failed::Stopped { fault, .. } => format!("the engine stopped: {}", driver_fault(fault)),
         Failed::AccountName(why) => why.clone(),
         Failed::NameInUse { name, program } => {
@@ -488,6 +492,7 @@ fn driver_fault(fault: &driver::Fault) -> String {
     use driver::Fault as F;
     match fault {
         F::Store(fault) => format!("the store failed: {}", store_fault_words(fault)),
+        F::RequiredEntryRefused { work, why } => format!("{work} refused a required entry: {why}"),
         F::FlowTwice(flow) => format!("two of the flows are named {flow}"),
         F::NotDependencies { flow, block } => format!(
             "the block {block} of the flow {flow} is written by the source {}, but is no choice of {} and {} that no cell \

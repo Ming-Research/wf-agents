@@ -20,7 +20,7 @@ use store::{ItemNumber, WorkNumber};
 use work::talk::Who;
 use work::{Actor, Time};
 
-use crate::{Driver, Failed, Fault, Standing, TEXT, Todo, Writing};
+use crate::{Driver, Failed, Fault, Held, Standing, TEXT, Todo, Writing};
 
 /// The source of the record of what in a project needs its architect, one entry for each thing that happened.
 pub const HAPPENED: &str = "happened";
@@ -42,7 +42,18 @@ pub const OVERSEER_TEXT: &str = "overseer";
 
 /// The texts the engine fills for an entry of [`TALKS`]: `text`, `{item}` in it the item by its number, and `{message}`
 /// the number of the owner's message in the item's talk.
-pub const TALKS_WORDS: [&str; 1] = [TEXT];
+pub const TALK_ANSWER: &str = "answer";
+pub const TALK_ANSWER_DETAILS: &str = "answer_details";
+pub const TALK_ANSWER_UNAVAILABLE: &str = "answer_unavailable";
+pub const TALKS_WORDS: [&str; 7] = [
+    TEXT,
+    TALK_ANSWER,
+    TALK_ANSWER_DETAILS,
+    TALK_ANSWER_UNAVAILABLE,
+    "answer_resume",
+    "answer_keep_paused",
+    "answer_cancel",
+];
 
 /// The texts the engine fills for an entry of [`ARCHITECTS`]: `text`, `{project}` in it the project whose architect
 /// said it, and `{words}` what it said; and [`OVERSEER_TEXT`], for what the overseer said.
@@ -74,6 +85,8 @@ pub(crate) struct Talk {
     item: ItemNumber,
     /// The number of the message in the item's talk.
     message: u64,
+    /// The question version and selected option, where the entry reports an answer.
+    answer: Option<(u64, u64)>,
 }
 
 impl Driver {
@@ -149,7 +162,7 @@ impl Driver {
             },
         };
         let mut todos = Vec::new();
-        if let Err(fault) = self.entry_in_open_scope(now, (project, ARCHITECTS), &said, &mut todos) {
+        if let Err(fault) = self.entry_in_open_scope(now, (project, ARCHITECTS), Writing::Entry, &said, &mut todos) {
             return Err(self.stop(fault, false));
         }
         match self.filled(now, todos) {
@@ -180,25 +193,72 @@ impl Driver {
     /// entry of [`TALKS`] that tells the project's architect of it points to. None of anything else, of the architect's
     /// own messages, and of a message in the talk of an item of no project.
     pub(crate) fn talked(&self, work: WorkNumber, event: &Event) -> Option<Talk> {
-        let Event::Talked { who: Who::Owner, .. } = event else {
-            return None;
-        };
         let held = self.works.get(&work)?;
+        let (message, answer) = match *event {
+            Event::Talked { who: Who::Owner, .. } => (work::talk::latest(&held.work) + 1, None),
+            Event::AnsweredInTalk {
+                message,
+                version,
+                option,
+            } if work::talk::answer(&held.work, message, version).is_none() => (message, Some((version, option))),
+            _ => return None,
+        };
         Some(Talk {
             project: held.item.project.clone()?,
             item: held.head.item,
-            message: work::talk::latest(&held.work) + 1,
+            message,
+            answer,
         })
     }
 
-    /// Writes the entry of [`TALKS`] that points to the owner's message into the works of the message's project that
-    /// keep that record, in the scope of the store opened for the message, and commits the scope, so that both are kept
-    /// or neither. Adds what is to be done to `todos`. Where the store fails, the scope is rolled back and the fault
-    /// given.
+    /// Saves the item and the notice recipients before an answer changes them. Some of their live call results exist
+    /// only in memory, so reloading from the store after a rollback would lose them.
+    pub(super) fn copies_for_talk_answer(&self, item_work: WorkNumber, talk: &Talk) -> Vec<(WorkNumber, Held)> {
+        self.works
+            .iter()
+            .filter(|&(&number, held)| {
+                number == item_work
+                    || (held.standing == Standing::Going
+                        && held.item.project.as_deref() == Some(talk.project.as_str())
+                        && record_of(&held.flow, TALKS).is_some())
+            })
+            .map(|(&number, held)| (number, held.clone()))
+            .collect()
+    }
+
+    /// Restores the participants and their scheduling state after the answer's store scope rolled back.
+    pub(super) fn restore_talk_answer(&mut self, before: Vec<(WorkNumber, Held)>) {
+        if !before.is_empty() {
+            for (number, held) in before {
+                self.works.insert(number, held);
+            }
+            self.held_all_anew();
+        }
+    }
+
+    /// Writes the entry of [`TALKS`] that points to the owner's words or choice, in the scope opened for the action.
+    /// A choice requires the entry to be kept in the same transaction. Where that fails, the action is rolled back.
+    /// Adds what is to be done to `todos` on success.
     pub(crate) fn talks_entry(&mut self, now: Time, talk: &Talk, todos: &mut Vec<Todo>) -> Result<(), Fault> {
         let (item, message) = (talk.item.to_string(), talk.message.to_string());
-        let said = |block: &flow::Block| fill(block.writes.must(TEXT), &[("item", &item), ("message", &message)]);
-        self.entry_in_open_scope(now, (talk.project.as_str(), TALKS), &said, todos)
+        let said = |block: &flow::Block| match talk.answer {
+            Some((version, option)) => fill(
+                block.writes.must(TALK_ANSWER),
+                &[
+                    ("item", &item),
+                    ("message", &message),
+                    ("version", &version.to_string()),
+                    ("option", &option.to_string()),
+                ],
+            ),
+            None => fill(block.writes.must(TEXT), &[("item", &item), ("message", &message)]),
+        };
+        let writing = if talk.answer.is_some() {
+            Writing::RequiredEntry
+        } else {
+            Writing::Entry
+        };
+        self.entry_in_open_scope(now, (talk.project.as_str(), TALKS), writing, &said, todos)
     }
 
     /// Rolls back the scope of the store opened for what happened, where `scoped` says one was, so that nothing written
@@ -236,7 +296,7 @@ impl Driver {
         }
         let mut todos = Vec::new();
         let written = (self.store.open_scope().map_err(Fault::Store))
-            .and_then(|()| self.entry_in_open_scope(now, (project, source), said, &mut todos));
+            .and_then(|()| self.entry_in_open_scope(now, (project, source), Writing::Entry, said, &mut todos));
         match written {
             Ok(()) => self.filled(now, todos),
             // Nothing of the entry is kept: said again, it is written once.
@@ -248,20 +308,20 @@ impl Driver {
     }
 
     /// Writes one entry of the record of the source into each work of the project that keeps it, in the scope of the
-    /// store that is open, and commits the scope. Adds what is to be done to `todos`. Where the store fails, the scope
-    /// is rolled back, so that nothing written in it is kept, and the fault is given: the store's, or, where the
-    /// rollback fails too, the rollback's, as the store is then not known to be as it was before the scope.
+    /// store that is open, and commits the scope. Adds what is to be done to `todos`. On failure, rolls back the
+    /// scope and gives the fault, or the rollback's fault if the store could not restore the former state.
     fn entry_in_open_scope(
         &mut self,
         now: Time,
         at: (&str, &str),
+        writing: Writing,
         said: &dyn Fn(&flow::Block) -> String,
         todos: &mut Vec<Todo>,
     ) -> Result<(), Fault> {
-        match self.write_outside(now, at, Writing::Entry, said, todos) {
+        match self.write_outside(now, at, writing, said, todos) {
             Ok(_) => self.store.commit_scope().map_err(Fault::Store),
             Err((fault, _)) => match self.store.roll_back_scope() {
-                Ok(()) => Err(Fault::Store(fault)),
+                Ok(()) => Err(fault),
                 Err(rolled) => Err(Fault::Store(rolled)),
             },
         }

@@ -701,6 +701,11 @@ pub fn needs(flow: &Compiled, work: &Work, run: RunId, number: usize, compared: 
 /// of, names none. Read as the records stood when the round began, as [`enter`] reads them; none where the work has no
 /// such run, or its cell is given no such datum.
 pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> BTreeMap<(BlockId, Seq), String> {
+    latest_named_items(&named_item_entries(flow, work, run, number))
+}
+
+/// Each new entry that names an item, with its own reference kept even when another entry names that item.
+pub fn named_item_entries(flow: &Compiled, work: &Work, run: RunId, number: usize) -> BTreeMap<(BlockId, Seq), String> {
     let started = work.records.started_of(run);
     let Some(cell) = started.and_then(|s| flow.cells.iter().find(|c| c.id == s.cell)) else {
         return BTreeMap::new();
@@ -716,8 +721,7 @@ pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> B
     let records = &work.records;
     let seen = seen_at(flow, records, cell, &[], began);
     let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(records, r, cell));
-    // The latest version that names each item, by the item.
-    let mut latest: BTreeMap<&str, (BlockId, Seq)> = BTreeMap::new();
+    let mut entries = BTreeMap::new();
     for given in given {
         let block = &given.block;
         // default: a datum with no versions names nothing.
@@ -734,15 +738,24 @@ pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> B
         for v in new {
             let named = (work.contents.get(&(block.clone(), v.at)))
                 .and_then(|content| flow.blocks.get(block)?.item_named(content));
-            if let Some(item) = named
-                && latest.get(item).is_none_or(|(_, at)| *at < v.at)
-            {
-                latest.insert(item, (block.clone(), v.at));
+            if let Some(item) = named {
+                entries.insert((block.clone(), v.at), item.to_owned());
             }
         }
     }
+    entries
+}
+
+/// The latest of the given entries that name each item, by the block and place of that entry.
+pub fn latest_named_items(entries: &BTreeMap<(BlockId, Seq), String>) -> BTreeMap<(BlockId, Seq), String> {
+    let mut latest: BTreeMap<&str, &(BlockId, Seq)> = BTreeMap::new();
+    for (version, item) in entries {
+        if latest.get(item.as_str()).is_none_or(|previous| previous.1 < version.1) {
+            latest.insert(item, version);
+        }
+    }
     (latest.into_iter())
-        .map(|(item, version)| (version, item.to_string()))
+        .map(|(item, version)| (version.clone(), item.to_string()))
         .collect()
 }
 

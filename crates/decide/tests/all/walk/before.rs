@@ -165,6 +165,7 @@ pub(super) fn every_kind() -> Records {
         owner_wait_withdrawals: vec![decide::records::OwnerWaitWithdrawal {
             at: Seq(17),
             pause: Seq(16),
+            item_question: None,
         }]
         .into(),
         cancels: vec![Seq(19)].into(),

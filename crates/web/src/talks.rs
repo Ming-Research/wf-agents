@@ -248,6 +248,16 @@ pub struct TalkMessage {
     pub after: u64,
     pub text: String,
     pub answered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<TalkQuestion>,
+}
+
+/// The question this message asks and the owner's answer to that version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TalkQuestion {
+    #[serde(flatten)]
+    pub asked: work::talk::ItemQuestion,
+    pub answer: Option<u64>,
 }
 
 /// What is said in an item's talk, as having read the talk up to the message of this number (none, 0), and what. By
@@ -436,6 +446,10 @@ async fn one(
                     after: m.after,
                     text: m.text,
                     answered: m.answered,
+                    question: m.question.map(|asked| TalkQuestion {
+                        asked,
+                        answer: m.option,
+                    }),
                 })
                 .collect(),
         })

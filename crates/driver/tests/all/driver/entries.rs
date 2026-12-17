@@ -10,6 +10,7 @@ use flow::{Compiled, Has, Source, compile};
 use store::Storage;
 use work::talk::Who as Side;
 
+use super::acting::start_choice;
 use super::*;
 
 /// The flow of a project's architect, as far as these tests need it: its items stand at a root, and its one cell, an
@@ -319,4 +320,140 @@ fn a_store_failing_at_the_owners_messages_entry_keeps_neither_it_nor_the_message
         on: false,
     };
     a_stop_between_the_owners_message_and_its_entry_keeps_nothing(plan, vec![Op::Save, Op::Save]);
+}
+
+// The notice save fails after the item save. Reopening must show the open question, the pause and no cancel. One
+// retry must commit the selected action and the notice. Reopening and repeating it must do nothing again.
+#[test]
+fn an_item_answer_action_and_notice_roll_back_together_and_are_retried_once() {
+    answer_with_notice_failure(
+        Plan::Fail {
+            op: Some(Op::Save),
+            n: 2,
+            on: false,
+        },
+        &[Op::Save, Op::Save],
+    );
+}
+
+#[test]
+fn a_diverged_architect_notice_rolls_back_and_can_be_retried_without_restarting() {
+    answer_with_notice_failure(Plan::Diverge { n: 2 }, &[Op::Save, Op::Save, Op::Load]);
+}
+
+fn answer_with_notice_failure(plan: Plan, ops: &[Op]) {
+    let mut h = H::with(vec![keeper(), short()]);
+    let (root, architect) = h.add(root(PROJECT));
+    let (item, work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Study the cases", &[], "short")
+    });
+    h.on(
+        work,
+        Event::AskedAtPause {
+            question: start_choice(),
+            replaces: None,
+            by: work::Actor::Owner,
+        },
+    );
+    let choose = || Event::AnsweredInTalk {
+        message: 1,
+        version: 1,
+        option: 3,
+    };
+    let before = h.reader.load(work).unwrap();
+    h.arm(plan);
+    let now = h.now();
+    if matches!(plan, Plan::Diverge { .. }) {
+        let refused = h.dm().happened(now, work, choose()).unwrap_err();
+        assert!(
+            matches!(refused, Failed::AnswerNoticeRefused { work, .. } if work == architect),
+            "{refused:?}"
+        );
+        assert_eq!(h.d().work(work).unwrap().work, &before);
+        assert!(h.d().fault().is_none());
+    } else {
+        assert!(matches!(
+            h.try_on(now, work, choose()),
+            Outcome::Stopped { kept: false }
+        ));
+    }
+    assert_eq!(h.ops(), ops);
+    assert_eq!(h.reader.load(work).unwrap(), before);
+
+    if matches!(plan, Plan::Diverge { .. }) {
+        h.arm(Plan::Never);
+    } else {
+        h.restart();
+    }
+    assert!(entries(&h, architect, TALKS).is_empty());
+    assert_eq!(work::talk::start_question(h.d().work(work).unwrap().work), Some(1));
+    assert_eq!(
+        h.on(work, choose()),
+        [Todo {
+            work,
+            effect: Effect::Release { end: End::Cancelled }
+        }]
+    );
+    let cancelled = h.reader.load(work).unwrap();
+    assert_eq!(cancelled.records.cancels.len(), 1);
+    assert!(cancelled.records.started.is_empty());
+    assert!(cancelled.records.pauses.iter().all(|entry| entry.paused));
+    assert_eq!(cancelled.item_answers.len(), 1);
+    let notice = format!("The owner chose option 3 of version 1 of question 1 in the talk of {item}.");
+    assert_eq!(entries(&h, architect, TALKS).as_slice(), std::slice::from_ref(&notice));
+
+    h.restart();
+    assert!(h.on(work, choose()).is_empty());
+    let after = h.reader.load(work).unwrap();
+    assert_eq!(after.records.cancels, cancelled.records.cancels);
+    assert_eq!(after.item_answers, cancelled.item_answers);
+    assert_eq!(entries(&h, architect, TALKS), [notice]);
+}
+
+#[test]
+fn a_refused_architect_notice_keeps_the_question_open_and_other_projects_running() {
+    let mut h = H::with(vec![keeper(), short()]);
+    let (root, architect) = h.add(root(PROJECT));
+    let (_, work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Study the cases", &[], "short")
+    });
+    let (_, other) = h.add(NewItem {
+        project: "two".to_string(),
+        ..new_item("Keep another project going", &[], "short")
+    });
+    h.on(
+        work,
+        Event::AskedAtPause {
+            question: start_choice(),
+            replaces: None,
+            by: work::Actor::Owner,
+        },
+    );
+    h.on(architect, Event::MergedOutside { pull: 1, why: None });
+    let before = h.reader.load(work).unwrap();
+    let now = h.now();
+    let refused = h
+        .dm()
+        .happened(
+            now,
+            work,
+            Event::AnsweredInTalk {
+                message: 1,
+                version: 1,
+                option: 1,
+            },
+        )
+        .unwrap_err();
+    assert!(
+        matches!(refused, Failed::AnswerNoticeRefused { work, .. } if work == architect),
+        "{refused:?}"
+    );
+    assert_eq!(h.reader.load(work).unwrap(), before);
+    assert_eq!(h.d().work(work).unwrap().work, &before);
+    assert_eq!(work::talk::start_question(h.d().work(work).unwrap().work), Some(1));
+    assert!(entries(&h, architect, TALKS).is_empty());
+    h.on(other, said(Side::Owner, 0, "Continue the other project."));
+    assert_eq!(h.d().work(other).unwrap().work.talked.len(), 1);
 }

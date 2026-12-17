@@ -698,8 +698,10 @@ export const waitingFor = (who: string): string => `Waiting for ${who}`;
 /// What the owner does that ends a wait, for each kind of end, in words: `action` is what a browser's notification of the
 /// wait says to do, and `label` and `title` are what the button of a card says, and what it does on pointing at it, for
 /// the kinds that have a button.
+const PICK_ANSWER = { action: 'pick an answer' } as const;
 export const ENDS_WORDS = {
-  answer: { action: 'pick an answer' },
+  answer: PICK_ANSWER,
+  itemAnswer: PICK_ANSWER,
   goOn: {
     action: 'let it go on past its limit',
     label: 'Let it go on',
@@ -714,7 +716,8 @@ export const ENDS_WORDS = {
   resume: {
     action: "lift the engine's pause",
     label: 'Resume',
-    title: "Lift the engine's pause and let the work go on",
+    title: 'Lift the pause',
+    delivery: 'If its dependencies are complete, resuming can mark this item as delivered.',
   },
   ownerPause: {
     action: 'read the owner wait',
@@ -724,15 +727,20 @@ export const ENDS_WORDS = {
   outside: { action: "mend the agents' command line" },
 } as const satisfies Record<
   Ends['kind'],
-  { action: string | ((block: string) => string); label?: string; title?: string }
+  { action: string | ((block: string) => string); label?: string; title?: string; delivery?: string }
 >;
 
 export const OWNER_PAUSE_WORDS = {
   withdraw: 'Withdraw wait',
   withdrawTitle: 'Remove this wait and keep the work paused',
+  defer: 'Keep paused',
+  deferTitle: 'End this wait and leave the work paused',
+  cancel: 'Cancel item',
+  cancelTitle: 'Cancel the item while its work is paused',
   consequences: 'Withdrawal keeps the work paused. Resume lets the work continue.',
   overlaidPause: 'Resume also lifts this pause',
   resumeFromWait: 'Use Resume work beside the owner wait',
+  resumeFromQuestion: 'Choose whether to start in the item’s talk',
 } as const;
 
 /// What a browser's notification says besides the action of a wait: the title of the installation's wait, which no work
@@ -903,6 +911,7 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['remark', 'Remarked on'],
   ['answer', 'Answered'],
   ['talk', 'Said in'],
+  ['ask_item', 'Asked in'],
   ['tell', 'Told'],
   ['observe', 'Reported'],
   ['observations', 'Dealt with the observations'],
@@ -1054,7 +1063,7 @@ export function steppedPieces(step: Step): ChangePiece[] | null {
     case 'resumed':
       return ['Let it on'];
     case 'ownerWaitWithdrawn':
-      return ['Withdrew the owner wait'];
+      return [step.itemQuestion === undefined ? 'Withdrew the owner wait' : 'Moved the owner wait to a talk question'];
     case 'cancelled':
       return ['Cancelled it'];
     case 'mergedOutside':
@@ -1125,6 +1134,9 @@ export const SERVED_WORDS = {
 export const TALK_WORDS = {
   reading: 'Reading the talk',
   unreadable: (why: string): string => `The page could not read the talk: ${why}`,
+  questionMissing: 'The talk did not return this question.',
+  latest: 'Show latest messages',
+  recommendation: 'Reason for the recommendation',
   box: 'What to say to the architect',
   answered: 'The architect has answered it',
   waiting: 'The architect has not answered it yet',

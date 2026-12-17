@@ -3,7 +3,7 @@
 # flow has this datum, the work of the project's root. Each version is an entry beside those before it, written though
 # it reads as one before it does. It points to the item and to the message, and copies neither: the message is kept
 # with the item's talk. It stops no round under way: the owner's words reach the architect's next round.
-what = "The owner's words in the talks of the project's items, the root's included, one entry for each message the owner says: the item, and the number of the message in its talk."
+what = "The owner's words and choices in the talks of the project's items, including the root. Each entry points to the message or question in its item."
 from = "talks"
 records_entries = true
 # Each entry names its item in `{item}` below, so that the architect reads the item before it answers: a round given an
@@ -16,3 +16,9 @@ names_item = true
 # in the item's talk.
 [writes]
 text = "The owner wrote message {message} in the talk of {item}."
+answer = "The owner chose option {option} of version {version} of question {message} in the talk of {item}."
+answer_details = "Question: {ask}\nThe owner chose: {does}\nWhat follows from this choice: {follows}"
+answer_unavailable = "The question or its recorded answer could not be read."
+answer_resume = "The pause was released."
+answer_keep_paused = "The work stayed paused."
+answer_cancel = "The item was cancelled while its work was paused."

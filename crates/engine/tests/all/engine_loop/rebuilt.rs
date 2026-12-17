@@ -40,6 +40,8 @@ fn rebuilt(work: &Work) -> Work {
         timed: work.timed.clone(),
         short_of_time: work.short_of_time.clone(),
         talked: work.talked.clone(),
+        item_answers: work.item_answers.clone(),
+        talk_questions: work.talk_questions.clone(),
         remarks: work.remarks.clone(),
         acted: work.acted.clone(),
     }

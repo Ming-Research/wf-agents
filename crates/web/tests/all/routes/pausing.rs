@@ -188,10 +188,43 @@ async fn a_pause_that_waits_on_the_owner_is_one_of_the_works_waits_until_the_own
         }])
     );
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
+        post(
+            router,
+            "/api/v1/works/2/acts",
+            &json!({ "kind": "resume", "ownerWait": pause_at }),
+        )
+        .await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     assert_eq!(waits(&get_json(router, "/api/v1/works/2").await), json!([]));
+    let record = get_json(router, "/api/v1/works/2/record").await;
+    let resumed: Vec<&Value> = (record["steps"].as_array().unwrap().iter())
+        .filter(|step| step["kind"] == "resumed")
+        .collect();
+    assert_eq!(resumed.len(), 1, "{record}");
+    assert!(resumed[0]["at"].as_u64() > pause_at.as_u64(), "{record}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_to_resume_a_delivery_says_it_can_deliver() {
+    let running = running();
+    let router = &running.router;
+    let delivery = json!({
+        "title": "Deliver the reviewed work",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "deliver",
+        "writes": [],
+        "why": "Decide whether the delivery is ready.",
+        "waitsOnOwner": true,
+    });
+    let (status, added) = add_item(router, &delivery).await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let work = added["work"].as_u64().expect("the delivery has a work");
+    let shown = get_json(router, &format!("/api/v1/works/{work}")).await;
+    let ends = &shown["summary"]["waits"][0]["ends"];
+    assert_eq!(ends["kind"], "ownerPause");
+    assert_eq!(ends["canDeliver"], true);
 }
 
 #[tokio::test(start_paused = true)]
@@ -321,6 +354,8 @@ async fn the_old_owner_wait_card_cannot_withdraw_or_resume_a_new_wait() {
     for act in [
         json!({ "kind": "resume", "ownerWait": old }),
         json!({ "kind": "withdrawOwnerWait", "pause": old }),
+        json!({ "kind": "deferOwnerWait", "pause": old }),
+        json!({ "kind": "cancelOwnerWait", "pause": old }),
     ] {
         assert_eq!(post(router, acts, &act).await.0, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(get_json(router, page).await["summary"], newer);
@@ -350,6 +385,105 @@ async fn the_old_owner_wait_card_cannot_withdraw_or_resume_a_new_wait() {
     let resumed = get_json(router, page).await;
     assert_eq!(resumed["summary"]["waits"], json!([]));
     assert_eq!(resumed["summary"]["paused"], Value::Null);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_current_owner_wait_can_defer_or_cancel_without_beginning_work() {
+    let running = running();
+    let router = &running.router;
+    add_item(router, &item("Choose whether to start")).await;
+    let acts = "/api/v1/works/2/acts";
+    let page = "/api/v1/works/2";
+    let mark = json!({ "kind": "pause", "why": "Choose whether to start.", "waitsOnOwner": true });
+    assert_eq!(post(router, acts, &mark).await.0, StatusCode::NO_CONTENT);
+    let before = get_json(router, page).await;
+    let pause = &before["summary"]["waits"][0]["ends"]["pause"];
+    let defer = json!({ "kind": "deferOwnerWait", "pause": pause });
+    assert!(
+        !post_as(router, acts, &defer, Some("session:planner"))
+            .await
+            .0
+            .is_success()
+    );
+    assert_eq!(post(router, acts, &defer).await.0, StatusCode::NO_CONTENT);
+    let deferred = get_json(router, page).await;
+    assert_eq!(deferred["summary"]["now"], before["summary"]["now"]);
+    assert_eq!(deferred["summary"]["waits"], json!([]));
+    // Deferral keeps the pause, so the owner still decides whether the item starts and finds it among what the owner
+    // could let on; the architect's list of what could start leaves it out (`routes::look_lists`).
+    assert_eq!(deferred["summary"]["paused"], before["summary"]["paused"]);
+    let candidates_after = get_json(router, "/api/v1/plan/candidates").await;
+    assert!(candidates(&candidates_after).contains(&json!(2)), "{candidates_after}");
+    assert!(
+        !post_as(router, acts, &json!({ "kind": "resume" }), Some("session:planner"))
+            .await
+            .0
+            .is_success()
+    );
+
+    assert_eq!(post(router, acts, &mark).await.0, StatusCode::NO_CONTENT);
+    let again = get_json(router, page).await;
+    let pause = &again["summary"]["waits"][0]["ends"]["pause"];
+    let cancel = json!({ "kind": "cancelOwnerWait", "pause": pause });
+    assert!(
+        !post_as(router, acts, &cancel, Some("session:planner"))
+            .await
+            .0
+            .is_success()
+    );
+    assert_eq!(post(router, acts, &cancel).await.0, StatusCode::NO_CONTENT);
+    let ended = get_json(router, page).await;
+    assert_eq!(ended["summary"]["now"]["kind"], "cancelled");
+    assert_eq!(ended["summary"]["waits"], json!([]));
+    let record = get_json(router, "/api/v1/works/2/record").await;
+    assert!(
+        (record["steps"].as_array().unwrap().iter()).all(|entry| entry["kind"] != "resumed"),
+        "{record}"
+    );
+    assert!(
+        ended["summary"]["cells"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|cell| cell["finished"] == 0)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_owner_wait_stays_closed_when_the_item_reopens() {
+    let running = running();
+    let router = &running.router;
+    add_item(router, &item("Choose whether to start")).await;
+    let acts = "/api/v1/works/2/acts";
+    let page = "/api/v1/works/2";
+    let mark = json!({ "kind": "pause", "why": "Choose whether to start.", "waitsOnOwner": true });
+    assert_eq!(post(router, acts, &mark).await.0, StatusCode::NO_CONTENT);
+    let marked = get_json(router, page).await;
+    let pause = &marked["summary"]["waits"][0]["ends"]["pause"];
+    assert!(pause.is_u64());
+    let cancel = json!({ "kind": "cancelOwnerWait", "pause": pause });
+    assert_eq!(post(router, acts, &cancel).await.0, StatusCode::NO_CONTENT);
+    let reopen = json!({ "why": "Needed after all", "changes": [{ "kind": "reopen", "item": 2 }] });
+    assert_eq!(post(router, "/api/v1/items/changes", &reopen).await.0, StatusCode::OK);
+    let record = "/api/v1/works/2/record";
+    let reopened = get_json(router, record).await;
+    for old in [
+        cancel,
+        json!({ "kind": "deferOwnerWait", "pause": pause }),
+        json!({ "kind": "resume", "ownerWait": pause }),
+    ] {
+        assert_eq!(post(router, acts, &old).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let summary = &get_json(router, page).await["summary"];
+    assert_eq!(summary["waits"], json!([]));
+    assert_eq!(summary["paused"], marked["summary"]["paused"]);
+    assert_eq!(get_json(router, record).await, reopened);
+    assert_eq!(
+        post_as(router, acts, &json!({ "kind": "resume" }), Some("session:planner"))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
 }
 
 #[tokio::test(start_paused = true)]

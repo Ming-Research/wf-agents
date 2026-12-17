@@ -24,7 +24,7 @@ use store::{Continues, ItemNumber, PullClosing};
 use crate::{Levels, PullClosed, PullClosedSaid};
 
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
-pub const ACTS: [(&str, &[&str]); 17] = [
+pub const ACTS: [(&str, &[&str]); 18] = [
     (
         "add",
         &[
@@ -69,6 +69,7 @@ pub const ACTS: [(&str, &[&str]); 17] = [
     ("remark", &["question", "version", "text"]),
     ("answer", &["question", "version", "option"]),
     ("talk", &["after", "text", "wait"]),
+    ("ask_item", &["choice"]),
     ("tell", &["text"]),
     ("observe", &["text", "tags", "engine"]),
     ("observations", &["take_into", "delete"]),
@@ -88,6 +89,19 @@ pub struct Acting {
 struct Request {
     why: String,
     acts: Vec<Map<String, Value>>,
+}
+
+/// The choice of an `ask_item` act as it is written. Each key it holds that no field takes is kept in `unknown`, so that
+/// all of them are named, not the first only.
+#[derive(Deserialize)]
+struct ItemChoice {
+    ask: String,
+    options: Vec<work::talk::ItemOption>,
+    recommends: u64,
+    why: String,
+    replaces: Option<String>,
+    #[serde(flatten)]
+    unknown: Map<String, Value>,
 }
 
 /// A request read into the driver's acts, with what its result is worded by.
@@ -236,7 +250,8 @@ impl Reader<'_> {
         let named: Vec<&'static str> = (ACTS.iter())
             .filter(|(name, _)| self.act.contains_key(*name))
             .filter(|(name, _)| {
-                !matches!(*name, "new_session" | "withdraw_owner_wait") || self.acting.tool.act_property(name)
+                !matches!(*name, "new_session" | "withdraw_owner_wait" | "ask_item")
+                    || self.acting.tool.act_property(name)
             })
             .map(|(name, _)| *name)
             .collect();
@@ -484,6 +499,57 @@ impl Reader<'_> {
                         version,
                         option,
                     });
+                }
+            }
+            "ask_item" => {
+                let item = self.item(name, faults);
+                let Some(raw) = self.act.get("choice") else {
+                    faults.push(self.said("missing", &[("act", name), ("key", "choice")]));
+                    return acts;
+                };
+                let Some(most) = self.acting.tool.question_bytes else {
+                    faults.push(self.said("no_question_bound", &[]));
+                    return acts;
+                };
+                if raw.to_string().len() > most {
+                    faults.push(self.said("question_too_long", &[("most", &most.to_string())]));
+                    return acts;
+                }
+                match serde_json::from_value::<ItemChoice>(raw.clone()) {
+                    Ok(choice) if !choice.unknown.is_empty() => {
+                        let keys: Vec<&str> = choice.unknown.keys().map(String::as_str).collect();
+                        let why = format!("it holds keys it does not take: {}", keys.join(", "));
+                        faults.push(self.said("bad_item_choice", &[("why", &why)]));
+                    }
+                    Ok(choice) => {
+                        if let Some(item) = item {
+                            let replaces = match choice.replaces {
+                                None => None,
+                                Some(text) => {
+                                    let Some(reference) = driver::owner::OwnerPauseRef::read(&text)
+                                        .filter(|reference| item == Named::Item(reference.item))
+                                    else {
+                                        faults.push(self.said("owner_wait_reference", &[("act", name)]));
+                                        return acts;
+                                    };
+                                    Some(reference.pause)
+                                }
+                            };
+                            acts.push(BatchAct::AskItem {
+                                item,
+                                replaces,
+                                question: work::talk::ItemQuestion {
+                                    version: 1,
+                                    ask: choice.ask,
+                                    options: choice.options,
+                                    recommends: choice.recommends,
+                                    why: choice.why,
+                                    pause: None,
+                                },
+                            });
+                        }
+                    }
+                    Err(error) => faults.push(self.said("bad_item_choice", &[("why", &error.to_string())])),
                 }
             }
             "tell" => {

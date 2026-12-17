@@ -1661,9 +1661,21 @@ impl H {
         // kept or not by what it holds after.
         let armed = self.plan() != Plan::Never;
         let before = if armed { self.reader.load(work).ok() } else { None };
+        let resumes = match &event {
+            Event::Resumed | Event::ResumeOwnerWait { .. } => true,
+            Event::AnsweredInTalk {
+                message,
+                version,
+                option,
+            } => self.d().work(work).is_some_and(|kept| {
+                ::work::talk::action_of_answer(kept.work, *message, *version, *option)
+                    == Some(::work::talk::ChoiceAction::Resume)
+            }),
+            _ => false,
+        };
         match self.dm().happened(now, work, event.clone()) {
             Ok(todos) => {
-                if matches!(event, Event::Resumed) {
+                if resumes {
                     self.let_on.insert(work);
                 }
                 self.answered(work, &event);
@@ -1685,7 +1697,7 @@ impl H {
                     "the driver said kept: {kept} of {event:?}, and the store says otherwise"
                 );
                 if kept {
-                    if matches!(event, Event::Resumed) {
+                    if resumes {
                         self.let_on.insert(work);
                     }
                     self.answered(work, &event);

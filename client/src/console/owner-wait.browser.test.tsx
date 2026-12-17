@@ -100,7 +100,9 @@ describe('a pause that asks the owner to decide', () => {
       await expect.poll(() => card()?.textContent).toContain('Choose the wording for draft 17.');
       expect(count()).toBe('2');
       expect(keys()).toEqual(['limit', 'owner-decides']);
-      expect(controls().map((button) => button.textContent?.trim())).toEqual(['Withdraw wait', 'Resume work']);
+      expect(controls().map((button) => button.textContent?.trim())).toEqual([
+        'Withdraw wait', 'Resume work', 'Keep paused', 'Cancel item',
+      ]);
       expect(controls().every((button) => button.getBoundingClientRect().width > 0)).toBe(true);
       expect(card()?.textContent).toContain('Withdrawal keeps the work paused. Resume lets the work continue.');
       expect(card()?.textContent).toContain(`Resume also lifts this pause. ${overlaid.overlaidWhy}`);

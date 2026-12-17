@@ -3,6 +3,7 @@
 //! out of that alone, and the talks read it from the store's file through a connection of their own.
 
 use decide::FollowCause;
+use serde_json::json;
 use store::{Divergence, Entry, Fault, ItemChange, ItemNumber, TalkStanding, Talks, Unanswered, Who};
 use work::{Acted, Actor};
 
@@ -51,6 +52,73 @@ impl Talking {
         let all = self.talks.standing().expect("the standing is read");
         all.into_iter().find(|standing| standing.item == ItemNumber(item))
     }
+}
+
+#[test]
+fn an_item_question_is_kept_at_its_original_talk_position() {
+    let mut t = Talking::new();
+    let number = WorkNumber(1);
+    let mut work = t.store.load(number).expect("the work loads");
+    let at = work.tick();
+    let question = json!({
+        "version": 1,
+        "ask": "Which part should the follow-up cover?",
+        "options": [
+            {"does": "Cover one case", "follows": "The study can stay small."},
+            {"does": "Cover both cases", "follows": "The study covers more."}
+        ],
+        "recommends": 1,
+        "why": "One case remains open."
+    });
+    let message = serde_json::from_value(json!({
+        "at": at, "n": 1, "who": "Architect", "after": 0, "text": "", "question": &question
+    }))
+    .expect("the question record reads");
+    work::talk::keep_message(&mut work, message);
+    work.moments.push(work::Moment {
+        from: at,
+        at: Time(10),
+        launch: None,
+    });
+    t.store.save(number, &work).expect("the question is kept");
+    t.said(1, Who::Owner, 1, "Which case remains open?", 20);
+    let stored = t.store.load(number).expect("the work reloads");
+    let first = serde_json::to_value(&stored.talked[0]).unwrap();
+    assert_eq!(first["question"], question);
+    assert_eq!(first["n"], 1);
+    assert_eq!(stored.talked[1].after, 1);
+    let read = |talks: &Talks| talks.part(ItemNumber(1), Some(2), 1).unwrap().unwrap();
+    let pending = read(&t.talks);
+    assert_eq!(
+        pending.messages[0].question.as_ref().unwrap().ask,
+        question["ask"].as_str().unwrap()
+    );
+    assert!(!pending.messages[0].answered, "a follow-up answers no question");
+
+    let mut stored = stored;
+    let at = stored.tick();
+    work::talk::keep_answer(
+        &mut stored,
+        work::talk::ItemAnswer {
+            at,
+            message: 1,
+            version: 1,
+            option: 2,
+        },
+    );
+    stored.moments.push(work::Moment {
+        from: at,
+        at: Time(30),
+        launch: None,
+    });
+    t.store.save(number, &stored).expect("the answer is kept");
+    let reopened = t._db.open();
+    let restored = reopened.load(number).expect("the answer reloads");
+    assert_eq!(restored.item_answers, stored.item_answers);
+    let answered = read(&t.talks);
+    assert_eq!(answered.latest, 2, "the answer adds no conversation message");
+    assert_eq!(answered.messages[0].option, Some(2));
+    assert!(answered.messages[0].answered);
 }
 
 // An old message with no act at its moment has no author, even if the preceding moment has one.
@@ -296,6 +364,7 @@ fn a_message_is_kept_with_its_work_at_its_place_and_one_with_no_time_is_refused_
         who: Who::Owner,
         after: 0,
         text: "No time.".to_string(),
+        question: None,
     });
     match fresh.store.save(number, &lone) {
         Err(Fault::Value { table, .. }) => assert_eq!(table, "item_talk"),

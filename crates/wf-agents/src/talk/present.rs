@@ -43,7 +43,7 @@ pub(super) fn now_for_show(s: &Summary, fit: Fit) -> String {
         } if s.paused.is_some()
             && s.waits
                 .iter()
-                .any(|wait| matches!(wait.ends, Ends::Resume {} | Ends::OwnerPause { .. })) =>
+                .any(|wait| matches!(wait.ends, Ends::Resume { .. } | Ends::OwnerPause { .. })) =>
         {
             format!("{}paused at {at}", not_started(*ran))
         }

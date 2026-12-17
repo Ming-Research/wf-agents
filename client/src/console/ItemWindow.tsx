@@ -828,7 +828,7 @@ function ItemView({
   // where a page is added above it, the newest held where messages are added below it and the oldest go from the top
   // (principle owner-keeps-their-place).
   const talkAnchor = useRef<TalkAnchor | null>(null);
-  const [talkFailed, setTalkFailed] = useState<{ why: string; at: number } | null>(null);
+  const [talkFailed, setTalkFailed] = useState<{ why: string; at: number; question?: string } | null>(null);
   const [talkSaid, setTalkSaid] = useState<TalkMessage[]>([]);
   // default: an item not read yet, or made-up data that says no number, has said nothing in its talk, so 0.
   const talked = Math.max(read?.summary.talked ?? 0, work.talked ?? 0);
@@ -847,9 +847,10 @@ function ItemView({
     // default: the failure of the read is said by `setTalkFailed`, and the talk held stays as it was.
     loadTalk(item.number, next.asked).then(
       (t) => {
-        if (!alive) return;
+        const held = talkNow.current;
+        if (!alive || (held?.item === t.item && held.atQuestion)) return;
         talkAnchor.current = next.how === 'after' ? anchorOf(inner.current, talkNow.current, 'newest') : null;
-        setTalk((was) => took(was, t, next.how));
+        setTalk((was) => was?.item === t.item && was.atQuestion ? was : took(was, t, next.how));
         setTalkSaid((was) => was.filter((m) => !t.messages.some((x) => x.n === m.n)));
         setTalkFailed(null);
       },
@@ -861,10 +862,57 @@ function ItemView({
   }, [loadTalk, item.number, talked, again]);
   // The talk held of this item, each message marked answered as the latest read says.
   const talkHere = talk !== null && talk.item === item.number ? talk : null;
+  const answerReads = useRef(new Map<string, { at: number; failed: boolean }>());
+  const refreshTalkQuestion = useCallback(async (message: number, version: number) => {
+    const key = `${message}/${version}`;
+    const request = { at: placeNow.current, failed: false };
+    answerReads.current.set(key, request);
+    try {
+      const page = await loadTalk(item.number, { before: message + 1, count: 1 });
+      if (answerReads.current.get(key) !== request) return;
+      const updated = page.messages.find((m) => m.n === message);
+      if (updated?.question?.version !== version) throw new Error(TALK_WORDS.questionMissing);
+      setTalkFailed((was) => was?.question === key ? null : was);
+      if (updated.question.answer === null) return;
+      setTalk((was) => was?.item !== item.number ? was : {
+        ...was,
+        messages: was.messages.map((m) =>
+          m.n === message && m.question?.version === version && m.question.answer === null ? updated : m),
+      });
+      // default: a failed read leaves the current page in view and shows the error beside it.
+    } catch (e) {
+      request.failed = true;
+      if (answerReads.current.get(key) === request) setTalkFailed({ why: refusal(e), at: request.at, question: key });
+    }
+  }, [item.number, loadTalk]);
+  // A choice made elsewhere ends its wait without adding a talk message. Re-read only the displayed questions
+  // whose waits are gone and whose answers are missing. Retry a failed read at the next change of the work.
+  useEffect(() => {
+    const current = new Set<string>();
+    const waiting = new Set(waitsOf(work).flatMap((w) => w.ends.kind === 'itemAnswer' ? [w.ends.message] : []));
+    // default: a talk that has not been read yet has no displayed questions to refresh.
+    for (const m of talkHere?.messages ?? []) {
+      if (m.question?.answer !== null) continue;
+      const key = `${m.n}/${m.question.version}`;
+      current.add(key);
+      if (waiting.has(m.n)) continue;
+      const request = answerReads.current.get(key);
+      if (request === undefined || (request.failed && latestPlace > request.at)) {
+        void refreshTalkQuestion(m.n, m.question.version);
+      }
+    }
+    for (const key of answerReads.current.keys()) {
+      if (!current.has(key)) answerReads.current.delete(key);
+    }
+  }, [again, latestPlace, talkHere, work, refreshTalkQuestion]);
   const talkHeld = talkHere === null ? [] : talkHere.messages.map((m) => answeredNow(m, talkHere.answered));
   const talkShown = [...talkHeld, ...talkSaid.filter((m) => !talkHeld.some((x) => x.n === m.n))];
+  // The owner can say a reply from an older page. Its number only extends what was read if it follows the page
+  // or a previous reply with no gap in between.
+  // default: a talk not yet read has no message to say was read.
+  const talkAfter = talkSaid.reduce((after, m) => m.n === after + 1 ? m.n : after, talkHeld.at(-1)?.n ?? 0);
   // default: a talk not read yet counts what the owner said in it from this window.
-  const talkCount = Math.max(talkHere?.latest ?? 0, talkShown.at(-1)?.n ?? 0);
+  const talkCount = Math.max(talked, talkHere?.latest ?? 0, talkShown.at(-1)?.n ?? 0);
   // default: a talk not read yet has nothing before the oldest held.
   const talkOldest = talkHere?.messages[0]?.n ?? null;
   const talkRead = talkHere !== null || talkFailed !== null;
@@ -1240,6 +1288,33 @@ function ItemView({
   }, [stop, tab, chosenTab, setOwnTab, stops, taken]);
   // The card the address names is brought into view once it is drawn, once.
   const shownWait = useRef<string | undefined>(undefined);
+  const openedTalkWait = useRef<number | undefined>(undefined);
+  const opening = waitsOf(work).find((w) => w.key === wait)?.ends;
+  const talkQuestion = opening?.kind === 'itemAnswer' ? opening.message : undefined;
+  const hasTalk = talkHere !== null;
+  const hasQuestion = talkHere?.messages.some((m) => m.n === talkQuestion) === true;
+  useEffect(() => {
+    if (talkQuestion === undefined) {
+      openedTalkWait.current = undefined;
+      return;
+    }
+    setUnshut((was) => was.has(WINDOW_SECTIONS.talk) ? was : new Set(was).add(WINDOW_SECTIONS.talk));
+    if (hasQuestion) openedTalkWait.current = talkQuestion;
+    if (!hasTalk || openedTalkWait.current === talkQuestion) return;
+    let alive = true;
+    // default: a failed read leaves the current page in view and shows why the question could not be loaded.
+    void loadTalk(item.number, { before: talkQuestion + 1, count: TALK_PAGE }).then(
+      (page) => {
+        if (!alive) return;
+        openedTalkWait.current = talkQuestion;
+        talkAnchor.current = null;
+        setTalk(took(null, page, 'question'));
+        setTalkFailed(null);
+      },
+      (e: unknown) => alive && setTalkFailed({ why: refusal(e), at: placeNow.current }),
+    );
+    return () => { alive = false; };
+  }, [item.number, loadTalk, talkQuestion, hasTalk, hasQuestion]);
   useEffect(() => {
     if (wait === undefined || shownWait.current === wait) return;
     // default: no element yet has no cards.
@@ -1822,6 +1897,21 @@ function ItemView({
     />
   );
   // The item's talk with the architect, where the card puts it, else under the body.
+  const readLatestTalk = () => {
+    // default: a failed read leaves the current page in view and shows the error beside it.
+    void loadTalk(item.number, { count: TALK_PAGE }).then(
+      (page) => {
+        setTalk(took(null, page, 'latest'));
+        setTalkSaid((was) => was.filter((m) => m.n > page.latest));
+        setTalkFailed(null);
+      },
+      (e: unknown) => setTalkFailed({ why: refusal(e), at: placeNow.current }),
+    );
+  };
+  const answerTalkQuestion = async (what: Extract<Act, { kind: 'answerItemQuestion' }>) => {
+    await send(what);
+    await refreshTalkQuestion(what.message, what.version);
+  };
   const talkPart = (
     <Talk
       key="talk"
@@ -1832,16 +1922,31 @@ function ItemView({
       // default: a talk not read yet has nothing before the oldest held.
       earlier={(talkOldest ?? 1) - 1}
       onEarlier={() => talkBefore(TALK_PAGE)}
+      // default: a talk with no messages held has its newest held at none, 0.
+      onLatest={talkHere !== null && talkCount > (talkHere.messages.at(-1)?.n ?? 0) ? readLatestTalk : undefined}
       read={talkHere !== null}
       failed={talkFailed === null ? null : talkFailed.why}
       isUnread={(m) => m.from === 'architect' && talkIsUnread(unread, m.n)}
       followed={followed}
       mark={(m, readNow) => mark({ kind: 'talk', n: m.n }, { kind: 'talk', n: m.n }, readNow)}
+      question={(m) => {
+        if (m.question === undefined) return null;
+        const key = waitsOf(work).find((w) => w.ends.kind === 'itemAnswer' && w.ends.message === m.n)?.key;
+        return (
+          <ItemQuestionCard
+            key={`${m.n}-${m.question.version}`}
+            message={m.n}
+            question={m.question}
+            wait={key}
+            answer={answerTalkQuestion}
+            discuss={() => m.question !== undefined && quoteInto(m.question.ask, { to: 'talk' })}
+          />
+        );
+      }}
     >
       <TalkBox
         item={item.number}
-        // default: no message shown yet has number 0.
-        after={talkShown.at(-1)?.n ?? 0}
+        after={talkAfter}
         say={(said) => sayInTalk(item.number, said)}
         sent={saidInTalk}
         quote={quoteTo?.to === 'talk' ? quote : null}
@@ -2233,7 +2338,7 @@ function ItemView({
             key={work.number}
             work={work.number}
             paused={work.paused === 'owner' || work.batch != null}
-            resumeFromWait={waitsOf(work).some((wait) => wait.ends.kind === 'ownerPause')}
+            resumeFromWait={resumeFrom(work)}
             act={send}
           />
         )}
@@ -2465,7 +2570,7 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
   const items = now.kind === 'waits' ? now.on.filter((x) => x.kind === 'items') : [];
   const cancel = now.kind === 'cancelled' ? cancelOf(page) : null;
   const pauseReason = now.kind === 'paused' && now.by === 'owner'
-    && !waitsOf(w).some((wait) => wait.ends.kind === 'ownerPause')
+    && resumeFrom(w) === null
     ? now.why : null;
   const lines = linesOf(w);
   return (
@@ -2610,10 +2715,16 @@ function CancelForm({ cancel }: { cancel: ReturnType<typeof useCancelling> }) {
 
 /// Start or pause the work with one switch. An engine pause is let on from its card. Cancelling requires a reason and
 /// confirmation.
+function resumeFrom(work: Summary): string | null {
+  const waits = waitsOf(work);
+  if (waits.some((w) => w.ends.kind === 'itemAnswer' && w.ends.starts === true)) return OWNER_PAUSE_WORDS.resumeFromQuestion;
+  return waits.some((w) => w.ends.kind === 'ownerPause') ? OWNER_PAUSE_WORDS.resumeFromWait : null;
+}
+
 function Acts({ work, paused, resumeFromWait, act }: {
   work: number;
   paused: boolean;
-  resumeFromWait: boolean;
+  resumeFromWait: string | null;
   act: (what: Act) => Promise<unknown>;
 }) {
   const { waiting, refused, send } = useSending(act);
@@ -2629,14 +2740,14 @@ function Acts({ work, paused, resumeFromWait, act }: {
           {
             value: 'on',
             name: WORK_PAUSE.on.name,
-            disabled: showing || resumeFromWait,
-            title: showing ? title : resumeFromWait ? OWNER_PAUSE_WORDS.resumeFromWait : WORK_PAUSE.on.title,
+            disabled: showing || resumeFromWait !== null,
+            title: showing ? title : resumeFromWait === null ? WORK_PAUSE.on.title : resumeFromWait,
           },
           { value: 'paused', name: WORK_PAUSE.paused.name, disabled: showing, title: showing ? title : WORK_PAUSE.paused.title },
         ]}
         value={paused ? 'paused' : 'on'}
         onChange={(to) => {
-          if (busy || (to === 'paused') === paused || (to === 'on' && resumeFromWait)) return;
+          if (busy || (to === 'paused') === paused || (to === 'on' && resumeFromWait !== null)) return;
           void send({ kind: to === 'paused' ? 'pause' : 'resume' });
         }}
       />
@@ -2659,7 +2770,7 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
   const stuck = now.kind === 'fault' || now.kind === 'broken' ? now.words : now.kind === 'stalled' ? now.why : null;
   const waits = waitsOf(work).filter((w) => !drawnInBody(w));
   const identity = (wait: Wait) => wait.ends.kind === 'ownerPause' ? `${wait.key}/${wait.ends.pause}` : wait.key;
-  const ownsRelease = waits.some((w) => w.ends.kind === 'ownerPause');
+  const ownsRelease = resumeFrom(work) !== null;
   const stands = sent !== null && waits.some((w) => identity(w) === sent);
   useEffect(() => {
     if (sent !== null && !stands) setSent(null);
@@ -2723,6 +2834,9 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
     return (
       <>
         <p className="cw-stop-do">{OWNER_PAUSE_WORDS.consequences}</p>
+        {ends.canDeliver === true && (
+          <p className="cw-stop-do">{ENDS_WORDS.resume.delivery}</p>
+        )}
         {ends.overlaidWhy !== undefined && (
           <p className="cw-stop-do">{OWNER_PAUSE_WORDS.overlaidPause}. <Coded text={ends.overlaidWhy} /></p>
         )}
@@ -2733,17 +2847,28 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
           <Button title={owner.title} disabled={waiting} onClick={() => send({ kind: 'resume', ownerWait: ends.pause })}>
             {owner.label}
           </Button>
+          <Button title={OWNER_PAUSE_WORDS.deferTitle} disabled={waiting} onClick={() => send({ kind: 'deferOwnerWait', pause: ends.pause })}>
+            {OWNER_PAUSE_WORDS.defer}
+          </Button>
+          <Button title={OWNER_PAUSE_WORDS.cancelTitle} disabled={waiting} onClick={() => send({ kind: 'cancelOwnerWait', pause: ends.pause })}>
+            {OWNER_PAUSE_WORDS.cancel}
+          </Button>
         </div>
       </>
     );
   }
   if (todo === null || !('label' in words)) return null;
   return (
-    <div className="cw-stop-acts">
-      <Button title={words.title} disabled={waiting} onClick={() => send(todo)}>
-        {words.label}
-      </Button>
-    </div>
+    <>
+      {ends.kind === 'resume' && ends.canDeliver === true && (
+        <p className="cw-stop-do">{ENDS_WORDS.resume.delivery}</p>
+      )}
+      <div className="cw-stop-acts">
+        <Button title={words.title} disabled={waiting} onClick={() => send(todo)}>
+          {words.label}
+        </Button>
+      </div>
+    </>
   );
 }
 
@@ -2965,7 +3090,7 @@ function millisecondsOf(value: string): number {
 /// which takes it to Agents, answered or not; under its options, how many messages are about it, which brings the first
 /// into view. A question the engine's list names holds the work, at its cell or at the merge: on the
 /// red tint, framed in red, the look of every stop.
-function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }: {
+function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, ownerWait, reason, failed }: {
   p: Choice;
   /// The cell it belongs to and the line that cell is on; none of a choice of the plan, which belongs to no cell.
   by?: { cell: string; line: string | null };
@@ -2977,14 +3102,17 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
   jump?: (at: number) => void;
   /// What its words draw at a pointer to another question: a link.
   links?: Pointers;
+  ownerWait?: string;
+  reason?: string;
+  failed?: string | null;
 }) {
   // A question the owner has answered opens folded, down to the first lines of what it asks; every other card, a stop
   // and a question that waits among them, opens whole. Answering one here leaves it open: what was just done stays in
   // view, and it is folded when the window is read again.
   const [open, setOpen] = useState(p.confirmed !== true);
   const box = useRef<HTMLFieldSetElement>(null);
-  // The key it is a stop by, where it is one: a question not yet answered.
-  const stopKey = pick === undefined ? undefined : waitKeyOf(p);
+  // default: a question without an item wait carries the wait of its asking cell, if it has one.
+  const stopKey = p.confirmed === true ? undefined : ownerWait ?? (pick === undefined ? undefined : waitKeyOf(p));
   const lit = useChosen(stopKey);
   // Its last row, while it is open: how many messages are about it, then Next, Send and Discuss.
   const foot = open && (messages.length > 0 || discuss !== undefined);
@@ -3019,8 +3147,9 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
   return (
     <fieldset
       ref={box}
-      className={`cw-choice${pick === undefined ? ' cw-choice-done' : ''}${p.holds === true ? ' cw-choice-holds' : ''}${lit}`}
-      data-wait={waitKeyOf(p)}
+      className={`cw-choice${pick === undefined && stopKey === undefined ? ' cw-choice-done' : ''}${p.holds === true ? ' cw-choice-holds' : ''}${lit}`}
+      // default: keep the cell question's address when its card is answered.
+      data-wait={stopKey ?? waitKeyOf(p)}
     >
       <Asked by={by} />
       <div className={open ? 'cw-choice-q' : 'cw-choice-q cw-choice-few'}>
@@ -3029,6 +3158,12 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
       </div>
       {p.skipped !== undefined ? <div className="muted small cw-choice-skipped">{p.skipped}</div> : null}
       {!open ? <FoldLine open={false} says={FOLD_WORDS.show} onTurn={turn} /> : null}
+      {open && reason !== undefined && (
+        <div>
+          <span className="status-word">{TALK_WORDS.recommendation}</span>
+          <Markdown text={reason} />
+        </div>
+      )}
       {open &&
         p.options.length > 0 &&
         (p.confirmed === true ? (
@@ -3064,6 +3199,7 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links }
         </div>
       ) : null}
       {stopKey !== undefined && p.asks !== undefined ? <SendRefused at={stopKey} /> : null}
+      {failed != null ? <p className="failed small">{failed}</p> : null}
       {!foot && <NextStop at={stopKey} />}
       {open ? (
         <FoldLine open says={FOLD_WORDS.fold} onTurn={turn} />
@@ -3722,7 +3858,7 @@ const talkDraftKey = (item: number) => `wf-agents.console-talk.${item}`;
 /// owner marks it read, a click on the mark turning it either way, then a tick. The fold counts every message of the
 /// talk; above the oldest held, a button reads the page before it. Under them, the box to say something to the architect
 /// (`TalkBox`).
-function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, read, failed, isUnread, followed, mark, children }: {
+function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, onLatest, read, failed, isUnread, followed, mark, question, children }: {
   /// The section's element, for the one that opens it where the owner is taken to a message in it.
   section: RefObject<HTMLElement | null>;
   /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
@@ -3735,6 +3871,7 @@ function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, read
   /// How many were said before the oldest held, which a press reads a page at a time.
   earlier: number;
   onEarlier: () => void;
+  onLatest?: () => void;
   /// Whether the talk was read; and why it could not be, where it could not.
   read: boolean;
   failed: string | null;
@@ -3744,6 +3881,7 @@ function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, read
   followed: boolean;
   /// Marks a message of the architect read or not read.
   mark: (m: TalkMessage, read: boolean) => void;
+  question: (m: TalkMessage) => ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -3778,19 +3916,54 @@ function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, read
                 <ReceiptMark taken={m.answered} words={m.answered ? TALK_WORDS.answered : TALK_WORDS.waiting} />
               )}
             </div>
-            <Markdown text={m.text} />
+            {m.question === undefined ? <Markdown text={m.text} /> : question(m)}
           </div>
         );
       })}
+      {onLatest !== undefined && <button type="button" className="link small" onClick={onLatest}>{TALK_WORDS.latest}</button>}
       {children}
     </Fold>
+  );
+}
+
+function ItemQuestionCard({ message, question, wait, answer, discuss }: {
+  message: number;
+  question: NonNullable<TalkMessage['question']>;
+  wait?: string;
+  answer: (what: Extract<Act, { kind: 'answerItemQuestion' }>) => Promise<unknown>;
+  discuss: () => void;
+}) {
+  const sending = useSending(answer);
+  const confirmed = question.answer !== null;
+  const choice: Choice = {
+    kind: 'choice',
+    question: question.ask,
+    options: question.options.map(({ does, follows }) => ({ label: does, detail: follows })),
+    recommended: question.recommends - 1,
+    chosen: question.answer === null ? null : question.answer - 1,
+    confirmed,
+    holds: !confirmed && wait !== undefined,
+  };
+  return (
+    <ChoiceBox
+      p={choice}
+      ownerWait={confirmed ? undefined : wait}
+      reason={question.why}
+      failed={sending.refused}
+      pick={confirmed || sending.waiting || wait === undefined ? undefined : (option) => {
+        void sending.send({ kind: 'answerItemQuestion', message, version: question.version, option: option + 1 });
+      }}
+      discuss={discuss}
+      discussTitle={QUOTE_WORDS.intoTalk}
+      messages={[]}
+    />
   );
 }
 
 /// The box for what the owner says to the architect in an item's talk, the box and the button of Agents' own: what is
 /// typed is kept as it is typed, by the item, and given up only once the engine has taken it, so that the owner may
 /// send and go on to another item at once, and find in the box what was not taken. What it says is said as having read
-/// the talk up to `after`, the last message the window draws.
+/// the talk up to `after`, the last message read with no gap in what the window draws.
 function TalkBox({ item, after, say, sent, quote, unquote, box }: {
   item: number;
   after: number;

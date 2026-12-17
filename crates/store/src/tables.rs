@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::observations::Observations;
+use work::talk::ItemAnswer;
 use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
@@ -771,7 +772,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT at, pause FROM owner_wait_withdrawals WHERE work = ?1 ORDER BY at",
+            "SELECT at, pause, item_question FROM owner_wait_withdrawals WHERE work = ?1 ORDER BY at",
             End::at("owner_wait_withdrawals"),
         ),
         &values,
@@ -779,6 +780,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             Ok(OwnerWaitWithdrawal {
                 at: Seq(row.get(0)?),
                 pause: Seq(row.get(1)?),
+                item_question: row.get(2)?,
             })
         },
     )?;
@@ -1656,7 +1658,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT t.place, t.n, t.who, t.after, t.text FROM item_talk t JOIN works w ON w.item = t.item \
+            "SELECT t.place, t.n, t.who, t.after, t.text, t.question FROM item_talk t JOIN works w ON w.item = t.item \
              WHERE w.number = ?1 ORDER BY t.n",
             End::Talk,
         ),
@@ -1668,17 +1670,41 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 row.get::<_, String>(2)?,
                 row.get::<_, u64>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         },
     )?;
-    for (at, n, who, after, text) in talked {
-        out.talked.push(Talked {
-            at,
-            n,
-            who: crate::talks::who_of(&who)?,
-            after,
-            text,
-        });
+    for (at, n, who, after, text, question) in talked {
+        work::talk::keep_message(
+            &mut out,
+            Talked {
+                at,
+                n,
+                who: crate::talks::who_of(&who)?,
+                after,
+                text,
+                question: question.as_deref().map(|text| parse("item_talk", text)).transpose()?,
+            },
+        );
+    }
+    for answer in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, message, version, option FROM item_talk_answers WHERE work = ?1 ORDER BY at",
+            End::at("item_talk_answers"),
+        ),
+        &values,
+        |row| {
+            Ok(ItemAnswer {
+                at: Seq(row.get(0)?),
+                message: row.get(1)?,
+                version: row.get(2)?,
+                option: row.get(3)?,
+            })
+        },
+    )? {
+        work::talk::keep_answer(&mut out, answer);
     }
     out.remarks = rows(
         db,
@@ -1853,6 +1879,9 @@ pub(crate) fn save(
     let kept_time = after("kept_time", &held.kept_time, &given.kept_time, |k| k.at)?;
     let remarks = after("remarks", &held.remarks, &given.remarks, |r| r.at)?;
     let talked = after("item_talk", &held.talked, &given.talked, |t| t.at)?;
+    let item_answers = after("item_talk_answers", &held.item_answers, &given.item_answers, |answer| {
+        answer.at
+    })?;
     // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
     // work's item.
     let talked: Vec<(&Talked, Time)> = (talked.iter())
@@ -2099,8 +2128,8 @@ pub(crate) fn save(
     for e in withdrawals {
         execute(
             db,
-            "INSERT INTO owner_wait_withdrawals (work, at, pause) VALUES (?1, ?2, ?3)",
-            params![w, e.at.0, e.pause.0],
+            "INSERT INTO owner_wait_withdrawals (work, at, pause, item_question) VALUES (?1, ?2, ?3, ?4)",
+            params![w, e.at.0, e.pause.0, e.item_question],
         )?;
     }
     for (at, why) in cancels {
@@ -2534,12 +2563,33 @@ pub(crate) fn save(
     }
     if let Some(item) = item {
         for (t, said) in talked {
+            let question = t
+                .question
+                .as_ref()
+                .map(|question| json("item_talk", question))
+                .transpose()?;
             execute(
                 db,
-                "INSERT INTO item_talk (item, n, at, who, after, text, place) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![item, t.n, said.0, crate::talks::kept(t.who), t.after, t.text, t.at.0],
+                "INSERT INTO item_talk (item, n, at, who, after, text, place, question) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    item,
+                    t.n,
+                    said.0,
+                    crate::talks::kept(t.who),
+                    t.after,
+                    t.text,
+                    t.at.0,
+                    question
+                ],
             )?;
         }
+    }
+    for answer in item_answers {
+        execute(
+            db,
+            "INSERT INTO item_talk_answers (work, at, message, version, option) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, answer.at.0, answer.message, answer.version, answer.option],
+        )?;
     }
     for m in moments {
         execute(

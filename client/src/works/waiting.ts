@@ -50,7 +50,7 @@ export const aheadCount = (summaries: Pick<Summary, 'now' | 'ahead'>[]): number 
 /// passage of the body or a message an agent wrote points to it, or else after the last section's passages, and a
 /// block the owner rules on, at the end of that section. The rest are drawn under the work's state line.
 export const drawnInBody = (w: Wait): boolean =>
-  w.ends.kind === 'answer' || w.ends.kind === 'write';
+  w.ends.kind === 'answer' || w.ends.kind === 'itemAnswer' || w.ends.kind === 'write';
 
 /// The act on the work a card's button sends, by what ends the wait; none where the card's options say it (a question,
 /// a ruling), or where nothing on the page does it.
@@ -65,6 +65,7 @@ export function actOf(ends: Ends): Act | null {
     case 'ownerPause':
       return { kind: 'resume', ownerWait: ends.pause };
     case 'answer':
+    case 'itemAnswer':
     case 'write':
     case 'outside':
       return null;

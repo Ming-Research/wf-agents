@@ -213,6 +213,7 @@ pub struct Question {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum WaitKey {
     Question(Seq),
+    ItemQuestion(u64),
     RunLimit(HaltId),
     CellLimit(CellId, usize),
     Paused(Seq),
@@ -226,6 +227,7 @@ impl WaitKey {
     pub(crate) fn reference(&self, item: ItemNumber) -> String {
         let at = match self {
             Self::Question(at) => format!("question/{}", at.0),
+            Self::ItemQuestion(message) => format!("item-question/{message}"),
             Self::RunLimit(halt) => format!("run-limit/{}", halt.0),
             Self::CellLimit(cell, passed) => format!("cell-limit/{cell}/{passed}"),
             Self::Paused(at) => format!("pause/{}", at.0),
@@ -2106,7 +2108,7 @@ fn named_waits<'a>(
     shared: owner::Shared<'_>,
 ) -> impl Iterator<Item = (WaitKey, owner::Waiting)> + use<'a> {
     let records = &kept.work.records;
-    owner::waits(&kept, records, None, decision, holder, shared)
+    owner::waits_now(&kept, decision, holder, shared)
         .into_iter()
         .filter_map(|wait| {
             let key = match &wait.ends {
@@ -2114,6 +2116,7 @@ fn named_waits<'a>(
                     let at = decide::questions::question(records, question, None)?.latest.at;
                     WaitKey::Question(at)
                 }
+                Ends::ItemAnswer { message, .. } => WaitKey::ItemQuestion(*message),
                 Ends::GoOn { halt } => WaitKey::RunLimit(*halt),
                 Ends::LetGo { cell } => WaitKey::CellLimit(cell.clone(), records.let_go.len()),
                 Ends::OwnerPause { pause } => WaitKey::Decides(*pause),
@@ -2135,6 +2138,8 @@ fn work_waits(held: &Held, room: decide::Room) -> BTreeMap<WaitKey, String> {
     let (_, waits) = current_state(held, room).unwrap_or_default();
     waits
         .into_iter()
+        // The architect does not need a notice of a question it just asked. The answer comes through the talk.
+        .filter(|(_, wait)| !matches!(wait.ends, Ends::ItemAnswer { .. }))
         .map(|(key, wait)| {
             let why = first_words(&wait.why);
             let why = match wait.ends {

@@ -499,6 +499,10 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
         .map(|message| {
             let by = said.actor(kept.work.acted_for(message.at).map(|acted| &acted.by));
             let at = kept.work.time_of(message.at).map(|time| time.0);
+            let words = match &message.question {
+                Some(question) => &question.ask,
+                None => &message.text,
+            };
             let text = said.text(
                 "message",
                 &[
@@ -506,7 +510,7 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
                     ("by", &by),
                     ("at", &said.moment_of(at)),
                     ("after", &message.after.to_string()),
-                    ("text", message.text.trim_end()),
+                    ("text", words.trim_end()),
                 ],
             );
             format!("{text}\n")
@@ -582,9 +586,20 @@ fn course(
             Entry::Step(step) => {
                 let (what, actor, why) = match step {
                     Step::Paused { actor, why, .. } => (said.text("course_paused", &[]), actor, why.as_deref()),
-                    Step::OwnerWaitWithdrawn { actor, .. } => {
-                        (said.text("course_owner_wait_withdrawn", &[]), actor, None)
-                    }
+                    Step::OwnerWaitWithdrawn {
+                        actor,
+                        item_question: Some(message),
+                        ..
+                    } => (
+                        said.text("course_owner_wait_replaced", &[("message", &message.to_string())]),
+                        actor,
+                        None,
+                    ),
+                    Step::OwnerWaitWithdrawn {
+                        actor,
+                        item_question: None,
+                        ..
+                    } => (said.text("course_owner_wait_withdrawn", &[]), actor, None),
                     Step::Resumed { actor, why, .. } => (said.text("course_resumed", &[]), actor, why.as_deref()),
                     Step::Wrote { block, actor, why, .. } => {
                         (said.text("course_wrote", &[("block", block)]), actor, why.as_deref())

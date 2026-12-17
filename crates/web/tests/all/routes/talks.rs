@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use service::Scripted;
 use std::sync::Arc;
-use store::Store;
+use store::{Storage, Store};
 use tokio::sync::broadcast::error::TryRecvError;
 
 use crate::routes::{
@@ -211,6 +211,152 @@ async fn a_talk_page_reads_its_recorded_author_without_the_engine_loop() {
         "{page}"
     );
     assert_eq!(page["messages"][0]["text"], json!("Read me from the store."), "{page}");
+}
+
+// Two questions in one talk are two waits. Quoting a question in a follow-up leaves it open, and choosing one option
+// ends only that question's wait. The choice remains in its original message after the service reloads the work.
+#[tokio::test(start_paused = true)]
+async fn two_questions_in_one_talk_wait_independently_of_each_other_and_of_the_work() {
+    let (dir, mut driver) = super::look::opened();
+    let home = super::look::home(&mut driver, "trial");
+    let (item, number) = super::look::add(&mut driver, ("Greet the user", "trial", "Please."), &[home], &[]);
+    for ask in ["Which case should we study?", "Which result should we publish?"] {
+        let question = serde_json::from_value(json!({
+            "version": 1,
+            "ask": ask,
+            "options": [
+                { "does": "Use the first", "follows": "One result is enough." },
+                { "does": "Use both", "follows": "The comparison is kept." }
+            ],
+            "recommends": 1,
+            "why": "The first is ready."
+        }))
+        .unwrap();
+        driver
+            .happened(work::Time(START), number, engine::Event::AskedInTalk { question })
+            .unwrap();
+    }
+    drop(driver);
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let (running, _, _) = running_kept(
+        Box::new(store),
+        dir,
+        Scripted::new(trial_script()).carriers(&projects()),
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let work = format!("/api/v1/works/{}", number.0);
+    let talk = format!("/api/v1/items/{}/talk", item.0);
+    let acts = format!("{work}/acts");
+    let waits = |page: &Value| page["summary"]["waits"].clone();
+    let opened = get_json(router, &work).await;
+    let expected = json!([
+        { "key": "item-question-1", "why": "Which case should we study?", "ends": { "kind": "itemAnswer", "message": 1 } },
+        { "key": "item-question-2", "why": "Which result should we publish?", "ends": { "kind": "itemAnswer", "message": 2 } }
+    ]);
+    assert_eq!(waits(&opened), expected);
+    assert_eq!(
+        says(router, item.0, "owner", 2, "What is ready?").await.0,
+        StatusCode::OK
+    );
+    assert_eq!(waits(&get_json(router, &work).await), expected);
+
+    let mut answer = json!({ "kind": "answerItemQuestion", "message": 1, "version": 2, "option": 1 });
+    assert!(!post(router, &acts, &answer).await.0.is_success());
+    answer["version"] = json!(1);
+    assert!(
+        !post_as(router, &acts, &answer, Some("session:architect"))
+            .await
+            .0
+            .is_success()
+    );
+    assert_eq!(waits(&get_json(router, &work).await), expected);
+    assert_eq!(post(router, &acts, &answer).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(post(router, &acts, &answer).await.0, StatusCode::NO_CONTENT);
+    answer["option"] = json!(2);
+    assert!(!post(router, &acts, &answer).await.0.is_success());
+
+    let answered = get_json(router, &work).await;
+    assert_eq!(waits(&answered), json!([expected[1]]));
+    assert_eq!(answered["summary"]["now"], opened["summary"]["now"]);
+    let page = get_json(router, &talk).await;
+    assert_eq!(page["messages"][0]["question"]["answer"], json!(1));
+    assert_eq!(page["messages"][0]["answered"], json!(true));
+    assert_eq!(page["messages"][1]["answered"], json!(false));
+}
+
+// The route accepts a version and option only. Two requests for the same deferral leave one answer, no release or
+// worktree preparation, and a pause an ordinary scheduling pass still cannot lift.
+#[tokio::test(start_paused = true)]
+async fn a_start_choice_kept_paused_stays_protected_after_two_concurrent_requests() {
+    let (dir, mut driver) = super::look::opened();
+    let home = super::look::home(&mut driver, "trial");
+    let (item, number) = super::look::add(&mut driver, ("Greet the user", "trial", "Please."), &[home], &[]);
+    let question = serde_json::from_value(json!({
+        "version": 1,
+        "ask": "Should we start?",
+        "options": [
+            { "does": "Start work", "follows": "Begin the greeting.", "action": "resume" },
+            { "does": "Keep paused", "follows": "Wait until the owner releases the work.", "action": "keep_paused" }
+        ],
+        "recommends": 2,
+        "why": "The owner still has to review the material."
+    }))
+    .unwrap();
+    driver
+        .happened(
+            work::Time(START),
+            number,
+            engine::Event::AskedAtPause {
+                question,
+                replaces: None,
+                by: work::Actor::Owner,
+            },
+        )
+        .unwrap();
+    drop(driver);
+    let file = dir.path().join("store.sqlite");
+    let (running, _, _) = running_kept(
+        Box::new(Store::open(&file).unwrap()),
+        dir,
+        Scripted::new(trial_script()).carriers(&projects()),
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let work = format!("/api/v1/works/{}", number.0);
+    let acts = format!("{work}/acts");
+    let before = get_json(router, &work).await;
+    assert_eq!(
+        before["summary"]["waits"],
+        json!([{
+            "key": "item-question-1",
+            "why": "Should we start?",
+            "ends": { "kind": "itemAnswer", "message": 1, "starts": true }
+        }])
+    );
+    let choose = json!({ "kind": "answerItemQuestion", "message": 1, "version": 1, "option": 2 });
+    let (left, right) = tokio::join!(post(router, &acts, &choose), post(router, &acts, &choose));
+    assert_eq!(left.0, StatusCode::NO_CONTENT, "{left:?}");
+    assert_eq!(right.0, StatusCode::NO_CONTENT, "{right:?}");
+    assert!(
+        !post_as(router, &acts, &json!({"kind": "resume"}), Some("session:planner"))
+            .await
+            .0
+            .is_success()
+    );
+    let after = get_json(router, &work).await;
+    assert_eq!(after["summary"]["waits"], json!([]));
+    assert_eq!(after["summary"]["now"], before["summary"]["now"]);
+    let stored = Store::open(file).unwrap().load(number).unwrap();
+    assert_eq!(stored.item_answers.len(), 1);
+    assert!(stored.records.started.is_empty());
+    assert!(stored.records.pauses.iter().all(|pause| pause.paused));
+    let page = get_json(router, &format!("/api/v1/items/{}/talk", item.0)).await;
+    assert_eq!(page["messages"][0]["question"]["answer"], json!(2));
 }
 
 // The list is read in the order the architect reads it: the items whose owner's words are unanswered first, the one that

@@ -83,6 +83,16 @@ pub enum Event {
         after: u64,
         text: String,
     },
+    /// The architect puts a choice to the owner in the item's talk.
+    AskedInTalk { question: work::talk::ItemQuestion },
+    /// Asks a question that controls start or takes over an exact marked request, preserving its pause.
+    AskedAtPause {
+        question: work::talk::ItemQuestion,
+        replaces: Option<Seq>,
+        by: Actor,
+    },
+    /// The owner chooses an option of this exact question version.
+    AnsweredInTalk { message: u64, version: u64, option: u64 },
     /// The work was let on again. Where no pause holds it, it is refused ([`Refused::NotPaused`]); so is a work that has
     /// ended, but where letting go of what it holds failed and waits for the owner, which this lets go of again
     /// ([`Refused::HasEnded`]).

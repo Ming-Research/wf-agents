@@ -92,6 +92,8 @@ pub enum Ends {
     /// among the versions of its cell's questions, none where it has none, as a question of a cell with no questions of
     /// its own.
     Answer { question: String, version: Option<u64> },
+    /// Chooses an option of a question in the item's talk.
+    ItemAnswer { message: u64, starts: bool },
     /// Lets the run that reached its limit go on, as the result of this halt.
     GoOn { halt: HaltId },
     /// Lets the cell go on past its limit.
@@ -167,9 +169,12 @@ fn reach(kept: Kept<'_>, answers: bool, withdraws: bool, ends: &Ends) -> Reach {
         Ends::Write { block, .. } if kept.flow.blocks.get(block).is_some_and(flow::Block::architect_writes) => {
             Reach::ClearOrLeave
         }
-        Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume | Ends::Write { .. } | Ends::Outside { .. } => {
-            Reach::Untouched
-        }
+        Ends::ItemAnswer { .. }
+        | Ends::GoOn { .. }
+        | Ends::LetGo { .. }
+        | Ends::Resume
+        | Ends::Write { .. }
+        | Ends::Outside { .. } => Reach::Untouched,
     }
 }
 
@@ -253,6 +258,29 @@ pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId>
         Decision::GoOn { cell, .. } if !matches!(held, Some(Holder::Pause)) => Some(cell),
         _ => None,
     }
+}
+
+/// All current waits the owner can act on in the item, including questions in its talk. A talk question waits for a
+/// choice whether or not a cell is going on. The work's time bar reads only what holds its progress ([`waits`]).
+pub fn waits_now(kept: &Kept<'_>, decision: &Decision, held: Option<Holder>, shared: Shared<'_>) -> Vec<Waiting> {
+    let mut current = waits(kept, &kept.work.records, None, decision, held, shared);
+    current.extend(work::talk::pending(kept.work).filter_map(|(message, question)| {
+        if question
+            .pause
+            .is_some_and(|pause| matches!(decision, Decision::Ended(_)) || !work::talk::pause_stands(kept.work, pause))
+        {
+            return None;
+        }
+        Some(Waiting {
+            key: format!("item-question-{message}"),
+            why: question.ask.clone(),
+            ends: Ends::ItemAnswer {
+                message,
+                starts: question.controls_start(),
+            },
+        })
+    }));
+    current
 }
 
 /// Everything the work, on these records and so decided, waits on the owner for, in the order it waits for them: the

@@ -141,6 +141,8 @@ impl WaitKey {
         let seq = |value: &str| value.parse().ok().map(Seq);
         match kind {
             "question" => Some(Self::Question(seq(value)?)),
+            // default: a malformed message number is an unrecognized reference.
+            "item-question" => Some(Self::ItemQuestion(value.parse().ok()?)),
             "pause" => Some(Self::Paused(seq(value)?)),
             "decide" => Some(Self::Decides(seq(value)?)),
             // default: a malformed halt number is an unrecognized reference.
@@ -284,6 +286,7 @@ pub(super) fn status(
         // An engine pause can be delivered after the work has ended, for a failure while releasing it.
         let after_end = match key {
             WaitKey::Paused(at) => decide::ended_at(*end, &kept.work.records).is_none_or(|ended| at >= ended),
+            WaitKey::ItemQuestion(_) => true,
             _ => false,
         };
         if !after_end {
@@ -327,6 +330,12 @@ fn cleared(kept: Kept<'_>, key: &WaitKey) -> Result<bool, UncheckedWait> {
                 .filter(|q| q.at == *at)
                 .and_then(|q| decide::questions::question(records, &q.name, None))
                 .is_some_and(|standing| standing.latest.at > *at || standing.answer.is_some())
+        }
+        WaitKey::ItemQuestion(message) => {
+            let Some(question) = work::talk::question(kept.work, *message) else {
+                return Err(UncheckedWait::NoEvidence);
+            };
+            work::talk::answer(kept.work, *message, question.version).is_some()
         }
         WaitKey::Write(block, previous) => {
             let next = records.next_block_version(block, *previous);

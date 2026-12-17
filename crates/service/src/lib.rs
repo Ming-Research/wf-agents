@@ -489,6 +489,10 @@ pub enum Act {
     ResumeOwnerWait { pause: Seq, why: Option<String> },
     /// Withdraws this marked pause's wait while the work remains paused.
     WithdrawOwnerWait { pause: Seq, item: Option<ItemNumber> },
+    /// Chooses to keep the item paused, ending just the exact request.
+    DeferOwnerWait { pause: Seq },
+    /// Chooses to cancel the item from the exact request, while it is still paused.
+    CancelOwnerWait { pause: Seq },
     /// Cancels the work's item, for this reason where one is given.
     Cancel { why: Option<String> },
     /// Says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses.
@@ -500,6 +504,8 @@ pub enum Act {
         version: u64,
         option: u64,
     },
+    /// Chooses the option of this question in the item's talk.
+    AnswerItemQuestion { message: u64, version: u64, option: u64 },
     /// Writes the architect's remark on this version of a question, by its number among the versions of its cell's
     /// questions, for the owner to read with it.
     Remark {
@@ -630,6 +636,8 @@ pub enum Missing {
 pub enum Refusal {
     /// The driver did not do it.
     Failed(Failed),
+    /// The item question is for the owner to answer.
+    ItemAnswerNeedsOwner,
     /// The owner wait reference names another item than the work it was sent to.
     OwnerWaitForAnotherItem { named: ItemNumber, actual: ItemNumber },
     /// The call is no run at its limit, which is all the owner lets go on.
@@ -1467,7 +1475,18 @@ impl Service {
             }
             Message::Act { work, act, by, reply } => {
                 let now = self.now()?;
-                let resumes = matches!(act, Act::Resume { .. } | Act::ResumeOwnerWait { .. });
+                let resumes = match &act {
+                    Act::Resume { .. } | Act::ResumeOwnerWait { .. } => true,
+                    Act::AnswerItemQuestion {
+                        message,
+                        version,
+                        option,
+                    } => self.driver.work(work).is_some_and(|kept| {
+                        work::talk::action_of_answer(kept.work, *message, *version, *option)
+                            == Some(work::talk::ChoiceAction::Resume)
+                    }),
+                    _ => false,
+                };
                 match self.act(now, work, act, &by) {
                     Ok((mut todos, acted)) => {
                         // What the work lacked of what was given for it, and what the store did not take of what
@@ -2021,10 +2040,32 @@ impl Service {
                 }
                 Event::WithdrewOwnerWait { pause, by: by.clone() }
             }
-            Act::Cancel { why } => {
+            Act::DeferOwnerWait { pause } => {
+                self.driver
+                    .item_for_owner_wait(work, pause, by)
+                    .map_err(Refusal::Failed)?;
+                person.why = Some("The owner chose to keep the work paused.".to_string());
+                Event::WithdrewOwnerWait { pause, by: by.clone() }
+            }
+            cancelling @ (Act::Cancel { .. } | Act::CancelOwnerWait { .. }) => {
                 // A cancel is a change of the item, judged as every change is.
-                let item = (self.driver.work(work).map(|kept| kept.item.number))
-                    .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let (item, why) = if let Act::CancelOwnerWait { pause } = cancelling {
+                    let item = self
+                        .driver
+                        .item_for_owner_wait(work, pause, by)
+                        .map_err(Refusal::Failed)?;
+                    (item, Some("The owner chose to cancel the paused item.".to_string()))
+                } else if let Act::Cancel { why } = cancelling {
+                    let item = self
+                        .driver
+                        .work(work)
+                        .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?
+                        .item
+                        .number;
+                    (item, why)
+                } else {
+                    unreachable!("only cancellations reach this arm");
+                };
                 let asked = vec![(item, Asked::Cancel)];
                 let (_, todos, crowded) =
                     (self.driver.change(now, why.as_deref(), by, asked)).map_err(Refusal::Failed)?;
@@ -2049,6 +2090,20 @@ impl Service {
                 // The owner's answer is the option and nothing else (principle a-question-is-a-choice).
                 why: None,
             },
+            Act::AnswerItemQuestion {
+                message,
+                version,
+                option,
+            } => {
+                if *by != Actor::Owner {
+                    return Err(Refusal::ItemAnswerNeedsOwner);
+                }
+                Event::AnsweredInTalk {
+                    message,
+                    version,
+                    option,
+                }
+            }
             Act::Remark {
                 question,
                 version,
@@ -2647,19 +2702,79 @@ impl Service {
     /// the round's message what it was given. None where the carriers have nothing that works out the views, as they
     /// then answer no call of [`LOOK`] either.
     fn named_items(&self, now: Time, round: &Round) -> BTreeMap<(BlockId, Seq), String> {
-        let Some(views) = self.carriers.views.as_ref() else {
-            return BTreeMap::new();
-        };
         let asking = (round.work, round.item.project.as_deref());
-        let named = context::named_items(&round.flow, &round.kept, round.run, round.number);
+        let named = context::named_item_entries(&round.flow, &round.kept, round.run, round.number);
+        let latest = context::latest_named_items(&named);
         (named.into_iter())
             .filter_map(|(version, item)| {
                 // The engine writes an item's number alone in the place of the item, so a version that names one names
                 // it so; one that names it otherwise names no item there is, and is given as it is.
                 let item = ItemNumber::from_written(&item)?;
-                Some((version, views.item(&self.driver, now, asking, item)))
+                let answer = self.talk_answer(round, &version, item);
+                let view = self
+                    .carriers
+                    .views
+                    .as_ref()
+                    .filter(|_| latest.contains_key(&version))
+                    .map(|views| views.item(&self.driver, now, asking, item));
+                let contents = match (answer, view) {
+                    (Some(answer), Some(view)) => format!("{answer}\n\n{view}"),
+                    (Some(text), None) | (None, Some(text)) => text,
+                    (None, None) => return None,
+                };
+                Some((version, contents))
             })
             .collect()
+    }
+
+    /// Reads the exact answer named by a talk entry, independently of the paged item view.
+    fn talk_answer(&self, round: &Round, version: &(BlockId, Seq), item: ItemNumber) -> Option<String> {
+        use driver::entries::{TALK_ANSWER, TALK_ANSWER_DETAILS, TALK_ANSWER_UNAVAILABLE, TALKS};
+        use flow::agents::{fill, filled_place};
+
+        let block = round.flow.blocks.get(&version.0)?;
+        if block.writers.outside.as_deref() != Some(TALKS) {
+            return None;
+        }
+        let reference = block.writes.get(TALK_ANSWER)?;
+        let content = round.kept.contents.get(version)?;
+        let part = |name| {
+            let value = filled_place(reference, content.trim_end_matches('\n'), name)?;
+            // default: a value that cannot be a reference number does not identify an item answer.
+            value.parse::<u64>().ok()
+        };
+        let message = part("message")?;
+        let question_version = part("version")?;
+        let option = part("option")?;
+        let read = || {
+            let found = self.driver.work(self.driver.work_of_item(item)?)?;
+            if found.item.project != round.item.project {
+                return None;
+            }
+            let question = work::talk::question(found.work, message)?;
+            let accepted = work::talk::answer(found.work, message, question_version)?;
+            if question.version != question_version || accepted.option != option {
+                return None;
+            }
+            let chosen = question.option(option)?;
+            let details = fill(
+                block.writes.must(TALK_ANSWER_DETAILS),
+                &[
+                    ("ask", &question.ask),
+                    ("does", &chosen.way.does),
+                    ("follows", &chosen.way.follows),
+                ],
+            );
+            let action = match chosen.action {
+                work::talk::ChoiceAction::Record => return Some(details),
+                work::talk::ChoiceAction::Resume => "answer_resume",
+                work::talk::ChoiceAction::KeepPaused => "answer_keep_paused",
+                work::talk::ChoiceAction::Cancel => "answer_cancel",
+            };
+            Some(format!("{details}\n{}", block.writes.must(action)))
+        };
+        // default: a broken reference is reported in the entry that named it.
+        Some(read().unwrap_or_else(|| block.writes.must(TALK_ANSWER_UNAVAILABLE).to_owned()))
     }
 
     /// Asks the fork a call of the tool `fork` asks for, in a task of its own, which answers the call once the fork
