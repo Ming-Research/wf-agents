@@ -13427,4 +13427,68 @@ pub(crate) mod tests {
         }
         assert_eq!(actual, expected);
     }
+
+    // The page names the overseer among the givers of what a work waits for, in the client's `stateOf`, and `wait` gives
+    // the overseer a line for the work: both read the same cases, kept in `waits-overseer.json`, where each says whether
+    // the work waits for the overseer. Here the engine's state is checked, and the engine's reading, which the line is
+    // given by. Fails where a case's state is another, or where the engine's reading of what the work waits for differs
+    // from the case's `overseer`, the page's reading being held to the same file by `words.test.ts`.
+    #[test]
+    fn the_overseer_the_page_names_among_the_givers_is_the_overseer_the_engine_gives_the_step_to() {
+        #[derive(Deserialize)]
+        struct Case {
+            name: String,
+            state: State,
+            #[serde(default)]
+            waits: Vec<Wait>,
+            now: Now,
+            overseer: bool,
+        }
+        fn asked(waited: &Waited) -> decide::Waited {
+            let precondition = |test: &str, by: Vec<decide::Maker>| decide::Waited::Precondition {
+                on: decide::Condition::Is {
+                    block: test.into(),
+                    value: "x".to_string(),
+                },
+                by,
+            };
+            match waited {
+                Waited::Precondition { test, by, .. } => precondition(
+                    test,
+                    by.iter()
+                        .map(|maker| match maker {
+                            Maker::Owner => decide::Maker::Owner,
+                            Maker::Outside { source } => decide::Maker::Outside { source: source.clone() },
+                            Maker::Cell { cell } => decide::Maker::Cell {
+                                cell: cell.as_str().into(),
+                            },
+                        })
+                        .collect(),
+                ),
+                Waited::Items { .. } => precondition(
+                    "dependencies",
+                    vec![decide::Maker::Outside {
+                        source: driver::DEPENDENCIES.to_string(),
+                    }],
+                ),
+                other => panic!("a case waits for what the cases do not say yet: {other:?}"),
+            }
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/waits-overseer.json")).expect("the cases are read");
+        assert!(cases.iter().any(|case| case.overseer) && cases.iter().any(|case| !case.overseer));
+        for case in cases {
+            assert_eq!(State::of(&case.now, &case.waits, &[]), case.state, "{}", case.name);
+            let Now::Waits { on, .. } = &case.now else {
+                panic!("{}: a case is a wait", case.name);
+            };
+            let on: Vec<decide::Waited> = on.iter().map(asked).collect();
+            assert_eq!(
+                driver::attention::waits_for_the_overseer(&on),
+                case.overseer,
+                "{}",
+                case.name
+            );
+        }
+    }
 }

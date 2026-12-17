@@ -1,0 +1,185 @@
+[
+  {
+    "name": "the overseer alone",
+    "state": "waiting",
+    "now": {
+      "kind": "waits",
+      "at": "D2",
+      "on": [
+        {
+          "kind": "precondition",
+          "test": "outside_step = done",
+          "words": "outside_step = done",
+          "by": [
+            {
+              "kind": "outside",
+              "source": "overseer"
+            }
+          ]
+        }
+      ]
+    },
+    "overseer": true
+  },
+  {
+    "name": "the overseer and the items the work depends on",
+    "state": "waiting",
+    "now": {
+      "kind": "waits",
+      "at": "D2",
+      "on": [
+        {
+          "kind": "items",
+          "items": [
+            2
+          ]
+        },
+        {
+          "kind": "precondition",
+          "test": "outside_step = done",
+          "words": "outside_step = done",
+          "by": [
+            {
+              "kind": "outside",
+              "source": "overseer"
+            }
+          ]
+        }
+      ]
+    },
+    "overseer": true
+  },
+  {
+    "name": "a precondition the overseer or a cell can make hold",
+    "state": "waiting",
+    "now": {
+      "kind": "waits",
+      "at": "D2",
+      "on": [
+        {
+          "kind": "precondition",
+          "test": "outside_step",
+          "words": "outside_step = done",
+          "by": [
+            {
+              "kind": "cell",
+              "cell": "R1"
+            },
+            {
+              "kind": "outside",
+              "source": "overseer"
+            }
+          ]
+        }
+      ]
+    },
+    "overseer": true
+  },
+  {
+    "name": "a precondition the overseer or the owner can make hold",
+    "state": "owner",
+    "waits": [
+      {
+        "key": "write-outside_step",
+        "why": "`outside_step` keeps `outside_step = done` from holding.",
+        "ends": {
+          "kind": "write",
+          "block": "outside_step",
+          "value": "done"
+        }
+      }
+    ],
+    "now": {
+      "kind": "waits",
+      "at": "D2",
+      "on": [
+        {
+          "kind": "precondition",
+          "test": "outside_step",
+          "words": "outside_step = done",
+          "by": [
+            {
+              "kind": "owner"
+            },
+            {
+              "kind": "outside",
+              "source": "overseer"
+            }
+          ]
+        }
+      ]
+    },
+    "overseer": false
+  },
+  {
+    "name": "the items the work depends on alone",
+    "state": "items",
+    "now": {
+      "kind": "waits",
+      "at": "D2",
+      "on": [
+        {
+          "kind": "items",
+          "items": [
+            7
+          ]
+        }
+      ]
+    },
+    "overseer": false
+  },
+  {
+    "name": "a source outside the work other than the overseer",
+    "state": "waiting",
+    "now": {
+      "kind": "waits",
+      "at": "D2",
+      "on": [
+        {
+          "kind": "precondition",
+          "test": "main_green",
+          "words": "main_green = yes",
+          "by": [
+            {
+              "kind": "outside",
+              "source": "main"
+            }
+          ]
+        }
+      ]
+    },
+    "overseer": false
+  },
+  {
+    "name": "the owner alone",
+    "state": "owner",
+    "waits": [
+      {
+        "key": "write-owner_done",
+        "why": "`owner_done` keeps `owner_done = done` from holding.",
+        "ends": {
+          "kind": "write",
+          "block": "owner_done",
+          "value": "done"
+        }
+      }
+    ],
+    "now": {
+      "kind": "waits",
+      "at": "D1",
+      "on": [
+        {
+          "kind": "precondition",
+          "test": "owner_done = done",
+          "words": "owner_done = done",
+          "by": [
+            {
+              "kind": "owner"
+            }
+          ]
+        }
+      ]
+    },
+    "overseer": false
+  }
+]

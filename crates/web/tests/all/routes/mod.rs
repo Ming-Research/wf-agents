@@ -439,10 +439,25 @@ pub fn running_compiled(
     levels: service::Levels,
     bound: u64,
 ) -> (Running, Arc<web::items_cache::ItemsCache>, service::Handle) {
+    running_compiled_flows(store, dir, carriers, vec![flow], levels, bound)
+}
+
+/// [`running_compiled`], of several flows already compiled, beside the flows `home` and `deliver`.
+pub fn running_compiled_flows(
+    store: Box<dyn store::Storage + Send>,
+    dir: tempfile::TempDir,
+    carriers: service::Carriers,
+    flows: Vec<flow::Compiled>,
+    levels: service::Levels,
+    bound: u64,
+) -> (Running, Arc<web::items_cache::ItemsCache>, service::Handle) {
     let clock = Arc::new(TokioClock::new(work::Time(START)));
     let (service, inbox) = Service::open(
         store,
-        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        flows
+            .into_iter()
+            .chain([repo_flows::home(), repo_flows::deliver()])
+            .collect(),
         carriers,
         clock,
         driver::Launch::new("test", &["claude"]),

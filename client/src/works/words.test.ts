@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import waitsOverseerJson from '../../../crates/web/tests/waits-overseer.json?raw';
 import { keyed } from '../testing';
 import type { Actor, Now, RanOn, Round, StateOf, Step, Summary, Wait, Waited, Writer } from '../works-api';
 import {
@@ -971,5 +972,35 @@ describe('what works spent in the last days, in words', () => {
     expect(spentDollars(18_000_000, 10_000_000)).toBe('$18');
     expect(spentDollars(9_990_000, 10_000_000)).toBe('$9.99');
     expect(SETTINGS_RUNNING_WORDS.spentSentence({ ...spent, ninthDecileUsdMicros: 95_000_000 }, 7)).toContain('nine in ten under $95,');
+  });
+});
+
+// The page names the overseer among the givers of what a work waits for, and `wf-agents wait` gives the overseer a line
+// for the work: both read the cases in `crates/web/tests/waits-overseer.json`, each saying whether the work waits for the
+// overseer, and the engine's side is held to the same file where the engine's state and reading are worked out. Fails
+// where the state says "Waiting for" the overseer of a case that does not wait for it, or leaves it out of one that
+// does, or where the owner's words are not said of a work that waits on the owner.
+describe('what the state names the overseer for, as the engine gives the overseer a step', () => {
+  interface Case {
+    name: string;
+    state: StateOf;
+    waits?: Wait[];
+    now: Now;
+    overseer: boolean;
+  }
+  const cases = JSON.parse(waitsOverseerJson) as Case[];
+
+  it('names the overseer in the state of exactly the works the cases say wait for it', () => {
+    expect(cases.some((c) => c.overseer) && cases.some((c) => !c.overseer)).toBe(true);
+    for (const c of cases) {
+      const said = stateOf({ state: c.state, now: c.now, cells: [], waits: c.waits ?? [], pausedBy: null });
+      expect(/\boverseer\b/.test(said.word), `${c.name}: ${said.word}`).toBe(c.overseer);
+    }
+  });
+
+  it('says the owner of a work that waits on the owner, whoever else can make what it waits for hold', () => {
+    for (const c of cases.filter((c) => c.state === 'owner')) {
+      expect(stateOf({ state: c.state, now: c.now, cells: [], waits: c.waits ?? [], pausedBy: null }).word).toBe(STATE.owner);
+    }
   });
 });

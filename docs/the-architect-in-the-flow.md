@@ -842,8 +842,9 @@ it. Its two cells end the work, and its blocks are `outside_step`, written by th
 (`done` with what was done, or `owner` with why it could not and what the owner is to do) and `owner_done`, written by the
 owner on the page. D2 ends the work once the items it depends on have merged and `outside_step` is `done`. D1 applies
 only where `outside_step` is `owner`, and waits for `owner_done`, which the owner's count reads as any block the owner
-writes. `wf-agents wait` gives the overseer a line for a work that waits for `outside_step` alone, once its items have
-merged, and for no work that still waits for an item. The engine takes a person's write of a block whose source is the
+writes. `wf-agents wait` gives the overseer a line for each work that waits for `outside_step`, whatever else it waits
+for: with the items it still waits for and where each stands, and with none once they have merged, which is when the
+step is the overseer's to do. The engine takes a person's write of a block whose source is the
 overseer, and the architect's `act` refuses it (`OutOfReach::NotYours`, its words `not_yours` in `act.toml`). A cell that
 ends the work may have a condition where a later cell that ends it has none: the work always has a last such cell that
 runs.

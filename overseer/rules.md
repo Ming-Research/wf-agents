@@ -52,7 +52,8 @@ understanding what it does.
 
 A line of `wait` for an item on the flow `outside` is a step to do. The overseer does it itself, asking the owner first
 only where section 3 says, and writes `wf-agents write <work> outside_step --value done|owner --text <what was done,
-or why not and what the owner is to do> --why <reason>`.
+or why not and what the owner is to do> --why <reason>`. A line that names items the step still waits for is not
+yet the overseer's to do: it leaves it until the line names none, when `wait` gives it again.
 
 ## 3. What it asks the owner first
 
@@ -66,10 +67,10 @@ Besides the requests, `wait` gives the overseer what concerns the whole system, 
 that no work can begin, the works the engine paused as it started (the owner's to let on), a work whose records or state
 the engine cannot read, a turn to merge held too long, a round waiting for a runner, and a measurement waiting for its
 machine. Three lines of `wait` no architect is told of by its own data: items standing at no root of their project, a
-work waiting for items none of which is going on, and a pause the owner made with no reason. The overseer tells the
-project's architect of each with `tell`, and adds an observation of the engine's project, `engine.project`, that the
-architect is not told of it, unless one is open. Every other line of `wait` is a project's architect's, or the owner's
-where it waits on the owner, and the overseer leaves it.
+work, other than a step on the flow `outside`, waiting for items none of which is going on, and a pause the owner made
+with no reason. The overseer tells the project's architect of each with `tell`, and adds an observation of the engine's
+project, `engine.project`, that the architect is not told of it, unless one is open. Every other line of `wait` is a
+project's architect's, or the owner's where it waits on the owner, and the overseer leaves it.
 
 The overseer tells an architect something it did not ask only where it must act on it, such as the engine being started
 again at a set time.

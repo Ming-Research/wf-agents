@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use flow::agents::sentence;
 use hyper::Method;
-use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck, Unremarked};
+use web::attention::{Asked as AskedAhead, Attention, Behind, Line, Mark, Of, Stuck, Unremarked};
 use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
 use web::works::{Ends, Now, Pauser, Wait};
 
@@ -379,13 +379,19 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             (of, format!("{waits_for} for {waited}: {why}"))
         }
         // The step it stands for is the overseer's: the blocks it writes are named, and `wf-agents write` writes them.
-        Line::ForTheOverseer { of, since, blocks } => (
+        Line::ForTheOverseer {
+            of,
+            since,
+            blocks,
+            behind,
+        } => (
             of,
             format!(
-                "waits for the overseer to write {}, for {}: `wf-agents show {}` says what the step is",
+                "waits for the overseer to write {}, for {}: `wf-agents show {}` says what the step is{}",
                 blocks.join(", "),
                 duration(now.saturating_sub(*since)),
-                of.work
+                of.work,
+                still_waiting_for(of.work, behind)
             ),
         ),
         Line::ItemsNotGoingOn {
@@ -504,6 +510,30 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
 
 /// How many of the tests, checks and full workflows that are red on main a line of `wait` names.
 const RED_NAMED: usize = 5;
+
+/// How many of the items a step for the overseer still waits for a line of `wait` names, each with how its work stands.
+const BEHIND_NAMED: usize = 5;
+
+/// The items a step for the overseer still waits for, the first few each with how its work stands, then how many more
+/// there are and the command that says them; nothing where it waits for none.
+fn still_waiting_for(work: u64, behind: &[Behind]) -> String {
+    let mut said: Vec<String> = (behind.iter().take(BEHIND_NAMED))
+        .map(|waited| {
+            format!(
+                "still waiting for item {item} \"{title}\": {now}",
+                item = item_number(waited.of.item),
+                title = cut_title(&waited.of.title),
+                now = present::now(&waited.now, Fit::Excerpt(waited.of.work))
+            )
+        })
+        .collect();
+    if let Some(more) = behind.len().checked_sub(BEHIND_NAMED).filter(|more| *more > 0) {
+        said.push(format!(
+            "and {more} more items (`wf-agents show {work}` says what it waits for)"
+        ));
+    }
+    said.iter().map(|each| format!("; {each}")).collect()
+}
 
 /// What is red on main of a project, as a line of `wait` says it: the tests, the checks and the full workflows that fail
 /// on its head, the works that wait for it to pass, and the nightly workflows that failed on it.
@@ -1286,11 +1316,118 @@ mod tests {
             },
             since: hour,
             blocks: vec!["outside_step".to_string()],
+            behind: Vec::new(),
         };
         assert_eq!(
             heed(&line, 3 * hour),
             "Item #4 \"Make the runner group\", work W5: waits for the overseer to write outside_step, for 2h 00m: \
              `wf-agents show 5` says what the step is."
+        );
+    }
+
+    // A step for the overseer that still waits for items says each item as #N with its title and how its work stands,
+    // in the words every state is said in, the pause's reason among them; with none left it says none. Fails where an
+    // item is named bare or not at all, where its state is not said, or where one is said for a step that waits for none.
+    #[test]
+    fn wait_says_a_step_for_the_overseer_with_each_item_it_still_waits_for_and_where_it_stands() {
+        let hour = 3_600_000;
+        let paused = Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran: false,
+            why: Some("Wait for the engine to be installed".to_string()),
+            waits_for: Vec::new(),
+            open: Vec::new(),
+            actor: Some(service::Actor::Session("architect".to_string())),
+        };
+        let waiting = Now::Waits {
+            at: "D1".to_string(),
+            on: Vec::new(),
+        };
+        let behind = |item: u64, title: &str, now: &Now| Behind {
+            of: web::attention::Of {
+                work: item + 100,
+                item,
+                title: title.to_string(),
+            },
+            now: now.clone(),
+        };
+        let line = |behind: Vec<Behind>| Line::ForTheOverseer {
+            of: web::attention::Of {
+                work: 5,
+                item: 4,
+                title: "Make the runner group".to_string(),
+            },
+            since: hour,
+            blocks: vec!["outside_step".to_string()],
+            behind,
+        };
+        let step = "Item #4 \"Make the runner group\", work W5: waits for the overseer to write outside_step, for 2h 00m: \
+                    `wf-agents show 5` says what the step is";
+        let paused_words = present::now(&paused, Fit::Excerpt(101));
+        assert!(
+            paused_words.contains("Wait for the engine to be installed"),
+            "{paused_words}"
+        );
+        let waiting_words = present::now(&waiting, Fit::Excerpt(102));
+        assert_eq!(
+            heed(&line(vec![behind(1, "Install the engine", &paused)]), 3 * hour),
+            format!("{step}; still waiting for item #1 \"Install the engine\": {paused_words}.")
+        );
+        assert_eq!(
+            heed(
+                &line(vec![
+                    behind(1, "Install the engine", &paused),
+                    behind(2, "Build it", &waiting)
+                ]),
+                3 * hour
+            ),
+            format!(
+                "{step}; still waiting for item #1 \"Install the engine\": {paused_words}; still waiting for item #2 \
+                 \"Build it\": {waiting_words}."
+            )
+        );
+        assert_eq!(heed(&line(Vec::new()), 3 * hour), format!("{step}."));
+    }
+
+    // A step that waits behind many items names the first few and says how many more there are and the command that says
+    // them. Fails where the line grows with the items, or where it leaves the rest unsaid.
+    #[test]
+    fn wait_names_at_most_five_items_a_step_for_the_overseer_waits_behind_and_says_how_many_more() {
+        let hour = 3_600_000;
+        let now = Now::Waits {
+            at: "D1".to_string(),
+            on: Vec::new(),
+        };
+        let behind: Vec<Behind> = (1..=7)
+            .map(|item| Behind {
+                of: web::attention::Of {
+                    work: item + 100,
+                    item,
+                    title: format!("Item {item}"),
+                },
+                now: now.clone(),
+            })
+            .collect();
+        let said = heed(
+            &Line::ForTheOverseer {
+                of: web::attention::Of {
+                    work: 5,
+                    item: 4,
+                    title: "Make the runner group".to_string(),
+                },
+                since: hour,
+                blocks: vec!["outside_step".to_string()],
+                behind,
+            },
+            3 * hour,
+        );
+        assert_eq!(said.matches("still waiting for item #").count(), 5, "{said}");
+        assert!(said.contains("#5"), "{said}");
+        assert!(!said.contains("#6"), "{said}");
+        assert!(
+            said.ends_with("; and 2 more items (`wf-agents show 5` says what it waits for)."),
+            "{said}"
         );
     }
 

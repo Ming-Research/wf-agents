@@ -739,7 +739,8 @@ pub(super) enum Command {
     /// Waits for what needs whoever plans the work and says it, a line each, with how long each has stood: everything
     /// the owner's page shows as needing someone, counted as the page counts it, each thing a work waits on the owner
     /// for, by why, and each question the owner may answer ahead; a work at fault, stalled, or whose state cannot be
-    /// worked out; a project's red main, the works paused together and the wait every work shares; and what holds work
+    /// worked out; a work that waits for the overseer, with the items it still waits for and where each stands; a
+    /// project's red main, the works paused together and the wait every work shares; and what holds work
     /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
     /// longer than `wait.queued_minutes`, slots of a project free while items of it could be let on, an item that

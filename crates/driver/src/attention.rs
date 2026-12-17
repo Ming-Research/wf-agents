@@ -3,7 +3,8 @@
 //! A line is a work that stands where only someone outside its flow can move it, with since when it stands so: it
 //! ended, merged or cancelled; it waits on the owner, for what the one definition of that names ([`crate::owner`]), the
 //! engine's pause among it, and a work that ended and could not let go of what it held, which the engine paused saying
-//! why; it is stalled, no cell able to write what it waits for; it waits for items none of which is going on; its
+//! why; it is stalled, no cell able to write what it waits for; it waits for items none of which is going on; it waits
+//! for the overseer to write what ends a step, with the items it still waits for as well; its
 //! owner's pause waited for items, each of which has merged or been cancelled; or its records cannot be those of a
 //! work. A work going on from one cell to the next is nothing for the planner, and neither is one the owner paused,
 //! which shows only as the reason why an item a work waits for is not going on, unless what its pause waited for is
@@ -102,9 +103,14 @@ pub enum Heed {
     ForAPerson { work: WorkNumber },
     /// The work is stalled: no cell will write what it waits for, and nothing pauses it.
     Stalled { work: WorkNumber },
-    /// The work waits for the overseer to write these blocks, the one source that writes them, which is a session outside
-    /// the engine: the step the work stands for is the overseer's to do.
-    ForTheOverseer { work: WorkNumber, blocks: Vec<String> },
+    /// The work waits for the overseer to write these blocks, a session outside the engine, whatever else it waits for:
+    /// the step the work stands for is the overseer's to do, once the items it depends on, these, have merged or been
+    /// cancelled.
+    ForTheOverseer {
+        work: WorkNumber,
+        blocks: Vec<String>,
+        items: Vec<ItemNumber>,
+    },
     /// The work waits for these items, none of which is going on.
     ItemsNotGoingOn { work: WorkNumber, items: Vec<NotGoingOn> },
     /// The owner's pause of the work waited for these items to merge or be cancelled, and each has: the pause holds
@@ -338,12 +344,12 @@ enum Standing {
     Owner {
         keys: Vec<String>,
     },
-    /// It waits at the cell for the items its item depends on, and for nothing else but what the overseer writes.
+    /// It waits at the cell for the items its item depends on, and for nothing else.
     Items {
         at: CellId,
     },
-    /// It waits for the overseer to write these blocks, and for nothing else: the items it depends on have merged or
-    /// been cancelled.
+    /// It waits for the overseer to write these blocks, whatever else it waits for, the items it depends on among
+    /// it: the step the work stands for is the overseer's to do, once the rest it waits for has come.
     Overseer {
         blocks: Vec<String>,
     },
@@ -391,18 +397,13 @@ impl Standing {
             Decision::Paused { .. } => paused(),
             // A run at rest holds its next round while the work is paused, as the pages show it.
             Decision::GoOn { .. } if alone.is_some() => paused(),
-            // What waits for items, or for items and for the overseer, is read as waiting for items, so that the items
-            // not going on are told; what waits for the overseer alone is the overseer's.
-            Decision::Wait { at, on }
-                if !on.is_empty() && on.iter().all(|waited| on_items(waited) || on_overseer(waited)) =>
-            {
-                match on.iter().any(on_items) {
-                    true => Standing::Items { at },
-                    false => Standing::Overseer {
-                        blocks: on.iter().flat_map(overseer_blocks).collect(),
-                    },
-                }
-            }
+            // What waits for the overseer, whatever else it waits for, is the overseer's, which the page says of it as
+            // well (`waits_for_the_overseer`); what waits for items alone is read as waiting for items, so that the
+            // items not going on are told.
+            Decision::Wait { on, .. } if waits_for_the_overseer(&on) => Standing::Overseer {
+                blocks: on.iter().filter_map(overseer_block).collect(),
+            },
+            Decision::Wait { at, on } if !on.is_empty() && on.iter().all(on_items) => Standing::Items { at },
             // A stalled work that its own pause holds is the pauser's to let on.
             Decision::Stalled { .. } if alone.is_some() => paused(),
             Decision::Stalled { .. } => Standing::Still,
@@ -443,13 +444,13 @@ pub fn on_items(waited: &Waited) -> bool {
     }
 }
 
-/// Whether what the work waits for is a block only the overseer writes, which is the source outside the engine that
-/// stands for a step done by hand.
+/// Whether what the work waits for is a block the overseer writes, the source outside the engine that stands for a step
+/// done by hand: one of the makers of the precondition is that source, as the page names it among the givers of what
+/// the work waits for.
 fn on_overseer(waited: &Waited) -> bool {
     match waited {
         Waited::Precondition { by, .. } => {
-            !by.is_empty()
-                && (by.iter()).all(|maker| matches!(maker, Maker::Outside { source } if source == work::OVERSEER))
+            (by.iter()).any(|maker| matches!(maker, Maker::Outside { source } if source == work::OVERSEER))
         }
         Waited::Halt { .. }
         | Waited::Limit { .. }
@@ -465,8 +466,19 @@ fn on_overseer(waited: &Waited) -> bool {
     }
 }
 
-/// The names of what a wait on the overseer waits for: the block of the key, or the named test.
-fn overseer_blocks(waited: &Waited) -> Option<String> {
+/// Whether a work with these waits is the overseer's whatever else it waits for: one of them is a precondition the
+/// overseer writes, and none is made by the owner, whose wait comes first ([`crate::owner`]). The page says it the same
+/// way, naming the overseer among the givers of what the work waits for.
+pub fn waits_for_the_overseer(on: &[Waited]) -> bool {
+    let owners = |waited: &Waited| matches!(waited, Waited::Precondition { by, .. } if by.contains(&Maker::Owner));
+    on.iter().any(on_overseer) && !on.iter().any(owners)
+}
+
+/// The name of what a wait on the overseer waits for: the block of the key, or the named test.
+fn overseer_block(waited: &Waited) -> Option<String> {
+    if !on_overseer(waited) {
+        return None;
+    }
     match waited {
         Waited::Precondition {
             on: Condition::Is { block, .. },
@@ -535,13 +547,18 @@ impl Reader<'_> {
             Standing::Fault(_) => (1, Heed::Fault { work: number }),
             Standing::Still => (1, Heed::Stalled { work: number }),
             Standing::Owner { .. } => (2, Heed::ForAPerson { work: number }),
-            Standing::Overseer { blocks } => (
-                2,
-                Heed::ForTheOverseer {
-                    work: number,
-                    blocks: blocks.clone(),
-                },
-            ),
+            Standing::Overseer { blocks } => {
+                let blocks = blocks.clone();
+                let items = self.items_waited_for(number);
+                (
+                    2,
+                    Heed::ForTheOverseer {
+                        work: number,
+                        blocks,
+                        items,
+                    },
+                )
+            }
             Standing::Items { .. } => {
                 let items = self.not_going_on[&number].clone()?;
                 (3, Heed::ItemsNotGoingOn { work: number, items })
@@ -630,6 +647,19 @@ impl Reader<'_> {
         (self.works[&number].item.depends_on.iter())
             .filter_map(|item| self.of_item.get(item).copied())
             .filter(|on| matches!(self.standing(*on), Standing::Ended(_)))
+    }
+
+    /// The items the work's item depends on whose works have not ended, which it still waits for; an item with no work
+    /// is waited for no more, as for an item that waits for it.
+    fn items_waited_for(&self, number: WorkNumber) -> Vec<ItemNumber> {
+        (self.works[&number].item.depends_on.iter())
+            .filter(|item| {
+                self.of_item
+                    .get(*item)
+                    .is_some_and(|on| !matches!(self.standing(*on), Standing::Ended(_)))
+            })
+            .copied()
+            .collect()
     }
 
     /// When the work came to stand as it does: for a work that ended, the time of the entry its records end at, its

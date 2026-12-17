@@ -12,9 +12,9 @@ use service::{Along, CallReply, Queued, Round, RoundReply, Rounds, Scripted, Too
 use store::{AccountAct, AccountKind, AccountRecord, AccountTaker, ItemChange, Storage, Store, WorkNumber};
 
 use crate::routes::{
-    START, add_item, edit, get_json, greeted, home, levels, not_homes, pass, post, post_as, projects, refused, rooted,
-    running, running_compiled, running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has,
-    trial_script, unscripted,
+    Running, START, add_item, edit, get_json, greeted, home, levels, not_homes, pass, post, post_as, projects, refused,
+    rooted, running, running_compiled, running_compiled_flows, running_flow, running_on, running_scripted, times,
+    trial_dir, trial_flow, trial_has, trial_script, unscripted,
 };
 
 /// The trial item's line once its plan's run reached its limit of returns and called the owner, call 2, five and a half
@@ -300,6 +300,140 @@ async fn a_step_is_a_line_for_the_overseer_until_it_is_handed_to_the_owner_and_t
         }]),
         "{answer}"
     );
+}
+
+/// The engine over the repository's flow `outside` and the trial flow, so that a step waits behind an item that is a work
+/// of an ordinary flow.
+fn running_outside_and_trial() -> Running {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let carriers = Scripted::new(trial_script()).carriers(&projects());
+    let trial = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).expect("the trial flow compiles");
+    running_compiled_flows(
+        Box::new(store),
+        dir,
+        carriers,
+        vec![outside_flow(), trial],
+        levels(),
+        web::items_cache::BOUND_MS,
+    )
+    .0
+}
+
+/// A step of the flow `outside`, added paused, depending on these items.
+fn step(title: &str, on: Value) -> Value {
+    json!({
+        "title": title,
+        "dependsOn": on,
+        "project": "trial",
+        "flow": "outside",
+        "writes": [{ "block": "background", "content": "Make a runner group.", "value": null }],
+    })
+}
+
+// A step that still waits for an item is a line for the overseer that says which item and how its work stands, as the
+// page says it: here the item is a work of an ordinary flow that a person paused for a reason, which the line carries
+// through the route the command line reads, with who paused it. Fails where the step waiting for an item is no line for
+// the overseer, where the item is left out, or where its state is not its work's own, the pause's maker and reason
+// among it.
+#[tokio::test(start_paused = true)]
+async fn a_step_is_given_to_the_overseer_with_the_items_it_still_waits_for_and_how_each_stands() {
+    let running = running_outside_and_trial();
+    let router = &running.router;
+    assert_eq!(
+        add_item(router, &item("Install the engine", json!([]))).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        add_item(router, &step("Make the group", json!([2]))).await.0,
+        StatusCode::OK
+    );
+    let pause = json!({ "kind": "pause", "why": "Wait for the engine to be installed." });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &pause).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(1000).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    let line = standing(&answer)
+        .into_iter()
+        .find(|line| line["kind"] == "forTheOverseer")
+        .unwrap_or_else(|| panic!("the step waiting for an item is no line for the overseer: {answer}"));
+    assert_eq!(line["of"]["item"], json!(4), "{answer}");
+    assert_eq!(line["blocks"], json!(["outside_step"]));
+    let behind = line["behind"].as_array().unwrap();
+    assert_eq!(behind.len(), 1, "{answer}");
+    assert_eq!(behind[0]["of"]["item"], json!(2));
+    assert_eq!(behind[0]["of"]["title"], json!("Install the engine"));
+    let now = &behind[0]["now"];
+    assert_eq!(
+        (&now["kind"], &now["by"], &now["why"]),
+        (
+            &json!("paused"),
+            &json!("owner"),
+            &json!("Wait for the engine to be installed.")
+        ),
+        "{answer}"
+    );
+}
+
+// The cases `waits-overseer.json` holds, which the client's state label is held to as well, are what the engine works out
+// where a flow can make them: a step that waits for the overseer alone, one that waits for it and an item, and one the
+// overseer handed to the owner. Each work's state and what it waits for are those the file gives, and the overseer is
+// given a line for it exactly where the file says it waits for the overseer. Fails where a case's serialised wait or
+// state is not the engine's own, or where the line is given for the owner's step or left out of the others.
+#[tokio::test(start_paused = true)]
+async fn the_steps_a_flow_makes_are_the_cases_the_shared_file_says_and_the_overseer_is_given_those_it_says() {
+    let running = running_outside_and_trial();
+    let router = &running.router;
+    for (title, on) in [
+        ("Make the first group", json!([])),
+        ("Make the second group", json!([2])),
+        ("Make the third group", json!([])),
+    ] {
+        assert_eq!(add_item(router, &step(title, on)).await.0, StatusCode::OK);
+    }
+    let handed = json!({
+        "kind": "write", "block": "outside_step", "content": "The organisation's owner must make it.",
+        "value": "owner", "why": "No one but the organisation's owner may make a runner group.",
+    });
+    assert_eq!(
+        post_as(router, "/api/v1/works/6/acts", &handed, Some("session:overseer"))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(1000).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    let overseers: Vec<Value> = standing(&answer)
+        .into_iter()
+        .filter(|line| line["kind"] == "forTheOverseer")
+        .map(|line| line["of"]["work"].clone())
+        .collect();
+    let cases: Vec<Value> = serde_json::from_str(include_str!("../../waits-overseer.json")).unwrap();
+    for (name, work) in [
+        ("the overseer alone", 2),
+        ("the overseer and the items the work depends on", 4),
+        ("the owner alone", 6),
+    ] {
+        let case = cases
+            .iter()
+            .find(|case| case["name"] == name)
+            .unwrap_or_else(|| panic!("the file has no case {name}"));
+        let summary = get_json(router, &format!("/api/v1/works/{work}")).await["summary"].clone();
+        assert_eq!(summary["state"], case["state"], "{name}: {summary}");
+        assert_eq!(summary["now"], case["now"], "{name}");
+        assert_eq!(
+            summary["waits"].as_array().cloned().unwrap_or_default(),
+            case["waits"].as_array().cloned().unwrap_or_default(),
+            "{name}"
+        );
+        assert_eq!(
+            overseers.contains(&json!(work)),
+            case["overseer"] == json!(true),
+            "{name}: {answer}"
+        );
+    }
 }
 
 // A work the owner paused and said no reason for, and slots free while items could be let on, stand to be handled, each

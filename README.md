@@ -93,7 +93,8 @@ wf-agents runs coding agents through a defined flow.
   says each question's remark, and `wf-agents wait` names the questions whose latest version has none. A project's
   architect asks the overseer, the session outside the engine that does what no act can, with its act `tell`;
   `wf-agents wait` names each project whose architect asked what the overseer has not answered, and each work on the
-  flow `outside` that waits for the overseer's `outside_step` alone (the overseer writes it with `wf-agents write`),
+  flow `outside` that waits for the overseer's `outside_step`, with the items it still waits for (the overseer writes
+  it with `wf-agents write`),
   `wf-agents overseer-messages <project>` reads the messages between the two, each cut at 2,000 characters unless given
   `--whole`, and `wf-agents tell <project> --after <message> --text <words>` says the overseer's words to the
   architect as having read up to that message. They read the

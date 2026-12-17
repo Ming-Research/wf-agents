@@ -3,7 +3,7 @@
 //! work. The driver knows no flow by its name: what holds the work and who is waited for is read from the flow's files.
 
 use decide::Maker;
-use driver::attention::{Heed, NotGoingOn, Stuck};
+use driver::attention::Heed;
 use driver::owner::{Ends, Waiting};
 use driver::{DEPENDENCIES, MERGED};
 use engine::Refused;
@@ -74,8 +74,8 @@ fn a_step_ends_once_its_dependencies_have_merged_and_the_overseer_wrote_that_it_
     let (_, w) = h.add(new_item("step", &[a], "outside"));
     h.let_on(wa);
     h.let_on(w);
-    // While the item it depends on has not merged the work waits for it and for the overseer, and is no line for the
-    // overseer: what it waits for is the item first.
+    // While the item it depends on has not merged the work waits for it and for the overseer, and is a line for the
+    // overseer that names the item.
     let (at, on) = waited(&h, w);
     assert_eq!(at, "D2");
     assert!(on.contains(&Waited::Precondition {
@@ -90,7 +90,14 @@ fn a_step_ends_once_its_dependencies_have_merged_and_the_overseer_wrote_that_it_
         by: vec![overseer()],
     }));
     assert_eq!(owner_waits(&h, w), vec![]);
-    assert_eq!(heeds(&h, w), vec![]);
+    assert_eq!(
+        heeds(&h, w),
+        vec![Heed::ForTheOverseer {
+            work: w,
+            blocks: vec!["outside_step".to_string()],
+            items: vec![a],
+        }]
+    );
     // The overseer writes it before the item has merged: the work still waits, for the item alone.
     write(&mut h, w, "outside_step", "done");
     let (_, on) = waited(&h, w);
@@ -111,17 +118,27 @@ fn a_step_ends_once_its_dependencies_have_merged_and_the_overseer_wrote_that_it_
     assert_eq!(h.decision(w), Decision::Ended(End::Merged));
 }
 
-/// What the overseer is told, and what the owner is not.
-// Fails where a work that waits for the overseer alone is the owner's to answer, where the overseer is told of a work
-// that still waits for an item, or where it is not told of one that waits for it alone.
+/// What the overseer is told, and what the owner is not: the step with the items it still waits for, and with none once
+/// they have merged.
+// Fails where a work that waits for the overseer alone is the owner's to answer, where the overseer is told of a step
+// that still waits for an item with no line, or with the item left out, or where it is not told of one that waits for
+// it alone.
 #[test]
-fn a_step_that_waits_for_the_overseer_alone_is_the_overseers_and_never_the_owners() {
+fn a_step_that_waits_for_the_overseer_is_the_overseers_with_the_items_it_still_waits_for_and_never_the_owners() {
     let mut h = harness();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, w) = h.add(new_item("step", &[a], "outside"));
     h.let_on(wa);
     h.let_on(w);
-    assert_eq!(heeds(&h, w), vec![], "it waits for the item as well");
+    assert_eq!(
+        heeds(&h, w),
+        vec![Heed::ForTheOverseer {
+            work: w,
+            blocks: vec!["outside_step".to_string()],
+            items: vec![a],
+        }],
+        "it waits for the item as well"
+    );
     h.through(wa);
     let (at, on) = waited(&h, w);
     assert_eq!(
@@ -140,8 +157,67 @@ fn a_step_that_waits_for_the_overseer_alone_is_the_overseers_and_never_the_owner
         vec![Heed::ForTheOverseer {
             work: w,
             blocks: vec!["outside_step".to_string()],
+            items: vec![],
         }]
     );
+}
+
+// Fails where a step whose item is paused with every work going on, together, is left out of what the overseer is told,
+// as the engine's pause stands as going on to the planner.
+#[test]
+fn a_step_behind_an_item_paused_together_with_the_works_going_on_is_told_to_the_overseer_with_it() {
+    let mut h = harness();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (_, w) = h.add(new_item("step", &[a], "outside"));
+    h.let_on(wa);
+    h.let_on(w);
+    h.pause_all();
+    assert_eq!(
+        heeds(&h, w),
+        vec![Heed::ForTheOverseer {
+            work: w,
+            blocks: vec!["outside_step".to_string()],
+            items: vec![a],
+        }]
+    );
+}
+
+// The rule that gives the overseer a step is the page's reading of what the work waits for, taken of the whole list: any
+// precondition with the overseer among its makers, and none the owner makes. The walk gives a slot or a turn only where
+// the work waits for nothing else, so no work waits for the overseer and for them at once, and the lists here are those
+// a flow can make: a block the overseer or a cell writes, one the owner writes too, and the items alone. Fails where a
+// precondition made by the overseer among other makers is left to the owner or to the items, where one the owner
+// also makes is given to the overseer first, or where items alone are the overseer's.
+#[test]
+fn the_whole_wait_list_is_the_overseers_where_any_precondition_is_its_to_make_and_none_the_owners() {
+    let step = |by: Vec<Maker>| Waited::Precondition { on: step_done(), by };
+    let cell = Maker::Cell { cell: "D1".into() };
+    assert!(driver::attention::waits_for_the_overseer(&[step(vec![overseer()])]));
+    assert!(
+        driver::attention::waits_for_the_overseer(&[step(vec![cell, overseer()])]),
+        "the overseer is one of the makers"
+    );
+    assert!(
+        !driver::attention::waits_for_the_overseer(&[step(vec![overseer(), Maker::Owner])]),
+        "the owner's wait comes first"
+    );
+    let items = Waited::Precondition {
+        on: decide::Condition::Is {
+            block: "dependencies".into(),
+            value: "merged".to_string(),
+        },
+        by: vec![Maker::Outside {
+            source: DEPENDENCIES.to_string(),
+        }],
+    };
+    assert!(
+        !driver::attention::waits_for_the_overseer(std::slice::from_ref(&items)),
+        "items alone are not the overseer's"
+    );
+    assert!(driver::attention::waits_for_the_overseer(&[
+        items,
+        step(vec![overseer()])
+    ]));
 }
 
 /// What the overseer cannot do is handed to the owner, who ends it.
@@ -242,22 +318,20 @@ fn a_person_writes_the_overseers_block_but_not_after_the_work_merged_nor_with_an
     );
 }
 
-// Fails where a step waiting for an item that is not going on, and for the overseer, reads as going on, so that the
-// item not going on is told to no one.
+// Fails where a step waiting for an item that is not going on, and for the overseer, is told as waiting for the item
+// alone, so that the overseer is left to guess it is theirs, or is told twice.
 #[test]
-fn a_step_that_waits_for_an_item_not_going_on_is_told_as_waiting_for_it() {
+fn a_step_that_waits_for_an_item_not_going_on_is_the_overseers_and_told_once() {
     let mut h = harness();
     let (a, _) = h.add(new_item("a", &[], "short"));
     let (_, w) = h.add(new_item("step", &[a], "outside"));
     h.let_on(w);
     assert_eq!(
         heeds(&h, w),
-        vec![Heed::ItemsNotGoingOn {
+        vec![Heed::ForTheOverseer {
             work: w,
-            items: vec![NotGoingOn {
-                item: a,
-                why: Stuck::Paused,
-            }],
+            blocks: vec!["outside_step".to_string()],
+            items: vec![a],
         }]
     );
 }
@@ -276,6 +350,7 @@ fn an_item_waiting_for_a_step_that_waits_for_the_overseer_is_not_told_as_waiting
         vec![Heed::ForTheOverseer {
             work: ws,
             blocks: vec!["outside_step".to_string()],
+            items: vec![],
         }]
     );
     assert_eq!(heeds(&h, wb), vec![]);

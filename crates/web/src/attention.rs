@@ -195,9 +195,15 @@ pub enum Line {
     Broken { of: Of, since: u64, now: Now },
     /// The work is stalled: no cell will write what it waits for, and nothing pauses it.
     Stalled { of: Of, since: u64, now: Now },
-    /// The work waits for the overseer, a session outside the engine, to write these blocks: the step it stands for is
-    /// the overseer's to do, and the items it depends on have merged or been cancelled.
-    ForTheOverseer { of: Of, since: u64, blocks: Vec<String> },
+    /// The work waits for the overseer, a session outside the engine, to write these blocks, whatever else it waits
+    /// for: the step it stands for is the overseer's to do. `behind` are the items it depends on that have not merged
+    /// or been cancelled, each with how its work stands, none once the step is the overseer's alone.
+    ForTheOverseer {
+        of: Of,
+        since: u64,
+        blocks: Vec<String>,
+        behind: Vec<Behind>,
+    },
     /// The work waits on the owner, for each of these, as the page counts them: since it came to as its records read
     /// it, else since the wait every work shares began where it waits in that, else since the last thing that happened
     /// to it.
@@ -311,6 +317,14 @@ pub struct Of {
     pub work: u64,
     pub item: u64,
     pub title: String,
+}
+
+/// An item a work waits for, with how its work stands as the page says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Behind {
+    pub of: Of,
+    pub now: Now,
 }
 
 /// An item that stands at a root: whether its work has ended, and since when it has stood there.
@@ -677,11 +691,14 @@ impl Line {
             | Line::Stalled { .. }
             | Line::Unexplained { .. }
             | Line::Ended { .. } => {}
-            Line::ForTheOverseer { blocks, .. } => {
+            // Whether the step is the overseer's alone is what the overseer acts on: how the items it waits for stand, and
+            // which of them have merged short of the last, is the engine's own progress.
+            Line::ForTheOverseer { blocks, behind, .. } => {
                 hash.num(blocks.len() as u64);
                 for block in blocks {
                     hash.text(block);
                 }
+                hash.num(u64::from(behind.is_empty()));
             }
             Line::ForAPerson { waits, .. } => {
                 hash.num(waits.len() as u64);
@@ -1062,12 +1079,27 @@ pub(crate) fn gather(
             Heed::ForAPerson { work } => {
                 owner_since.insert(work.0, since);
             }
-            Heed::ForTheOverseer { work, blocks } => {
+            Heed::ForTheOverseer { work, blocks, items } => {
                 let item = item_of(&by_work, work.0)?;
+                let behind = (items.iter())
+                    .map(|on| {
+                        let waited = by_item.get(&on.0).copied().ok_or_else(|| {
+                            Failed::Broken(Broken(format!(
+                                "there is no item {on}, which item {waiting} waits for",
+                                waiting = store::ItemNumber(item.number)
+                            )))
+                        })?;
+                        Ok(Behind {
+                            of: of_item(waited),
+                            now: waited.work.now.clone(),
+                        })
+                    })
+                    .collect::<Result<_, Failed>>()?;
                 let line = Line::ForTheOverseer {
                     of: of_item(item),
                     since: since.0,
                     blocks,
+                    behind,
                 };
                 things.push(thing(line, 2, work.0));
             }
@@ -2586,6 +2618,13 @@ mod tests {
         Now::Merged { time: Some(time) }
     }
 
+    fn behind(item: u64, title: &str, now: Now) -> Behind {
+        Behind {
+            of: of(item, title),
+            now,
+        }
+    }
+
     fn outage(taken: u32, why: &str, until: Until, failure: Failure) -> Outage {
         Outage {
             service: Service::Agents,
@@ -3100,16 +3139,19 @@ mod tests {
                     of: of(3, "Make the group"),
                     since: 100,
                     blocks: vec!["outside_step".to_string()],
+                    behind: vec![behind(2, "Build it", merged(2))],
                 },
                 Some(Line::ForTheOverseer {
                     of: of(3, "Made the group"),
                     since: 100,
                     blocks: vec!["outside_step".to_string()],
+                    behind: vec![behind(2, "Built it", merged(3))],
                 }),
                 Line::ForTheOverseer {
                     of: of(3, "Make the group"),
                     since: 100,
                     blocks: vec!["outside_step".to_string(), "other_step".to_string()],
+                    behind: vec![behind(2, "Build it", merged(2))],
                 },
             ),
         ]
@@ -3140,6 +3182,26 @@ mod tests {
             }
             assert_ne!(line.fingerprint(), acted.fingerprint(), "{name}: what is acted on");
         }
+    }
+
+    // A step for the overseer that waits behind several items is the same thing to the architect while one of them merges,
+    // and a new one when the last has, which is when the overseer has the step to do. Fails where the fingerprint hashes
+    // the items waited for, which gives the overseer the step again at each merge, and where it leaves out whether any
+    // is left, which hides the moment the step is the overseer's alone.
+    #[test]
+    fn the_fingerprint_of_a_step_for_the_overseer_changes_when_the_last_item_it_waits_behind_has_merged_and_not_before()
+    {
+        let step = |behind: Vec<Behind>| Line::ForTheOverseer {
+            of: of(3, "Make the group"),
+            since: 100,
+            blocks: vec!["outside_step".to_string()],
+            behind,
+        };
+        let two = step(vec![behind(1, "One", merged(1)), behind(2, "Two", merged(2))]);
+        let one = step(vec![behind(2, "Two", merged(2))]);
+        let none = step(Vec::new());
+        assert_eq!(two.fingerprint(), one.fingerprint(), "one of two merged");
+        assert_ne!(one.fingerprint(), none.fingerprint(), "the last merged");
     }
 
     // An outage that stands while the engine takes one more check of the outside, which moves the time of the check,
