@@ -3,9 +3,9 @@
 #
 # The engine works out, as each of its calls that keeps something ends, what the architect watches of the project's
 # other works and its main. It keeps the entries with the call that caused them. A reopening after the project
-# fills can share a pending slot notice for the same candidates and no more usable slots. If a round has received
-# the notice, the engine keeps the reopening with it across restarts and writes a follow-up with acknowledgment
-# if the opportunity still stands.
+# fills can share a pending slot notice for no candidate its last notice lacked and no more usable slots. If a round
+# has received the notice, the engine keeps the reopening with it across restarts and writes a follow-up with
+# acknowledgment if the opportunity still stands.
 # Only written entries count toward the batch, whose wait starts when its earliest entry is written.
 #
 # The next call tells the architect about nightly readings and observations added between calls. On startup the

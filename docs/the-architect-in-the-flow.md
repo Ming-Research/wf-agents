@@ -278,13 +278,14 @@ acts, such as the conditions of someone else's pause being met or a work the eng
 At startup it writes changes caused by the startup, such as a pause for a refused look or a newly installed flow
 revealing a stuck work.
 
-The engine writes a notice when a slot becomes available to eligible candidates. It also writes a notice if the
-list or its release conditions change while a slot is free, or if more candidates can use the free slots. This
-includes capacity returning to an earlier level while a slot stayed free. After the project fills, a reopening
-with the same candidates and no more usable slots shares the pending notice. If a round already received that
-notice, the engine records the reopening with it across restarts. It writes one follow-up at acknowledgment if the
-opportunity still stands. A newer notice supersedes the deferred opening. The follow-up counts toward a batch from
-the time it is written. The architect checks current slots and candidates before acting.
+The engine writes a notice when a slot becomes available to eligible candidates after the project was full, or when a
+candidate the last notice lacked appears while a slot is free: a new item, or the same item under a new pause. More
+usable slots, a lost candidate, and a candidate the last notice held that is lost and back write none, since the
+architect has nothing new to let on. After the project fills, a reopening with no such candidate and no more usable
+slots shares the pending notice. If a round already received that notice, the engine records the reopening with it
+across restarts. It writes one follow-up at acknowledgment if the opportunity still stands. A newer notice supersedes
+the deferred opening. The follow-up counts toward a batch from the time it is written. The architect checks current
+slots and candidates before acting.
 
 | What happened | What K1 does |
 | --- | --- |

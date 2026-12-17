@@ -57,5 +57,9 @@ K1 gathers only what happened, for twenty entries or ten minutes, and runs at on
 - rejected: an agent proposed that the overseer mark the words to be dealt with at once, and only marked words run K1 at once; the architect rejected it for the owner, because it adds a switch, and words the overseer forgets to mark wait ten minutes again.
 
 ### decision a-slot-reopening-awaits-acknowledgment
-A reopening from full for the same candidates and no more usable slots stays with its delivered, pending notice across restarts and is told once at acknowledgment if still actionable.
+A reopening from full with no candidate its last notice lacked and no more usable slots stays with its delivered, pending notice across restarts and is told once at acknowledgment if still actionable.
 - rejected: an agent proposed writing the follow-up as soon as the slot reopens; the architect rejected it for the owner, because the slot could already be taken when that entry is delivered.
+
+### decision a-slot-notice-tells-a-new-chance-to-let-on
+A slot notice is written when the project reopens from full or a candidate its last notice lacked appears while room remains; more usable slots, or a lost or returning told candidate, write none.
+- replaced: Writing a notice for each rise in usable slots and each difference of the candidate list while room remained was on main; the architect changed it for the owner, because each repeat with the same candidates cost the architect a round to find nothing to do.

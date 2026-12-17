@@ -20,11 +20,12 @@
 //! ([`Driver::open_watch`], [`Driver::close_watch`]), keeping its entries and the facts that caused them together.
 //! Nightly readings and engine observations added outside those calls are told by the next call that keeps something.
 //!
-//! A pending slot notice covers a reopening after the project fills for the same candidates and no more usable
-//! slots. If a round has received the notice, the driver keeps the reopening with that version across restarts and
-//! writes a follow-up with acknowledgment if the opportunity still stands. A changed list or an increase in usable
-//! slots while room remains earns a new notice, even if capacity only returns to an earlier level. The batch wait
-//! counts from the first new entry's write.
+//! A notice of a free slot is written where the project has room again after it was full, or where a candidate its
+//! last notice lacked appears while room remains: an item, or the same item under a new pause. More usable slots, a
+//! lost candidate, and a candidate its last notice held that is lost and back earn none. A pending slot notice covers
+//! a reopening after the project fills with no such candidate and no more usable slots. If a round has received the
+//! notice, the driver keeps the reopening with that version across restarts and writes a follow-up with acknowledgment
+//! if the opportunity still stands. The batch wait counts from the first new entry's write.
 //!
 //! What costs more than the rest to work out is worked out again only where what it is read from changed: what is kept
 //! of a work, only where the work's revision changed ([`Driver::revision`]); whether main is red, only where a work of
@@ -199,6 +200,14 @@ pub struct SlotOpening {
     usable: usize,
 }
 
+impl SlotOpening {
+    /// Whether a candidate is among these that `known` lacks: an item, or the same item under another pause or other
+    /// conditions of release, which is compared whole.
+    fn adds_to(&self, known: &[SlotCandidate]) -> bool {
+        self.candidates.iter().any(|candidate| !known.contains(candidate))
+    }
+}
+
 /// A question to the owner that stands unanswered: of the item's work, under its name, at its latest version, by the
 /// place of the entry that asked it, and whether it is the question in which its cell asks how its work is to be split.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -322,8 +331,9 @@ pub enum Happened {
 /// since a time `before` did not hold; an item ended, or ended otherwise than before; a pause over, a pause of the
 /// engine, a work waiting at a limit, a work stuck, a question at a version, an observation of the engine's, a round
 /// past its lines and an item of another project cancelled that `before` did not hold; each observation past those
-/// `before` counted; and room for more candidates or a change in the candidates when there is room. What else `before`
-/// holds and `now` does not, such as a question answered, an item reopened or a slot taken, is no entry.
+/// `before` counted; and a slot free where none was, or a candidate `before` did not hold while there is room. What
+/// else `before` holds and `now` does not, such as a question answered, an item reopened or a slot taken, and more
+/// usable slots or a candidate gone while there is room, is no entry.
 pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
     let mut found = Vec::new();
     match (before.main_red, now.main_red) {
@@ -394,9 +404,7 @@ pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
             });
         }
     }
-    if now.slots.usable > 0
-        && (now.slots.usable > before.slots.usable || now.slots.candidates != before.slots.candidates)
-    {
+    if now.slots.usable > 0 && (before.slots.usable == 0 || now.slots.adds_to(&before.slots.candidates)) {
         found.push(Happened::SlotFree(now.slots.clone()));
     }
     found
@@ -1993,8 +2001,11 @@ fn wait_queue_boundary(held: &Held, block: &BlockId, include_open: bool) -> Seq 
         .unwrap_or_default()
 }
 
-/// Coalesce openings while the previous notice is pending. A given notice can already have prompted a look, so
-/// keep the later opening with it until acknowledgment. A newer written notice replaces the old one and its follow-up.
+/// Whether a notice of a free slot is due. The architect is told of a candidate its last notice lacked, and of a
+/// project that was full and has room again; a rise in usable slots, a candidate gone, or one its last notice held,
+/// lost and back, tells it nothing new. While the previous notice is pending, a reopening from full with no such
+/// candidate and no more usable slots is coalesced into it: a given notice can already have prompted a look, so the
+/// later opening is kept with it until acknowledgment. A newer written notice replaces the old one and its follow-up.
 fn slot_notice_due(
     notices: &mut BTreeMap<WorkNumber, Option<SlotNotice>>,
     store: &mut dyn Storage,
@@ -2021,9 +2032,11 @@ fn slot_notice_due(
     if records.written_at(block, last.version).is_none() {
         return Ok(changed);
     }
-    let same = last.candidates == now.candidates;
+    let news = now.adds_to(&last.candidates);
+    // A project with no candidate before it was not full: it had nothing to let on.
+    let from_full = changed_from.is_some_and(|before| before.usable == 0 && !before.candidates.is_empty());
     if wait_queue_boundary(held, block, false) >= last.version {
-        if changed || (last.deferred && same && now.usable > 0) {
+        if (changed && (from_full || news)) || (last.deferred && !news && now.usable > 0) {
             return Ok(true);
         }
         if last.deferred {
@@ -2032,11 +2045,14 @@ fn slot_notice_due(
         }
         return Ok(false);
     }
-    let Some(before) = changed_from else {
+    if changed_from.is_none() {
         return Ok(false);
-    };
-    if before.usable > 0 || !same || now.usable > last.usable {
+    }
+    if news || (from_full && now.usable > last.usable) {
         return Ok(true);
+    }
+    if !from_full {
+        return Ok(false);
     }
     if !last.deferred
         && held.flow.flow.cells().iter().any(|cell| {

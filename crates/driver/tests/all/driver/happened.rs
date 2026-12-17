@@ -2480,9 +2480,10 @@ fn a_slot_notice_in_a_retired_datum_does_not_cover_a_new_opening() {
     );
 }
 
-// The new notices supersede the old follow-up even if the original candidates return before acknowledgment.
+// A new notice supersedes the old follow-up: the old notice is the only one acknowledged, and the candidates returning
+// to the old notice's list does not bring the old follow-up back.
 #[test]
-fn new_slot_notices_supersede_a_deferred_opening_even_when_the_candidates_return() {
+fn a_new_slot_notice_supersedes_a_deferred_opening() {
     let (mut h, ours, busy) = busy_slot(Db::new());
     let call = frees_the_slot(&mut h, busy);
     deliver_slot_entries(&mut h, ours);
@@ -2497,11 +2498,14 @@ fn new_slot_notices_supersede_a_deferred_opening_even_when_the_candidates_return
 
     let top = h.d().work(ours).unwrap().head.item;
     let (extra, _) = h.add(under(top, "another candidate", "plain"));
-    assert_eq!(slot_entries(&h, ours).len(), 2);
-    h.changes_by(vec![(extra, Asked::Cancel)], "It is no longer needed.", &Actor::Owner);
     let changed = slot_entries(&h, ours);
-    assert_eq!(changed.len(), 3, "each candidate change writes a notice");
-    assert_eq!(changed.last(), before.first(), "the original list returned");
+    assert_eq!(changed.len(), 2, "the new candidate writes a notice");
+    h.changes_by(vec![(extra, Asked::Cancel)], "It is no longer needed.", &Actor::Owner);
+    assert_eq!(
+        slot_entries(&h, ours),
+        changed,
+        "the list is the old one again and writes no notice"
+    );
 
     stop_with_the_works_going_on(&mut h);
     h.reopen_with_the_works_going_on();
@@ -2512,6 +2516,121 @@ fn new_slot_notices_supersede_a_deferred_opening_even_when_the_candidates_return
     let consumed = decide::view::consumed_version(&stored.records, &cell.as_str().into(), &block("happened"));
     assert_eq!(consumed, Some(old_notice), "only the old notice was acknowledged");
     assert_eq!(slot_entries(&h, ours), changed, "the old follow-up was superseded");
+}
+
+// A candidate the last notice held, lost while the slot stays free and back, gives the architect nothing new. Fails
+// where the loss or the return writes a notice.
+#[test]
+fn a_told_candidate_lost_and_back_writes_no_second_notice() {
+    let mut h = harness(2);
+    let (top, ours, by) = architect(&mut h);
+    let (blocker, blocking) = h.add_by(under(top, "blocker", "plain"), &by);
+    h.let_on(blocking);
+    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
+    h.let_on(busy);
+    h.add_by(under(top, "first", "plain"), &by);
+    let (second, _) = h.add_by(under(top, "second", "plain"), &by);
+    h.through(busy);
+    let told = slot_entries(&h, ours);
+    assert_eq!(told.len(), 1);
+
+    h.changes_by(
+        vec![(second, Asked::Item(store::ItemChange::DependsOn(blocker)))],
+        "It waits for the blocker.",
+        &Actor::Owner,
+    );
+    assert_eq!(slot_entries(&h, ours), told, "a candidate gone is no notice");
+    h.changes_by(
+        vec![(second, Asked::Item(store::ItemChange::NoLongerDependsOn(blocker)))],
+        "It no longer waits for the blocker.",
+        &Actor::Owner,
+    );
+    assert_eq!(
+        slot_entries(&h, ours),
+        told,
+        "a candidate the notice held, back, is no notice"
+    );
+}
+
+/// A project of two slots, one held by a running blocker, and one candidate besides `others` more: the architect is
+/// told, and acknowledges. Then the candidate depends on the blocker, which it is no candidate for, and no longer does.
+fn lost_and_back_after_acknowledgment(others: usize) {
+    let mut h = H::with_slots(vec![project_architect(true), plain()], 2);
+    let (top, ours) = start_architect(&mut h);
+    let (blocker, blocking) = h.add(under(top, "blocker", "plain"));
+    h.let_on(blocking);
+    let (candidate, _) = h.add(under(top, "candidate", "plain"));
+    for n in 0..others {
+        h.add(under(top, &format!("other candidate {n}"), "plain"));
+    }
+    deliver_slot_entries(&mut h, ours);
+    deals_with_everything(&mut h, ours);
+    let told = slot_entries(&h, ours);
+    assert!(!told.is_empty(), "the architect was told");
+
+    h.changes_by(
+        vec![(candidate, Asked::Item(store::ItemChange::DependsOn(blocker)))],
+        "It waits for the blocker.",
+        &Actor::Owner,
+    );
+    assert_eq!(slot_entries(&h, ours), told, "a candidate gone is no notice");
+    h.changes_by(
+        vec![(candidate, Asked::Item(store::ItemChange::NoLongerDependsOn(blocker)))],
+        "It no longer waits for the blocker.",
+        &Actor::Owner,
+    );
+    assert_eq!(
+        slot_entries(&h, ours),
+        told,
+        "a candidate the acknowledged notice held, back, is no notice"
+    );
+}
+
+// The notice is acknowledged, and one of two candidates it held is lost and back: nothing is new. Fails where an
+// acknowledged notice lets any change of the list write.
+#[test]
+fn a_candidate_of_an_acknowledged_notice_lost_and_back_writes_no_notice() {
+    lost_and_back_after_acknowledgment(1);
+}
+
+// The only candidate of an acknowledged notice is lost and back: the project had nothing to let on, which is not full.
+// Fails where a project with no candidate before it is read as full.
+#[test]
+fn the_only_candidate_of_an_acknowledged_notice_lost_and_back_writes_no_notice() {
+    lost_and_back_after_acknowledgment(0);
+}
+
+// While the project is full a candidate of the pending notice is lost. The reopening has no candidate the notice
+// lacked and no more usable slots, so it stays with the pending notice and is told once at acknowledgment. Fails
+// where the reopening writes a notice of its own.
+#[test]
+fn a_candidate_lost_while_full_leaves_the_reopening_to_the_pending_notice() {
+    let (mut h, ours, busy) = busy_slot(Db::new());
+    let top = h.d().work(ours).unwrap().head.item;
+    let (extra, _) = h.add(under(top, "another candidate", "plain"));
+    let call = frees_the_slot(&mut h, busy);
+    deliver_slot_entries(&mut h, ours);
+    assert_eq!(slot_entries(&h, ours).len(), 1);
+
+    h.answer(busy, call);
+    assert_eq!(h.d().slots()[PROJECT].taken, 1);
+    h.changes_by(vec![(extra, Asked::Cancel)], "It is no longer needed.", &Actor::Owner);
+    let next = frees_the_slot(&mut h, busy);
+    assert_eq!(
+        slot_entries(&h, ours).len(),
+        1,
+        "the reopening shares the pending notice"
+    );
+    h.answer(busy, next);
+    h.through(busy);
+    assert_eq!(slot_entries(&h, ours).len(), 1, "the first notice is still pending");
+
+    deals_with_everything(&mut h, ours);
+    assert_eq!(
+        slot_entries(&h, ours).len(),
+        2,
+        "the follow-up is told at acknowledgment"
+    );
 }
 
 #[test]
@@ -2564,8 +2683,10 @@ fn acknowledging_the_old_slot_notice_while_full_leaves_the_next_opening_to_be_to
     assert_eq!(slot_entries(&h, ours).len(), 2, "the next opening is told");
 }
 
+// More usable slots with the same candidates give the architect nothing new to let on, so no notice is written for
+// them, while another is pending. Fails where the rise from one to two slots writes a notice.
 #[test]
-fn usable_slots_increasing_without_filling_the_project_are_told_while_a_notice_is_pending() {
+fn usable_slots_increasing_without_filling_the_project_tell_nothing() {
     let mut h = H::with_slots(vec![project_architect(true), plain()], 1);
     let (top, ours) = start_architect(&mut h);
     h.add(under(top, "first", "plain"));
@@ -2579,8 +2700,8 @@ fn usable_slots_increasing_without_filling_the_project_are_told_while_a_notice_i
     h.set_slots(2);
     assert_eq!(
         slot_entries(&h, ours).len(),
-        before + 1,
-        "the project can again use two slots"
+        before,
+        "the project can again use two slots, for the candidates it was told of"
     );
 }
 
@@ -2665,7 +2786,7 @@ fn a_run_waiting_for_a_lost_look_result_has_not_received_the_slot_notice() {
 
 #[test]
 fn an_unsaved_slot_notice_does_not_attach_to_an_earlier_project_entry() {
-    let mut h = harness(1);
+    let mut h = harness(0);
     let (top, ours, by) = architect(&mut h);
     let (first, _) = h.add_by(under(top, "first", "plain"), &by);
     h.add_by(under(top, "second", "plain"), &by);
@@ -2684,7 +2805,7 @@ fn an_unsaved_slot_notice_does_not_attach_to_an_earlier_project_entry() {
     let before = told(&h, ours);
     assert_eq!(before.len(), 1, "only the cancel is recorded");
     h.arm(Plan::Diverge { n: 1 });
-    h.set_slots(2);
+    h.set_slots(1);
     assert!(h.failed(), "the store refused the slot notice write");
     assert_eq!(told(&h, ours), before);
     assert!(
@@ -2731,7 +2852,7 @@ fn changing_a_candidate_behind_the_first_is_told_while_the_slot_stays_free() {
 }
 
 #[test]
-fn more_candidates_or_more_usable_slots_are_told_while_a_slot_stays_free() {
+fn a_new_candidate_is_told_but_more_usable_slots_are_not() {
     let mut h = harness(1);
     let (top, ours, by) = architect(&mut h);
     let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
@@ -2743,9 +2864,9 @@ fn more_candidates_or_more_usable_slots_are_told_while_a_slot_stays_free() {
     h.add(under(top, "second", "plain"));
     assert_eq!(slot_entries(&h, ours).len(), 2, "the candidate list grew");
     h.set_slots(2);
-    assert_eq!(slot_entries(&h, ours).len(), 3, "two candidates could use the slots");
+    assert_eq!(slot_entries(&h, ours).len(), 2, "the two candidates were told of");
     h.set_slots(3);
-    assert_eq!(slot_entries(&h, ours).len(), 3, "both candidates already had a slot");
+    assert_eq!(slot_entries(&h, ours).len(), 2, "more slots tell nothing new");
 }
 
 #[test]

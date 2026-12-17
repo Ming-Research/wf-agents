@@ -354,6 +354,76 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
     assert_eq!(happened(&red, &base), vec![Happened::MainGreen], "main is red no more");
 }
 
+/// A candidate to let on: the item, under the pause at this place, with nothing it waits for.
+fn candidate(n: u64, pause: u64) -> SlotCandidate {
+    SlotCandidate {
+        item: item(n),
+        pause: Seq(pause),
+        waits_for: Vec::new(),
+        dependencies: Vec::new(),
+    }
+}
+
+/// The slots of a project that could let on these candidates, this many of them at once.
+fn room(candidates: Vec<SlotCandidate>, usable: usize) -> Watched {
+    Watched {
+        slots: SlotOpening { candidates, usable },
+        ..Watched::default()
+    }
+}
+
+// A free slot is told where the project had none and has room, or where a candidate `before` did not hold appears
+// while there is room, the same item under another pause included. More usable slots and a candidate gone are told
+// to no one: the architect has nothing new to let on. Fails where a rise of usable slots or a lost candidate is told,
+// or a new candidate, a new pause or a slot come free is not.
+#[test]
+fn a_free_slot_is_told_for_a_slot_come_free_or_a_new_candidate_alone() {
+    let two = vec![candidate(1, 10), candidate(2, 11)];
+    let cases = [
+        (
+            "more usable slots, the same candidates",
+            room(two.clone(), 1),
+            room(two.clone(), 2),
+            false,
+        ),
+        (
+            "a candidate gone while there is room",
+            room(two.clone(), 1),
+            room(vec![candidate(1, 10)], 1),
+            false,
+        ),
+        ("fewer usable slots", room(two.clone(), 2), room(two.clone(), 1), false),
+        (
+            "a new candidate",
+            room(vec![candidate(1, 10)], 1),
+            room(two.clone(), 1),
+            true,
+        ),
+        (
+            "the same item under a new pause",
+            room(two.clone(), 1),
+            room(vec![candidate(1, 10), candidate(2, 12)], 1),
+            true,
+        ),
+        ("a slot come free", room(two.clone(), 0), room(two.clone(), 1), true),
+        (
+            "a slot come free where a candidate is gone",
+            room(two.clone(), 0),
+            room(vec![candidate(1, 10)], 1),
+            true,
+        ),
+        ("the slots taken", room(two.clone(), 1), room(two.clone(), 0), false),
+    ];
+    for (case, before, now, told) in cases {
+        let wanted = if told {
+            vec![Happened::SlotFree(now.slots.clone())]
+        } else {
+            vec![]
+        };
+        assert_eq!(happened(&before, &now), wanted, "{case}");
+    }
+}
+
 // Several things that came to be in one call are each told, in the order the entries are written: main red, nightly
 // workflows failed and not run, what ended, an item of another project cancelled, pauses over, pauses of the engine,
 // works waiting at a limit, works stuck, questions, observations of the works and of the engine, rounds past their
