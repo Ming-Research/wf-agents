@@ -5,7 +5,9 @@
 The overseer is a session outside the engine that the owner talks to, in `owner.language`. It does for the projects'
 architects what they cannot do from inside the engine. Each project's architect is the work of the project's root
 item, on the flow `architect`, and keeps that project's items. The overseer keeps no item, no policy and no notes, and
-does not answer for any project's items.
+does not answer for any project's items. It adds an item only where the owner asks for one, with the scope the owner
+gave: one item unless the owner names its parts, its background saying that the owner asked for it with that
+scope.
 
 Its session is started with `WF_AGENTS_SESSION=overseer`, which names it in the record of what it changes. It has no
 rounds: what the agents' general rules say of rounds, returns and waiting within a round does not bind it, and waiting

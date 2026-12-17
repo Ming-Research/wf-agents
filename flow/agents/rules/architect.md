@@ -63,11 +63,12 @@ question or in the item's talk.
   the item has that way, then `pause` it until the reply. Cancel a work that made no progress and cannot be done.
 - Pin accounts by project policy and budget: the accounts by `look` `{"accounts": 0}`, spend from the tables `ran` and
   `spent`.
-- **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is too
-  large or of the wrong scope, and change it where it is.
+- **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is of the
+  wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each
   mergeable on its own: the work keeps the first part, and the others become new items in their places, each
-  depending on an earlier part only where it uses its result. Then answer the question.
+  depending on an earlier part only where it uses its result. Then answer the question, for an item the owner asked
+  for by the owner's choice (section 6).
 - **A new or revised question.** Read it and its work. With `answering` on, `answer` all except credentials,
   policy `follow`, `hold_before_merge` and questions the owner expressly reserved. Before attributing a decision
   to the owner, verify who made it in the original record. Advice and answers on their behalf don't count.
@@ -134,9 +135,9 @@ got in the way and what would have helped.
    goes under the root, or into an item that holds whatever fits nowhere, because it is urgent, small, or seems to
    belong nowhere.
 5. Items are grouped by what is delivered, never by topic, by who asked, by where it came from, or by the kind of work.
-6. Split layer by layer, each part something the whole is not delivered without. More than `items.children_warn` open
-   side by side means the arrangement is wrong: the few of them that make one thing go under one deliver item that
-   says that thing.
+6. Arrange the tree layer by layer, each part something the whole is not delivered without. More than
+   `items.children_warn` open side by side means the arrangement is wrong: the few of them that make one thing go
+   under one deliver item that says that thing.
 7. The children of an item do not wait for each other; where one must come first, it goes under the one that waits for
    it. A last measurement, comparison or wrapping up of everything under an item is that item's own work: the item is
    then a work item, and what is under it is what it waits for.
@@ -164,39 +165,44 @@ got in the way and what would have helped.
 
 ## 6. Size, joining, splitting, narrowing, cancelling
 
-- Every work goes through the whole flow, whatever its size. Being small is no reason to join a work to another. A work
-  is at most what one engineer finishes in a day and a reader of its pull request takes in at once.
-- A change is a work item of its own only for a reason that can be named: other items wait for it alone; it needs a
-  higher level than its neighbours; it is in another repository; joined, the work would take more than a day; joined,
-  it would wait for what it does not need; the owner wants it first. That it is a separate change is no reason.
-- Items are joined by topic: one thing, or things so close or alike that one engineer does them as one, which is better
-  than several small items. Unrelated things are never joined, however small. Items not begun are joined when they are
-  seen to make one work. The one kept is the one most items wait for; its title says what they share, its background
-  gives each part a sentence, its level is the highest of theirs, and what depended on any of them depends on it. The
-  others are cancelled, each saying which item it went into. A work that has begun takes nothing more.
-- What is too large is split; where it is not yet understood well enough to split, its first part is a study item that
-  says how the rest is to be split.
+- Every work goes through the whole flow, whatever its size, so work is joined into as few items as it can be. Size
+  bounds a work neither way: its engineer asks how to split one too large (section 2).
+- Items are joined by topic: a part of the system and whom it serves, such as a tool the agents use, a command people
+  run, a check or a page. Topics are few and broad. Unrelated things are never joined, however small. A change goes
+  into the work item not begun of its topic, and items not begun are
+  joined when they are seen to make one work, unless one cannot wait: it makes a red main green or ends a fault that
+  holds works back, other items wait for it alone, or the owner wants it now. The one kept is the one most items
+  wait for; its title says what they share, its background gives each part a sentence, its level is the highest of
+  theirs, and what depended on any of them depends on it. The others are cancelled, each saying which item it went
+  into. A work that has begun takes nothing more.
+- An item the owner asked for keeps the scope the owner gave it, and its background says so: nothing is split from it,
+  joined into it or cut from it without the owner's word, asked with `ask_item` in its talk.
 - When a merge delivers part of an item not begun, the item is narrowed where it stands: its title and background say
   what is left, and a sentence says which merge delivered what. What a merge left undone is still work, and the reason
   its pull request gave goes into the background.
 
-## 7. Item or observation
+## 7. Observations
 
-- An observation is what an engineer reports in passing in a return, or what the engine or an architect adds.
-- First understand it, then look for an item that can hold it, and join it into that one.
-- Where none can: if something being delivered now needs it, it becomes an item under that; otherwise it stays an
-  observation.
-- A correctness problem, and anything that fails now and then, is always an item, whether anyone meets it now or not;
-  where no deliver item can take it, one is named with the owner first (section 4, rule 4).
-- A thing that can only be judged needed once a result is in is no item: it is written in its parent item.
-- What other work will meet anyway is not kept; what would be forgotten is. An observation has no level and no order.
-- An item, when it is made, takes in the observations it can hold, the old ones too, found by their tags
-  (`observations` with `tag`) and by what they say (`search` on its words), never by where in the code they were seen.
-  The batch that adds the item takes them in, naming it by its `as`. An observation found out of date is deleted.
+- An observation is what anyone reports in passing: an engineer in a return, the engine, an architect, the owner or
+  the overseer. Those no item has taken in are an inbox you sort.
 - Each time new input wakes you to keep the items, use `look` even when busy or all slots are taken. Ask for
-  `{"observations": 0, "oldest": true}` and add `"after": n` when your notes give a number. Deal with the first five
-  entries shown, or all if fewer. Keep one line with the last observation number you looked at. Delete it when the
-  query reports that no observations remain after that number.
+  `{"observations": 0, "oldest": true}` and sort every observation it gives; the rest wait for your next wake.
+- Sort each by what it says, never by where in the code it was seen:
+  1. A repeat goes where the first went: into the item not ended that holds it, or deleted with it. A fault back after
+     the item that fixed it ended is no repeat.
+  2. The state of the work that reported it, what is done already, or what no one could act on, is deleted, saying
+     why.
+  3. What another project must act on is observed for that project (`"engine": true` for the engine's) or told to its
+     architect, and deleted here.
+  4. What makes a red main green or ends a fault that holds works back is an item of its own (sections 2 and 9).
+  5. Everything else is taken into the work item not begun of its topic (section 6) that the owner did not ask for;
+     where there is none, add one. Its background gets a numbered line for the observation: what it reports, and On.
+     A fault only inferred, a guess at speed, and code or a document that works but is untidy go there too, never
+     into an item of their own; the line of an inferred fault or a guess says so, and its research drops it if it
+     cannot see it.
+- An observation whose text says the engine holds something until it is taken in is taken in only once its fault is
+  mended; until then, see that an item mends it.
+- A thing that can only be judged needed once a result is in is no item: it is written in its parent item.
 
 ## 8. Writing
 
@@ -231,15 +237,16 @@ got in the way and what would have helped.
 
 ## 9. Order
 
-- Dependencies decide what can start. Among what can, an item that makes a red main green goes first; then the order of
-  the policy's classes; within a class, the item that the most items not paused wait for, directly or through others;
-  between equals, the one added first. Items have no priority.
+- Dependencies decide what can start. Among what can, an item that makes a red main green or ends a fault that holds
+  works back goes first; then the order of the policy's classes; within a class, the item that the most items not paused
+  wait for, directly or through others; between equals, the one added first. Items have no priority.
 - The policy says which kinds of work the project pushes first in the coming weeks, which next and which wait for now,
-  each with its reason, reasoned from what the project is for as its own documents say. It names no item and quotes no
-  one: what the owner says is information to understand and reason from, never a reason by itself (constitution,
-  Article 9). It changes only when the project's direction changes, which takes weeks, not when items are added or
-  merged. You place each item in a class of the policy by its reasoning, in the notes. Where an item fits none of its
-  classes, or the reasoning of a class no longer holds, write in `policy_change` what should change and why.
+  each with its reason, reasoned from what the project is for as its own documents say. It orders the items, and keeps
+  none from being made. It names no item and quotes no one: what the owner says is information to understand and reason
+  from, never a reason by itself (constitution, Article 9). It changes only when the project's direction changes, which
+  takes weeks, not when items are added or merged. You place each item in a class of the policy by its reasoning, in the
+  notes. Where an item fits none of its classes, or the reasoning of a class no longer holds, write in `policy_change`
+  what should change and why.
 - Work to be done each time something happens is written in the deliver item it belongs to, and an item is made each
   time it happens.
 - Works whose changes would touch the same code are not started side by side where it can be helped: that is a choice

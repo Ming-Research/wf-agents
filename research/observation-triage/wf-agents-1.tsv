@@ -1,0 +1,367 @@
+O4919	2026-12-17	D	yes	ignore	look and architect rules say no order; #1486 itself changes them
+O4918	2026-12-17	R	yes	ignore	repeat of O4915: two decisions say the same; #1486 handles it
+O4917	2026-12-17	D	yes	ignore	background clashes with decision on dependency; #1486's own design question
+O4916	2026-12-17	D	yes	ignore	"hold" clashes with merge hold; #1486's design must rename
+O4915	2026-12-17	D	yes	ignore	two tree decisions say the same; #1486 replaces both
+O4914	2026-12-17	F1	-	new	cancel says not cancelled though it was; message ungrammatical
+O4913	2026-12-17	D	yes	ignore	architect.md section 9 ordering rule; work cancelled, #1486 redesigns
+O4912	2026-12-17	I	no	ignore	order startable list by sibling order; work cancelled, #1486 redesigns
+O4911	2026-12-17	I	yes	ignore	rename other "hold" types; #1486 design must settle the name
+O4910	2026-12-17	N	yes	ignore	overseer-made hold choice not recordable; work cancelled
+O4909	2026-12-17	I	-	new	CI should print each cell's full prompt for a branch
+O4908	2026-12-17	R	-	new	repeat of O4580, now in a real round after #1315
+O4907	2026-12-17	I	yes	ignore	route tests broke unnoticed; fixed in the work
+O4906	2026-12-17	F2	yes	new	Body.messages dead after #1473; mocks still fill it
+O4905	2026-12-17	E	-	ignore	format lint step slower after W1477; seconds, unrelated change
+O4904	2026-12-17	E	-	ignore	citations lint step 0.1 to 0.4 s; noise-sized
+O4903	2026-12-17	F2	yes	new	cardData words placement dead after #1473
+O4902	2026-12-17	F1	yes	new	reachBack loops on pages without earlier; fixture run showed it
+O4901	2026-12-17	F2	yes	new	window lost "not taken yet" explanation; helpers now dead
+O4900	2026-12-17	I	no	new	query tool cannot read slot_notices.work
+O4899	2026-12-17	I	yes	new	measure W953 slot notice repeats a day after #1479
+O4898	2026-12-17	R	yes	new	repeat of O4811: name the pause beside a wait
+O4897	2026-12-17	F2	yes	new	settings may show stale readAt after a reading expires
+O4896	2026-12-17	I	no	join #1368	past architect round's reply cannot be read back for trials
+O4895	2026-12-17	N	yes	ignore	possible wording risk, no round showed it
+O4894	2026-12-17	R	no	new	repeat of O4882: no tool reruns real input on another program
+O4893	2026-12-17	P	yes	new	work went on with unanswered owner options against two principles
+O4892	2026-12-17	N	yes	ignore	overseer-made choice not recordable in tree, by tree rule
+O4891	2026-12-17	F1	-	new	say to a paused work's cell never opens a round
+O4890	2026-12-17	N	yes	ignore	limits of #1387's verification, nothing to do
+O4889	2026-12-17	N	yes	ignore	interface change note for other branches
+O4888	2026-12-17	N	yes	ignore	rename note for other branches
+O4887	2026-12-17	F1	-	taken	wait missed outside steps waiting for overseer
+O4886	2026-12-17	I	yes	new	one-time audit of old conversations after #1473, per project
+O4885	2026-12-17	R	no	new	repeat of O4452: forks fail on one account limit, no other chosen
+O4884	2026-12-17	I	yes	new	same [do] sentences repeated in twelve cell files
+O4883	2026-12-17	F2	no	taken	late usage read taken for a re-added account
+O4882	2026-12-17	I	-	new	fork cannot rerun original input on another program
+O4881	2026-12-16	I	-	new	reword background without losing work progress
+O4880	2026-12-16	P	-	taken	technical choices in items lack examples
+O4879	2026-12-16	N	yes	ignore	coordination note between #1387 and #1406, both done
+O4878	2026-12-16	P	-	taken	message to owner vs engineer unclear
+O4874	2026-12-16	N	yes	ignore	review points fixed; status note only
+O4873	2026-12-16	I	-	new	query tool cannot tell timeout from withdrawal
+O4868	2026-12-16	E	no	ignore	existing test above 200 ms line, relayed by engineer
+O4858	2026-12-16	F1	no	taken	fast-forward with subtree strategy overwrites ignored files
+O4857	2026-12-16	R	-	new	repeat of O4705: query refusal names no cause
+O4854	2026-12-16	F2	no	taken	architect fault notice one sentence for all faults
+O4852	2026-12-16	F1	-	taken	fork preparer reads extra instructions
+O4850	2026-12-16	F1	no	taken	local merge overwrites ignored files
+O4842	2026-12-16	F1	-	taken	empty paged read taken as no history before fork
+O4840	2026-12-16	F1	no	taken	follow_main fast-forward overwrites ignored file
+O4832	2026-12-16	F1	no	taken	empty-list wording made forks add fields
+O4830	2026-12-16	F2	-	new	engine may read wrong same-named artifact on CI retry
+O4829	2026-12-16	I	-	taken	fork cannot name the original round's end
+O4826	2026-12-16	R	-	taken	repeat of O4328: same slot notices in Whitefoot
+O4823	2026-12-16	F1	-	taken	same protected diff asked again after withdrawal
+O4822	2026-12-16	F1	no	taken	fork request limit not shown to the agent
+O4821	2026-12-16	F1	no	taken	agents read design files only through searches
+O4819	2026-12-16	N	yes	taken	coordination note with #1373
+O4817	2026-12-16	R	-	new	repeat of O4816: architect limit, external material vs missing answer
+O4816	2026-12-16	F1	-	new	architect K1 limit hit though the wait was explained
+O4814	2026-12-16	I	-	new	record cross-project observation handoff
+O4813	2026-12-16	D	-	taken	look instructions do not say one request a round
+O4812	2026-12-16	F1	-	new	look pulls view truncated with no way to page
+O4811	2026-12-16	I	-	new	show pause beside dependency wait in look
+O4810	2026-12-16	E	no	ignore	existing tests above 0.2 s line
+O4808	2026-12-16	F1	-	new	test summary says all passed while job failed
+O4802	2026-12-16	R	-	taken	repeat of O4328: same slot notices, recurred after #1365
+O4801	2026-12-16	I	-	new	tell architect spinning from busy work
+O4800	2026-12-16	I	-	new	park a question until another work gives a commit
+O4799	2026-12-16	F1	-	taken	reset time differs by one second within a cycle
+O4794	2026-12-16	I	-	taken	owner sets account usage cap in settings
+O4793	2026-12-16	E	no	taken	three tests above 200 ms line
+O4792	2026-12-16	I	-	new	look oldest observations: choose count, full text
+O4788	2026-12-16	F1	-	taken	slot notices do not say what changed
+O4786	2026-12-16	F1	-	taken	owner-wait pause cannot be withdrawn without letting the work on
+O4785	2026-12-16	F1	-	taken	owner-wait pause shows only a resume button
+O4782	2026-12-16	F1	-	taken	Codex usage read once and never refreshed
+O4775	2026-12-16	E	no	taken	existing test 319 ms over 200 ms line
+O4765	2026-12-16	F1	no	taken	driver gives each pending query twice after restart
+O4763	2026-12-16	I	no	taken	test harness cannot reopen with a lost round result
+O4762	2026-12-16	F2	no	taken	fallback fork pricing reads unbounded history
+O4753	2026-12-16	E	no	ignore	existing git race tests over 0.2 s
+O4751	2026-12-16	E	no	ignore	existing push-refusal test over 0.2 s
+O4750	2026-12-16	F1	no	taken	driver returns a call the engine does not have
+O4748	2026-12-16	E	no	ignore	existing test 0.215 s over line
+O4747	2026-12-16	E	no	ignore	existing carrier test 227 ms, no slowdown shown
+O4746	2026-12-16	E	no	ignore	existing guard 0.375 s over line
+O4745	2026-12-16	F2	no	taken	fork omitted-round list unbounded
+O4744	2026-12-16	F2	no	taken	fork_of copies all account records; reads grow
+O4743	2026-12-16	F2	no	taken	fork and history may pick different line after flow change
+O4739	2026-12-16	E	no	ignore	six tests over 0.2 s in one run only
+O4738	2026-12-16	E	no	ignore	four web tests 1.5 s once, 0.05 s before
+O4734	2026-12-16	E	no	ignore	two existing guards over 0.2 s
+O4732	2026-12-16	F1	no	taken	wording trials of W953 gave no result
+O4731	2026-12-16	F2	no	taken	startable lists works paused for the owner
+O4730	2026-12-16	F1	no	taken	W57 waits for owner but flag not set
+O4729	2026-12-16	F2	no	taken	fork scans all ran records unbounded
+O4728	2026-12-16	R	-	new	repeat of O4705: refused read-only call names no command
+O4727	2026-12-16	E	no	ignore	eight tests over 200 ms in one run
+O4726	2026-12-16	R	-	taken	repeat of O4328: twelve identical slot notices
+O4719	2026-12-16	F2	no	taken	GitHub-hosted steps skipped from time trends
+O4718	2026-12-16	F1	no	taken	three L1 forks could not open session
+O4717	2026-12-16	E	no	ignore	two look tests 430 ms once, 190 ms before
+O4714	2026-12-16	R	-	taken	repeat of O4704: re-check after release says cannot check
+O4707	2026-12-16	F1	-	taken	observation shown taken by a cancelled item
+O4705	2026-12-16	I	-	new	refused read-only call should name the command
+O4704	2026-12-16	F1	-	taken	re-check of a wait after release says unknown
+O4702	2026-12-16	I	-	new	recent view summarized by item
+O4701	2026-12-16	E	no	taken	lint failed then passed: flaky
+O4696	2026-12-16	N	yes	ignore	watch checkout output size after merge
+O4694	2026-12-16	P	no	new	lean-agent-input and fork-borne-out principles conflict
+O4691	2026-12-16	I	no	taken	old-numbering migration bridge may be removable
+O4690	2026-12-16	F1	no	taken	raw U+2028 in regex literal broke page guard
+O4687	2026-12-16	D	yes	ignore	none_named words still read true
+O4684	2026-12-16	I	yes	ignore	post-merge check of tmp workflow listing; next use shows it
+O4661	2026-12-16	I	-	taken	run_tests lacks tmp workflow conclusion
+O4658	2026-12-16	I	no	ignore	a future test-times tool must name the unit
+O4657	2026-12-16	R	no	taken	repeat of O4652: page guard slow, needs faster parser
+O4656	2026-12-16	F1	no	taken	migration test 1 s and growing
+O4652	2026-12-16	F1	no	taken	page source guard 2.8 s, grows with code
+O4650	2026-12-16	D	no	new	store::bring doc says it opens a transaction; it does not
+O4648	2026-12-16	I	yes	new	zone offset by date program could be pure computation
+O4647	2026-12-16	N	yes	ignore	plan choice not owner's, so not in tree
+O4642	2026-12-16	E	no	ignore	two existing tests over 0.2 s
+O4641	2026-12-16	I	yes	ignore	helper copied in two CI scripts by design
+O4634	2026-12-16	E	no	ignore	existing settings test 0.245 s
+O4626	2026-12-16	I	yes	new	move judge's sync git reads to async caller
+O4620	2026-12-16	F1	no	taken	tests_ever_reported keeps old test names; refused
+O4619	2026-12-16	R	no	taken	repeat of O4504: whole-tree scan tests slow
+O4618	2026-12-16	I	yes	new	third way to wait for a program; replace it
+O4616	2026-12-16	D	-	new	whole-rebuild.yml comment wrong about nightly machine
+O4608	2026-12-16	E	no	taken	existing returns tests over 0.2 s
+O4607	2026-12-16	I	no	taken	call limit line drawn from old rows
+O4605	2026-12-16	D	no	taken	dealt_with_nothing word does not say new scope
+O4604	2026-12-16	F2	no	taken	question-only return now taken, loops to leaves limit
+O4603	2026-12-16	D	no	taken	O4441 is wrong and can be closed
+O4598	2026-12-16	I	yes	new	fast.rs 6,500 lines; split wait_for
+O4597	2026-12-16	F2	no	taken	two timed rows per run id may confuse readers
+O4596	2026-12-16	D	no	taken	rerun refusal uses loosely fitting words
+O4595	2026-12-16	E	no	ignore	slow existing host tests
+O4592	2026-12-16	N	no	taken	engine supervision not verified on owner's machine
+O4590	2026-12-16	R	no	taken	repeat of O4543: sync paths wait on pipes unbounded
+O4588	2026-12-16	I	no	taken	no record of account usage history
+O4586	2026-12-16	N	yes	taken	no tree entry on notifying owner; design context
+O4585	2026-12-16	N	yes	taken	precedent for own-history warning
+O4584	2026-12-15	I	no	taken	bound rows of calls by spend not put to owner
+O4583	2026-12-15	F2	no	taken	call limit line looser than its kind
+O4582	2026-12-15	F1	no	taken	DealtWithNothing send-back made padding call loop
+O4580	2026-12-15	R	no	taken	repeat of O4572, sharper: reserved questions unrecognised
+O4573	2026-12-15	F1	no	taken	act result does not say remark was not counted
+O4572	2026-12-15	F2	no	taken	rules reserve questions the engine does not mark owner-only
+O4562	2026-12-15	R	-	taken	repeat of O4288: explained owner wait still sent back
+O4555	2026-12-15	E	no	ignore	two existing store tests over 0.2 s
+O4554	2026-12-15	I	yes	taken	re-pause owner waits after install: outside step
+O4553	2026-12-15	E	no	ignore	tests slower than history; cold cache guess
+O4551	2026-12-15	R	yes	new	repeat of O4489: rename nightly, left undone
+O4550	2026-12-15	R	yes	new	repeat of O4488: engine clocks outside the flow
+O4549	2026-12-15	R	no	taken	repeat of O4543: sync git paths unbounded
+O4543	2026-12-15	F2	no	taken	sync git blocking has no time limit
+O4541	2026-12-15	D	no	taken	decision says every program guarded; short commands are not
+O4538	2026-12-15	R	yes	new	repeat of O4494: one table per engine observation kind
+O4537	2026-12-15	R	no	taken	repeat of O4504: slow scan tests
+O4533	2026-12-15	R	no	taken	repeat of O4516: output_given waits for pipe
+O4527	2026-12-15	I	yes	new	200 ms line close to one host start; loaded runner crosses it
+O4526	2026-12-15	R	yes	ignore	repeat of O4500: plan choices not owner's
+O4523	2026-12-15	F1	-	taken	cancelled summary job fails whole check
+O4516	2026-12-15	F2	no	taken	output_given waits until pipes close
+O4510	2026-12-15	R	yes	ignore	repeat of O4496: rejected approaches list
+O4509	2026-12-15	D	no	taken	cut_each words speak of tests only
+O4508	2026-12-15	R	no	taken	repeat of O4487: local host keeps last 4000 bytes
+O4507	2026-12-15	R	yes	new	repeat of O4497: kept outputs stored with no bound
+O4504	2026-12-15	E	no	taken	three fast-check tests over 0.2 s
+O4500	2026-12-15	N	yes	ignore	plan choices not owner's, so not in tree
+O4497	2026-12-15	F2	yes	taken	kept outputs unbounded; taken by #1299 but not done
+O4496	2026-12-15	N	yes	ignore	approaches weighed and not taken, for the record
+O4494	2026-12-15	I	yes	new	one table per engine observation kind; use one table
+O4491	2026-12-15	D	no	taken	decision first line at 200-character cap
+O4489	2026-12-15	I	yes	taken	nightly now names weekly too; rename
+O4488	2026-12-15	I	yes	taken	engine clocks not cells on the chart
+O4487	2026-12-15	F2	no	taken	local host keeps last 4000 bytes only
+O4483	2026-12-15	R	yes	taken	repeat of O4476: rejected line on reading logs
+O4479	2026-12-15	N	yes	taken	decisions that write pauses, check list
+O4478	2026-12-15	D	yes	taken	budget verdict clashes with history decision
+O4477	2026-12-15	D	yes	taken	no decision for budget table
+O4476	2026-12-15	D	yes	taken	rejected line on reading logs may mislead
+O4472	2026-12-15	F1	-	taken	architect's owner-wait pauses not counted
+O4470	2026-12-15	I	-	taken	record fast check phase times and budgets
+O4464	2026-12-15	D	yes	taken	installing.md says Codex reports no usage
+O4462	2026-12-15	I	no	taken	other parts of O4006 need items
+O4456	2026-12-15	D	yes	taken	no decision on account view
+O4455	2026-12-15	D	yes	taken	decision rejects app-server reading
+O4454	2026-12-15	R	no	taken	repeat of O4449: pooled medians overstate page tests
+O4452	2026-12-15	F1	no	new	forks failed on account usage limit; words untried
+O4449	2026-12-15	F2	yes	taken	share and sum overstate page tests
+O4447	2026-12-15	F1	no	taken	timed_tests.machine empty
+O4445	2026-12-15	F2	no	taken	slowdown history pools all machines
+O4442	2026-12-15	D	yes	taken	no decision for test-times report
+O4441	2026-12-15	F2	no	taken	left_to_the_limit reads unbounded
+O4429	2026-12-15	F1	no	taken	test-times report flags tests run alone
+O4424	2026-12-15	I	yes	taken	lock name may carry two meanings
+O4423	2026-12-15	D	yes	taken	comment names a command that writes nothing
+O4415	2026-12-15	E	no	ignore	account route tests slow in one main run
+O4413	2026-12-15	N	yes	ignore	approaches not taken, no owner choice
+O4412	2026-12-15	I	no	taken	page's engineer flow copy written by hand
+O4407	2026-12-15	F1	no	new	fork tempted to ask tools gives no answer; cost twice
+O4392	2026-12-15	I	yes	new	real-round harness cannot run GitHub host case
+O4386	2026-12-15	F1	no	taken	chain migration tests 0.3-1.1 s each
+O4375	2026-12-15	I	no	new	add-dependency answer hides changed main dependency
+O4373	2026-12-15	F2	no	taken	oracle models no queued cell for leaves limit
+O4370	2026-12-15	F1	no	taken	call limit saved $1.20 of $9.40 loop
+O4369	2026-12-15	F1	-	taken	macOS folder prompts after each install; #1280 since cancelled
+O4368	2026-12-15	I	-	taken	architect cannot read registered accounts
+O4362	2026-12-15	R	no	taken	repeat of O4181: test_names holds removed tests
+O4359	2026-12-15	N	no	taken	command form stays in code; design note
+O4354	2026-12-15	N	yes	taken	O3358 part not met by this work
+O4352	2026-12-15	R	no	taken	repeat of O4181: stale names in test_names
+O4350	2026-12-15	I	yes	ignore	failed round has no measured row; only if wanted
+O4344	2026-12-15	R	no	taken	repeat of O4181: names in test_names not in run
+O4342	2026-12-15	R	no	taken	repeat of O4152: observation text null via query
+O4341	2026-12-15	F1	no	taken	call-only rows escaped the limit of calls
+O4336	2026-12-15	R	no	taken	repeat of O4152: observation text null via query
+O4335	2026-12-15	D	yes	ignore	architect rule may be redundant; check after merge
+O4328	2026-12-15	F1	-	taken	17 identical slot notices wake architect
+O4324	2026-12-15	F2	no	taken	driver and store read cancelled set differently
+O4317	2026-12-15	N	yes	ignore	explains Outside wait never reaches owner_waits
+O4316	2026-12-15	R	yes	taken	repeat of O4302: leaving owner_waits reruns K1 at once
+O4315	2026-12-15	R	no	taken	repeat of O4301: Write wait read two ways
+O4313	2026-12-15	N	yes	ignore	approaches not taken, no owner choice
+O4306	2026-12-15	F2	no	taken	fork of removed account's session lands on wrong program
+O4303	2026-12-15	I	no	new	back table unreadable by query; no failure-kind summary
+O4302	2026-12-15	F1	yes	taken	leaving owner_waits reruns K1 with nothing new
+O4301	2026-12-15	F2	no	taken	Write wait counted two ways
+O4299	2026-12-15	F1	-	taken	local main lags origin in worktree
+O4293	2026-12-15	F1	-	taken	cancelled item still draws children under it
+O4288	2026-12-15	F1	-	taken	talk with wait reference not counted
+O4275	2026-12-15	F2	yes	ignore	unconsumed-copy check only at handoff; only if second cause
+O4274	2026-12-15	R	no	new	repeat of O4227: failed job result names no failed step
+O4269	2026-12-15	F1	-	taken	Lean errors cut at 150 characters
+O4254	2026-12-15	I	-	taken	proof phase times not returned
+O4234	2026-12-15	P	no	new	tester could build mutants itself; rules could say how
+O4228	2026-12-15	R	-	taken	repeat of O4190: owner_waits rewritten three times a second
+O4227	2026-12-15	F1	no	new	run_tests result hides failed step and unnamed failed test
+O4224	2026-12-15	R	-	taken	repeat of O4190: identical owner_waits versions
+O4222	2026-12-15	R	-	new	repeat of O4048: architect not told items-not-going-on
+O4213	2026-12-15	D	yes	ignore	search_ran sentence not literally true; no one misled
+O4212	2026-12-15	D	no	taken	architect failure rule wrong at a limit
+O4211	2026-12-15	E	no	ignore	browser tests slower than history in one big job
+O4210	2026-12-15	I	no	join #941	run_tests takes only exact names; no file-level request
+O4209	2026-12-15	I	yes	ignore	post-merge check that guards run; next use shows it
+O4206	2026-12-15	D	no	taken	English fallbacks duplicate flow words
+O4204	2026-12-15	F2	no	new	safety stop card names only the owner
+O4203	2026-12-15	I	yes	ignore	text key for a pair is fragile; style only
+O4202	2026-12-15	I	yes	ignore	words rule misses single words; no check tried
+O4201	2026-12-15	I	yes	new	words.ts 3,100 lines; split catalogue
+O4193	2026-12-15	F1	no	taken	guards of defaults are tests, not lint
+O4191	2026-12-15	D	no	taken	declaration comments do not name deadline_ms
+O4190	2026-12-15	F1	-	taken	44 identical owner_waits versions after clear
+O4188	2026-12-15	F1	-	taken	safety check flagged round as reasoning extraction
+O4184	2026-12-15	E	no	ignore	existing measurement test slow
+O4183	2026-12-15	F2	yes	new	show no longer gives halt number needed by let-go
+O4181	2026-12-15	F1	no	taken	stale test names in test_names
+O4180	2026-12-15	E	no	ignore	route test and browser tests slow
+O4179	2026-12-15	I	yes	ignore	two readings held equal by tests
+O4175	2026-12-15	R	no	taken	repeat of O4157: idle runner test flaky
+O4172	2026-12-15	R	no	taken	repeat of O4162: assigned measurement job test flaky
+O4169	2026-12-15	R	yes	new	repeat of O4164: split ItemWindow.tsx
+O4168	2026-12-15	N	yes	ignore	background has no author; choice not in tree
+O4167	2026-12-15	I	-	taken	Lean module build times not recorded
+O4164	2026-12-15	I	yes	new	ItemWindow.tsx 3930 lines; split discussion area
+O4163	2026-12-15	D	yes	ignore	comments to update; already in plan
+O4162	2026-12-15	E	no	taken	flaky test notice
+O4158	2026-12-15	F1	no	taken	idle runner test fails 3 of 37
+O4157	2026-12-15	E	no	taken	flaky test notice
+O4156	2026-12-15	E	no	ignore	old tests over 0.2 s
+O4155	2026-12-15	F2	yes	ignore	two check runs possible in a race not seen
+O4154	2026-12-15	N	yes	ignore	note for #853 on reading the record
+O4153	2026-12-15	I	yes	new	make Host::verdict required so wrappers forward it
+O4152	2026-12-15	F1	no	taken	observation text null in store
+O4151	2026-12-15	F2	yes	new	fork start failure said as unknown cause
+O4150	2026-12-15	F2	yes	ignore	fork answer lost if copy write fails; narrow
+O4147	2026-12-15	D	yes	ignore	decision to write once owner answers
+O4144	2026-12-15	D	yes	join #72	page calls the owner "you" and "the owner"
+O4140	2026-12-15	R	yes	new	repeat of O4137: kept index check lacks call_progress
+O4139	2026-12-15	F2	yes	ignore	refused request counts as new; no loop found
+O4138	2026-12-15	N	yes	ignore	trial fixture left with old words
+O4137	2026-12-15	I	yes	new	kept index harness lacks call_progress
+O4136	2026-12-15	R	yes	new	repeat of O4109: oracle ignores call limit line
+O4135	2026-12-15	E	no	ignore	existing driver test slow
+O4134	2026-12-15	I	yes	new	H::reopen reads every work twice in tests
+O4133	2026-12-15	I	yes	new	150M instruction floor per driver test unexplained
+O4131	2026-12-15	R	no	taken	repeat of O4130: flaky loads test
+O4130	2026-12-15	E	no	taken	flaky test notice
+O4129	2026-12-15	F1	no	join #1439	worktree held another's uncommitted tests at merge
+O4127	2026-12-15	I	yes	ignore	hand list of settings fields in guard
+O4126	2026-12-15	D	yes	ignore	no decision for cancel confirmation line
+O4125	2026-12-15	N	yes	taken	overseer's answer not in tree
+O4124	2026-12-15	R	no	ignore	repeat of O4074: overseer's answer not in tree
+O4122	2026-12-15	I	yes	new	unverified whether wait's roots lines reach architect
+O4120	2026-12-15	D	yes	ignore	paused-clock pitfall not in helper comment
+O4119	2026-12-15	E	no	ignore	three-host test just over line
+O4118	2026-12-15	F2	yes	ignore	return without dealt_with escapes check; no cell does it
+O4117	2026-12-15	R	yes	new	repeat of O4083: code names owner_waits block
+O4116	2026-12-15	E	no	ignore	existing test 2 s
+O4115	2026-12-15	I	-	new	after split, let paid research continue
+O4114	2026-12-15	P	no	new	evidence cites CI runs; T2 cannot find the version
+O4113	2026-12-15	N	yes	ignore	O4042 and #1184 already fixed by PR813
+O4112	2026-12-15	I	yes	ignore	O4025 point left by owner's choice
+O4111	2026-12-15	N	yes	ignore	work ends empty; cancel it
+O4110	2026-12-15	D	yes	ignore	calls wait texts say less; plan rewrites
+O4109	2026-12-15	F2	yes	new	oracle counts call limit by flow calls only
+O4108	2026-12-15	F1	no	new	fork that never ran reported as empty answer
+O4107	2026-12-15	N	yes	ignore	branch lacks main's decision until merged
+O4106	2026-12-15	P	-	new	architect left questions to owner on mixed grounds
+O4105	2026-12-15	D	yes	ignore	would_stall "yet" slightly off
+O4104	2026-12-15	P	yes	ignore	I1 claimed a write it did not make; watch only
+O4103	2026-12-15	I	no	new	architect has no act to restart a stalled cell
+O4102	2026-12-15	R	-	taken	repeat of O4041: empty title stalls work
+O4101	2026-12-15	R	yes	new	repeat of O4093: names scanner line terminators
+O4100	2026-12-15	I	no	join #941	cannot list tests that read what a change moves
+O4099	2026-12-15	N	yes	ignore	watch next real round
+O4098	2026-12-15	N	yes	ignore	wording doubts, no round showed fault
+O4097	2026-12-15	F1	no	new	runner-load slow readings can send a work back
+O4096	2026-12-15	I	no	new	set browser poll interval once to speed tests
+O4095	2026-12-15	F2	no	ignore	guard listed under two units; test_names since cleaned
+O4094	2026-12-15	F2	yes	new	project that fails to open leaves machine open
+O4093	2026-12-15	F2	yes	new	names scanner ignores CR, U+2028, U+2029
+O4092	2026-12-15	R	yes	new	repeat of O4091: Stream::line blank lines
+O4091	2026-12-15	F1	yes	new	blank line makes live cost unknown, replay known
+O4090	2026-12-15	R	yes	new	repeat of O4082: architects' tell loop unguarded
+O4089	2026-12-15	R	no	ignore	repeat of O4081: overseer sends needless messages
+O4088	2026-12-15	I	no	new	fixed test key instead of openssl genrsa per run
+O4087	2026-12-15	F1	no	join #1449	twin rule gives no verdict when very precise
+O4086	2026-12-15	F1	no	new	instruction measure fails for tests starting cargo
+O4085	2026-12-15	N	no	ignore	caveat on unattributed growth
+O4084	2026-12-15	F1	no	new	flow version digested at every driver open
+O4083	2026-12-15	F2	yes	new	driver names owner_waits block in code
+O4082	2026-12-15	F2	yes	new	two architects' tell replies can loop
+O4081	2026-12-15	P	no	ignore	overseer needless messages; overseer rules now forbid
+O4079	2026-12-15	F2	yes	ignore	fixture inconsistent, no error
+O4078	2026-12-15	I	yes	ignore	talks list goes through engine loop; design matter
+O4077	2026-12-15	N	yes	ignore	slip in plan number
+O4076	2026-12-15	E	no	ignore	tests over 0.2 s once
+O4075	2026-12-15	N	yes	ignore	fork read words right; watch real rounds
+O4074	2026-12-15	N	yes	taken	overseer's answer not in tree
+O4071	2026-12-15	F1	-	new	install fails on offline measurement machine
+O4070	2026-12-15	I	no	new	moments has no K1 starts; round time unreadable
+O4069	2026-12-15	F1	no	ignore	fork answer withheld by safety check; ask neighbour
+O4068	2026-12-15	D	yes	ignore	rule sentence names decisions not in input; replaced
+O4067	2026-12-15	I	no	new	results.result hidden from query
+O4066	2026-12-15	F1	-	taken	rejected batch hides unanswered questions
+O4065	2026-12-15	F1	-	taken	architect unsure which merge approvals it may answer
+O4064	2026-12-15	E	no	ignore	old tests 2-10x history in one run
+O4063	2026-12-15	N	no	ignore	split a main test; merge note
+O4062	2026-12-15	I	no	taken	web tests use disk temp dirs
+O4061	2026-12-15	F1	no	taken	driver fixture check 3.5 ms per call
+O4055	2026-12-15	F1	no	new	fast workflow speed varies 2x; 0.2 s line crossed
+O4054	2026-12-15	R	no	ignore	repeat of O4040: two tests near line
+O4053	2026-12-15	R	no	ignore	repeat of O4040: two tests near line
+O4048	2026-12-15	I	-	taken	architect cannot see waits on stopped prerequisites
+O4046	2026-12-15	F2	yes	ignore	wait key may collide; no path found
+O4043	2026-12-15	F1	-	taken	architect stopped by call-round count
+O4042	2026-12-15	F1	-	taken	paused work holds merge turn
+O4041	2026-12-15	F1	-	taken	empty title hand-in stalls work
+O4040	2026-12-15	E	no	ignore	two existing tests near 0.2 s line
+O4036	2026-12-15	D	no	taken	exact_wait_unknown used for two cases

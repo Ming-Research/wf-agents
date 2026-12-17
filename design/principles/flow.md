@@ -55,7 +55,7 @@ Whoever reviews is no less able than the engineer and knows what the engineer kn
 Why: Engineers mostly do what a review says, so a wrong demand turns good code into bad.
 
 ### principle every-plan-is-reviewed-before-it-is-built
-Every work's plan is reviewed before it is built, for its design and against the design tree, by a session that did not write it, whatever the size of the change; a change too small to be worth that is joined with related ones into one work, never run alone.
+Every work's plan is reviewed before it is built, for its design and against the design tree, by a session that did not write it, whatever the size of the change; a change too small to be worth that joins related ones in one work, and runs alone only where it cannot wait or none is yet to begin.
 Why: A small change left unreviewed can break what matters, and the damage is not small (a judgment, with no case behind it). A fix of a few lines that ran the flow alone took an hour and more with the waiting; what answers that is joining small things into one work, not leaving out the review.
 
 ### principle a-question-is-a-choice

@@ -82,4 +82,4 @@ choice was made. It names no work, item or date: the file's history keeps those.
 
 Use `the architect` for the architect or session `architect`. Use `the overseer` only for answer versions written by
 session `overseer` to questions put to the owner. Follow either with `rejected it for the owner` or
-`changed it for the owner`. Report all remaining choices by sessions or unknown writers only in `observations`.
+`changed it for the owner`. Leave out choices by other sessions or unknown writers.

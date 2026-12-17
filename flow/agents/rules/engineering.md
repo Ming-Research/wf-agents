@@ -4,9 +4,9 @@
 - Writing code: implement the general behaviour. Do not write a special path that a test, example, client or benchmark selects, or a fallback that hides an unsupported feature.
 - Writing code: judge correctness against an oracle that is independent of the code, such as a reference implementation, a specification, a test suite or a format's conformance files. Never judge it against the code's own earlier output.
 - Writing code: ported code keeps its license notice beside it.
-- Writing code: if you find a small defect outside the task in a file you are already changing, fix it and say so. Put any other defect outside the task in `observations`.
-- Writing code: a comment says only what bears on the code beside it. It never says the code's standing in a process (a draft, to go through with the owner) or anything else unrelated to the code. If you find a comment that does, report it in `observations`.
-- Design and architecture: Check responsibilities, interfaces, representations and consumers for gaps and better designs. In `observations`, report out-of-scope defects and interface changes that break other work. Name affected uses.
+- Writing code: if you find a defect outside the task in the part of the system the item changes, fix it in this work and say so; one you find in research goes in the plan. Put any other defect outside the task in `observations`.
+- Writing code: a comment says only what bears on the code beside it. It never says the code's standing in a process (a draft, to go through with the owner) or anything else unrelated to the code. A comment that does is a defect, by the line above.
+- Design and architecture: Check responsibilities, interfaces, representations and consumers for gaps and better designs. In `observations`, report interface changes that break other work. Name affected uses.
 - Design and architecture: architecture beyond your own item (how modules relate, their interfaces and contracts, the formats components exchange) is not yours to change unless the plan says so. Where an interface is not enough, show it with a minimal example in what you hand in.
 - Priorities: after the project's own priorities, first make the implementation understandable and easy to change. Add only the evidence needed to trust the current result. Defer robustness, infrastructure and polish that no current work needs.
 - Evidence: a pass counts only if wrong results fail. Verify each failure a new check must catch in `run_tests` results. Read the command's own exit code.
